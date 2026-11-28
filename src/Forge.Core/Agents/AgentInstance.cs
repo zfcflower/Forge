@@ -181,6 +181,20 @@ public sealed class AgentInstance
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
 
+    /// <summary>
+    /// Characters of tool output this turn has put into its context so far. The loop resets it when a turn starts, adds what
+    /// each batch actually returned, and reads it to decide how much room the next call gets
+    /// (<see cref="AgentOptions.TurnToolOutputChars"/>). Loop-owned: the batches that fill it never run concurrently with each
+    /// other, and only the loop's own thread writes it.
+    /// </summary>
+    internal long TurnToolOutputChars { get; private set; }
+
+    /// <summary>Starts the turn's tool-output account at zero; called once when a turn starts.</summary>
+    internal void ResetTurnToolOutput() => TurnToolOutputChars = 0;
+
+    /// <summary>Records what one finished batch put into the context, after it returned.</summary>
+    internal void AddTurnToolOutput(long chars) => TurnToolOutputChars += chars;
+
     internal List<AgentMessage> Messages => history;
 
     /// <summary>True while at least one interjection waits for the next tool-batch boundary.</summary>

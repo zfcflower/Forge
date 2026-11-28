@@ -2,6 +2,7 @@ using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Services;
+using Forge.Core.Agents;
 using Forge.Core.Providers;
 
 namespace Forge.App.ViewModels;
@@ -75,6 +76,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private int? contextTokens;
     private int? usableTokens;
     private int? triggerTokens;
+    private int spilledResults;
+    private int retrievedArtifacts;
+    private long spilledCharacters;
 
     /// <summary>
     /// The line the model reads about its own budget, rebuilt whenever the measurement changes and read from the agent
@@ -677,6 +681,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         new(UsageStrings.AverageInputLabel, UsageAverageInputText),
         new(UsageStrings.AverageOutputLabel, UsageAverageOutputText),
         new(UsageStrings.AverageCostLabel, UsageAverageCostText),
+        // What the context paid for tool output: the spill count is the only figure that says whether a per-turn output budget
+        // is a real problem or a hypothetical one, and the read-back count says whether the model can recover what was moved.
+        new(UsageStrings.ToolOutputLabel, ToolOutputText),
     ];
 
     public string UsageSummaryTitle => UsageStrings.Title;
@@ -747,6 +754,44 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         SessionUsageMath.Cost(usage, Metadata.Pricing) is { } cost && UsageTurnCount > 0
             ? Price(cost / UsageTurnCount)
             : UsageStrings.UnknownText;
+
+    /// <summary>
+    /// What this session's tool output cost the context: how many results the loop had to move into a stored artifact, the
+    /// text it moved, and how often the model came back for part of it. Counted from the tool-finished events themselves - a
+    /// result's own text says it was spilled - so no new event field carries a second copy of the same fact.
+    /// </summary>
+    public string ToolOutputText => UsageStrings.ToolOutputText(
+        spilledResults,
+        Scale(spilledCharacters),
+        retrievedArtifacts);
+
+    /// <summary>
+    /// One finished tool call, as the reading sees it. A read back is counted by tool name; a spill is recognised by the note a
+    /// spilled result carries, which is also what names the artifact to the model.
+    /// </summary>
+    public void NoteToolFinished(string toolName, string? content)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (string.Equals(toolName, ReadArtifactTool.Name, StringComparison.Ordinal))
+        {
+            retrievedArtifacts++;
+        }
+        else if (SpillNote.TryParse(content, out _, out var stored) && stored > 0)
+        {
+            spilledResults++;
+            spilledCharacters += stored;
+        }
+        else
+        {
+            return;
+        }
+
+        RaiseUsageSummary();
+    }
 
     /// <summary>True once the session's recorded turns are known (or the read came back empty).</summary>
     public bool HasTurnHistory => turnHistoryLoaded;
@@ -968,7 +1013,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>The one token scaler (<c>900</c>, <c>36k</c>, <c>1.0M</c>), shared by the strip's readings and the
     /// sub-agent tab's own readout so the two can never drift apart.</summary>
-    internal static string Scale(int value) => value switch
+    internal static string Scale(long value) => value switch
     {
         >= 1_000_000 => (value / 1_000_000d).ToString("0.0", CultureInfo.InvariantCulture) + "M",
         >= 1_000 => (value / 1_000d).ToString("0.#", CultureInfo.InvariantCulture) + "k",

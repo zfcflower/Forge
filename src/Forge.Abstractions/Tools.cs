@@ -79,6 +79,14 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     public IFileVersionLedger? FileVersions { get; init; }
 
     /// <summary>
+    /// How many characters this result may still add to the turn's context, when the caller keeps a per-turn budget. A tool
+    /// that bounds its own result takes the lower of this and its own cap instead of spending the whole turn's room on one
+    /// file, and the answer keeps saying where to continue - so the budget shrinks one answer rather than turning it into an
+    /// artifact. Null when the caller keeps no budget (a script, a plugin bridge, a test): tools then use their own caps alone.
+    /// </summary>
+    public int? InlineBudgetChars { get; init; }
+
+    /// <summary>
     /// Set on the one call the user allowed across the workspace boundary: the file and shell tools then resolve their paths
     /// outside the workspace instead of refusing them. Never set for a call that stayed inside - their own containment check
     /// is the second gate behind the approval policy, so a policy the caller forgot still cannot write outside.

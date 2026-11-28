@@ -126,7 +126,7 @@ public sealed class GrepTool : ToolBase, IBoundedOutputTool
             result = await GrepEngine.SearchAsync(request, ct).ConfigureAwait(false);
         }
 
-        return new ToolResult(Format(result, request, fallback, contextNote, absolute ? anchor : null, shaping));
+        return new ToolResult(Format(result, request, fallback, contextNote, absolute ? anchor : null, shaping, context.InlineBudgetChars));
     }
 
     /// <summary>
@@ -160,7 +160,8 @@ public sealed class GrepTool : ToolBase, IBoundedOutputTool
         string? fallback,
         string? contextNote,
         string? absoluteRoot,
-        Shaping shaping)
+        Shaping shaping,
+        int? budget)
     {
         var lines = new List<string>(result.Lines.Count + 4);
         var shapingNotes = new List<string>(2);
@@ -227,7 +228,7 @@ public sealed class GrepTool : ToolBase, IBoundedOutputTool
             lines.Add($"ripgrep not used: {fallback}");
         }
 
-        return BoundedOutput.Join(lines, "Narrow with `path`, `glob` or a more specific `pattern`.");
+        return BoundedOutput.Join(lines, "Narrow with `path`, `glob` or a more specific `pattern`.", budget);
     }
 
     /// <summary>

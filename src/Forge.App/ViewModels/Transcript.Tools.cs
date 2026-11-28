@@ -4,6 +4,7 @@ using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Services;
+using Forge.Core.Agents;
 
 namespace Forge.App.ViewModels;
 
@@ -32,6 +33,10 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     private bool isResultExpanded;
     private RelayCommand? toggleCommand;
     private RelayCommand? toggleResultCommand;
+    private RelayCommand? openArtifactCommand;
+
+    /// <summary>The artifact the loop stored this result's full text in; empty when the tool answered within its own size.</summary>
+    private string artifactId = string.Empty;
 
     private LocText result;
     private bool hasResult;
@@ -328,6 +333,25 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
 
     public RelayCommand ToggleResultCommand => toggleResultCommand ??= new RelayCommand(() => IsResultExpanded = !IsResultExpanded);
 
+    /// <summary>
+    /// Whether the row offers the stored full output: the result names an artifact (the loop spilled it) and the shell can open
+    /// one. A parsed id that no shell can open draws no entry, the same rule a receipt follows.
+    /// </summary>
+    public bool HasArtifact => artifactId.Length > 0 && ArtifactOpener.Handler is not null;
+
+    public string OpenArtifactLabel => SessionStrings.ToolOpenFullResult;
+
+    public RelayCommand OpenArtifactCommand => openArtifactCommand ??= new RelayCommand(OpenArtifact);
+
+    /// <summary>The stored text is a log, not a report: the preview tab it opens should not render it as markdown.</summary>
+    private void OpenArtifact()
+    {
+        if (artifactId.Length > 0)
+        {
+            ArtifactOpener.Handler?.Invoke(artifactId, "output.log");
+        }
+    }
+
     // ---------------------------------------------------------------- live state of a running call
 
     /// <summary>
@@ -397,7 +421,19 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     public void Complete(ToolResult toolResult)
     {
         Complete(LocText.Literal(toolResult.Content), toolResult.IsError);
+        CaptureArtifact(toolResult.Content);
         CaptureImages(toolResult.Blocks);
+    }
+
+    /// <summary>
+    /// Reads the artifact id out of a spilled result. Parsed rather than carried on the event: the transcript rebuilt from
+    /// stored messages has the same text and no event, so one parse covers both, and a format drift costs the button - never
+    /// the model's own view of the result.
+    /// </summary>
+    private void CaptureArtifact(string content)
+    {
+        artifactId = SpillNote.TryParse(content, out var id, out _) ? id : string.Empty;
+        OnPropertyChanged(nameof(HasArtifact));
     }
 
     /// <summary>
@@ -438,6 +474,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     {
         OnPropertyChanged(nameof(Result));
         OnPropertyChanged(nameof(ResultDisplay));
+        OnPropertyChanged(nameof(OpenArtifactLabel));
         OnPropertyChanged(nameof(ResultNote));
         OnPropertyChanged(nameof(ResultToggleText));
         OnPropertyChanged(nameof(HasResult));

@@ -108,6 +108,7 @@ internal static class SessionStrings
     public const string ToolShowMoreKey = "turn.toolShowMore";
     public const string ToolShowLessKey = "turn.toolShowLess";
     public const string ToolResultCutKey = "turn.toolResultCut";
+    public const string ToolOpenFullResultKey = "turn.toolOpenFullResult";
     public const string NoTextKey = "turn.noText";
     public const string CopyMessageKey = "turn.copyMessage";
     // The session ledger's window: opened from the composer strip's resource menu.
@@ -382,6 +383,9 @@ internal static class SessionStrings
     public static string ToolShowMore => Loc.Instance[ToolShowMoreKey];
 
     public static string ToolShowLess => Loc.Instance[ToolShowLessKey];
+
+    /// <summary>The entry that opens the stored full output a spilled result points at.</summary>
+    public static string ToolOpenFullResult => Loc.Instance[ToolOpenFullResultKey];
 
     /// <summary>The note under a result that was cut for display; copying still gives the whole output.</summary>
     public static string ToolResultCut(int shown, int total) => Loc.Instance.Format(ToolResultCutKey, shown, total);
@@ -713,6 +717,7 @@ internal static class SessionStrings
         Loc.Register(ToolShowMoreKey, "展开全部", "Show more");
         Loc.Register(ToolShowLessKey, "收起", "Show less");
         Loc.Register(ToolResultCutKey, "仅显示前 {0} 个字符（共 {1} 个），复制可得完整输出", "Showing the first {0} of {1} characters; copy gives the whole output");
+        Loc.Register(ToolOpenFullResultKey, "打开完整输出", "Open the full output");
         Loc.Register(NoTextKey, "（模型没有返回文本）", "(the model returned no text)");
         Loc.Register(CopyMessageKey, "复制消息", "Copy message");
         Loc.Register(SessionLedgerKey, "托管会话记录", "Session ledger");

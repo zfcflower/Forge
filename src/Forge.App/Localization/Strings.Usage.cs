@@ -35,6 +35,12 @@ internal static class UsageStrings
     /// answers everything the strip's hover line does.</summary>
     public const string Window = "usage.summary.window";
 
+    /// <summary>What the loop moved out of the context, and how often the model went back for some of it.</summary>
+    public const string ToolOutput = "usage.summary.toolOutput";
+
+    /// <summary><c>{0}</c> spilled results, <c>{1}</c> characters, <c>{2}</c> reads back.</summary>
+    public const string ToolOutputValue = "usage.summary.toolOutput.value";
+
     /// <summary>The cache-write total with its hour-lived share split out: <c>{0}（5m {1} · 1h {2}）</c>.</summary>
     public const string CacheWriteSplit = "usage.summary.cacheWrite.split";
 
@@ -82,6 +88,11 @@ internal static class UsageStrings
 
     public static string WindowLabel => Loc.Instance[Window];
 
+    public static string ToolOutputLabel => Loc.Instance[ToolOutput];
+
+    public static string ToolOutputText(int spilled, string characters, int readBack) =>
+        Loc.Instance.Format(ToolOutputValue, spilled, characters, readBack);
+
     public static string CacheWriteSplitText(string total, string shortLived, string hourLived) =>
         Loc.Instance.Format(CacheWriteSplit, total, shortLived, hourLived);
 
@@ -114,6 +125,8 @@ internal static class UsageStrings
         Loc.Register(Empty, "这个会话还没有用量", "This session has no usage yet");
         Loc.Register(Unknown, "—", "—");
         Loc.Register(Window, "窗口", "Window");
+        Loc.Register(ToolOutput, "工具输出", "Tool output");
+        Loc.Register(ToolOutputValue, "{0} 次转存 · {1} 字符 · 取回 {2} 次", "{0} spilled · {1} chars · {2} read back");
         Loc.Register(CacheWriteSplit, "{0}（5m {1} · 1h {2}）", "{0} (5m {1} · 1h {2})");
         Loc.Register(TurnsValue, "{0} 已记录 · {1} 本次", "{0} recorded · {1} this window");
     }

@@ -61,14 +61,14 @@
 | 某几轮的 **entry 原文**（托管上下文本身） | `read_context` | 折叠块的 `retrieve:` 行直接给出 `from_turn`/`to_turn` |
 | 按关键词找哪一轮说过什么 | `search_context` | 查 `turn_ledger` 的 FTS 索引（task + 结论） |
 | 某轮的**原始消息与工具输出** | `read_history` | entry 的 `seq:` 行、或折叠块的 `originals:` 行 |
-| 单条超长工具输出（>32k 被转存） | `read_artifact` | 工具结果里的 artifact id |
+| 单条超长工具输出（>32k 被转存） | `read_artifact` | 工具结果末尾的收据（artifact id + 直接可抄的下一步） |
 
 链子连起来是这样：
 
 ```
 折叠块  --retrieve-->  read_context(from_turn, to_turn)  -->  那几轮的 entry 原文
 entry   --seq-->       read_history(from_seq, to_seq)     -->  原始消息（user/assistant/tool）
-工具结果 --artifact id--> read_artifact(id, offset, len)    -->  超长输出的全文
+工具结果 --artifact id--> read_artifact(id, offset 行, limit 行, column) -->  超长输出的全文（负数 offset 从末尾数；单行超窗时用 column 续读）
 ```
 
 **为什么可以放心折**：折叠不删任何东西，只改变"这一次请求带多少历史"。折叠块里两样东西保证不失忆——轮区间（模型按轮思考，`retrieve:` 按它取回 entry）与 seq 区间（不可变指针，`originals:` 按它取回原始消息）。

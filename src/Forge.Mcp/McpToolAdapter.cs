@@ -75,7 +75,10 @@ public sealed class McpToolAdapter : ITool
         var kept = maxResultChars;
         var builder = new StringBuilder(kept + 64);
         builder.Append(text, 0, kept);
-        builder.Append("\n…[output truncated: ").Append(text.Length - kept).Append(" characters omitted]");
+        // The one cut that still loses text: this guard fired, so the tail never reached the loop and no artifact holds it.
+        // Say that plainly instead of implying the rest is somewhere readable.
+        builder.Append("\n…[output truncated by the memory guard: ").Append(text.Length - kept)
+            .Append(" characters were never received and cannot be read back]");
         return builder.ToString();
     }
 

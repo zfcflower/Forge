@@ -66,6 +66,15 @@ public sealed record AgentOptions
     public int ArtifactPreviewChars { get; init; } = 2_000;
 
     /// <summary>
+    /// How many characters of tool output one turn may add to its context before the loop starts shrinking each further call,
+    /// and zero or less for no budget. It exists because the finished turns are already out of the request (the managed view
+    /// carries one entry per turn, never a raw tool result), so a long single turn is the only place tool output can pile up
+    /// with nothing able to fold it away. A spent budget does not copy anything to an artifact and does not rewrite a result
+    /// that is already in the turn: the next call simply gets less room and keeps saying where to continue.
+    /// </summary>
+    public int TurnToolOutputChars { get; init; } = 64_000;
+
+    /// <summary>
     /// Whether a tool result's images may be sent to the model, asked once per request so the settings switch applies from
     /// the next turn rather than the next host. The stored message keeps them either way — the transcript shows what the
     /// tool produced — so turning this off changes only what the next request carries.

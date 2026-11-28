@@ -61,7 +61,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     {
         composition.SessionMessagingEndpoint = this;
         // A receipt's "open the full report" entry: the card is a leaf and knows nothing of preview tabs or artifact stores.
-        ReceiptReportOpener.Handler = OpenReceiptReport;
+        ArtifactOpener.Handler = OpenArtifact;
     }
 
     // ---------------------------------------------------------------- ISessionMessageEndpoint
@@ -501,9 +501,9 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     /// from there - the route the transcript's pictures take. A pointer whose artifact is gone (a purged session) says so
     /// instead of doing nothing visible.
     /// </summary>
-    private void OpenReceiptReport(string artifactId) => _ = OpenReceiptReportAsync(artifactId);
+    private void OpenArtifact(string artifactId, string fileName) => _ = OpenArtifactAsync(artifactId, fileName);
 
-    private async Task OpenReceiptReportAsync(string artifactId)
+    private async Task OpenArtifactAsync(string artifactId, string fileName)
     {
         if (string.IsNullOrWhiteSpace(artifactId) || composition.Artifacts is not { } artifacts)
         {
@@ -519,7 +519,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             }
 
             var content = await artifacts.ReadAsync(artifactId, 0, null, CancellationToken.None).ConfigureAwait(true);
-            var path = await Task.Run(() => ReceiptReport.Materialize(info, content), CancellationToken.None).ConfigureAwait(true);
+            var path = await Task.Run(() => ReceiptReport.Materialize(info, content, fileName), CancellationToken.None).ConfigureAwait(true);
             if (path is null)
             {
                 NoteMissingReport(artifactId);
@@ -539,7 +539,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     private void NoteMissingReport(string artifactId) =>
         composition.Notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.ReceiptReportMissingTitle,
+            NotificationsStrings.ArtifactMissingTitle,
             LocText.Literal(artifactId),
             "receipt-report:" + artifactId);
 

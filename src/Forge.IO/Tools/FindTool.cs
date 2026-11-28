@@ -127,7 +127,7 @@ public sealed class FindTool : ToolBase, IBoundedOutputTool
                 : $"no entry matched '{pattern}' (walked {walked} entries)");
         }
 
-        return new ValueTask<ToolResult>(new ToolResult(BoundedOutput.Join(lines, "Narrow with `pattern` or `path`.")));
+        return new ValueTask<ToolResult>(new ToolResult(BoundedOutput.Join(lines, "Narrow with `pattern` or `path`.", context.InlineBudgetChars)));
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;
