@@ -67,7 +67,10 @@ public sealed class FormControlGeometryTests
         Assert.Same(Resource(window, "FieldEdgeBrush"), edge.Background);
         Assert.Equal(1, edge.Bounds.Height);
         Assert.Equal(new CornerRadius(0, 0, 3, 3), edge.CornerRadius);
-        Assert.Equal(edge.Bounds.Y + frame.Bounds.Y + 1, frame.Bounds.Height);
+        // The field is 28 px high and the 1 px edge is its bottom pixel: both are the spec's numbers, not a sum of the
+        // layout's own parts.
+        Assert.Equal(28, frame.Bounds.Height);
+        Assert.Equal(27, edge.Bounds.Y);
 
         ((IPseudoClasses)box.Classes).Set(":pointerover", true);
         SharedUi.Settle(window);
@@ -187,14 +190,13 @@ public sealed class FormControlGeometryTests
         }
 
         var window = Pane(stack);
-        var radius = (CornerRadius)Resource(window, "ButtonCornerRadius");
 
         foreach (var name in new[] { "ghost", "primary" })
         {
             Assert.Equal(32, buttons[name].Bounds.Height);
             Assert.Equal(new Thickness(12, 4), buttons[name].Padding);
             Assert.Equal(14, buttons[name].FontSize);
-            Assert.Equal(radius, buttons[name].CornerRadius);
+            Assert.Equal(new CornerRadius(5), buttons[name].CornerRadius);
         }
 
         foreach (var name in new[] { "outline", "flat", "tinted" })
@@ -202,7 +204,7 @@ public sealed class FormControlGeometryTests
             Assert.Equal(26, buttons[name].Bounds.Height);
             Assert.Equal(new Thickness(8, 3), buttons[name].Padding);
             Assert.Equal(12, buttons[name].FontSize);
-            Assert.Equal(radius, buttons[name].CornerRadius);
+            Assert.Equal(new CornerRadius(5), buttons[name].CornerRadius);
         }
 
         // The icon button is its own shape: a 26 px box with the small radius and no frame.
@@ -271,10 +273,11 @@ public sealed class FormControlGeometryTests
         var decrease = spinner.GetVisualDescendants().OfType<RepeatButton>().Single(b => b.Name == "PART_DecreaseButton");
 
         // Stacked at the trailing edge, level with the field's height, with no rule and no fill of their own.
-        Assert.Equal(increase.Bounds.Width, decrease.Bounds.Width);
         Assert.Equal(16, increase.Bounds.Width);
+        Assert.Equal(16, decrease.Bounds.Width);
         Assert.Equal(12, increase.Bounds.Height);
-        Assert.Equal(increase.Bounds.Y + 14, decrease.Bounds.Y);
+        // Stacked with a 2 px gap: 12 px tall each, so the second starts one box and one gap below the first.
+        Assert.Equal(increase.Bounds.Y + increase.Bounds.Height + 2, decrease.Bounds.Y);
         Assert.Same(Resource(window, "TextMutedBrush"), increase.GetVisualDescendants().OfType<PathIcon>().Single().Foreground);
         Assert.Equal(new Size(10, 6), increase.GetVisualDescendants().OfType<PathIcon>().Single().Bounds.Size);
         Assert.Equal(new Thickness(0), increase.BorderThickness);

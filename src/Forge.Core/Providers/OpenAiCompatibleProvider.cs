@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -48,8 +47,13 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         _ => false,
     };
 
-    public OpenAiCompatibleProvider(ProviderConfig config, HttpClient http, TimeSpan? idleTimeout = null, ProviderOptions? options = null)
-        : base(config, http, idleTimeout, options)
+    public OpenAiCompatibleProvider(
+        ProviderConfig config,
+        HttpClient http,
+        TimeSpan? idleTimeout = null,
+        ProviderOptions? options = null,
+        TimeProvider? time = null)
+        : base(config, http, idleTimeout, options, time)
     {
         var knobs = options ?? ProviderOptions.Default;
         // Nothing is suppressed by host any more: the knobs the host asked for are the knobs that are sent, and an endpoint
@@ -570,7 +574,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         var completed = false;
 
         // The streaming-time measurement every MessageCompleted must carry: first output increment to stream end, the
-        // denominator of a turn's output rate. A pair of Stopwatch timestamps rather than a Stopwatch instance, so the
+        // denominator of a turn's output rate. A pair of clock timestamps rather than a Stopwatch instance, so the
         // read loop stays allocation-free (the same shape UsageAttempt uses). The clock starts at the first output
         // increment - a content or reasoning delta, a tool-call announcement or a tool-argument delta; a chunk that
         // carries only usage is bookkeeping, not output, so a call that streamed nothing measures zero. It stops
@@ -640,7 +644,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                         {
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             text.Append(content);
@@ -651,7 +655,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                         {
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             thinking.Append(reasoning);
@@ -666,7 +670,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                                 {
                                     if (streamStart == 0)
                                     {
-                                        streamStart = Stopwatch.GetTimestamp();
+                                        streamStart = Time.GetTimestamp();
                                     }
 
                                     yield return emitted;
@@ -688,7 +692,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             // However the read loop ended - a parsed completion, a provider error, a caller cancellation -
             // the clock stops at that moment. A stream that died mid-answer has its elapsed stopped at the
             // interruption; one that never produced an output increment stays zero (the start was never set).
-            streamEnd = Stopwatch.GetTimestamp();
+            streamEnd = Time.GetTimestamp();
         }
 
         if (!completed)
@@ -722,7 +726,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         {
             // First output increment to stream end; zero when the stream produced no increment. There is no "unknown":
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
-            StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(streamStart, streamEnd),
+            StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
         };
     }
 

@@ -13,9 +13,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class GrepIgnoreScopeTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-grep-scope-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-grep-scope-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private void Make(string relative, string content = "x")
     {

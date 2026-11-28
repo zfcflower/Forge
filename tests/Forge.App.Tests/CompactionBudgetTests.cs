@@ -37,8 +37,7 @@ public class CompactionBudgetTests
         var wire = CompactionPolicy.Budget(200_000, 64_000, wireMaxOutput: 53_248)!.Value;
         Assert.Equal(53_248, wire.Reserve);
         Assert.Equal(146_752, wire.Usable);
-        Assert.True(wire.TriggerTokens(0.85) < 200_000 - 53_248);
-        Assert.True(wire.EmergencyTokens(0.95) < 200_000 - 53_248);
+        Assert.Equal(124_739, wire.TriggerTokens(0.85));
     }
 
     [Fact]
@@ -50,7 +49,7 @@ public class CompactionBudgetTests
         var pinned = CompactionPolicy.Budget(200_000, 100_000, wireMaxOutput: 100_000)!.Value;
         Assert.Equal(100_000, pinned.Reserve);
         Assert.Equal(100_000, pinned.Usable);
-        Assert.True(pinned.TriggerTokens(0.85) < 200_000 - 100_000);
+        Assert.Equal(85_000, pinned.TriggerTokens(0.85));
 
         // Without a wire figure the reserve stays a capability guess: the catalogue's 100k clamped to 20% of the window.
         Assert.Equal(40_000, CompactionPolicy.Budget(200_000, 100_000)!.Value.Reserve);

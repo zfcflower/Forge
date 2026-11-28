@@ -19,7 +19,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ToolPermissionTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("forge-permission-").FullName;
+    private readonly string root = TempDirectories.Create("forge-permission-");
     private readonly string workspace;
 
     public ToolPermissionTests()
@@ -28,7 +28,7 @@ public sealed class ToolPermissionTests : IDisposable
         Directory.CreateDirectory(workspace);
     }
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TempDirectories.Delete(root);
 
     private sealed class PlainTool : ITool
     {
@@ -404,16 +404,26 @@ public sealed class ToolPermissionTests : IDisposable
     [Fact]
     public async Task An_allowed_outside_copy_writes_the_destination()
     {
+        // Beside the test assembly rather than beside the temp workspace: a temporary destination is refused even for an
+        // allowed call now (its file would disappear), and that rule is covered in WorkspaceArtifactsTests. This test is
+        // about the approval gate, so its target has to be a path the gate alone decides.
+        var destination = Path.Combine(AppContext.BaseDirectory, $"outside-copy-{Guid.NewGuid():n}.txt");
         await File.WriteAllTextAsync(Path.Combine(workspace, "a.txt"), "a", TestContext.Current.CancellationToken);
-        var destination = Path.Combine(root, "copied.txt");
 
-        var result = await new CopyTool().InvokeAsync(
-            new ToolCall("call", "copy", JsonSerializer.Serialize(new { from = "a.txt", to = destination })),
-            new ToolContext("session", workspace) { OutOfWorkspaceAllowed = true },
-            TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await new CopyTool().InvokeAsync(
+                new ToolCall("call", "copy", JsonSerializer.Serialize(new { from = "a.txt", to = destination })),
+                new ToolContext("session", workspace) { OutOfWorkspaceAllowed = true },
+                TestContext.Current.CancellationToken);
 
-        Assert.False(result.IsError, result.Content);
-        Assert.Equal("a", await File.ReadAllTextAsync(destination, TestContext.Current.CancellationToken));
+            Assert.False(result.IsError, result.Content);
+            Assert.Equal("a", await File.ReadAllTextAsync(destination, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            File.Delete(destination);
+        }
     }
 
     [Fact]

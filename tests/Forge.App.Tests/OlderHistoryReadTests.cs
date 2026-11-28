@@ -2,6 +2,7 @@ using Forge.Abstractions;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
 using Forge.Core.Storage;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -13,7 +14,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class OlderHistoryReadTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-older-history-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-older-history-");
     private readonly HttpClient http = new();
 
     /// <summary>
@@ -197,7 +198,12 @@ public sealed class OlderHistoryReadTests : IDisposable
             providers);
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+        http.Dispose();
+        SqliteConnection.ClearAllPools();
+        TempDirectories.Delete(directory);
+    }
 
     /// <summary>A store whose page reads can be made to fail, everything else forwarded: the failure path is not reachable
     /// through a real SQLite store without breaking the file.</summary>

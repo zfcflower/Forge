@@ -17,21 +17,14 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class SessionMentionRulesTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-mention-rules-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-mention-rules-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -138,10 +131,10 @@ public sealed class SessionMentionRulesTests : IDisposable
             Providers(),
             agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: false, Forge.Core.Prompts.BuiltInAgents.Worker));
 
-        // An agent session's pickers belong to its root's tree; a root's own (or a closed session's, whose row only the stored
-        // lists carry) to itself.
+        // An agent session's pickers belong to its root's tree; a closed session, whose row only the stored lists carry,
+        // falls back to itself - an id no open view owns must not borrow some other tab's root.
         Assert.Equal(root.Id, SessionMentionRules.TreeRootOf(child.Id, [childView]));
-        Assert.Equal(root.Id, SessionMentionRules.TreeRootOf(root.Id, [childView]));
+        Assert.Equal("archived-1", SessionMentionRules.TreeRootOf("archived-1", [childView]));
     }
 
     private ProviderServices Providers() => new(Path.Combine(directory, "settings.json"), directory, http);
@@ -154,7 +147,7 @@ public sealed class SessionMentionRulesTests : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
             root);
 

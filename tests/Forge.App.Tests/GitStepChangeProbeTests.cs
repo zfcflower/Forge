@@ -8,7 +8,7 @@ namespace Forge.App.Tests;
 
 public sealed class GitStepChangeProbeTests : IDisposable
 {
-    private readonly string repo = Path.Combine(Path.GetTempPath(), "forge-probe-" + Guid.NewGuid().ToString("n"));
+    private readonly string repo = TempDirectories.Create("forge-probe-");
     private readonly GitCli git = new();
 
     public GitStepChangeProbeTests()
@@ -30,13 +30,7 @@ public sealed class GitStepChangeProbeTests : IDisposable
             File.SetAttributes(file, FileAttributes.Normal);
         }
 
-        try
-        {
-            Directory.Delete(repo, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(repo);
     }
 
     private string Run(params string[] args)

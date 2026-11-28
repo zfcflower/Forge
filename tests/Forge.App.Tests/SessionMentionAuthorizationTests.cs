@@ -14,7 +14,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class SessionMentionAuthorizationTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-session-mention-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-session-mention-");
     private readonly HttpClient http = new();
     private readonly List<ComposerViewModel> composers = [];
 
@@ -26,14 +26,7 @@ public sealed class SessionMentionAuthorizationTests : IDisposable
         }
 
         http.Dispose();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A background model-catalog read may still hold a handle; the tree is only this test's temp folder.
-        }
+        TempDirectories.Delete(directory);
     }
 
     private ComposerViewModel CreateComposer()

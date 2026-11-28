@@ -13,9 +13,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class PathArgumentTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-path-argument-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-path-argument-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private void Make(string relative, string content = "x")
     {

@@ -12,21 +12,13 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class GitHeadReadTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "forge-git-head-" + Guid.NewGuid().ToString("N"));
+    private readonly string root = TempDirectories.Create("forge-git-head-");
 
     public GitHeadReadTests() => Directory.CreateDirectory(root);
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(root, true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A git object is read-only on Windows and a process handle can outlive the test; the temp directory is the
-            // OS's problem then.
-        }
+        TempDirectories.Delete(root);
     }
 
     private static void Git(string directory, params string[] args)

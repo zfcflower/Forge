@@ -17,9 +17,9 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
 {
     private const string SpecId = "forge-evidence-test-spec";
 
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-turn-ledger-evidence-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-turn-ledger-evidence-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     /// <summary>The real tool's answer for one file, the way the loop's tool batch would hand it over.</summary>
     private async Task<string> ReadResultAsync(string relative, int? offset = null)

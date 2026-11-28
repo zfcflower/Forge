@@ -28,20 +28,13 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ModelMetadataWindowTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-metadata-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-metadata-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // The model catalog store may still hold a handle; the tree is only this test's temp folder.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]

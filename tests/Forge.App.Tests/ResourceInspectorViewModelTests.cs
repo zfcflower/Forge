@@ -1,4 +1,5 @@
 using Forge.App.Agents;
+using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Xunit;
 
@@ -72,14 +73,13 @@ public sealed class ResourceInspectorViewModelTests
         source.PromptReload = PromptReloadState.TurnRunning;
         source.Raise();
         Assert.False(window.ReloadCommand.CanExecute(null));
-        var turnReason = window.ReloadBlockedReason;
-        Assert.False(string.IsNullOrEmpty(turnReason));
+        Assert.Equal(ResourceInspectorStrings.PromptsTurnRunning, window.ReloadBlockedReason);
         window.ReloadCommand.Execute(null);
 
         source.PromptReload = PromptReloadState.AutomationRunning;
         source.Raise();
         Assert.False(window.ReloadCommand.CanExecute(null));
-        Assert.NotEqual(turnReason, window.ReloadBlockedReason);
+        Assert.Equal(ResourceInspectorStrings.PromptsAgentRunning, window.ReloadBlockedReason);
         window.ReloadCommand.Execute(null);
         Assert.Equal(0, reloads);
 

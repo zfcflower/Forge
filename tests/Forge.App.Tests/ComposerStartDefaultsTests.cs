@@ -20,7 +20,7 @@ public sealed class ComposerStartDefaultsTests : IDisposable
     private const string MainModel = "glm-5.3";
     private const string LegacyModel = "model-a";
 
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-composer-start-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-composer-start-");
     private readonly HttpClient http = new();
     private ComposerViewModel? composer;
 
@@ -28,14 +28,7 @@ public sealed class ComposerStartDefaultsTests : IDisposable
     {
         composer?.Dispose();
         http.Dispose();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A background model-catalog write may still hold a handle; the tree is only this test's temp folder.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]

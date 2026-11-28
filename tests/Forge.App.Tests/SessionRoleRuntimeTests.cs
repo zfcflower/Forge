@@ -17,19 +17,12 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class SessionRoleRuntimeTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-role-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-role-");
 
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     private sealed class ProbeTool(string name) : ITool
@@ -56,7 +49,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")));
 
         var agent = new SessionInfo("child", directory, "child", DateTimeOffset.UnixEpoch)

@@ -15,25 +15,20 @@ namespace Forge.App.Tests;
 public sealed class AgentDefaultsStoreTests : IDisposable
 {
     private readonly ProviderCatalogFixture fixture = new();
-    private readonly string settingsPath = Path.Combine(Path.GetTempPath(), "forge-agent-defaults-" + Guid.NewGuid().ToString("n") + ".json");
+    private readonly string directory = TempDirectories.Create("forge-agent-defaults-");
+
+    private string SettingsPath => Path.Combine(directory, "settings.json");
 
     public void Dispose()
     {
         fixture.Dispose();
-        try
-        {
-            File.Delete(settingsPath);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A leftover temp file is not worth failing a test over.
-        }
+        TempDirectories.Delete(directory);
     }
 
     private AgentDefaultsStore Store(string json)
     {
-        File.WriteAllText(settingsPath, json);
-        return new AgentDefaultsStore(settingsPath);
+        File.WriteAllText(SettingsPath, json);
+        return new AgentDefaultsStore(SettingsPath);
     }
 
     [Fact]
@@ -62,12 +57,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         // figure is clamped (an aggregator's derived six-figure value must never reach the wire, and a tiny one must not
         // truncate every answer), and nothing known sends nothing.
         Assert.Equal(expected, OutputCeiling.Compatible(pinned, catalogue));
-    }
-
-    [Fact]
-    public void An_unknown_catalogue_limit_leaves_the_cap_unset()
-    {
-        Assert.Null(OutputCeiling.Compatible(pinned: null, catalogueLimit: null));
     }
 
     [Fact]

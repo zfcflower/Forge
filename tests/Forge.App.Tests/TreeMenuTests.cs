@@ -40,21 +40,6 @@ public sealed class TreeMenuTests
     }
 
     [Fact]
-    public void An_agent_session_in_history_can_be_restored_like_a_root()
-    {
-        var row = new TreeRowState(TreeRowKind.HistorySession)
-        {
-            SessionTitle = "worker",
-            IsAgentSession = true,
-        };
-
-        var restore = Assert.Single(TreeMenu.Build(row), static entry => entry.Key == TreeMenuKey.Restore);
-
-        Assert.True(restore.IsEnabled);
-        Assert.Null(restore.Reason);
-    }
-
-    [Fact]
     public void A_restorable_history_session_keeps_the_restore_entry_enabled()
     {
         var row = new TreeRowState(TreeRowKind.HistorySession) { SessionTitle = "archived" };

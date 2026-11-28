@@ -26,21 +26,14 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ComposerHistoryTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-composer-history-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-composer-history-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -208,7 +201,7 @@ public sealed class ComposerHistoryTests : IDisposable
             row.GetVisualDescendants().OfType<Border>(),
             border => border.Classes.Contains("composer-history-quote"));
         Assert.Equal(new Thickness(2, 0, 0, 0), quote.BorderThickness);
-        Assert.Equal(Colors.Transparent, quote.Background is ISolidColorBrush ink ? ink.Color : Colors.Transparent);
+        Assert.Null(quote.Background);
 
         // The pointer fills the row - the whole row, actions included - and the text block adds nothing on top of it, which
         // is what made the earlier version read as two stacked backgrounds.
@@ -274,7 +267,9 @@ public sealed class ComposerHistoryTests : IDisposable
         var located = transcript.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
             .First(block => block.Text == "question 0");
         var y = located.TranslatePoint(default, scroller)!.Value.Y;
-        Assert.InRange(y, 0, scroller.Bounds.Height);
+        // At the top: the round's own header sits above the question text, and nothing of the rounds before it is left on
+        // screen above that.
+        Assert.InRange(y, 0, 40);
         Assert.Contains(
             window.GetVisualDescendants().OfType<Button>(),
             button => AutomationProperties.GetName(button) == TranscriptScrollStrings.Follow && button.IsVisible);
@@ -314,14 +309,14 @@ public sealed class ComposerHistoryTests : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
             root);
         return new SessionWorkspaceViewModel(
             root,
             runtime,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
             saveAsInstruction: saved.Add);
     }

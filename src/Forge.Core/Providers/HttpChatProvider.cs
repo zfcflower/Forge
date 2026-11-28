@@ -22,7 +22,8 @@ public abstract class HttpChatProvider : IChatProvider
         ProviderConfig config,
         HttpClient http,
         TimeSpan? idleTimeout = null,
-        ProviderOptions? options = null)
+        ProviderOptions? options = null,
+        TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(http);
@@ -30,7 +31,14 @@ public abstract class HttpChatProvider : IChatProvider
         _http = http;
         _options = options ?? ProviderOptions.Default;
         _idleTimeout = ValidateIdleTimeout(idleTimeout ?? DefaultIdleTimeout);
+        Time = time ?? TimeProvider.System;
     }
+
+    /// <summary>
+    /// The clock a read loop stamps its stream with (<see cref="MessageCompleted.StreamElapsed"/>): the system clock, unless
+    /// a test hands over its own so the measurement is a known span rather than a window the wall clock has to land in.
+    /// </summary>
+    protected TimeProvider Time { get; }
 
     /// <summary>The wire switches this provider was created with, including where usage records go.</summary>
     protected ProviderOptions Options => _options;

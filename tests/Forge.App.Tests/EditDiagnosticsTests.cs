@@ -12,9 +12,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class EditDiagnosticsTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-edit-diagnostics-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-edit-diagnostics-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private string Make(string content)
     {

@@ -92,22 +92,36 @@ public sealed class TurnMetricsRecorderTests
     [Fact]
     public async Task A_full_queue_drops_the_row_instead_of_waiting()
     {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var store = new FakeTurnMetricsStore { OnWrite = _ => gate.Task };
+        var store = new FakeTurnMetricsStore
+        {
+            OnWrite = _ =>
+            {
+                entered.TrySetResult();
+                return gate.Task;
+            },
+        };
         var recorder = new TurnMetricsRecorder(store);
         await recorder.Probed;
 
-        for (var turn = 1; turn <= TurnMetricsRecorder.Capacity + 8; turn++)
+        // Waiting for the writer to be inside the first row is what makes the arithmetic exact: one row in flight, the
+        // queue holds exactly its capacity, and only what exceeds both is dropped.
+        recorder.Record(Row(1));
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        for (var turn = 2; turn <= TurnMetricsRecorder.Capacity + 8; turn++)
         {
             recorder.Record(Row(turn));
         }
 
-        // The writer is stopped inside the first row, so the queue cannot take them all: the surplus is dropped, counted,
-        // and the caller never learned about it.
-        Assert.True(recorder.Dropped > 0);
+        // 72 rows: one in flight, 64 queued, the 7 surplus dropped and counted - never waited on by the caller.
+        Assert.Equal(7, recorder.Dropped);
 
         gate.SetResult();
         await recorder.DisposeAsync();
+
+        // Everything that was taken still lands: the drops are the overflow, not the rows beside it.
+        Assert.Equal(TurnMetricsRecorder.Capacity + 1, store.Written.Count);
     }
 
     [Fact]
@@ -122,12 +136,10 @@ public sealed class TurnMetricsRecorderTests
             recorder.Record(Row(turn));
         }
 
-        var elapsed = Stopwatch.StartNew();
-        await recorder.DisposeAsync();
-        elapsed.Stop();
+        // Bounded, not unbounded: the drain budget (2 s) plus the in-flight grace (3 s), and a second for the close itself.
+        await recorder.DisposeAsync().AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(6), TestContext.Current.CancellationToken);
 
-        // Bounded, not unbounded: the budget is two seconds plus the usual scheduling noise.
-        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(10), $"closing waited {elapsed.Elapsed}");
         Assert.Equal(1, store.WriteAttempts);
         Assert.Empty(store.Written);
 

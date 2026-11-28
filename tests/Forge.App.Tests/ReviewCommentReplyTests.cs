@@ -8,18 +8,12 @@ namespace Forge.App.Tests;
 public sealed class ReviewCommentReplyTests : IDisposable
 {
     private const string Workspace = "D:/work/repo";
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "forge-reply-" + Guid.NewGuid().ToString("n"));
+    private readonly string dir = TempDirectories.Create("forge-reply-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(dir);
     }
 
     private static async Task<ReviewComment> AddSent(ReviewStore reviews, string body = "why?")

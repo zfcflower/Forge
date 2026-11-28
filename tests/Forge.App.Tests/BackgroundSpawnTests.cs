@@ -21,26 +21,19 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class BackgroundSpawnTests : IDisposable
 {
-    private readonly string directory = Directory.CreateTempSubdirectory("forge-background-spawn-").FullName;
+    private readonly string directory = TempDirectories.Create("forge-background-spawn-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
     public Task A_spawn_leaves_the_parent_free_and_reports_back_as_a_message() =>
         SharedUi.RunAsync(async () =>
         {
-            var store = new SqliteSessionStore(directory);
+            var store = TempDirectories.Sessions(directory);
             var root = await ((ISessionCatalog)store).CreateAsync(
                 new SessionCreate(directory, "background spawn"),
                 CancellationToken.None);
@@ -52,7 +45,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                     HostClient: null,
                     Store: store,
                     Catalog: store,
-                    Todos: new SqliteTodoStore(directory),
+                    Todos: TempDirectories.Todos(directory),
                     Model: new ModelSettings("test-model"))
                 {
                     SessionMessages = () => receipts,
@@ -101,11 +94,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 Assert.False(provider.ChildReleased);
 
                 // The parent's tool result already said there is no report yet, and the child is a live sub-agent of this tab.
-                if (tab.SubAgents.Count > 0)
-                {
-                    rosterChanged.TrySetResult();
-                }
-
+                // Nothing here satisfies the wait itself: the event has to arrive for the case to pass.
                 await rosterChanged.Task.WaitAsync(TimeSpan.FromMinutes(1));
                 var spawned = Assert.Single(tab.SubAgents);
                 Assert.Equal(SubAgentStatus.Running, spawned.Status);
@@ -194,7 +183,7 @@ public sealed class BackgroundSpawnTests : IDisposable
     public Task Stopping_the_session_ends_the_background_child_and_says_why() =>
         SharedUi.RunAsync(async () =>
         {
-            var store = new SqliteSessionStore(directory);
+            var store = TempDirectories.Sessions(directory);
             var root = await ((ISessionCatalog)store).CreateAsync(
                 new SessionCreate(directory, "background stop"),
                 CancellationToken.None);
@@ -206,7 +195,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                     HostClient: null,
                     Store: store,
                     Catalog: store,
-                    Todos: new SqliteTodoStore(directory),
+                    Todos: TempDirectories.Todos(directory),
                     Model: new ModelSettings("test-model"))
                 {
                     SessionMessages = () => receipts,
@@ -258,7 +247,7 @@ public sealed class BackgroundSpawnTests : IDisposable
     public Task A_report_without_an_app_seam_lands_in_the_parent_history() =>
         SharedUi.RunAsync(async () =>
         {
-            var store = new SqliteSessionStore(directory);
+            var store = TempDirectories.Sessions(directory);
             var root = await ((ISessionCatalog)store).CreateAsync(
                 new SessionCreate(directory, "background without a seam"),
                 CancellationToken.None);

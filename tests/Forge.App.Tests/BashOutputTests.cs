@@ -12,9 +12,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class BashOutputTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-bash-output-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-bash-output-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private sealed class RecordingRunner(ProcessResult result) : IProcessRunner
     {
@@ -71,10 +71,9 @@ public sealed class BashOutputTests : IDisposable
     [Fact]
     public async Task A_held_output_assembly_fails_the_build_before_anything_runs()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        // File sharing locks are a Windows behaviour: elsewhere the assembly is readable while it is held, so the probe
+        // that stops this build cannot fire and the case says so instead of passing on nothing.
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "holding an assembly open is a Windows file-sharing rule");
 
         var project = Path.Combine(workspace, "Demo.csproj");
         File.WriteAllText(project, "<Project />");

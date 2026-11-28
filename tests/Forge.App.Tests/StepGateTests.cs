@@ -74,6 +74,7 @@ public sealed class StepGateTests
         ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", "X");
         var decision = await Check(Gate(new StepChangeProbe(StepChangeState.Dirty), ledger), Step("abc1234"));
         Assert.False(decision.Allowed);
+        Assert.Contains("request_review", decision.NextStep);
     }
 
     [Fact]
@@ -129,6 +130,9 @@ public sealed class StepGateTests
         var gate = new StepGate(new StepReviewLedger(), new ThrowingProbe(new InvalidOperationException("git exploded")));
         var decision = await Check(gate, Step());
         Assert.False(decision.Allowed);
+
+        // The model has to be able to act on the refusal: the probe's own words reach it.
+        Assert.Contains("git exploded", decision.Reason);
     }
 
     [Fact]

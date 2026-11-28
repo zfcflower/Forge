@@ -15,19 +15,12 @@ public sealed class SessionRemovalTests : IDisposable
 {
     private const string Worktree = "/repo/worktree-a";
 
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-tests-session-removal-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-tests-session-removal-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            System.IO.Directory.Delete(directory, true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     private static SessionCreate Session(string title, string? parentId = null) =>

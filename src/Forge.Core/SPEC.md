@@ -290,7 +290,7 @@ originals: read_history(from_seq=1, to_seq=18640)
 
 **提供商。** OpenAI 兼容、Anthropic 与 OpenAI Responses(`POST {baseUrl}/responses`,只在提供商模型只走 Responses 时使用:Meta 与 ChatGPT 订阅;请求用 `instructions` 承载系统提示、`input` 承载消息与工具调用、`reasoning.effort` 承载推理档、`store:false`;流按 `output_text.delta`/`function_call_arguments.delta`/`response.completed` 解析,七档里 `Max` 与 OpenAI 兼容一样夹到 `xhigh`)。
   - 重试只发生在首个事件之前,阶梯与可见性见 W15 一段;`HttpClient` 必须是无限超时,改由每次读取的空闲超时(默认 120 秒)判定停滞。
-  - 每次模型调用的 `MessageCompleted` 必带 `StreamElapsed`(首个输出增量→流结束,适配器读循环里以 `Stopwatch.GetTimestamp` 对采集,零分配;零输出为 0;一次性降级重发同样产出——它仍走流式路径,被拒的那次没有任何增量也不产出完成;缺失即适配层缺陷,不存在「未知」,绝不回退墙钟)。
+  - 每次模型调用的 `MessageCompleted` 必带 `StreamElapsed`(首个输出增量→流结束,适配器读循环里以注入的 `TimeProvider`(默认系统时钟,测试可换自己的时钟)取一对时间戳,零分配;零输出为 0;一次性降级重发同样产出——它仍走流式路径,被拒的那次没有任何增量也不产出完成;缺失即适配层缺陷,不存在「未知」,绝不回退墙钟)。
   - `AgentLoop` 把它逐次累加进 `AgentInstance.StreamElapsed`(与 `Usage` 同型实例累计,`AgentTurnCompleted` 带累计值,轮份额 = 起止快照差分),并把该轮的墙钟 `StartedAt`(取得运行槽之后起表,排队等待不进任何一轮的耗时)/`EndedAt` 一并带上——App 侧**子代理**每轮分隔行的耗时与子会话 `turn_metrics` 行的起止列来自它们(根仍用自己的发送墙钟);存储层落 `turn_metrics.stream_ms`。
   - 事件另带 **`LastSeq`**(该轮末一条消息的 seq,`PersistAsync` 刚 await 完的落库值,无存储为 0)——它是转录重放的精确配对键(见 forge-app),不是事后查库的 `MAX(seq)`。
   - `ProviderConfig.Headers` 经 `ProviderHeaders.Apply` 写入每个请求(覆盖同名头),值中的 `{session}` 取 `ChatRequest.CacheRoutingKey ?? SessionId` = 会话 lineage 根(换手/分叉后网关亲和桶不变);无会话时该头不发,模型列表请求同样不发。

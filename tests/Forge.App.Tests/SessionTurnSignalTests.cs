@@ -18,26 +18,19 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class SessionTurnSignalTests : IDisposable
 {
-    private readonly string directory = Directory.CreateTempSubdirectory("forge-turn-signal-").FullName;
+    private readonly string directory = TempDirectories.Create("forge-turn-signal-");
 
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
     public Task A_turn_that_ends_completes_the_signal_a_delivery_waits_on() =>
         SharedUi.RunAsync(async () =>
         {
-            var store = new SqliteSessionStore(directory);
+            var store = TempDirectories.Sessions(directory);
             var root = await ((ISessionCatalog)store).CreateAsync(
                 new SessionCreate(directory, "root session"),
                 CancellationToken.None);
@@ -48,7 +41,7 @@ public sealed class SessionTurnSignalTests : IDisposable
                     HostClient: null,
                     Store: store,
                     Catalog: store,
-                    Todos: new SqliteTodoStore(directory),
+                    Todos: TempDirectories.Todos(directory),
                     Model: new ModelSettings("test-model")),
                 root);
             using var http = new HttpClient();

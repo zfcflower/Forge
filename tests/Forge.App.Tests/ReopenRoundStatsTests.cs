@@ -22,21 +22,14 @@ public sealed class ReopenRoundStatsTests : IDisposable
 {
     private static readonly DateTimeOffset At0 = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-reopen-stats-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-reopen-stats-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     /// <summary>
@@ -308,7 +301,7 @@ public sealed class ReopenRoundStatsTests : IDisposable
     private Task<SqliteSessionStore> OpenStoreAsync()
     {
         Directory.CreateDirectory(directory);
-        return Task.FromResult(new SqliteSessionStore(directory));
+        return Task.FromResult(TempDirectories.Sessions(directory));
     }
 
     /// <summary>

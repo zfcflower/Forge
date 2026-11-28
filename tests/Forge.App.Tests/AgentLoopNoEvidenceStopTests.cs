@@ -12,9 +12,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class AgentLoopNoEvidenceStopTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-no-evidence-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-no-evidence-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     /// <summary>A stand-in for a read-only search tool: counts executions and answers with the text the real one answers.</summary>
     private sealed class ProbeTool(string name, string answer) : ITool

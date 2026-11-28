@@ -12,17 +12,11 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class OrchestrationSkillsTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "forge-builtin-" + Guid.NewGuid().ToString("n"));
+    private readonly string root = TempDirectories.Create("forge-builtin-");
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(root);
     }
 
     private IReadOnlyList<SlashEntry> DiscoverBuiltIn()

@@ -20,19 +20,11 @@ public sealed class TranscriptRoundTripTests : IDisposable
 {
     private static readonly DateTimeOffset At0 = new(2026, 11, 24, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-round-trip-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-round-trip-");
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then. Clearing the global
-            // pool here would race every concurrently running store (the suite's flake window), for a temp dir.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]

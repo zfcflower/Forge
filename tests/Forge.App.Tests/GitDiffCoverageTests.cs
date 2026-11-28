@@ -9,7 +9,7 @@ public sealed class GitDiffCoverageTests : IDisposable
 {
     private const string Session = "s1";
     private const int MaxChars = 24_000;
-    private readonly string repo = Path.Combine(Path.GetTempPath(), "forge-diffcap-" + Guid.NewGuid().ToString("n"));
+    private readonly string repo = TempDirectories.Create("forge-diffcap-");
     private readonly GitReviewLedger ledger = new();
     private readonly GitTools tools;
 
@@ -34,13 +34,7 @@ public sealed class GitDiffCoverageTests : IDisposable
             File.SetAttributes(file, FileAttributes.Normal);
         }
 
-        try
-        {
-            Directory.Delete(repo, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(repo);
     }
 
     private string Run(params string[] args)

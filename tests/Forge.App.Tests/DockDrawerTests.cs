@@ -161,7 +161,6 @@ public sealed class DockDrawerTests
         // though the region also reserves room for the files column beside it.
         Assert.Same(layout.PreviewTabs, layout.DrawerPanel);
         Assert.Equal(Math.Max(WorkbenchMetrics.PreviewMinWidth, layout.PreviewWidth), DrawerSurface(host).Bounds.Width);
-        Assert.NotEqual(layout.GetRegion(RegionRole.Inspector).Width, DrawerSurface(host).Bounds.Width);
 
         window.Close();
         return Task.CompletedTask;

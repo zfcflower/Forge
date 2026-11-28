@@ -23,19 +23,12 @@ public sealed class SessionTitleNamingTests : IDisposable
     private const string AgentTitle = "修复登录跳转";
     private const string CreationDefault = "会话 11-21 14:00";
 
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-title-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-title-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -334,7 +327,7 @@ public sealed class SessionTitleNamingTests : IDisposable
     /// <summary>A session whose stored row still carries the creation default, the way the "+" button leaves it.</summary>
     private async Task<(SqliteSessionStore Store, SessionRuntime Runtime, ScriptedProvider Provider)> Session(params Script[] scripts)
     {
-        var store = new SqliteSessionStore(directory);
+        var store = TempDirectories.Sessions(directory);
         var created = await ((ISessionCatalog)store).CreateAsync(
             new SessionCreate(directory, CreationDefault),
             CancellationToken.None);
@@ -351,7 +344,7 @@ public sealed class SessionTitleNamingTests : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
             session);
 
@@ -434,26 +427,19 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
     private const string CreationDefault = "Nightly triage 11-21 14:00";
     private const string Prompt = "修复登录跳转：src/Auth/Login.cs 里的重定向写错了";
 
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-title-auto-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-title-auto-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
     public Task An_automation_turn_neither_renames_the_session_nor_asks_the_model_to() => SharedUi.RunAsync(async () =>
     {
         Directory.CreateDirectory(directory);
-        var store = new SqliteSessionStore(directory);
+        var store = TempDirectories.Sessions(directory);
         var created = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, CreationDefault), CancellationToken.None);
         var provider = new EndTurnProvider();
         var runtime = new SessionRuntime(
@@ -462,7 +448,7 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
             created);
         using var http = new HttpClient();

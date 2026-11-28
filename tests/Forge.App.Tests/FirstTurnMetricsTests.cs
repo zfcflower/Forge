@@ -29,7 +29,7 @@ public sealed class FirstTurnMetricsTests
             new ScriptedProvider(),
             instruments: directory =>
             {
-                metrics = new SqliteTurnMetricsStore(directory);
+                metrics = TempDirectories.Own(directory, new SqliteTurnMetricsStore(directory));
                 recorder = new TurnMetricsRecorder(metrics);
                 return new RecorderSources(recorder, metrics);
             });
@@ -66,7 +66,7 @@ public sealed class FirstTurnMetricsTests
         TranscriptReplay.Apply(replayed, messages, [row]);
         var divider = Assert.Single(replayed.FlatRows().OfType<TurnDividerViewModel>());
         Assert.Equal(row.EndedAt - row.StartedAt, divider.Card.Elapsed);
-        Assert.Equal(row.StreamElapsed, divider.Card.StreamElapsed);
+        Assert.Equal(TimeSpan.FromSeconds(7), divider.Card.StreamElapsed);
         Assert.Contains(TextFormat.Elapsed(row.EndedAt - row.StartedAt), divider.Line);
     });
 
@@ -84,7 +84,12 @@ public sealed class FirstTurnMetricsTests
             yield return new MessageCompleted(
                 new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
                 new TokenUsage(1_000, 200),
-                StopReason.EndTurn);
+                StopReason.EndTurn)
+            {
+                // A stream the adapter timed itself: the row's stream milliseconds are this figure minus the turn's own
+                // start, so a case about the replay has to hand over a non-zero one.
+                StreamElapsed = TimeSpan.FromSeconds(7),
+            };
         }
     }
 

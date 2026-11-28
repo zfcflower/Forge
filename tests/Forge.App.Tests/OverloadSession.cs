@@ -52,9 +52,9 @@ internal sealed class OverloadSession : IDisposable
         bool mechanicalWaits = true,
         Func<string, ISessionInstrumentSources>? instruments = null)
     {
-        var directory = Path.Combine(Path.GetTempPath(), "forge-overload-" + Guid.NewGuid().ToString("N"));
+        var directory = TempDirectories.Create("forge-overload-");
         Directory.CreateDirectory(directory);
-        var store = new SqliteSessionStore(directory);
+        var store = TempDirectories.Sessions(directory);
         var created = await ((ISessionCatalog)store).CreateAsync(
             new SessionCreate(directory, "overload session"),
             CancellationToken.None);
@@ -70,7 +70,7 @@ internal sealed class OverloadSession : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
             created);
 
@@ -140,12 +140,6 @@ internal sealed class OverloadSession : IDisposable
         Tab.Dispose();
         store.Dispose();
         http.Dispose();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(directory);
     }
 }

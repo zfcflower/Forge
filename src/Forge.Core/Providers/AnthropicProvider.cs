@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -53,8 +52,9 @@ public sealed class AnthropicProvider : HttpChatProvider
         TimeSpan? idleTimeout = null,
         Func<string?>? runtimeBuild = null,
         Func<IReadOnlyList<string>?>? runtimeBetas = null,
-        ProviderOptions? options = null)
-        : base(config, http, idleTimeout, options)
+        ProviderOptions? options = null,
+        TimeProvider? time = null)
+        : base(config, http, idleTimeout, options, time)
     {
         this.runtimeBuild = runtimeBuild ?? (static () => ClaudeCliProbe.CachedBuild);
         this.runtimeBetas = runtimeBetas ?? (static () => ClaudeCliProbe.Cached.Value?.Betas);
@@ -633,7 +633,7 @@ public sealed class AnthropicProvider : HttpChatProvider
         var completed = false;
 
         // The streaming-time measurement every MessageCompleted must carry: first output increment to stream end, the
-        // denominator of a turn's output rate. A pair of Stopwatch timestamps rather than a Stopwatch instance, so the
+        // denominator of a turn's output rate. A pair of clock timestamps rather than a Stopwatch instance, so the
         // read loop stays allocation-free (the same shape UsageAttempt uses). The clock starts at the first output
         // increment - a text or thinking delta, a tool-call announcement or a tool-argument delta; message_start, pings
         // and usage-only events are protocol bookkeeping, not output, so a call that streamed nothing measures zero.
@@ -708,7 +708,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                         {
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             yield return new ToolCallStarted(state.Id, state.Name);
@@ -736,7 +736,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                                 {
                                     if (streamStart == 0)
                                     {
-                                        streamStart = Stopwatch.GetTimestamp();
+                                        streamStart = Time.GetTimestamp();
                                     }
 
                                     state?.Text.Append(text);
@@ -751,7 +751,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                                 {
                                     if (streamStart == 0)
                                     {
-                                        streamStart = Stopwatch.GetTimestamp();
+                                        streamStart = Time.GetTimestamp();
                                     }
 
                                     state?.Thinking.Append(thinking);
@@ -771,7 +771,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                                 {
                                     if (streamStart == 0)
                                     {
-                                        streamStart = Stopwatch.GetTimestamp();
+                                        streamStart = Time.GetTimestamp();
                                     }
 
                                     state?.Json.Append(partial);
@@ -816,7 +816,7 @@ public sealed class AnthropicProvider : HttpChatProvider
             // However the read loop ended - a parsed completion, a provider error, a caller cancellation -
             // the clock stops at that moment. A stream that died mid-answer has its elapsed stopped at the
             // interruption; one that never produced an output increment stays zero (the start was never set).
-            streamEnd = Stopwatch.GetTimestamp();
+            streamEnd = Time.GetTimestamp();
         }
 
         if (!completed)
@@ -870,7 +870,7 @@ public sealed class AnthropicProvider : HttpChatProvider
         {
             // First output increment to stream end; zero when the stream produced no increment. There is no "unknown":
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
-            StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(streamStart, streamEnd),
+            StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
         };
     }
 

@@ -11,9 +11,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ProcessRunnerTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-process-runner-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-process-runner-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private ProcessRequest Command(string fileName, params string[] arguments) => new()
     {

@@ -236,9 +236,9 @@ public sealed class SessionMessagingTests
 
         public static async Task<Harness> CreateAsync()
         {
-            var directory = Path.Combine(Path.GetTempPath(), "forge-session-messaging-" + Guid.NewGuid().ToString("N"));
+            var directory = TempDirectories.Create("forge-session-messaging-");
             Directory.CreateDirectory(directory);
-            var store = new SqliteSessionStore(directory);
+            var store = TempDirectories.Sessions(directory);
             var rootRow = await store.CreateSessionAsync(Path.Combine(directory, WorkDirectoryName), "Root", CancellationToken.None);
             var endpoint = new FakeEndpoint();
             var provider = new CountingProvider();
@@ -278,14 +278,8 @@ public sealed class SessionMessagingTests
             Endpoint.ReleaseChanges();
             await Store.DisposeAsync();
             SqliteConnectionCleanup();
-            try
-            {
-                Directory.Delete(tempDirectory, recursive: true);
-            }
-            catch (IOException)
-            {
-                // SQLite may retain a pooled native handle until process shutdown; the test's data lives only in this temp tree.
-            }
+        TempDirectories.Delete(tempDirectory);
+
         }
 
         private static void SqliteConnectionCleanup() => Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
