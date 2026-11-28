@@ -48,6 +48,45 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
     }
 
     [Fact]
+    public void A_file_read_and_then_changed_is_reported_once_as_changed_whatever_its_separators()
+    {
+        var evidence = new TurnLedgerEvidence();
+        evidence.Collect(
+            [
+                new ToolCallBlock("c1", "read", """{"path":"src\\a.cs"}"""),
+                new ToolCallBlock("c2", "read", """{"path":"src/b.cs"}"""),
+                new ToolCallBlock("c3", "edit", """{"path":"./src/a.cs"}"""),
+            ],
+            [
+                new ToolResultBlock("c1", "x", IsError: false),
+                new ToolResultBlock("c2", "x", IsError: false),
+                new ToolResultBlock("c3", "x", IsError: false),
+            ]);
+
+        Assert.Equal(["src/b.cs"], evidence.ReadFiles);
+        Assert.Equal(["src/a.cs"], evidence.ChangedFiles);
+    }
+
+    [Fact]
+    public void A_message_preview_is_one_line_cut_at_eighty_characters_and_the_opening_message_is_left_out()
+    {
+        var steer = "use the\n  other parser " + new string('x', 200);
+        var held = new List<AgentMessage>
+        {
+            new(ChatMessage.User("the task that opened the turn"), 20),
+            new(ChatMessage.User(steer), 21),
+            new(ChatMessage.Assistant("not a user message"), 22),
+            new(ChatMessage.User("before the range"), 3),
+        };
+
+        var messages = TurnLedgerEvidence.UserMessages(held, fromSeq: 11, openingSeq: 20);
+
+        var only = Assert.Single(messages);
+        Assert.Equal(21, only.Seq);
+        Assert.Equal("use the other parser " + new string('x', 59) + "…", only.Text);
+    }
+
+    [Fact]
     public async Task A_read_result_from_the_real_tool_yields_the_spec_id_its_frontmatter_carries()
     {
         File.WriteAllText(

@@ -39,17 +39,15 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
 
     private static TurnLedgerCompletion Completion(
         long turn,
-        string answer = "the answer as shown",
-        string conclusion = "the parsed conclusion",
+        string conclusion = "the answer as shown",
         long answerSeq = 12,
         long toSeq = 12) =>
         new(
             Session,
             turn,
             TurnLedgerStatus.Settled,
-            answer,
             conclusion,
-            new TurnEvidence(["src/Forge.Core/Agents/ManagedContext.cs"], ["src/Forge.Core/Agents/AgentLoop.cs"], ["forge-core"], 4, toSeq),
+            new TurnEvidence(["src/Forge.Core/Agents/ManagedContext.cs"], ["src/Forge.Core/Agents/AgentLoop.cs"], ["forge-core"], [new TurnMessage(5, "steer: use the other parser")], 4, toSeq),
             answerSeq,
             new DateTimeOffset(2026, 1, 2, 3, 4, 40, TimeSpan.Zero));
 
@@ -68,11 +66,11 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         Assert.Equal(7, row.TurnSequence);
         Assert.Equal(TurnLedgerStatus.Settled, row.Status);
         Assert.Equal("fix the parser", row.TaskText);
-        Assert.Equal("the answer as shown", row.AnswerText);
-        Assert.Equal("the parsed conclusion", row.ConclusionText);
+        Assert.Equal("the answer as shown", row.ConclusionText);
         Assert.Equal(["src/Forge.Core/Agents/ManagedContext.cs"], row.ReadFiles);
         Assert.Equal(["src/Forge.Core/Agents/AgentLoop.cs"], row.ChangedFiles);
         Assert.Equal(["forge-core"], row.Specs);
+        Assert.Equal([new TurnMessage(5, "steer: use the other parser")], row.Messages);
         Assert.Equal(4, row.FromSeq);
         Assert.Equal(14, row.ToSeq);
         Assert.Equal(12, row.AnswerSeq);
@@ -195,7 +193,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         Assert.Equal(TurnLedgerStatus.Settled, row.Status);
         // Born settled: only the opener knows the task text, and the begin never landed.
         Assert.Equal(string.Empty, row.TaskText);
-        Assert.Equal("the answer as shown", row.AnswerText);
+        Assert.Equal("the answer as shown", row.ConclusionText);
     }
 
     [Fact]
@@ -239,7 +237,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         await store.CompleteAsync(Completion(1, conclusion: "the xylophone case is closed", toSeq: 9), CancellationToken.None);
         await store.BeginAsync(Begin(2), CancellationToken.None);
         await store.CompleteAsync(
-            Completion(2, answer: "plain", conclusion: "nothing about instruments", answerSeq: 21, toSeq: 21),
+            Completion(2, conclusion: "nothing about instruments", answerSeq: 21, toSeq: 21),
             CancellationToken.None);
 
         var hits = await store.SearchAsync(Session, "xylophone", 10, CancellationToken.None);

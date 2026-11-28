@@ -17,8 +17,7 @@ internal delegate Task<TurnLedgerPage> TurnLedgerPageReader(long beforeTurnSeque
 /// <summary>
 /// One turn of the ledger timeline: the line at its node (「第 N 轮 — 用户输入」) and the Markdown its card shows — the
 /// conclusion under its label, then the harness's evidence as bullets. The same fields the model's own history carries, drawn
-/// the way the transcript draws a reply: <see cref="TurnReportTemplate.UnwrapConclusion"/> takes the echoed label off, so the
-/// card shows the words once.
+/// the way the transcript draws a reply (the settle already took any echoed label off, so the card shows the words once).
 /// </summary>
 internal sealed class TurnLedgerRowViewModel
 {
@@ -68,8 +67,7 @@ internal sealed class TurnLedgerRowViewModel
     {
         var text = new StringBuilder(entry.ConclusionText.Length + 128);
         Label(text, SessionStrings.SessionLedgerConclusion);
-        var conclusion = TurnReportTemplate.UnwrapConclusion(entry.ConclusionText);
-        text.Append(conclusion.Length == 0 ? SessionStrings.SessionLedgerNoConclusion : conclusion).Append("\n\n");
+        text.Append(entry.ConclusionText.Length == 0 ? SessionStrings.SessionLedgerNoConclusion : entry.ConclusionText).Append("\n\n");
         Label(text, SessionStrings.SessionLedgerEvidence);
         Bullet(text, SessionStrings.SessionLedgerRead, entry.ReadFiles);
         Bullet(text, SessionStrings.SessionLedgerWrote, entry.ChangedFiles);

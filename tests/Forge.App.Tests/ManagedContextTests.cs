@@ -32,7 +32,7 @@ public sealed class ManagedContextTests : IDisposable
             {
                 Rows.Add(new TurnLedgerEntry(
                     begin.SessionId, turn, TurnLedgerStatus.Pending,
-                    begin.TaskText, string.Empty, string.Empty, [], [], [],
+                    begin.TaskText, string.Empty, [], [], [], [],
                     begin.FromSeq, 0, 0, begin.ProviderId, begin.Model, begin.AgentKind, begin.AgentDepth, false,
                     begin.StartedAt, begin.StartedAt));
             }
@@ -50,11 +50,11 @@ public sealed class ManagedContextTests : IDisposable
                 turn,
                 completion.Status,
                 index >= 0 ? Rows[index].TaskText : opened?.TaskText ?? string.Empty,
-                completion.AnswerText,
                 completion.ConclusionText,
                 completion.Evidence.ReadFiles,
                 completion.Evidence.ChangedFiles,
                 completion.Evidence.Specs,
+                completion.Evidence.Messages,
                 completion.Evidence.FromSeq,
                 completion.Evidence.ToSeq,
                 completion.AnswerSeq,
@@ -121,7 +121,7 @@ public sealed class ManagedContextTests : IDisposable
         {
             Rows.Add(new TurnLedgerEntry(
                 sessionId, turn, TurnLedgerStatus.Settled,
-                task, conclusion, conclusion, [$"src/File{turn}.cs"], [$"src/Edited{turn}.cs"], ["forge-core"], fromSeq, toSeq, toSeq,
+                task, conclusion, [$"src/File{turn}.cs"], [$"src/Edited{turn}.cs"], ["forge-core"], [], fromSeq, toSeq, toSeq,
                 "test", "test-model", "Root", 0, false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch));
         }
     }
@@ -251,45 +251,6 @@ public sealed class ManagedContextTests : IDisposable
         ledger.Seed("s1", 1, task, "done", 1, 10);
 
         Assert.Equal(task, ManagedContext.RenderTask(Assert.Single(ledger.Rows)));
-    }
-
-    [Fact]
-    public void An_entry_written_under_the_old_template_does_not_show_its_heading_twice()
-    {
-        var ledger = new SeededLedger();
-        ledger.Seed("s1", 1, "greet again", "👋 Hi!\n\n## 结论\nGreeted you, nothing changed.", 5, 6);
-
-        var text = ManagedContext.RenderReply(Assert.Single(ledger.Rows));
-
-        // One label: the legacy heading the answer carried is unwrapped here, so the entry does not draw both.
-        Assert.Equal(0, CountOf(text, "Conclusion"));
-        Assert.StartsWith("Greeted you, nothing changed.", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("👋 Hi!", text, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_receipt_line_the_model_copied_back_is_not_stored_or_drawn_again()
-    {
-        // Measured on a real session: the model read the receipt under its own earlier answers and wrote one itself, with an
-        // invented seq. The entry must not then show two receipt lines - the harness's and the copy.
-        var ledger = new SeededLedger();
-        ledger.Seed("s1", 2, "again", "Hi again! 👋  <evidence turn=2 seq=5-8>\n\n<evidence turn=2 seq=5-6>", 5, 6);
-
-        var text = ManagedContext.RenderReply(Assert.Single(ledger.Rows));
-
-        Assert.Equal(0, CountOf(text, "evidence"));
-        Assert.Equal("Hi again! 👋", text);
-    }
-
-    private static int CountOf(string text, string token)
-    {
-        var count = 0;
-        for (var at = text.IndexOf(token, StringComparison.Ordinal); at >= 0; at = text.IndexOf(token, at + token.Length, StringComparison.Ordinal))
-        {
-            count++;
-        }
-
-        return count;
     }
 
     [Fact]
@@ -579,6 +540,74 @@ public sealed class ManagedContextTests : IDisposable
         var texts = RequestOf(provider, 0).Messages.Select(Flat).ToArray();
         Assert.Contains(texts, text => text.Contains("the child finished its task", StringComparison.Ordinal));
         Assert.Equal("second turn", texts[^1]);
+
+        // The delivery sits between the settled turn and this one, so the new turn's range reaches back over it and its
+        // receipt previews it: after the rebuild that drops it from the history, this is what still names it.
+        var row = Assert.Single(ledger.Rows, row => row.TurnSequence == 2);
+        Assert.Equal(11, row.FromSeq);
+        Assert.Equal([new TurnMessage(100, "[会话回复] the child finished its task")], row.Messages);
+    }
+
+    [Fact]
+    public async Task What_a_crashed_turn_left_past_the_last_settled_one_never_reaches_the_next_request()
+    {
+        // A turn that died mid-run leaves an assistant tool call whose result never landed. Reloading the history at the next
+        // turn must keep only what a reopened tab keeps (user messages): a dangling call is a request a provider refuses.
+        var ledger = new SeededLedger();
+        ledger.Seed("s1", 1, "first task", "first conclusion", 1, 10);
+        var store = new NumberedStore();
+        store.Append("s1", ChatMessage.User("crashed task"));
+        store.Append("s1", new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("orphan", "read", "{}")]));
+
+        var provider = new ScriptedProvider(_ => Says(Answered));
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = store,
+        });
+        var root = host.CreateRoot("s1", workspace);
+
+        await RunTurnAsync(host, root, "next task");
+
+        var sent = RequestOf(provider, 0).Messages;
+        Assert.DoesNotContain(sent, message => message.Content.OfType<ToolCallBlock>().Any(call => call.Id == "orphan"));
+        Assert.Contains(sent, message => Flat(message) == "crashed task");
+    }
+
+    [Fact]
+    public void A_receipt_previews_five_messages_and_counts_the_rest()
+    {
+        var ledger = new SeededLedger();
+        ledger.Seed("s1", 1, "task", "done", 1, 30);
+        var row = ledger.Rows[0] with
+        {
+            Messages = [.. Enumerable.Range(1, 7).Select(index => new TurnMessage(index * 2, $"steer \"{index}\""))],
+        };
+
+        using var parsed = System.Text.Json.JsonDocument.Parse(ManagedContext.RenderReceipt(row));
+
+        var shown = parsed.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+        Assert.Equal(5, shown.Length);
+        Assert.Equal(2, shown[0].GetProperty("seq").GetInt64());
+        Assert.Equal("steer \"1\"", shown[0].GetProperty("text").GetString());
+        Assert.Equal(2, parsed.RootElement.GetProperty("more").GetInt32());
+    }
+
+    [Fact]
+    public void A_receipt_stays_valid_json_for_windows_paths_and_quotes()
+    {
+        var ledger = new SeededLedger();
+        ledger.Seed("s1", 1, "task", "done", 1, 10);
+        var row = ledger.Rows[0] with { ChangedFiles = ["D:\\repo\\a \"b\".cs"], ReadFiles = [], Specs = [] };
+
+        using var parsed = System.Text.Json.JsonDocument.Parse(ManagedContext.RenderReceipt(row));
+
+        Assert.Equal(
+            "D:\\repo\\a \"b\".cs",
+            Assert.Single(parsed.RootElement.GetProperty("writes").EnumerateArray()).GetString());
     }
 
     [Fact]

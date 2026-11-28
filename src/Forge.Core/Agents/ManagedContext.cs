@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
@@ -52,10 +54,8 @@ internal static class ManagedContext
     public static string RenderReply(TurnLedgerEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        // A row recorded under an older template carries a conclusion label or heading inside the answer; unwrapping it
-        // here keeps the entry from showing that heading and the text's at once.
-        var reply = TurnReportTemplate.UnwrapConclusion(entry.ConclusionText);
-        return reply.Length == 0 ? TurnReportTemplate.EmptyValue : reply;
+        // The settle already took any echoed label or receipt marker off, so the stored text is what the entry shows.
+        return entry.ConclusionText.Length == 0 ? TurnReportTemplate.EmptyValue : entry.ConclusionText;
     }
 
     /// <summary>
@@ -75,6 +75,7 @@ internal static class ManagedContext
         AppendList(text, "reads", entry.ReadFiles);
         AppendList(text, "writes", entry.ChangedFiles);
         AppendList(text, "specs", entry.Specs);
+        AppendMessages(text, entry.Messages);
         return text.Append('}').ToString();
     }
 
@@ -92,6 +93,41 @@ internal static class ManagedContext
 
     private const string ReceiptCallPrefix = "ev-";
 
+    /// <summary>How many of a turn's other user messages the receipt previews; the rest are only counted.</summary>
+    private const int MaxReceiptMessages = 5;
+
+    /// <summary>
+    /// The user messages the turn held besides the one that opened it, as <c>{"seq","text"}</c> previews (<c>seq</c> is
+    /// <c>read_history</c>'s argument, so the whole text is one call away), and how many more there were.
+    /// </summary>
+    private static void AppendMessages(StringBuilder text, IReadOnlyList<TurnMessage> messages)
+    {
+        if (messages.Count == 0)
+        {
+            return;
+        }
+
+        text.Append(",\"messages\":[");
+        var shown = Math.Min(messages.Count, MaxReceiptMessages);
+        for (var index = 0; index < shown; index++)
+        {
+            if (index > 0)
+            {
+                text.Append(',');
+            }
+
+            text.Append("{\"seq\":").Append(messages[index].Seq.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"text\":\"").Append(JsonEncodedText.Encode(messages[index].Text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping))
+                .Append("\"}");
+        }
+
+        text.Append(']');
+        if (messages.Count > shown)
+        {
+            text.Append(",\"more\":").Append((messages.Count - shown).ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
     private static void AppendList(StringBuilder text, string key, IReadOnlyList<string> values)
     {
         if (values.Count == 0)
@@ -107,7 +143,7 @@ internal static class ManagedContext
                 text.Append(',');
             }
 
-            text.Append('"').Append(values[index].Replace("\"", "\\\"", StringComparison.Ordinal)).Append('"');
+            text.Append('"').Append(JsonEncodedText.Encode(values[index], JavaScriptEncoder.UnsafeRelaxedJsonEscaping)).Append('"');
         }
 
         text.Append(']');
@@ -155,7 +191,6 @@ internal static class ManagedContext
     }
 
     /// <summary>
-    /// <summary>
     /// The highest `to_seq` of the settled turns the view renders - the boundary after which a stored message (a receipt
     /// delivered while the session was idle, an interjection) belongs to no entry yet and has to be appended verbatim.
     /// Zero when no settled row exists.
@@ -189,7 +224,9 @@ internal static class ManagedContext
         "[managed context] a finished turn is three messages: the user message that asked, the assistant message that "
         + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: turn feeds "
         + "read_context's from_turn, seq feeds read_history's from_seq..to_seq, reads are the files opened, writes the files "
-        + "changed (read-and-changed counts as changed), specs the specs looked up. A [compacted: ...] block replaces older "
+        + "changed (read-and-changed counts as changed), specs the specs looked up, messages other user messages inside that turn "
+        + "(a delivered report, a steer) as cut previews to read whole with read_history at their seq, more how many were left out. "
+        + "A [compacted: ...] block replaces older "
         + "turns and names both lookups for them.";
 
     /// <summary>

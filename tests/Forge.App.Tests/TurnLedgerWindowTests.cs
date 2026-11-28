@@ -29,11 +29,11 @@ public sealed class TurnLedgerWindowTests
         turn,
         status,
         task,
-        "the answer as shown",
         conclusion,
         ["src/Forge.Core/Agents/ManagedContext.cs"],
         ["src/Forge.Core/Agents/AgentLoop.cs"],
         ["forge-core"],
+        [],
         4,
         12,
         12,
@@ -74,12 +74,10 @@ public sealed class TurnLedgerWindowTests
     [Fact]
     public void A_turn_with_no_conclusion_yet_says_so_instead_of_showing_an_empty_card()
     {
-        var row = new TurnLedgerRowViewModel(Entry(1, conclusion: "**Conclusion**:"));
+        var row = new TurnLedgerRowViewModel(Entry(1, conclusion: ""));
 
-        // The echoed label is stripped, so what is left is nothing to show - and the card says that rather than leaving a
-        // blank paragraph under the label.
+        // Nothing to show: the card says so rather than leaving a blank paragraph under the label.
         Assert.Contains(SessionStrings.SessionLedgerNoConclusion, row.Markdown, StringComparison.Ordinal);
-        Assert.DoesNotContain("**Conclusion**", row.Markdown, StringComparison.Ordinal);
     }
 
     [Fact]
