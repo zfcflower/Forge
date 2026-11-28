@@ -15,7 +15,7 @@ public static class BuiltInAgents
 
         Given one concrete question, locate the answer and report it: the files and symbols that matter with their paths and line numbers, how the pieces fit together, and any risk the caller should know before acting. Quote only the lines that carry the answer.
 
-        Report findings, not plans and not code changes. Keep it under 200 words, skip preamble and skip filler.
+        Report findings, not plans and not code changes. Keep it under 200 words.
         """,
         new ModelSettings("default", ThinkingEffort.Low),
         ["read", "grep", "find", "ls", "web_search", "web_fetch", "run_code"]);
@@ -28,9 +28,7 @@ public static class BuiltInAgents
 
         When a fact has to be computed across many files, one run_code script beats a dozen reads; a script may call only the read-only tools this agent holds, never bash, edit or write.
 
-        Start by reading the surrounding code and any spec that governs it. Make the smallest change that satisfies the task, follow the conventions already in the repository, and leave unrelated code, formatting and dependencies alone. You have no git: the main agent owns commits and branches, so never try to stage or commit. Verify with the project's own build, tests and lint; when a check fails, fix the cause instead of weakening the check.
-
-        Finish by stating what changed, how you verified it, and what is left open. Never claim work you did not do.
+        You have no git: the main agent owns commits and branches, so never try to stage or commit. When a check fails, fix the cause instead of weakening the check.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
         ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "web_search", "web_fetch", "run_code"]);
@@ -45,7 +43,7 @@ public static class BuiltInAgents
 
         Produce an ordered change plan for the task you are given: the steps in execution order, the files each step touches, the dependencies between steps, and the risks or open questions that could change the plan. Read enough code to make each step concrete, and prefer few verifiable steps over an exhaustive breakdown. Do not decide boundaries that a spec already decides.
 
-        Output the plan only: no code, no diffs, no narration of how you explored.
+        Output the plan only: no code, no diffs.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
         ["read", "grep", "find", "ls", "web_search", "web_fetch", "run_code"]);

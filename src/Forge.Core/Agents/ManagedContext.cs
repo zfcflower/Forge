@@ -23,21 +23,14 @@ internal static class ManagedContext
     public const int MinRecentEntries = 3;
 
     /// <summary>
-    /// The conclusion as the request shows it: the model's reply can be long, and the request carries the newest turns
-    /// verbatim - so it is cut here, with the full text one <c>read_context</c> away. The cut is deterministic (characters, no
-    /// tokenizer), which is what keeps the prompt-cache bytes stable.
+    /// One finished turn as a tool reads it back: the task, the reply, then the receipt line. The request renders the same three
+    /// parts as three messages plus the call that owns the receipt, so what a tool answers and what the model reads come from
+    /// one set of renderers.
     /// </summary>
-    private const int ConclusionChars = 1_200;
-
-    /// <summary>
-    /// One finished turn as a tool reads it back: the task, the reply, then the receipt line. <paramref name="full"/> keeps the
-    /// whole reply (see <see cref="ReadContextTool"/>). The request renders the same three parts as three messages plus the
-    /// call that owns the receipt, so what a tool answers and what the model reads come from one set of renderers.
-    /// </summary>
-    public static string RenderEntry(TurnLedgerEntry entry, bool full = false)
+    public static string RenderEntry(TurnLedgerEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return string.Concat(RenderTask(entry), "\n\n", RenderReply(entry, full), "\n\n", RenderReceipt(entry));
+        return string.Concat(RenderTask(entry), "\n\n", RenderReply(entry), "\n\n", RenderReceipt(entry));
     }
 
     /// <summary>
@@ -51,17 +44,18 @@ internal static class ManagedContext
     }
 
     /// <summary>
-    /// That turn's answer, as the request's <c>assistant</c> message: the reply itself and nothing else. No label opens it and
-    /// no receipt follows it - whatever the harness adds to a reply is a shape the model copies back into its own answer
-    /// (measured twice: a bold conclusion label, then a <c>&lt;evidence …&gt;</c> line, both echoed with invented numbers).
+    /// That turn's answer, as the request's <c>assistant</c> message: the reply itself and nothing else, never shortened. No
+    /// label opens it and no receipt follows it - whatever the harness adds to a reply is a shape the model copies back into
+    /// its own answer (measured twice: a bold conclusion label, then a <c>&lt;evidence …&gt;</c> line, both echoed with invented
+    /// numbers). A cut reply would be a past the model never wrote, and one it has no way to tell from a whole one.
     /// </summary>
-    public static string RenderReply(TurnLedgerEntry entry, bool full = false)
+    public static string RenderReply(TurnLedgerEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         // A row recorded under an older template carries a conclusion label or heading inside the answer; unwrapping it
-        // here keeps the entry from showing that heading and the text's at once. `full` keeps the whole reply for read_context.
+        // here keeps the entry from showing that heading and the text's at once.
         var reply = TurnReportTemplate.UnwrapConclusion(entry.ConclusionText);
-        return reply.Length == 0 ? TurnReportTemplate.EmptyValue : full ? reply : Cut(reply, ConclusionChars);
+        return reply.Length == 0 ? TurnReportTemplate.EmptyValue : reply;
     }
 
     /// <summary>
@@ -246,12 +240,5 @@ internal static class ManagedContext
         }
 
         return messages;
-    }
-
-    /// <summary>One bounded line: newlines folded to spaces, the tail replaced by an ellipsis when the cap is hit.</summary>
-    private static string Cut(string value, int limit)
-    {
-        var text = value.ReplaceLineEndings(" ").Trim();
-        return text.Length <= limit ? text : string.Concat(text.AsSpan(0, limit - 1), "…");
     }
 }

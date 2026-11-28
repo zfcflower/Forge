@@ -245,7 +245,7 @@ public sealed class ManagedContextTests : IDisposable
     public void A_long_task_reaches_the_model_whole()
     {
         // The task is the user's own words in the request, so cutting it would put words in their mouth: the entry carries it
-        // verbatim however long it is (the report keeps its own budget; the task has none).
+        // verbatim however long it is (the reply is not cut either - a finished turn reaches the request as it was written).
         var ledger = new SeededLedger();
         var task = string.Concat(Enumerable.Repeat("rewrite the importer so it streams; ", 400));
         ledger.Seed("s1", 1, task, "done", 1, 10);
@@ -662,6 +662,30 @@ public sealed class ManagedContextTests : IDisposable
 
         Assert.False(result.IsError);
         Assert.Contains("turn 7", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_long_reply_reaches_the_request_view_whole()
+    {
+        // The reply is the model's own words in its own history: a cut entry would be a past it never wrote, and one it
+        // cannot tell from a whole one - a model fills that gap instead of reading the turn back. Both paths that render an
+        // entry have to carry every character of it, so this asserts the request view itself and read_context, not the helper
+        // they share.
+        var ledger = new SeededLedger();
+        var reply = string.Concat(new string('h', 800), new string('m', 400), new string('t', 800));
+        ledger.Seed("s1", 1, "long task", reply, 1, 10);
+
+        var view = ManagedContext.Build(ledger.Rows);
+        Assert.Equal(MessageRole.Assistant, view[1].Role);
+        Assert.Equal(reply, Flat(view[1]));
+
+        var read = await new ReadContextTool(ledger).InvokeAsync(
+            new ToolCall("c1", ReadContextTool.Name, """{"from_turn":1}"""),
+            new ToolContext("s1", workspace, 0),
+            CancellationToken.None);
+
+        Assert.False(read.IsError);
+        Assert.Contains(reply, read.Content, StringComparison.Ordinal);
     }
 
     private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
