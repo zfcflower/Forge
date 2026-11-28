@@ -273,13 +273,32 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Equal(0, ledger.Begins[0].AgentDepth);
         var completion = Assert.Single(ledger.Completions);
         Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
-        Assert.Equal("The task is done and verified.", completion.AnswerText);
         Assert.Equal("The task is done and verified.", completion.ConclusionText);
         // The answer is delivered exactly as the model wrote it: it is the reply, not a rewritten one.
         Assert.Contains(
             "The task is done and verified.",
             string.Concat(events.OfType<AgentTextDelta>().Select(static delta => delta.Text)),
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_label_or_receipt_marker_the_model_copied_from_its_history_is_not_stored_with_the_reply()
+    {
+        // Measured on a real session: the model read the harness's shapes under its own earlier answers and wrote them
+        // again, with invented numbers. The row keeps the words alone, so the entry never shows a second label or receipt.
+        var replies = new[]
+        {
+            "**Conclusion**:\nGreeted you, nothing changed.",
+            "Hi again! 👋  <evidence turn=2 seq=5-8>\n\n<evidence turn=2 seq=5-6>",
+        };
+        var (host, root, provider, ledger) = Host(index => Says(replies[index - 1]));
+
+        await RunTurnAsync(host, root, provider, "turn one", TestContext.Current.CancellationToken);
+        await RunTurnAsync(host, root, provider, "turn two", TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            ["Greeted you, nothing changed.", "Hi again! 👋"],
+            ledger.Completions.Select(static completion => completion.ConclusionText));
     }
 
     [Fact]
@@ -296,7 +315,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         // A reply is free-form: both turns settle, both answers are the model's own words, and nothing judges their shape.
         Assert.Equal(
             [("plain answer 1", TurnLedgerStatus.Settled), ("plain answer 2", TurnLedgerStatus.Settled)],
-            ledger.Completions.Select(static completion => (completion.AnswerText, completion.Status)));
+            ledger.Completions.Select(static completion => (completion.ConclusionText, completion.Status)));
         // Nothing is injected into a later request on account of how an earlier one ended.
         Assert.DoesNotContain("TURN COMPLETION:", RequestText(provider.Requests[1]), StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -318,7 +337,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         // The turn failed before its first delta, so the text it produced is empty - a harness-terminated turn is never
         // recorded from whatever text the instance happened to hold.
         Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
-        Assert.Equal(string.Empty, completion.AnswerText);
+        Assert.Equal(string.Empty, completion.ConclusionText);
         Assert.Equal(string.Empty, completion.ConclusionText);
     }
 
@@ -341,7 +360,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Single(events.OfType<AgentFailed>());
         var completion = Assert.Single(ledger.Completions);
         Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
-        Assert.Equal("Reading the spec first.Still going.", completion.AnswerText);
+        Assert.Equal("Reading the spec first.Still going.", completion.ConclusionText);
         Assert.Equal("Reading the spec first.Still going.", completion.ConclusionText);
     }
 
@@ -464,10 +483,9 @@ public sealed class TurnLedgerLoopTests : IDisposable
         var cancelled = ledger.Completions[1];
         Assert.Equal(2, cancelled.TurnSequence);
         Assert.Equal(TurnLedgerStatus.Settled, cancelled.Status);
-        Assert.Equal(string.Empty, cancelled.AnswerText);
         Assert.Equal(string.Empty, cancelled.ConclusionText);
         // No row carries turn one's text twice: only the row of the turn that wrote it.
-        Assert.Equal(1, ledger.Completions.Count(row => row.AnswerText == ReceivedAnswer));
+        Assert.Equal(1, ledger.Completions.Count(row => row.ConclusionText == ReceivedAnswer));
     }
 
     [Fact]
@@ -496,6 +514,6 @@ public sealed class TurnLedgerLoopTests : IDisposable
         var completion = Assert.Single(ledger.Completions);
         Assert.Equal(1, completion.TurnSequence);
         Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
-        Assert.Equal(string.Empty, completion.AnswerText);
+        Assert.Equal(string.Empty, completion.ConclusionText);
     }
 }

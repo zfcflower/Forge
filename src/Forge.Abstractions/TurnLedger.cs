@@ -14,8 +14,16 @@ public enum TurnLedgerStatus
 }
 
 /// <summary>
+/// A user message that took part in a turn without opening it: a report delivered while the session was idle, an interjection,
+/// a steering line. <paramref name="Text"/> is a one-line preview, never the whole message - the whole is one
+/// <c>read_history</c> call away at <paramref name="Seq"/>.
+/// </summary>
+public sealed record TurnMessage(long Seq, string Text);
+
+/// <summary>
 /// The evidence pin a ledger row carries, all of it written by the harness rather than the model: the paths the turn read,
-/// the paths it changed, the spec ids it read or changed, and the message range the turn covers. The two file lists are kept
+/// the paths it changed, the spec ids it read or changed, the other user messages inside the turn, and the message range the
+/// turn covers. The two file lists are kept
 /// apart on purpose - "what I looked at" and "what I changed" answer different questions, and only the second one is what a
 /// later turn has to re-check. The range is the one immutable pointer: sequence numbers are assigned once and never rewritten,
 /// which is why no line numbers appear here.
@@ -24,27 +32,27 @@ public sealed record TurnEvidence(
     IReadOnlyList<string> ReadFiles,
     IReadOnlyList<string> ChangedFiles,
     IReadOnlyList<string> Specs,
+    IReadOnlyList<TurnMessage> Messages,
     long FromSeq,
     long ToSeq)
 {
-    public static TurnEvidence Empty { get; } = new([], [], [], 0, 0);
+    public static TurnEvidence Empty { get; } = new([], [], [], [], 0, 0);
 }
 
 /// <summary>One stored ledger row: the whole of what a single task turn is reduced to.</summary>
 /// <param name="TaskText">The turn's opening user message, verbatim.</param>
-/// <param name="AnswerText">The model's reply exactly as it was shown.</param>
-/// <param name="ConclusionText">That reply as the entry renders it: the leading conclusion label, if the reply echoed one,
-/// removed. Empty only when the reply was.</param>
+/// <param name="ConclusionText">The model's reply as the entry renders it: what the turn streamed, with a conclusion label
+/// the reply echoed removed. Empty only when the reply was. The messages themselves stay in the session store.</param>
 public sealed record TurnLedgerEntry(
     string SessionId,
     long TurnSequence,
     TurnLedgerStatus Status,
     string TaskText,
-    string AnswerText,
     string ConclusionText,
     IReadOnlyList<string> ReadFiles,
     IReadOnlyList<string> ChangedFiles,
     IReadOnlyList<string> Specs,
+    IReadOnlyList<TurnMessage> Messages,
     long FromSeq,
     long ToSeq,
     long AnswerSeq,
@@ -84,7 +92,6 @@ public sealed record TurnLedgerCompletion(
     string SessionId,
     long? TurnSequence,
     TurnLedgerStatus Status,
-    string AnswerText,
     string ConclusionText,
     TurnEvidence Evidence,
     long AnswerSeq,
@@ -158,13 +165,6 @@ public static class TurnReportTemplate
     public const string ConclusionLabel = "**Conclusion**:";
 
     /// <summary>
-    /// The spellings earlier builds used and rows already stored still carry: the Chinese label forms and the <c>##</c> headings.
-    /// They are accepted on the way in (a reply written from memory, a conclusion recorded before the labels changed) and
-    /// stripped on the way out; nothing writes them any more, so no prompt text mixes two languages.
-    /// </summary>
-    public static readonly string[] LegacyConclusionLabels = ["**结论**:", "## 结论", "## Conclusion"];
-
-    /// <summary>
     /// The answer with its own vestiges of the harness's shape removed: a conclusion label or heading it echoed, and any
     /// stand-alone receipt line it copied. The reply is free-form, but a model that reads finished turns in its own history
     /// reproduces what it reads - measured: an <c>&lt;evidence …&gt;</c> line copied back with an invented <c>seq=</c>, which
@@ -174,24 +174,10 @@ public static class TurnReportTemplate
     public static string UnwrapConclusion(string answer)
     {
         ArgumentNullException.ThrowIfNull(answer);
-        var at = -1;
-        var length = 0;
-        foreach (var token in AllConclusionLabels)
-        {
-            var candidate = LastOwnLine(answer, token);
-            if (candidate > at)
-            {
-                at = candidate;
-                length = token.Length;
-            }
-        }
-
-        var body = at < 0 ? answer : answer[(at + length)..];
+        var at = LastOwnLine(answer, ConclusionLabel);
+        var body = at < 0 ? answer : answer[(at + ConclusionLabel.Length)..];
         return StripReceipts(body).Trim();
     }
-
-    /// <summary>The current label first, then every legacy spelling: one list, allocated once.</summary>
-    private static readonly string[] AllConclusionLabels = [ConclusionLabel, .. LegacyConclusionLabels];
 
     /// <summary>
     /// Every receipt marker removed, wherever it sits: the model sometimes copies one into the middle of its own sentence

@@ -34,6 +34,7 @@ internal static class TurnLedgerScenarios
         yield return Dynamic(fixtures);
         yield return Evidence();
         yield return Write(fixtures);
+        yield return Reload(fixtures);
         yield return Compose();
     }
 
@@ -317,6 +318,66 @@ internal static class TurnLedgerScenarios
             });
     }
 
+    /// <summary>Turns in the reload scenario's session, and how many of them are folded (the shape of a long session).</summary>
+    private const int ReloadTurns = 500;
+
+    private const int ReloadFolded = 490;
+
+    /// <summary>
+    /// What every turn start pays: <c>ListAsync</c> reads the session's whole ledger and <c>ManagedContext.Build</c> renders it.
+    /// A real SQLite store holds <see cref="ReloadTurns"/> settled turns (400-char task, 3,000-char answer, the first
+    /// <see cref="ReloadFolded"/> folded); the baseline is the read alone, so the difference is the render. Report only.
+    /// </summary>
+    private static BenchScenario Reload(Fixtures fixtures)
+    {
+        return new BenchScenario(
+            "turnledger.reload",
+            "turnledger",
+            Heavy: false,
+            PrepareAsync: async token =>
+            {
+                var store = new SqliteTurnLedgerStore(fixtures.Workspace.DirectoryAt("turnledger/reload"));
+                const string session = "bench-reload";
+                var task = new string('t', 400);
+                var answer = new string('a', 3000);
+                for (var turn = 1; turn <= ReloadTurns; turn++)
+                {
+                    await store.BeginAsync(Begin(session, turn), token).ConfigureAwait(false);
+                    await store.CompleteAsync(
+                        new TurnLedgerCompletion(
+                            session,
+                            turn,
+                            TurnLedgerStatus.Settled,
+                            answer,
+                            new TurnEvidence(["src/one.cs", "src/two.cs"], ["src/three.cs"], ["forge-core"], [], (turn * 10) - 9, turn * 10),
+                            turn * 10,
+                            DateTimeOffset.UnixEpoch,
+                            new TurnLedgerBegin(session, turn, task, "p", "m", "Root", 0, (turn * 10) - 9, DateTimeOffset.UnixEpoch)),
+                        token).ConfigureAwait(false);
+                }
+
+                await store.MarkFoldedAsync(session, ReloadFolded, token).ConfigureAwait(false);
+                return new BenchCase
+                {
+                    Run = async operationToken =>
+                    {
+                        var rows = await store.ListAsync(session, operationToken).ConfigureAwait(false);
+                        var view = ManagedContext.Build(rows);
+                        return new OpResult(Items: rows.Count, Signature: view.Count, Observation: $"rows={rows.Count} messages={view.Count}");
+                    },
+                    Baseline = async operationToken =>
+                    {
+                        var rows = await store.ListAsync(session, operationToken).ConfigureAwait(false);
+                        return new OpResult(Items: rows.Count, Signature: rows.Count);
+                    },
+                    BaselineName = "ListAsync alone",
+                    ProcessWideAllocation = true,
+                    Iterations = 30,
+                    Note = $"{ReloadTurns} settled turns (400-char task, 3,000-char answer), {ReloadFolded} folded; one op = one turn start's read + render",
+                };
+            });
+    }
+
     private static TurnLedgerBegin Begin(string session, long? turn) =>
         new(
             session,
@@ -335,8 +396,7 @@ internal static class TurnLedgerScenarios
             turn,
             TurnLedgerStatus.Settled,
             "the answer as shown",
-            "the parsed conclusion",
-            new TurnEvidence(["src/one.cs", "src/two.cs"], ["src/three.cs"], ["forge-core"], 4, 12),
+            new TurnEvidence(["src/one.cs", "src/two.cs"], ["src/three.cs"], ["forge-core"], [], 4, 12),
             12,
             DateTimeOffset.UnixEpoch);
 

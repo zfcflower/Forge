@@ -174,6 +174,10 @@ public sealed class AgentInstance
     /// </summary>
     internal int ManagedCount { get; set; }
 
+    /// <summary>The last seq the managed history covers (the newest settled turn's end), 0 before any turn settled: the next
+    /// turn's range starts right after it, so what was delivered in between belongs to that turn.</summary>
+    internal long SettledSeq { get; set; }
+
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
 

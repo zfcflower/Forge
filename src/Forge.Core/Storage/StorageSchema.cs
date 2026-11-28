@@ -493,16 +493,12 @@ internal static class StorageSchema
                 await MigrateToV16Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             case 16:
-                await MigrateToV17Async(connection, transaction, ct).ConfigureAwait(false);
-                break;
             case 17:
-                await MigrateToV18Async(connection, transaction, ct).ConfigureAwait(false);
-                break;
             case 18:
-                await MigrateToV19Async(connection, transaction, ct).ConfigureAwait(false);
-                break;
             case 19:
-                await MigrateToV20Async(connection, transaction, ct).ConfigureAwait(false);
+                // No structural step: the ledger's later shape (folded flag, split file lists, no answer column) went straight
+                // into the V16 create script, and no deployed database needs upgrading (the product is not in production). A
+                // database from before it must be rebuilt - delete forge.db - nothing is altered or carried over.
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -849,11 +845,11 @@ internal static class StorageSchema
             turn_sequence     INTEGER NOT NULL,
             status            TEXT NOT NULL,
             task_text         TEXT NOT NULL,
-            answer_text       TEXT NOT NULL,
             conclusion_text   TEXT NOT NULL,
             read_files_text   TEXT NOT NULL,
             changed_files_text TEXT NOT NULL,
             specs_text        TEXT NOT NULL,
+            messages_text     TEXT NOT NULL,
             from_seq          INTEGER NOT NULL,
             to_seq            INTEGER NOT NULL,
             answer_seq        INTEGER NOT NULL,
@@ -877,105 +873,6 @@ internal static class StorageSchema
         // The new timestamp columns are registered in TimestampColumns, so the guards go on with the step that creates
         // the table - the same re-install the v4 step performs for todo_groups.
         await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The v17 step: a ledger row learns whether it has been absorbed into a folded block of the managed context
-    /// (forge-core "托管上下文"). The flag only ever goes 0 to 1, so "the fold range" is the highest folded turn and a
-    /// resumed session renders exactly the shape the live one had; it is a column rather than a side table because it
-    /// describes the row it sits on. An existing database keeps every row unfolded, which reads as "nothing folded yet".
-    /// </summary>
-    private static async Task MigrateToV17Async(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        // A database created by this build already carries the column (the V16 create script has it); only a database
-        // that was migrated to 16 by the previous build needs the ALTER.
-        if (await HasColumnAsync(connection, transaction, "turn_ledger", "folded", ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        await ExecuteAsync(
-            connection,
-            transaction,
-            "ALTER TABLE turn_ledger ADD COLUMN folded INTEGER NOT NULL DEFAULT 0",
-            ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The v18 step: the ledger's <c>outcome</c> column left the completion contract (the state section is two lines, and a
-    /// verdict word nobody read was one more thing for the model to get wrong). Nothing has to be migrated - the column was
-    /// nullable, no reader or writer names it any more, and a database that still carries it reads and writes exactly like a
-    /// fresh one - so this step only carries the version forward.
-    /// </summary>
-    private static Task MigrateToV18Async(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct) => Task.CompletedTask;
-
-    /// <summary>
-    /// The v19 step: the ledger stops judging a reply's shape. A reply is free-form now, so <c>unresolved</c>,
-    /// <c>next_action</c> and <c>validation_detail</c> have no writer left, and <c>status</c> keeps only <c>pending</c> and
-    /// <c>settled</c>. Nothing has to be migrated - the three columns were nullable and no reader names them any more, and a
-    /// database that still carries them reads like a fresh one (its older <c>received</c>/<c>missing</c>/<c>invalid</c> rows
-    /// read as settled) - so this step only carries the version forward.
-    /// </summary>
-    private static Task MigrateToV19Async(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct) => Task.CompletedTask;
-
-    /// <summary>
-    /// The v20 step: the ledger's single file list splits into what a turn read and what it changed, so a later turn can tell
-    /// "looked at" from "touched". The old column is renamed in place rather than copied, so an existing database keeps its
-    /// rows; every one of them was a list of paths touched by a write or a read, and nothing distinguishes them any more, so
-    /// they land in the read list and the changed list starts empty.
-    /// </summary>
-    private static async Task MigrateToV20Async(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        if (await HasColumnAsync(connection, transaction, "turn_ledger", "read_files_text", ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        await ExecuteAsync(
-            connection,
-            transaction,
-            "ALTER TABLE turn_ledger RENAME COLUMN files_text TO read_files_text",
-            ct).ConfigureAwait(false);
-        await ExecuteAsync(
-            connection,
-            transaction,
-            "ALTER TABLE turn_ledger ADD COLUMN changed_files_text TEXT NOT NULL DEFAULT ''",
-            ct).ConfigureAwait(false);
-    }
-
-    /// <summary>Whether one table already has a column; the ladder's ALTER steps are written to be safe on both shapes.</summary>
-    private static async Task<bool> HasColumnAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string table,
-        string column,
-        CancellationToken ct)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = $"PRAGMA table_info({table})";
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private const string V10SchemaSql = """

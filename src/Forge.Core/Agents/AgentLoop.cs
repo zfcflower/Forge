@@ -731,9 +731,12 @@ public sealed class AgentLoop(AgentLoopServices services)
     /// <summary>The turn's ledger row while it is open: the store, the begin record it was opened with, and the evidence
     /// collected so far. The turn number is null until the begin lands - the settle's own retry or the store's own
     /// allocation fills it in, so a handle exists for every turn no matter what the begin did.</summary>
-    private sealed class LedgerTurn(ITurnLedgerStore store, TurnLedgerBegin begin)
+    private sealed class LedgerTurn(ITurnLedgerStore store, long openingSeq, TurnLedgerBegin begin)
     {
         public ITurnLedgerStore Store { get; } = store;
+
+        /// <summary>The seq of the turn's own opening message; the range starts at or before it.</summary>
+        public long OpeningSeq { get; } = openingSeq;
 
         /// <summary>The begin record, kept for the once-only retry the settle makes when the first write never landed.</summary>
         public TurnLedgerBegin Begin { get; } = begin;
@@ -767,8 +770,12 @@ public sealed class AgentLoop(AgentLoopServices services)
             return null;
         }
 
+        // The turn's range starts right after the last settled one, not at its opening message: what was delivered while the
+        // session was idle (a child's report, an interjection) sits between the two and belongs to this turn.
+        var fromSeq = instance.SettledSeq > 0 && instance.SettledSeq < openingSeq ? instance.SettledSeq + 1 : openingSeq;
         var ledger = new LedgerTurn(
             store,
+            openingSeq,
             new TurnLedgerBegin(
                 instance.SessionId,
                 instance.TurnSequence,
@@ -777,7 +784,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 instance.Definition.Model.Model,
                 instance.Definition.Name,
                 instance.Depth,
-                openingSeq,
+                fromSeq,
                 DateTimeOffset.UtcNow));
         try
         {
@@ -794,8 +801,8 @@ public sealed class AgentLoop(AgentLoopServices services)
     }
 
     /// <summary>
-    /// Settles the turn's row with what the turn produced: the reply exactly as it was shown, and that reply as the entry will
-    /// render it (a conclusion label the model echoed is unwrapped, so the entry cannot show two). A reply is free-form - the
+    /// Settles the turn's row with what the turn produced: the reply as the entry will render it (a conclusion label or receipt
+    /// marker the model echoed is unwrapped, so the entry cannot show two). A reply is free-form - the
     /// harness asks for no format and therefore has nothing to judge - so every settle is <see cref="TurnLedgerStatus.Settled"/>;
     /// what tells a harness-terminated turn apart is its text, which is only what the run streamed. When the begin never
     /// landed, it is retried once here - best effort - so the row carries the task text and its owner; a retry that fails too
@@ -835,15 +842,15 @@ public sealed class AgentLoop(AgentLoopServices services)
             }
 
             // A turn that ran no tools carries the empty evidence - the seq range is the only pin it has.
+            var messages = TurnLedgerEvidence.UserMessages(instance.Messages, ledger.FromSeq, ledger.OpeningSeq);
             var evidence = ledger.Evidence is { } collected
-                ? new TurnEvidence(collected.ReadFiles, collected.ChangedFiles, collected.Specs, ledger.FromSeq, instance.LastPersistedSeq)
-                : new TurnEvidence([], [], [], ledger.FromSeq, instance.LastPersistedSeq);
+                ? new TurnEvidence(collected.ReadFiles, collected.ChangedFiles, collected.Specs, messages, ledger.FromSeq, instance.LastPersistedSeq)
+                : new TurnEvidence([], [], [], messages, ledger.FromSeq, instance.LastPersistedSeq);
             await ledger.Store.CompleteAsync(
                 new TurnLedgerCompletion(
                     instance.SessionId,
                     turn,
                     TurnLedgerStatus.Settled,
-                    answerText,
                     conclusion,
                     evidence,
                     answerSeq,
@@ -877,7 +884,6 @@ public sealed class AgentLoop(AgentLoopServices services)
     }
 
 
-    /// <summary>
     /// <summary>
     /// Automatic folding before a request (forge-core "托管上下文"): when the managed history is over the line, the oldest
     /// entries are absorbed into the fold block - one UPDATE of the fold range, then one re-render. No model call, no
@@ -1010,7 +1016,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         {
             await foreach (var stored in history.ReadAsync(instance.SessionId, lastSeq + 1, null, ct).ConfigureAwait(false))
             {
-                if (seen.Add(stored.Seq))
+                if (stored.Message.Role == MessageRole.User && seen.Add(stored.Seq))
                 {
                     view.Add(new AgentMessage(stored.Message, stored.Seq));
                 }
@@ -1018,6 +1024,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         }
 
         instance.ManagedCount = managed.Count;
+        instance.SettledSeq = lastSeq;
         instance.ReplaceHistory(view);
     }
 

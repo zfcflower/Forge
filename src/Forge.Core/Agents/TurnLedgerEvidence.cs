@@ -38,7 +38,7 @@ internal sealed class TurnLedgerEvidence
     private readonly SortedSet<string> changedFiles = new(StringComparer.Ordinal);
     private readonly SortedSet<string> specs = new(StringComparer.Ordinal);
 
-    public IReadOnlyList<string> ReadFiles => readFiles.Count == 0 ? [] : [.. readFiles];
+    public IReadOnlyList<string> ReadFiles => readFiles.Count == 0 ? [] : [.. readFiles.Where(path => !changedFiles.Contains(path))];
 
     /// <summary>The paths the turn changed: a path both read and written is reported here only - the change is the fact worth
     /// keeping, and one path in both lists would read as two different files.</summary>
@@ -93,6 +93,86 @@ internal sealed class TurnLedgerEvidence
 
             AddFiles(changedFiles, StringArguments(call.ArgumentsJson, argument));
         }
+    }
+
+    /// <summary>How many other user messages one turn keeps a preview of, and how long a preview is.</summary>
+    public const int MaxMessages = 20;
+
+    private const int PreviewChars = 80;
+
+    /// <summary>
+    /// The user messages a turn held besides the one that opened it, from the turn's own range on: what was delivered while the
+    /// session was idle, and every interjection or steering line. Each is cut to a one-line preview - the whole message stays
+    /// in the store, and a cut preview is data in a receipt, not a past the model wrote. Read off the instance's memory, so
+    /// it costs no query.
+    /// </summary>
+    public static IReadOnlyList<TurnMessage> UserMessages(IReadOnlyList<AgentMessage> held, long fromSeq, long openingSeq)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        List<TurnMessage>? found = null;
+        foreach (var entry in held)
+        {
+            if (entry.Seq <= 0 || entry.Seq < fromSeq || entry.Seq == openingSeq || entry.Message.Role != MessageRole.User)
+            {
+                continue;
+            }
+
+            if (Preview(entry.Message) is { Length: > 0 } preview)
+            {
+                (found ??= []).Add(new TurnMessage(entry.Seq, preview));
+                if (found.Count == MaxMessages)
+                {
+                    break;
+                }
+            }
+        }
+
+        return found ?? [];
+    }
+
+    /// <summary>The first <see cref="PreviewChars"/> characters of a message's text on one line, never splitting a surrogate pair.</summary>
+    private static string Preview(ChatMessage message)
+    {
+        var text = new System.Text.StringBuilder(PreviewChars + 1);
+        var pendingSpace = false;
+        foreach (var block in message.Content)
+        {
+            if (block is not TextBlock { Text: var raw })
+            {
+                continue;
+            }
+
+            foreach (var ch in raw)
+            {
+                if (char.IsWhiteSpace(ch))
+                {
+                    pendingSpace = text.Length > 0;
+                    continue;
+                }
+
+                if (text.Length >= PreviewChars)
+                {
+                    if (char.IsHighSurrogate(text[^1]))
+                    {
+                        text.Length--;
+                    }
+
+                    return text.Append('…').ToString();
+                }
+
+                if (pendingSpace)
+                {
+                    text.Append(' ');
+                    pendingSpace = false;
+                }
+
+                text.Append(ch);
+            }
+
+            pendingSpace = text.Length > 0;
+        }
+
+        return text.ToString();
     }
 
     private static void AddFiles(SortedSet<string> into, List<string> paths)
@@ -264,10 +344,11 @@ internal sealed class TurnLedgerEvidence
             var items = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().ToArray() : [value];
             foreach (var item in items)
             {
-                // The same normalization the evidence has always applied: the trimmed text, nothing else.
+                // Trimmed, with one separator and no leading "./": `src\a.cs` and `./src/a.cs` are one file, not two.
                 if (item.ValueKind == JsonValueKind.String && item.GetString()?.Trim() is { Length: > 0 } trimmed)
                 {
-                    values.Add(trimmed);
+                    var normalized = trimmed.Replace('\\', '/');
+                    values.Add(normalized.StartsWith("./", StringComparison.Ordinal) ? normalized[2..] : normalized);
                 }
             }
         }

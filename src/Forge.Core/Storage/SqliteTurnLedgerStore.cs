@@ -17,8 +17,8 @@ namespace Forge.Core.Storage;
 public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, IDisposable
 {
     private const string Columns =
-        "session_id, turn_sequence, status, task_text, answer_text, conclusion_text, " +
-        "read_files_text, changed_files_text, specs_text, from_seq, to_seq, answer_seq, provider, model, agent_kind, "
+        "session_id, turn_sequence, status, task_text, conclusion_text, " +
+        "read_files_text, changed_files_text, specs_text, messages_text, from_seq, to_seq, answer_seq, provider, model, agent_kind, "
         + "agent_depth, folded, created_at, updated_at";
 
     private readonly SqliteWriter _writer;
@@ -67,8 +67,8 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     connection,
                     transaction,
                     """
-                    INSERT INTO turn_ledger (session_id, turn_sequence, status, task_text, answer_text, conclusion_text,
-                        read_files_text, changed_files_text, specs_text, from_seq, to_seq, answer_seq, provider, model,
+                    INSERT INTO turn_ledger (session_id, turn_sequence, status, task_text, conclusion_text,
+                        read_files_text, changed_files_text, specs_text, messages_text, from_seq, to_seq, answer_seq, provider, model,
                         agent_kind, agent_depth, created_at, updated_at)
                     VALUES ($session, $turn, $pending, $task, '', '', '', '', '', $from, 0, 0, $provider, $model, $kind,
                         $depth, $at, $at)
@@ -128,22 +128,23 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                 var reads = string.Join('\n', completion.Evidence.ReadFiles);
                 var changes = string.Join('\n', completion.Evidence.ChangedFiles);
                 var specs = string.Join('\n', completion.Evidence.Specs);
+                var messages = string.Join('\n', completion.Evidence.Messages.Select(static message => $"{message.Seq.ToString(CultureInfo.InvariantCulture)}\t{message.Text}"));
                 var updated = await ExecuteAsync(
                     connection,
                     transaction,
                     """
-                    UPDATE turn_ledger SET status = $status, answer_text = $answer, conclusion_text = $conclusion,
-                        read_files_text = $reads, changed_files_text = $changes, specs_text = $specs, to_seq = $to,
+                    UPDATE turn_ledger SET status = $status, conclusion_text = $conclusion,
+                        read_files_text = $reads, changed_files_text = $changes, specs_text = $specs, messages_text = $messages, to_seq = $to,
                         answer_seq = $answerSeq, updated_at = $at
                     WHERE session_id = $session AND turn_sequence = $turn
                     """,
                     ct,
                     ("$status", StatusName(completion.Status)),
-                    ("$answer", completion.AnswerText),
                     ("$conclusion", completion.ConclusionText),
                     ("$reads", reads),
                     ("$changes", changes),
                     ("$specs", specs),
+                    ("$messages", messages),
                     ("$to", completion.Evidence.ToSeq),
                     ("$answerSeq", completion.AnswerSeq),
                     ("$at", StorageDb.FormatTimestamp(completion.EndedAt)),
@@ -160,21 +161,21 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                         transaction,
                         """
                         INSERT INTO turn_ledger (session_id, turn_sequence, status, task_text,
-                            answer_text, conclusion_text, read_files_text, changed_files_text, specs_text, from_seq, to_seq,
+                            conclusion_text, read_files_text, changed_files_text, specs_text, messages_text, from_seq, to_seq,
                             answer_seq, provider, model, agent_kind, agent_depth, created_at, updated_at)
-                        VALUES ($session, $turn, $status, $task, $answer, $conclusion, $reads, $changes,
-                            $specs, $from, $to, $answerSeq, $provider, $model, $kind, $depth, $at, $at)
+                        VALUES ($session, $turn, $status, $task, $conclusion, $reads, $changes,
+                            $specs, $messages, $from, $to, $answerSeq, $provider, $model, $kind, $depth, $at, $at)
                         """,
                         ct,
                         ("$session", completion.SessionId),
                         ("$turn", turn),
                         ("$status", StatusName(completion.Status)),
                         ("$task", opened?.TaskText ?? string.Empty),
-                        ("$answer", completion.AnswerText),
                         ("$conclusion", completion.ConclusionText),
                         ("$reads", reads),
                         ("$changes", changes),
                         ("$specs", specs),
+                        ("$messages", messages),
                         ("$from", opened?.FromSeq ?? completion.Evidence.FromSeq),
                         ("$to", completion.Evidence.ToSeq),
                         ("$answerSeq", completion.AnswerSeq),
@@ -335,8 +336,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
     internal static TurnLedgerStatus ParseStatus(string value, string databasePath, string row) => value switch
     {
         StorageSchema.LedgerPending => TurnLedgerStatus.Pending,
-        // A row written by a build that still judged the reply's shape settles like any other: the shape is no longer read.
-        StorageSchema.LedgerSettled or "received" or "missing" or "invalid" => TurnLedgerStatus.Settled,
+        StorageSchema.LedgerSettled => TurnLedgerStatus.Settled,
         _ => throw StorageDb.Malformed(
             databasePath,
             "status",
@@ -379,7 +379,6 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         }
     }
 
-    /// <summary>Writes the search row of one settled turn; an empty prose leaves no row, and the old one is dropped first.</summary>
     /// <summary>Writes the search row of one settled turn; an empty prose leaves no row, and the old one is dropped first.</summary>
     private static async ValueTask WriteSearchRowAsync(
         SqliteConnection connection,
@@ -511,11 +510,11 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             ReadLong(reader, 1),
             status,
             StorageDb.ReadText(reader, 3, "task_text", _databasePath, row),
-            StorageDb.ReadText(reader, 4, "answer_text", _databasePath, row),
-            StorageDb.ReadText(reader, 5, "conclusion_text", _databasePath, row),
-            Lines(StorageDb.ReadText(reader, 6, "read_files_text", _databasePath, row)),
-            Lines(StorageDb.ReadText(reader, 7, "changed_files_text", _databasePath, row)),
-            Lines(StorageDb.ReadText(reader, 8, "specs_text", _databasePath, row)),
+            StorageDb.ReadText(reader, 4, "conclusion_text", _databasePath, row),
+            Lines(StorageDb.ReadText(reader, 5, "read_files_text", _databasePath, row)),
+            Lines(StorageDb.ReadText(reader, 6, "changed_files_text", _databasePath, row)),
+            Lines(StorageDb.ReadText(reader, 7, "specs_text", _databasePath, row)),
+            Messages(StorageDb.ReadText(reader, 8, "messages_text", _databasePath, row)),
             ReadLong(reader, 9),
             ReadLong(reader, 10),
             ReadLong(reader, 11),
@@ -557,6 +556,22 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         }
 
         return kept;
+    }
+
+    /// <summary>The <c>seq TAB preview</c> lines of the messages column; a preview has no newline or tab of its own.</summary>
+    private static IReadOnlyList<TurnMessage> Messages(string text)
+    {
+        var messages = new List<TurnMessage>();
+        foreach (var line in Lines(text))
+        {
+            var tab = line.IndexOf('\t', StringComparison.Ordinal);
+            if (tab > 0 && long.TryParse(line.AsSpan(0, tab), NumberStyles.None, CultureInfo.InvariantCulture, out var seq))
+            {
+                messages.Add(new TurnMessage(seq, line[(tab + 1)..]));
+            }
+        }
+
+        return messages;
     }
 
     private static string EscapeLike(string value) =>
