@@ -15,19 +15,12 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class SqliteWriterDisposalTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-sqlite-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-sqlite-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // The pool may still hand the file back a moment late; the tree is only this test's temp folder.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]

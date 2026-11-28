@@ -19,7 +19,7 @@ internal sealed record FixtureProvider(
 /// </summary>
 internal sealed class ProviderCatalogFixture : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "forge-catalog-" + Guid.NewGuid().ToString("n"));
+    private readonly string root = TempDirectories.Create("forge-catalog-");
     private readonly HttpClient http = new();
     private readonly ProviderSecretStore secrets;
     private readonly ProviderCredentials credentials;
@@ -94,13 +94,6 @@ internal sealed class ProviderCatalogFixture : IDisposable
     public void Dispose()
     {
         http.Dispose();
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A leftover temp directory is not worth failing a test over.
-        }
+        TempDirectories.Delete(root);
     }
 }

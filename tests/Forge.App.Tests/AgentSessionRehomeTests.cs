@@ -16,21 +16,14 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class AgentSessionRehomeTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-rehome-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-rehome-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -111,7 +104,7 @@ public sealed class AgentSessionRehomeTests : IDisposable
             HostClient: null,
             Store: store,
             Catalog: store,
-            Todos: new SqliteTodoStore(directory),
+            Todos: TempDirectories.Todos(directory),
             Model: new ModelSettings("test-model"));
         using var runtime = new SessionRuntime(services, oldRoot);
         using var promotedRuntime = new SessionRuntime(services, promoted);
@@ -168,7 +161,7 @@ public sealed class AgentSessionRehomeTests : IDisposable
             HostClient: null,
             Store: store,
             Catalog: store,
-            Todos: new SqliteTodoStore(directory),
+            Todos: TempDirectories.Todos(directory),
             Model: new ModelSettings("test-model"));
         using var runtime = new SessionRuntime(services, root);
         var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);

@@ -21,26 +21,19 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class AgentSessionInterjectTests : IDisposable
 {
-    private readonly string directory = Directory.CreateTempSubdirectory("forge-agent-interject-").FullName;
+    private readonly string directory = TempDirectories.Create("forge-agent-interject-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
     public Task An_agent_session_interjects_into_its_own_run_and_requeues_what_the_loop_never_took() =>
         SharedUi.RunAsync(async () =>
         {
-            var store = new SqliteSessionStore(directory);
+            var store = TempDirectories.Sessions(directory);
             var root = await ((ISessionCatalog)store).CreateAsync(
                 new SessionCreate(directory, "root session"),
                 CancellationToken.None);
@@ -51,7 +44,7 @@ public sealed class AgentSessionInterjectTests : IDisposable
                     HostClient: null,
                     Store: store,
                     Catalog: store,
-                    Todos: new SqliteTodoStore(directory),
+                    Todos: TempDirectories.Todos(directory),
                     Model: new ModelSettings("test-model")),
                 root);
             using var http = new HttpClient();

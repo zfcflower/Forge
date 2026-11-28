@@ -5,17 +5,11 @@ namespace Forge.App.Tests;
 
 public sealed class SkillWorkflowFlagTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "forge-skills-" + Guid.NewGuid().ToString("n"));
+    private readonly string root = TempDirectories.Create("forge-skills-");
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(root);
     }
 
     private void Skill(string scopeFolder, string name, string frontMatter)

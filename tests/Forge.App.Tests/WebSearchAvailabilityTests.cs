@@ -14,20 +14,13 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class WebSearchAvailabilityTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "forge-web-" + Guid.NewGuid().ToString("n"));
+    private readonly string root = TempDirectories.Create("forge-web-");
 
     public WebSearchAvailabilityTests() => Directory.CreateDirectory(root);
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A leftover temp directory is not worth failing a test over.
-        }
+        TempDirectories.Delete(root);
     }
 
     [Fact]

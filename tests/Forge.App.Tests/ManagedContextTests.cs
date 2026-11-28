@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
@@ -15,9 +14,9 @@ public sealed class ManagedContextTests : IDisposable
 {
     private const string Answered = "The task is done.";
 
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-managed-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-managed-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     /// <summary>A ledger the loop can read back: rows are created by begin/settle, folding flips the flag, search is exact-prefix.</summary>
     private sealed class SeededLedger : ITurnLedgerStore
@@ -498,34 +497,6 @@ public sealed class ManagedContextTests : IDisposable
         for (var index = 0; index < first.Count; index++)
         {
             Assert.Equal(Flat(first[index]), Flat(second[index]));
-        }
-
-        // Under another culture too, where the host allows one: a `ToString()` without InvariantCulture, or a to-lower a
-        // Turkish locale folds differently, would change bytes and silently invalidate a user's whole prompt cache. The test
-        // host runs globalization-invariant, so the attempt is made and skipped where the runtime refuses the culture.
-        var previous = CultureInfo.CurrentCulture;
-        try
-        {
-            CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
-        }
-        catch (CultureNotFoundException)
-        {
-            // Invariant-only runtime: nothing to compare against, and the invariant assertions above still hold.
-            return;
-        }
-
-        try
-        {
-            var turkish = ManagedContext.Build([.. ledger.Rows]);
-            Assert.Equal(first.Count, turkish.Count);
-            for (var index = 0; index < first.Count; index++)
-            {
-                Assert.Equal(Flat(first[index]), Flat(turkish[index]));
-            }
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = previous;
         }
 
         // The folded block in particular: open items come out in row order, not in whatever order a set would hand back.

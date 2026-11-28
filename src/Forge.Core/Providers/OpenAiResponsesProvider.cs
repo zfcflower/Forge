@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -30,8 +29,9 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         ProviderConfig config,
         HttpClient http,
         TimeSpan? idleTimeout = null,
-        ProviderOptions? options = null)
-        : base(config, http, idleTimeout, options)
+        ProviderOptions? options = null,
+        TimeProvider? time = null)
+        : base(config, http, idleTimeout, options, time)
     {
         var knobs = options ?? ProviderOptions.Default;
         // Same rule as the Chat Completions adapter: what the host asked for is what is sent, and an endpoint that refuses a
@@ -396,7 +396,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         var finished = false;
 
         // The streaming-time measurement every MessageCompleted must carry: first output increment to stream end, the
-        // denominator of a turn's output rate. A pair of Stopwatch timestamps rather than a Stopwatch instance, so the
+        // denominator of a turn's output rate. A pair of clock timestamps rather than a Stopwatch instance, so the
         // read loop stays allocation-free (the same shape UsageAttempt uses). The clock starts at the first output
         // increment - an output-text or reasoning delta, a function-call announcement or an arguments delta; items and
         // responses that carry only status or usage are bookkeeping, not output, so a call that streamed nothing
@@ -451,7 +451,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                             state.Started = true;
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             yield return new ToolCallStarted(state.Id, state.Name);
@@ -462,7 +462,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                             state.Arguments.Append(initial);
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             yield return new ToolCallArgumentsDelta(state.Id, initial);
@@ -486,7 +486,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                             state.Started = true;
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             yield return new ToolCallStarted(state.Id, state.Name);
@@ -497,7 +497,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                         {
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             yield return new ToolCallArgumentsDelta(state.Id, suffix);
@@ -517,7 +517,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                         state.Arguments.Append(delta);
                         if (streamStart == 0)
                         {
-                            streamStart = Stopwatch.GetTimestamp();
+                            streamStart = Time.GetTimestamp();
                         }
 
                         yield return new ToolCallArgumentsDelta(state.Id, delta);
@@ -535,7 +535,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
 
                         if (streamStart == 0)
                         {
-                            streamStart = Stopwatch.GetTimestamp();
+                            streamStart = Time.GetTimestamp();
                         }
 
                         yield return new ToolCallArgumentsDelta(state.Id, suffix);
@@ -547,7 +547,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                         {
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             text.Append(textDelta);
@@ -562,7 +562,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                         {
                             if (streamStart == 0)
                             {
-                                streamStart = Stopwatch.GetTimestamp();
+                                streamStart = Time.GetTimestamp();
                             }
 
                             thinking.Append(thinkingDelta);
@@ -576,7 +576,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                         thinking.Append("\n\n");
                         if (streamStart == 0)
                         {
-                            streamStart = Stopwatch.GetTimestamp();
+                            streamStart = Time.GetTimestamp();
                         }
 
                         yield return new ThinkingDelta("\n\n");
@@ -601,7 +601,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             // However the read loop ended - a parsed completion, a provider error, a caller cancellation -
             // the clock stops at that moment. A stream that died mid-answer has its elapsed stopped at the
             // interruption; one that never produced an output increment stays zero (the start was never set).
-            streamEnd = Stopwatch.GetTimestamp();
+            streamEnd = Time.GetTimestamp();
         }
 
         if (!finished)
@@ -635,7 +635,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         {
             // First output increment to stream end; zero when the stream produced no increment. There is no "unknown":
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
-            StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(streamStart, streamEnd),
+            StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
         };
     }
 

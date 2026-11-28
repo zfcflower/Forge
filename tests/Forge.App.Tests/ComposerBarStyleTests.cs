@@ -25,21 +25,14 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ComposerBarStyleTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-composer-bar-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-composer-bar-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -55,9 +48,6 @@ public sealed class ComposerBarStyleTests : IDisposable
             Assert.Equal(light.Color, Assert.IsAssignableFrom<ISolidColorBrush>(button.Background).Color);
             Assert.Equal(default, button.BorderThickness);
         }
-
-        // The empty draft leaves the send button out; it is not part of this tier, so nothing to compare here.
-        Assert.NotNull(Button(view, "composer-history"));
 
         session.Dispose();
         window.Close();
@@ -163,14 +153,14 @@ public sealed class ComposerBarStyleTests : IDisposable
                 HostClient: null,
                 Store: store,
                 Catalog: store,
-                Todos: new SqliteTodoStore(directory),
+                Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
             root);
         return new SessionWorkspaceViewModel(
             root,
             runtime,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
     }
 }

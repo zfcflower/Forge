@@ -25,21 +25,14 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ToolApprovalLifecycleTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-tool-approval-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-tool-approval-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     // ------------------------------------------------------------------ the loop's event order
@@ -209,6 +202,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             // The live entry (tail, stop, elapsed) is only created for a session that actually runs; this one has no runtime,
             // which is why the waiting phase's null stays null here - what moved is the state, not the tracking rule.
             Assert.Equal(row.Headline, row.CardBody);
+            Assert.NotEqual(SessionStrings.ToolAwaitingApproval.Resolve(), row.CardBody);
             Assert.Same(row, Assert.Single(ToolRows(session)));
         }
         finally
@@ -319,7 +313,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             root,
             runtime: null,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
     }
 

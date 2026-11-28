@@ -13,7 +13,7 @@ public sealed class TurnMetricsPurgeTests
     [Fact]
     public async Task Purging_a_database_without_the_metrics_table_deletes_the_session()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "forge-tests-turnmetrics-purge-" + Guid.NewGuid().ToString("N"));
+        var directory = TempDirectories.Create("forge-tests-turnmetrics-purge-");
         try
         {
             await using var store = new SqliteSessionStore(directory);
@@ -37,15 +37,7 @@ public sealed class TurnMetricsPurgeTests
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
-            try
-            {
-                Directory.Delete(directory, true);
-            }
-            catch (IOException)
-            {
-                // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-            }
+            TempDirectories.Delete(directory);
         }
     }
 }

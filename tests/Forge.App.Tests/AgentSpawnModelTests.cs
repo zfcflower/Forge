@@ -21,6 +21,7 @@ public sealed class AgentSpawnModelTests
 
         public string Id => "scripted";
 
+        /// <summary>Every model the wire asked for; the child's own request runs on a background thread, so it is locked.</summary>
         public List<ModelSettings> Requests { get; } = [];
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
@@ -28,13 +29,17 @@ public sealed class AgentSpawnModelTests
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
-            Requests.Add(request.Model);
-            var reply = script[calls];
-            calls++;
+            var index = Interlocked.Increment(ref calls) - 1;
+            lock (Requests)
+            {
+                Requests.Add(request.Model);
+            }
+
+            var reply = script[index];
             if (reply.ToolName is { } name)
             {
                 yield return new MessageCompleted(
-                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{calls}", name, reply.Arguments ?? "{}")]),
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{index + 1}", name, reply.Arguments ?? "{}")]),
                     TokenUsage.Empty,
                     StopReason.ToolUse);
             }

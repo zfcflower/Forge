@@ -15,19 +15,12 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ToolCatalogTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-tool-catalog-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-tool-catalog-");
 
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly) : ITool
@@ -47,7 +40,7 @@ public sealed class ToolCatalogTests : IDisposable
             HostClient: null,
             Store: store,
             Catalog: (ISessionCatalog)store,
-            Todos: new SqliteTodoStore(directory),
+            Todos: TempDirectories.Todos(directory),
             Model: new ModelSettings("test-model"))
         {
             FileTools = [new ProbeTool("read"), new ProbeTool("bash", ToolSideEffect.Execute)],

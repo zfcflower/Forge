@@ -12,9 +12,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ReadToolOutputTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-read-output-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-read-output-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private async Task<ToolResult> InvokeAsync(params (string Name, object Value)[] arguments)
     {
@@ -158,7 +158,7 @@ public sealed class ReadToolOutputTests : IDisposable
     [Fact]
     public async Task An_absolute_path_outside_the_workspace_is_read_and_reported_as_it_is()
     {
-        var outside = Directory.CreateTempSubdirectory("forge-read-outside-").FullName;
+        var outside = TempDirectories.Create("forge-read-outside-");
         try
         {
             var path = Path.Combine(outside, "SKILL.md");
@@ -170,14 +170,14 @@ public sealed class ReadToolOutputTests : IDisposable
         }
         finally
         {
-            Directory.Delete(outside, recursive: true);
+            TempDirectories.Delete(outside);
         }
     }
 
     [Fact]
     public async Task A_relative_path_that_climbs_out_of_the_workspace_is_read_too()
     {
-        var outside = Directory.CreateTempSubdirectory("forge-read-climb-").FullName;
+        var outside = TempDirectories.Create("forge-read-climb-");
         try
         {
             const string name = "climbed.txt";
@@ -189,7 +189,7 @@ public sealed class ReadToolOutputTests : IDisposable
         }
         finally
         {
-            Directory.Delete(outside, recursive: true);
+            TempDirectories.Delete(outside);
         }
     }
 }

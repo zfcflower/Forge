@@ -32,8 +32,12 @@ internal static class FakeSse
     /// <summary>Serves each frame as its own read with the given pause before every one, so the adapter's measured
     /// streaming time is a multiple of the pause rather than a microsecond burst. When <paramref name="holdAtEnd"/> is
     /// set the stream blocks forever once the frames run out (until the caller cancels) instead of ending.</summary>
-    public static ChunkedSseStream Body(IReadOnlyList<string> frames, TimeSpan pause = default, bool holdAtEnd = false) =>
-        new(frames, pause, holdAtEnd);
+    public static ChunkedSseStream Body(
+        IReadOnlyList<string> frames,
+        TimeSpan pause = default,
+        bool holdAtEnd = false,
+        ManualTimeProvider? clock = null) =>
+        new(frames, pause, holdAtEnd, clock);
 
     /// <summary>Answers each request from a script keyed by attempt number, counting the attempts it saw.</summary>
     internal sealed class Handler(Func<int, HttpResponseMessage> answer) : HttpMessageHandler
@@ -47,7 +51,11 @@ internal static class FakeSse
         }
     }
 
-    internal sealed class ChunkedSseStream(IReadOnlyList<string> frames, TimeSpan pause, bool holdAtEnd) : Stream
+    internal sealed class ChunkedSseStream(
+        IReadOnlyList<string> frames,
+        TimeSpan pause,
+        bool holdAtEnd,
+        ManualTimeProvider? clock) : Stream
     {
         private readonly byte[][] chunks = [.. frames.Select(static frame => Encoding.UTF8.GetBytes(frame))];
         private int frame;
@@ -91,6 +99,10 @@ internal static class FakeSse
             {
                 await Task.Delay(pause, cancellationToken).ConfigureAwait(false);
             }
+
+            // One frame is one step of the test's clock, so the span an adapter measures is the number of frames it read
+            // between its first increment and the end of the stream.
+            clock?.Advance();
 
             var chunk = chunks[frame];
             var take = Math.Min(chunk.Length - offset, buffer.Length);

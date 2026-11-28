@@ -15,21 +15,14 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class LazyHistoryTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-lazy-history-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-lazy-history-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -198,7 +191,7 @@ public sealed class LazyHistoryTests : IDisposable
     private SessionWorkspaceViewModel ReadOnlySession(SessionInfo info, SqliteSessionStore? store = null)
     {
         var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);
-        var sessions = store ?? new SqliteSessionStore(directory);
+        var sessions = store ?? TempDirectories.Sessions(directory);
         return new SessionWorkspaceViewModel(
             info,
             runtime: null,
@@ -225,7 +218,7 @@ public sealed class LazyHistoryTests : IDisposable
             draft,
             runtime: null,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             providers,
             agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: true, Forge.Core.Prompts.BuiltInAgents.Worker));
     }

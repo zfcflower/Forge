@@ -78,7 +78,7 @@ public sealed class FilePreviewHighlightTests
 
         public TempFile(string name, string content)
         {
-            directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "forge-preview-" + Guid.NewGuid().ToString("N"));
+            directory = TempDirectories.Create("forge-preview-");
             Directory.CreateDirectory(directory);
             Path = System.IO.Path.Combine(directory, name);
             File.WriteAllText(Path, content);
@@ -88,13 +88,8 @@ public sealed class FilePreviewHighlightTests
 
         public void Dispose()
         {
-            try
-            {
-                Directory.Delete(directory, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
+        TempDirectories.Delete(directory);
+
         }
     }
 }

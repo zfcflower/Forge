@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using Forge.Abstractions;
+﻿using Forge.Abstractions;
 using Forge.Core.Providers;
 using Xunit;
 
@@ -22,24 +21,29 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     private const string BaseUrl = "https://gateway.example/v1";
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(40);
 
+    /// <summary>One step of the test clock: each frame a stream serves is exactly one of them.</summary>
+    private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(10);
+
     private readonly string id = "p-" + Guid.NewGuid().ToString("n");
 
     public void Dispose() => ProviderDegradations.Clear();
 
-    private AnthropicProvider Anthropic(FakeSse.Handler handler) =>
-        new(new ProviderConfig(id, "anthropic", BaseUrl, "k"), new HttpClient(handler));
+    private AnthropicProvider Anthropic(FakeSse.Handler handler, TimeProvider? time = null) =>
+        new(new ProviderConfig(id, "anthropic", BaseUrl, "k"), new HttpClient(handler), time: time);
 
-    private OpenAiCompatibleProvider Compatible(FakeSse.Handler handler, bool cacheKey = false) =>
+    private OpenAiCompatibleProvider Compatible(FakeSse.Handler handler, bool cacheKey = false, TimeProvider? time = null) =>
         new(
             new ProviderConfig(id, "openai-compatible", BaseUrl, "k"),
             new HttpClient(handler),
-            options: new ProviderOptions { SendPromptCacheKey = cacheKey });
+            options: new ProviderOptions { SendPromptCacheKey = cacheKey },
+            time: time);
 
-    private OpenAiResponsesProvider Responses(FakeSse.Handler handler, bool cacheKey = false) =>
+    private OpenAiResponsesProvider Responses(FakeSse.Handler handler, bool cacheKey = false, TimeProvider? time = null) =>
         new(
             new ProviderConfig(id, "openai-responses", BaseUrl, "k"),
             new HttpClient(handler),
-            options: new ProviderOptions { SendPromptCacheKey = cacheKey });
+            options: new ProviderOptions { SendPromptCacheKey = cacheKey },
+            time: time);
 
     private static ChatRequest Request() =>
         new("sys", [], [ChatMessage.User("hi")], new ModelSettings("m"))
@@ -76,16 +80,15 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     [Fact]
     public async Task Anthropic_measures_first_increment_to_stream_end()
     {
-        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(AnthropicStream(), Pause)));
-        var watch = Stopwatch.StartNew();
-        var events = await Drain(Anthropic(handler), Request(), TestContext.Current.CancellationToken);
-        watch.Stop();
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(AnthropicStream(), Pause, clock: clock)));
+        var events = await Drain(Anthropic(handler, clock), Request(), TestContext.Current.CancellationToken);
 
         var done = Completed(events);
         Assert.Equal(2, events.OfType<TextDelta>().Count());
-        // Three delayed reads follow the first increment (deltas, stop), and the whole call also paid for the two
-        // reads before it: the measurement is strictly smaller than the request's wall time, never equal to it.
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, 2 * Pause.TotalMilliseconds, watch.Elapsed.TotalMilliseconds - 1);
+        // The first increment is the third frame this stream serves and the stream ends on the sixth: exactly three steps.
+        // The two frames before the increment - and the request's own wall time - are not in the measurement.
+        Assert.Equal(3 * Step, done.StreamElapsed);
     }
 
     [Fact]
@@ -139,17 +142,16 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     [Fact]
     public async Task Anthropic_downgrade_resend_measures_only_its_own_stream()
     {
-        var handler = new FakeSse.Handler(attempt => attempt == 1 ? FakeSse.Refused("anthropic-beta") : FakeSse.Ok(FakeSse.Body(AnthropicStream(), Pause)));
-        var watch = Stopwatch.StartNew();
-        var events = await Drain(Anthropic(handler), Request(), TestContext.Current.CancellationToken);
-        watch.Stop();
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(attempt => attempt == 1 ? FakeSse.Refused("anthropic-beta") : FakeSse.Ok(FakeSse.Body(AnthropicStream(), Pause, clock: clock)));
+        var events = await Drain(Anthropic(handler, clock), Request(), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, handler.Attempts);
         var done = Completed(events);
         Assert.NotNull(done.Notice);
-        // The refused attempt streamed nothing and its round trip is excluded: the measurement is the resent
-        // stream's own first increment to its own end, strictly inside the whole call's wall time.
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, 2 * Pause.TotalMilliseconds, watch.Elapsed.TotalMilliseconds - 1);
+        // The refused attempt streamed nothing and the same three steps are measured: the resent stream's own first
+        // increment to its own end, with nothing of the refused attempt in it.
+        Assert.Equal(3 * Step, done.StreamElapsed);
     }
 
     // --- OpenAI Chat Completions ------------------------------------------------
@@ -165,14 +167,14 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     [Fact]
     public async Task Compatible_measures_first_increment_to_stream_end()
     {
-        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(CompatibleStream(), Pause)));
-        var watch = Stopwatch.StartNew();
-        var events = await Drain(Compatible(handler), Request(), TestContext.Current.CancellationToken);
-        watch.Stop();
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(CompatibleStream(), Pause, clock: clock)));
+        var events = await Drain(Compatible(handler, time: clock), Request(), TestContext.Current.CancellationToken);
 
         var done = Completed(events);
         Assert.Equal(2, events.OfType<TextDelta>().Count());
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, 2 * Pause.TotalMilliseconds, watch.Elapsed.TotalMilliseconds - 1);
+        // First increment on the first frame, the stream ending after the terminator: three of the four frames' steps.
+        Assert.Equal(3 * Step, done.StreamElapsed);
     }
 
     [Fact]
@@ -199,15 +201,16 @@ public sealed class ProviderStreamElapsedTests : IDisposable
             FakeSse.Frame("""{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"""),
             FakeSse.Done,
         };
-        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(frames, Pause)));
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(frames, Pause, clock: clock)));
 
-        var events = await Drain(Compatible(handler), Request(), TestContext.Current.CancellationToken);
+        var events = await Drain(Compatible(handler, time: clock), Request(), TestContext.Current.CancellationToken);
 
-        // A tool-only answer streams its call increments: the clock starts at the first of them, not at the
-        // first text delta that never comes.
+        // A tool-only answer streams its call increments: the clock starts at the first of them, not at the first text
+        // delta that never comes - two steps from there to the stream's end.
         var done = Completed(events);
         Assert.Contains(events, e => e is ToolCallStarted);
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, Pause.TotalMilliseconds, 3 * Pause.TotalMilliseconds + 1000);
+        Assert.Equal(2 * Step, done.StreamElapsed);
     }
 
     [Fact]
@@ -240,15 +243,14 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     [Fact]
     public async Task Compatible_downgrade_resend_measures_only_its_own_stream()
     {
-        var handler = new FakeSse.Handler(attempt => attempt == 1 ? FakeSse.Refused("prompt_cache_key") : FakeSse.Ok(FakeSse.Body(CompatibleStream(), Pause)));
-        var watch = Stopwatch.StartNew();
-        var events = await Drain(Compatible(handler, cacheKey: true), Request(), TestContext.Current.CancellationToken);
-        watch.Stop();
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(attempt => attempt == 1 ? FakeSse.Refused("prompt_cache_key") : FakeSse.Ok(FakeSse.Body(CompatibleStream(), Pause, clock: clock)));
+        var events = await Drain(Compatible(handler, cacheKey: true, time: clock), Request(), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, handler.Attempts);
         var done = Completed(events);
         Assert.NotNull(done.Notice);
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, 2 * Pause.TotalMilliseconds, watch.Elapsed.TotalMilliseconds - 1);
+        Assert.Equal(3 * Step, done.StreamElapsed);
     }
 
     // --- OpenAI Responses -------------------------------------------------------
@@ -263,14 +265,14 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     [Fact]
     public async Task Responses_measures_first_increment_to_stream_end()
     {
-        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(ResponsesStream(), Pause)));
-        var watch = Stopwatch.StartNew();
-        var events = await Drain(Responses(handler), Request(), TestContext.Current.CancellationToken);
-        watch.Stop();
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(_ => FakeSse.Ok(FakeSse.Body(ResponsesStream(), Pause, clock: clock)));
+        var events = await Drain(Responses(handler, time: clock), Request(), TestContext.Current.CancellationToken);
 
         var done = Completed(events);
         Assert.Equal(2, events.OfType<TextDelta>().Count());
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, Pause.TotalMilliseconds, watch.Elapsed.TotalMilliseconds - 1);
+        // First increment on the first frame, the completion event ending the stream: two steps.
+        Assert.Equal(2 * Step, done.StreamElapsed);
     }
 
     [Fact]
@@ -317,14 +319,13 @@ public sealed class ProviderStreamElapsedTests : IDisposable
     [Fact]
     public async Task Responses_downgrade_resend_measures_only_its_own_stream()
     {
-        var handler = new FakeSse.Handler(attempt => attempt == 1 ? FakeSse.Refused("prompt_cache_key") : FakeSse.Ok(FakeSse.Body(ResponsesStream(), Pause)));
-        var watch = Stopwatch.StartNew();
-        var events = await Drain(Responses(handler, cacheKey: true), Request(), TestContext.Current.CancellationToken);
-        watch.Stop();
+        var clock = new ManualTimeProvider(Step);
+        var handler = new FakeSse.Handler(attempt => attempt == 1 ? FakeSse.Refused("prompt_cache_key") : FakeSse.Ok(FakeSse.Body(ResponsesStream(), Pause, clock: clock)));
+        var events = await Drain(Responses(handler, cacheKey: true, time: clock), Request(), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, handler.Attempts);
         var done = Completed(events);
         Assert.NotNull(done.Notice);
-        Assert.InRange(done.StreamElapsed.TotalMilliseconds, Pause.TotalMilliseconds, watch.Elapsed.TotalMilliseconds - 1);
+        Assert.Equal(2 * Step, done.StreamElapsed);
     }
 }

@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -11,11 +12,27 @@ namespace Forge.App.Tests;
 /// The defects this pins: the row used to carry two gaps (18 px for search / prompt reload / plan, 2 px for
 /// terminal / settings / the caption buttons) and two box widths (30 and 34), so the same row read as two rows with
 /// different rhythms (SPEC 控件形态「一行里的图标按钮是一个簇」); the extension host readout used to sit inside that cluster,
-/// between the plan button and the terminal, which made a background state read as one of the window's own tools.
+/// between the plan button and the terminal, which made a background state read as one of the window's own tools.<para>
+/// What it measures is the row as drawn - the buttons ordered by where they sit and the gaps between them - rather than
+/// which panel nests which button: a wrapper that keeps the same boxes and the same 2 px rhythm is a refactor, and this
+/// case has no business going red on it.</para>
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class TitleBarIconSpacingTests
 {
+    /// <summary>The title row, left to right.</summary>
+    private static readonly string[] Row =
+    [
+        "shell-search",
+        "prompts-reload",
+        "plan-open",
+        "terminal-open",
+        "open-settings",
+        "window-minimize",
+        "window-maximize",
+        "window-close",
+    ];
+
     [Fact]
     public Task The_title_row_is_one_cluster_with_one_box_and_one_gap() => SharedUi.RunAsync(() =>
     {
@@ -23,19 +40,16 @@ public sealed class TitleBarIconSpacingTests
         window.Show();
         SharedUi.Settle(window);
 
-        var cluster = window.GetVisualDescendants()
-            .OfType<StackPanel>()
-            .Single(p => p.Children.OfType<Button>().Any(b => b.Name == "CloseButton"));
+        double X(Visual visual) => visual.TranslatePoint(default, window)!.Value.X;
 
         // Left to right: the app's own tools, then the terminal, settings and the caption buttons - one cluster, not two
-        // groups with their own rhythms. The host readout is not one of them: it lives beside the automations entry.
-        var buttons = cluster.Children.OfType<Button>().ToArray();
-        Assert.Equal(
-            new[] { "shell-search", "prompts-reload", "plan-open", "terminal-open", "open-settings", "window-minimize", "window-maximize", "window-close" },
-            buttons.Select(b => AutomationProperties.GetAutomationId(b)));
-        Assert.DoesNotContain(
-            cluster.Children,
-            c => AutomationProperties.GetAutomationId(c) == "host-state");
+        // groups with their own rhythms. Ordered by where they sit, so nesting cannot change the answer.
+        var buttons = Row
+            .Select(id => window.GetVisualDescendants()
+                .OfType<Button>()
+                .Single(button => AutomationProperties.GetAutomationId(button) == id))
+            .ToArray();
+        Assert.Equal(Row, buttons.OrderBy(X).Select(button => AutomationProperties.GetAutomationId(button)));
 
         foreach (var button in buttons)
         {
@@ -44,52 +58,60 @@ public sealed class TitleBarIconSpacingTests
             Assert.Equal(26, button.Bounds.Height);
         }
 
-        // Everything in the cluster is spaced alike, the separator included: 2 px on each side of it.
-        var children = cluster.Children.Where(c => c.IsVisible).ToArray();
-        for (var i = 1; i < children.Length; i++)
+        // One hairline splits the window controls off from the app's own tools: 1 px wide, part of the same rhythm.
+        var separator = Assert.IsType<Border>(window.GetVisualDescendants()
+            .OfType<Border>()
+            .Single(border => AutomationProperties.GetAutomationId(border) == "window-controls-separator"));
+
+        // Everything in the row is spaced alike - the separator included: 2 px between one element and the next.
+        var row = buttons.Cast<Visual>().Append(separator).OrderBy(X).ToArray();
+        for (var index = 1; index < row.Length; index++)
         {
-            var previous = children[i - 1];
-            var gap = children[i].Bounds.X - (previous.Bounds.X + previous.Bounds.Width);
+            var gap = X(row[index]) - (X(row[index - 1]) + ((Control)row[index - 1]).Bounds.Width);
             Assert.True(
                 Math.Abs(gap - 2) < 0.01,
-                $"gap before '{children[i].Name ?? children[i].GetType().Name}' is {gap}, expected 2");
+                $"gap before '{AutomationProperties.GetAutomationId(row[index])}' is {gap}, expected 2");
         }
 
         // The glyph tiers of the title row: the app's own tools 15 px, the window controls 13 and the close 12.
-        Assert.Equal(15, Glyph(buttons[1]).Bounds.Width);
-        Assert.Equal(new Avalonia.Size(13, 13), Glyph(buttons[5]).Bounds.Size);
-        Assert.Equal(new Avalonia.Size(12, 12), Glyph(buttons[7]).Bounds.Size);
+        Assert.Equal(15, Glyph(Button(window, "prompts-reload")).Bounds.Width);
+        Assert.Equal(new Size(13, 13), Glyph(Button(window, "window-minimize")).Bounds.Size);
+        Assert.Equal(new Size(12, 12), Glyph(Button(window, "window-close")).Bounds.Size);
 
-        // One hairline splits the window controls off from the app's own tools: 1 px wide, as tall as the caption glyph
-        // plus a pixel above and below, on the row's own centre line, in the region dividers' colour.
-        var separator = Assert.IsType<Border>(Assert.Single(children, c => c is Border));
-        Assert.Equal("window-controls-separator", AutomationProperties.GetAutomationId(separator));
-        Assert.Equal(Array.IndexOf(children, buttons[5]) - 1, Array.IndexOf(children, separator));
+        // As tall as the caption glyph plus a pixel above and below, on the row's own centre line, in the dividers' colour.
+        var minimize = Button(window, "window-minimize");
         Assert.Equal(1, separator.Bounds.Width);
-        Assert.Equal(Glyph(buttons[5]).Bounds.Height + 2, separator.Bounds.Height);
+        Assert.Equal(Glyph(minimize).Bounds.Height + 2, separator.Bounds.Height);
         // Layout rounds to whole device pixels - a 15 px line in a 26 px box starts at 6, not 5.5 - so the row's centre
         // line is matched within half a pixel rather than exactly.
         Assert.True(
-            Math.Abs(buttons[5].Bounds.Center.Y - separator.Bounds.Center.Y) <= 0.5,
-            $"separator centre is {separator.Bounds.Center.Y}, the caption buttons' is {buttons[5].Bounds.Center.Y}");
+            Math.Abs(minimize.Bounds.Center.Y - separator.Bounds.Center.Y) <= 0.5,
+            $"separator centre is {separator.Bounds.Center.Y}, the caption buttons' is {minimize.Bounds.Center.Y}");
         Assert.True(window.TryFindResource("BorderBrush", window.ActualThemeVariant, out var divider), "missing resource: BorderBrush");
         Assert.Same(divider, separator.Background);
 
-        // The host readout sits on the left, immediately before the automations entry, so a background state reads beside
-        // the thing that reports it instead of among the window's own tools.
-        var left = Assert.IsType<StackPanel>(window.GetVisualDescendants()
-            .OfType<Button>()
-            .Single(b => AutomationProperties.GetAutomationId(b) == "automations-open")
-            .Parent);
-        var readout = Assert.IsType<StackPanel>(left.Children[left.Children.Count - 2]);
-        Assert.Equal("host-state", AutomationProperties.GetAutomationId(readout));
+        // The host readout sits on the left, before the automations entry, so a background state reads beside the thing that
+        // reports it instead of among the window's own tools.
+        var automations = Button(window, "automations-open");
+        var readout = Assert.IsType<StackPanel>(window.GetVisualDescendants()
+            .OfType<StackPanel>()
+            .Single(panel => AutomationProperties.GetAutomationId(panel) == "host-state"));
         Assert.True(readout.Children.OfType<Ellipse>().Any(), "the readout lost its state dot");
-        Assert.Equal("FORGE", Assert.IsType<TextBlock>(left.Children[1]).Text);
-        Assert.Equal(2, left.Children.IndexOf(readout));
+        Assert.True(
+            X(readout) + readout.Bounds.Width <= X(automations),
+            "the host readout sits before the automations entry, not inside the title row");
+        Assert.Contains(
+            window.GetVisualDescendants().OfType<TextBlock>(),
+            text => text.Text == "FORGE");
 
         window.Close();
         return Task.CompletedTask;
     });
+
+    private static Button Button(Visual root, string id) =>
+        root.GetVisualDescendants()
+            .OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == id);
 
     private static PathIcon Glyph(Button button) => button.GetVisualDescendants().OfType<PathIcon>().First();
 }

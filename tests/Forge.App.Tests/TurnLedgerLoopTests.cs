@@ -21,9 +21,9 @@ public sealed class TurnLedgerLoopTests : IDisposable
 {
     private const string ReceivedAnswer = "The task is done and verified.";
 
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-turn-ledger-loop-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-turn-ledger-loop-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     /// <summary>
     /// Records every begin and settle the loop makes; reads answer with whatever was stored. A begin allocates the

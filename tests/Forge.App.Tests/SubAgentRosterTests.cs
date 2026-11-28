@@ -22,21 +22,14 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class SubAgentRosterTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-subagent-roster-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-subagent-roster-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -148,7 +141,7 @@ public sealed class SubAgentRosterTests : IDisposable
             root,
             runtime: null,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
         {
             Clock = clock,
@@ -211,7 +204,7 @@ public sealed class SubAgentRosterTests : IDisposable
             root,
             runtime: null,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
         {
             Clock = clock,
@@ -355,7 +348,7 @@ public sealed class SubAgentRosterTests : IDisposable
             root with { Id = "agent-session-1", ParentSessionId = root.Id, ChildDriver = AgentSessionKinds.ChildDriverUser },
             runtime: null,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
             agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: false, Forge.Core.Prompts.BuiltInAgents.Worker))
         {

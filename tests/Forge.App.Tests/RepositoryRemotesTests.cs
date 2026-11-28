@@ -5,19 +5,13 @@ namespace Forge.App.Tests;
 
 public sealed class RepositoryRemotesTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "forge-remotes-" + Guid.NewGuid().ToString("n"));
+    private readonly string dir = TempDirectories.Create("forge-remotes-");
 
     public RepositoryRemotesTests() => Directory.CreateDirectory(dir);
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(dir);
     }
 
     private string Write(string relative, string text)

@@ -13,18 +13,12 @@ namespace Forge.App.Tests;
 public sealed class TurnMetricsStoreTests : IDisposable
 {
     private const string Session = "s1";
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "forge-turn-metrics-" + Guid.NewGuid().ToString("n"));
+    private readonly string dir = TempDirectories.Create("forge-turn-metrics-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempDirectories.Delete(dir);
     }
 
     private static TurnMetric Metric(

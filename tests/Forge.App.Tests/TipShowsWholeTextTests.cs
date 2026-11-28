@@ -40,7 +40,7 @@ public sealed class TipShowsWholeTextTests
         var tip = Assert.IsType<TextBlock>(ToolTip.GetTip(header));
         Assert.Equal(task, tip.Text);
         Assert.Equal(TextWrapping.Wrap, tip.TextWrapping);
-        Assert.True(tip.MaxWidth <= ToolTipText.MaxWidth);
+        Assert.Equal(300d, tip.MaxWidth);
         return Task.CompletedTask;
     });
 
@@ -60,7 +60,7 @@ public sealed class TipShowsWholeTextTests
         // `MaxLines = 1`.
         var rowTip = Assert.IsType<TextBlock>(ToolTip.GetTip(row));
         Assert.Equal(TextWrapping.Wrap, rowTip.TextWrapping);
-        Assert.True(rowTip.MaxWidth <= ToolTipText.MaxWidth);
+        Assert.Equal(300d, rowTip.MaxWidth);
 
         window.Close();
         return Task.CompletedTask;

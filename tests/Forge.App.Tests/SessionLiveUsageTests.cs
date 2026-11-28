@@ -15,21 +15,14 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class SessionLiveUsageTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-live-usage-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-live-usage-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -68,6 +61,6 @@ public sealed class SessionLiveUsageTests : IDisposable
         new SessionInfo("live-usage-session", directory, "Live usage", DateTimeOffset.UnixEpoch),
         runtime: null,
         checkpoints: null,
-        store: new SqliteSessionStore(directory),
+        store: TempDirectories.Sessions(directory),
         new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
 }

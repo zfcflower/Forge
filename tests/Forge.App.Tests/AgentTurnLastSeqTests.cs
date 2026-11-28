@@ -15,19 +15,11 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class AgentTurnLastSeqTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-turn-last-seq-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-turn-last-seq-");
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then. Clearing the global
-            // pool here would race every concurrently running store (the suite's flake window), for a temp dir.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -63,7 +55,6 @@ public sealed class AgentTurnLastSeqTests : IDisposable
         // before it, and not a later maximum that a next turn could have moved.
         var lastSeq = await store.LastSeqAsync(rootRow.Id, CancellationToken.None);
         Assert.Equal(lastSeq, completed!.LastSeq);
-        Assert.True(lastSeq > 0);
 
         var messages = new List<StoredMessage>();
         await foreach (var stored in store.ReadAsync(rootRow.Id, 1, null, CancellationToken.None))

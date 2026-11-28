@@ -18,21 +18,14 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ToolCardStartTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-tool-card-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-tool-card-");
     private readonly HttpClient http = new();
 
     public void Dispose()
     {
         http.Dispose();
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]
@@ -73,7 +66,7 @@ public sealed class ToolCardStartTests : IDisposable
             root,
             runtime: null,
             checkpoints: null,
-            store: new SqliteSessionStore(directory),
+            store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
     }
 

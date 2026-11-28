@@ -12,9 +12,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class GrepToolOutputTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-grep-output-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-grep-output-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private async Task<ToolResult> RunAsync(params (string Name, object Value)[] arguments) =>
         await RunAsync(new ToolOptions { RipgrepPath = null }, arguments);

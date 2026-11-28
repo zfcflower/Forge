@@ -17,19 +17,12 @@ public sealed class SubAgentRestartTests : IDisposable
     private const string Task1 =
         "Fix the run count in src/Forge.App/Views/SubAgentView.axaml so the digit is centred in its badge.";
 
-    private readonly string directory = Directory.CreateTempSubdirectory("forge-subagent-restart-").FullName;
+    private readonly string directory = TempDirectories.Create("forge-subagent-restart-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]

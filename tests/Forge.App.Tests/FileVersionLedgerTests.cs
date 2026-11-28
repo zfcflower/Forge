@@ -8,9 +8,9 @@ namespace Forge.App.Tests;
 
 public sealed class FileVersionLedgerTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-file-version-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-file-version-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private string Make(string relative, string content)
     {

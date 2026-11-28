@@ -8,9 +8,9 @@ namespace Forge.App.Tests;
 
 public sealed class BashPolicyTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-bash-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-bash-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private sealed class FakeTool(string name) : ITool
     {
@@ -220,13 +220,21 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Empty(resetRunner.Requests);
     }
 
-    [Fact]
-    public async Task A_refusal_names_the_tool_to_use()
+    [Theory]
+    [InlineData("grep foo .", "grep", "grep")]
+    [InlineData("cp a b", "cp", "copy")]
+    [InlineData("rm a.txt", "rm", "delete")]
+    [InlineData("sed -i s/a/b/ a.txt", "sed -i", "edit")]
+    public async Task A_refusal_names_the_tool_to_use(string command, string what, string owner)
     {
-        var (result, _) = await RunAsync("grep foo .", WorkerTools);
+        // The refusal is what the model reads, so it names the tool that owns the job instead of just saying no.
+        var (result, runner) = await RunAsync(command, WorkerTools);
 
-        Assert.Contains("grep", result.Content);
-        Assert.Contains("tool", result.Content);
+        Assert.Empty(runner.Requests);
+        Assert.Equal(
+            $"bash does not run '{what}': that is the '{owner}' tool's job. Use the {owner} tool; bash is for what no "
+            + "other tool does (building, testing, running programs, package managers).",
+            result.Content);
     }
 
     [Fact]
@@ -254,7 +262,8 @@ public sealed class BashPolicyTests : IDisposable
         await firstStarted.Task;
         var second = bash.InvokeAsync(Call("dotnet build second"), Context(WorkerTools, "Worker-2"), CancellationToken.None).AsTask();
 
-        await Task.Delay(150, TestContext.Current.CancellationToken);
+        // The gate is held by the first call and only that call can release it, so the second one cannot be running yet:
+        // no window has to be waited out for that to be true.
         Assert.False(second.IsCompleted);
         Assert.Single(runner.Requests);
 
@@ -321,7 +330,7 @@ public sealed class BashPolicyTests : IDisposable
         await firstStarted.Task;
         using var cancel = new CancellationTokenSource();
         var queued = bash.InvokeAsync(Call("dotnet build queued"), Context(WorkerTools), cancel.Token).AsTask();
-        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.False(queued.IsCompleted);
         await cancel.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);

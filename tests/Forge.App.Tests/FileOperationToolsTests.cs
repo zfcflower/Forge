@@ -7,9 +7,9 @@ namespace Forge.App.Tests;
 
 public sealed class FileOperationToolsTests : IDisposable
 {
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-fileops-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-fileops-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     private async Task<ToolResult> RunAsync(ITool tool, params (string Name, object Value)[] arguments)
     {
@@ -71,7 +71,10 @@ public sealed class FileOperationToolsTests : IDisposable
 
         Assert.False((await RunAsync(new MoveTool(), ("from", "dir"), ("to", "moved/deeper"))).IsError);
         Assert.True(File.Exists(Path.Combine(workspace, "moved", "deeper", "c.txt")));
-        Assert.True((await RunAsync(new MoveTool(), ("from", "moved"), ("to", "moved/deeper/inside"))).IsError);
+
+        var intoItself = await RunAsync(new MoveTool(), ("from", "moved"), ("to", "moved/deeper/inside"));
+        Assert.Equal("move: a directory cannot move into itself.", intoItself.Content);
+        Assert.True(File.Exists(Path.Combine(workspace, "moved", "deeper", "c.txt")));
     }
 
     [Fact]
@@ -136,7 +139,9 @@ public sealed class FileOperationToolsTests : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return; // Creating links needs a privilege some machines do not grant.
+            // Creating links needs a privilege some machines do not grant; a skipped case says so instead of passing on
+            // nothing at all.
+            Assert.Skip($"no privilege to create a directory symbolic link here: {exception.Message}");
         }
 
         var result = await RunAsync(new DeleteTool(), ("path", "link"), ("recursive", true));

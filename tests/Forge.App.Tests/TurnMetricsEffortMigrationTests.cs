@@ -13,19 +13,12 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class TurnMetricsEffortMigrationTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "forge-effort-v13-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = TempDirectories.Create("forge-effort-v13-");
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A pooled handle can outlive the test; the temp directory is the OS's problem then.
-        }
+        TempDirectories.Delete(directory);
     }
 
     [Fact]

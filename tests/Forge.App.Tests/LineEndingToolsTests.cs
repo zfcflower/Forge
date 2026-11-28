@@ -14,9 +14,9 @@ public sealed class LineEndingToolsTests : IDisposable
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
-    private readonly string workspace = Directory.CreateTempSubdirectory("forge-line-endings-").FullName;
+    private readonly string workspace = TempDirectories.Create("forge-line-endings-");
 
-    public void Dispose() => Directory.Delete(workspace, recursive: true);
+    public void Dispose() => TempDirectories.Delete(workspace);
 
     /// <summary>Creates the file byte for byte, so an intended <c>\r\n</c> survives the setup.</summary>
     private string Make(string relative, string content)

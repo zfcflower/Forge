@@ -18,9 +18,9 @@ public sealed class BlankOptionalArgumentTests : IDisposable
 {
     private const string Session = "session-blank-optionals";
 
-    private readonly string root = Directory.CreateTempSubdirectory("forge-blank-optionals-").FullName;
+    private readonly string root = TempDirectories.Create("forge-blank-optionals-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TempDirectories.Delete(root);
 
     private ToolContext Context => new(Session, root);
 
