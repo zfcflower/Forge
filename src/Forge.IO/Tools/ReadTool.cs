@@ -90,6 +90,12 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
         var pattern = OptionalText(arguments, "pattern");
         var (contextLines, contextNote) = ContextLines(arguments);
         var maxChars = ToolJson.OptionalInt(arguments, "max_chars", MaxResultChars, MinMaxChars, MaxResultChars);
+        // The turn's output budget can ask for less than the caller did; the answer still names the line to continue from,
+        // so a shrunken read costs one call, not an artifact round trip.
+        if (context.InlineBudgetChars is { } room)
+        {
+            maxChars = Math.Clamp(Math.Min(maxChars, room), MinMaxChars, MaxResultChars);
+        }
         var current = options();
         var window = new ReadWindow(
             ToolJson.OptionalInt(arguments, "offset", ToolOptions.DefaultReadLineOffset, 1, int.MaxValue),

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -6,17 +7,32 @@ using Forge.Core.Storage;
 
 namespace Forge.Core.Agents;
 
-/// <summary>Reads a byte range of an artifact that the loop spilled out of the context.</summary>
+/// <summary>
+/// Reads a line range of an artifact that the loop spilled out of the context, in the same idiom as <c>read</c>: a
+/// 1-based line offset (negative counts from the end), line numbers in the answer, and where to continue. Byte offsets
+/// looked equivalent but are not - a model that knows a log has 12,431 lines can ask for the last 400 of them in one call,
+/// while a byte offset forces it to page forward through a 500 KB file to reach the errors at the end.
+/// </summary>
 public sealed class ReadArtifactTool : ITool
 {
     public const string Name = "read_artifact";
-    private const int DefaultLength = 20_000;
 
-    /// <summary>The most one call returns: the same size a spill threshold keeps out of the context, so reading an artifact back never re-creates the problem it was moved for.</summary>
-    private const int MaxLength = 32_000;
+    private const int DefaultLines = 2_000;
+
+    /// <summary>Lines one call may ask for; the byte window below still caps what it returns.</summary>
+    private const int MaxLines = 4_000;
+
+    /// <summary>
+    /// The most text one call returns: the same size a spill threshold keeps out of the context, so reading an artifact back
+    /// never re-creates the problem it was moved for.
+    /// </summary>
+    private const int MaxWindowBytes = 32_000;
+
+    /// <summary>How much of the file one pass of the line scan reads; the scan never materializes the whole artifact.</summary>
+    private const int ScanWindowBytes = 1 << 20;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id reported by a truncated tool result."},"offset":{"type":"integer","description":"Byte offset to start at; default 0."},"length":{"type":"integer","description":"Bytes to read; default 20000, at most 32000. Read a larger artifact in several calls."}},"required":["artifact_id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id reported by a truncated tool result."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000. A window over 32000 bytes stops at a line boundary."},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
 
     private readonly IArtifactStore artifacts;
 
@@ -26,7 +42,13 @@ public sealed class ReadArtifactTool : ITool
         this.artifacts = artifacts;
     }
 
-    public ToolDefinition Definition { get; } = new(Name, "Read part or all of a stored artifact by id.", SchemaJson);
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Read part or all of a stored artifact by line range: the whole text a truncated tool result points at. `offset` is " +
+        "a 1-based line; a negative offset counts from the end (-400 = the last 400 lines). `limit` is lines, default 2000. " +
+        "The answer names the lines it shows and where to continue them; a single line longer than the window is continued " +
+        "with `offset` (that line) plus `column`, in characters.",
+        SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
 
@@ -34,8 +56,9 @@ public sealed class ReadArtifactTool : ITool
     {
         ArgumentNullException.ThrowIfNull(call);
         string id;
-        long offset = 0;
-        int length = DefaultLength;
+        long offset = 1;
+        long limit = DefaultLines;
+        long column = 0;
         try
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
@@ -46,20 +69,37 @@ public sealed class ReadArtifactTool : ITool
             }
 
             id = idElement.GetString()!;
-            offset = JsonArguments.Integer(root, "offset", 0);
-            length = checked((int)JsonArguments.Integer(root, "length", DefaultLength));
+            offset = JsonArguments.Integer(root, "offset", 1);
+            limit = JsonArguments.Integer(root, "limit", DefaultLines);
+            column = JsonArguments.Integer(root, "column", 0);
         }
         catch (Exception exception) when (exception is JsonException or OverflowException or InvalidOperationException)
         {
             return new ToolResult($"read_artifact arguments are invalid: {exception.Message}", IsError: true);
         }
 
-        if (offset < 0 || length < 0)
+        if (offset == 0)
         {
-            return new ToolResult("read_artifact requires non-negative 'offset' and 'length'.", IsError: true);
+            return new ToolResult(
+                "read_artifact counts lines from 1; use a negative offset to count from the end (-400 = the last 400 lines).",
+                IsError: true);
         }
 
-        length = Math.Min(length, MaxLength);
+        if (column < 0)
+        {
+            return new ToolResult("read_artifact requires a non-negative 'column'.", IsError: true);
+        }
+
+        // A negative offset names a line counted from the end; a column inside "the last 400 lines" has no meaning, so the
+        // combination is refused instead of silently reading a different place than the caller asked for.
+        if (column > 0 && offset < 0)
+        {
+            return new ToolResult(
+                "read_artifact reads a column only after a positive offset: `offset` names the line, `column` the position inside it.",
+                IsError: true);
+        }
+
+        limit = Math.Clamp(limit, 1, MaxLines);
 
         try
         {
@@ -69,14 +109,152 @@ public sealed class ReadArtifactTool : ITool
                 return new ToolResult($"No artifact '{id}' exists.", IsError: true);
             }
 
-            var bytes = await artifacts.ReadAsync(id, offset, length, ct).ConfigureAwait(false);
-            var builder = new StringBuilder(bytes.Length + 128);
-            builder.Append($"artifact '{id}' ({info.SizeBytes} bytes) offset {offset}, {bytes.Length} bytes\n\n");
-            builder.Append(Encoding.UTF8.GetString(bytes.Span));
-            var next = offset + bytes.Length;
-            if (next < info.SizeBytes)
+            if (info.SizeBytes == 0)
             {
-                builder.Append("\n\n[").Append(info.SizeBytes - next).Append(" bytes remain; continue with offset ").Append(next).Append(".]");
+                return new ToolResult($"Artifact '{id}' is empty.");
+            }
+
+            var starts = await LineStartsAsync(id, info.SizeBytes, ct).ConfigureAwait(false);
+            var total = starts.Count;
+            var first = offset > 0
+                ? offset
+                : Math.Max(1, (long)total + offset + 1);
+            if (first > total)
+            {
+                // A byte offset written before this tool counted lines lands here: name the count instead of answering
+                // with an empty window, which would read as "the artifact is empty".
+                return new ToolResult(
+                    $"Artifact '{id}' has {total.ToString("N0", CultureInfo.InvariantCulture)} lines; offset {offset.ToString(CultureInfo.InvariantCulture)} is past the end. "
+                    + "Offsets are lines (negative counts from the end), not bytes.",
+                    IsError: true);
+            }
+
+            var lastLimit = (int)Math.Min(total, first + limit - 1);
+            var lineStart = starts[(int)first - 1];
+            long End(int line) => line < total ? starts[line] : info.SizeBytes;
+            var firstByte = lineStart;
+            if (column > 0)
+            {
+                // A column only exists to finish a line the previous answer cut. Each code point is at least one byte, so a
+                // column at or past the line's byte count is past its end, and a column below it needs at most four bytes per
+                // code point plus one to see what follows.
+                var lineBytes = End((int)first) - lineStart;
+                var probe = (int)(column >= lineBytes ? lineBytes : (column * 4) + 4);
+                var slice = await artifacts.ReadAsync(id, lineStart, probe, ct).ConfigureAwait(false);
+                long index = 0;
+                long runes = 0;
+                var probeSpan = slice.Span;
+                while (index < probeSpan.Length && runes < column)
+                {
+                    var status = Rune.DecodeFromUtf8(probeSpan[(int)index..], out var rune, out var consumed);
+                    if (status != OperationStatus.Done)
+                    {
+                        break;
+                    }
+
+                    // Only a real line ending stops the count: a bare carriage return inside a line (a progress bar) is
+                    // content, and a column that counted it must be able to start there - the same rule the scan uses to
+                    // find line starts, where only a line feed begins a line.
+                    if (rune.Value == '\n'
+                        || (rune.Value == '\r'
+                            && (int)index + consumed < probeSpan.Length
+                            && probeSpan[(int)index + consumed] == (byte)'\n'))
+                    {
+                        break;
+                    }
+
+                    index += consumed;
+                    runes++;
+                }
+
+                // The column must end inside the line's own text: one that lands on the terminator (or on the end of the
+                // line, which is where the probe ends when it read the whole line) addresses nothing, and accepting it would
+                // answer an empty line - a continuation pointer that cannot continue.
+                var atLineEnd = runes == column && (index >= probeSpan.Length
+                    || (Rune.DecodeFromUtf8(probeSpan[(int)index..], out var following, out var followingBytes) == OperationStatus.Done
+                        && (following.Value == '\n'
+                            || (following.Value == '\r'
+                                && (int)index + followingBytes < probeSpan.Length
+                                && probeSpan[(int)index + followingBytes] == (byte)'\n'))));
+                if (runes < column || atLineEnd)
+                {
+                    return new ToolResult(
+                        $"Column {Number(column)} is past the end of line {Number(first)}, which has {Number(runes)} characters.",
+                        IsError: true);
+                }
+
+                firstByte = lineStart + index;
+            }
+
+            // The byte window can be tighter than the line window (one long line, many short ones).
+            int lo = (int)first, hi = lastLimit, last = 0;
+            while (lo <= hi)
+            {
+                var mid = lo + ((hi - lo) / 2);
+                if (End(mid) - firstByte <= MaxWindowBytes)
+                {
+                    last = mid;
+                    lo = mid + 1;
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
+            }
+
+            var lineCut = last == 0;
+            if (lineCut)
+            {
+                last = (int)first;
+            }
+
+            var span = (int)Math.Min(MaxWindowBytes, End(last) - firstByte);
+            var bytes = await artifacts.ReadAsync(id, firstByte, span, ct).ConfigureAwait(false);
+            var builder = new StringBuilder(bytes.Length + 160);
+            builder.Append("artifact '").Append(id).Append("' · ")
+                .Append(total.ToString("N0", CultureInfo.InvariantCulture)).Append(" lines · ")
+                .Append(info.SizeBytes.ToString("N0", CultureInfo.InvariantCulture)).Append(" bytes\n\n");
+            var shown = AppendLines(builder, bytes.Span, (int)first, suffix: column > 0);
+
+            if (lineCut)
+            {
+                // The line alone fills the window. Its own remainder is addressed inside the line, because "the next line"
+                // would be past the end of a one-line artifact and the text would be unreachable - unless the window ends
+                // exactly at the line's own terminator, where a column pointer would be a pointer to nothing.
+                var remaining = End((int)first) - (firstByte + span);
+                var tail = remaining is > 0 and <= 2
+                    ? await artifacts.ReadAsync(id, firstByte + span, (int)remaining, ct).ConfigureAwait(false)
+                    : ReadOnlyMemory<byte>.Empty;
+                var endsHere = remaining == 0
+                    || (remaining == 1 && tail.Length == 1 && tail.Span[0] == (byte)'\n')
+                    || (remaining == 2 && tail.Length == 2 && tail.Span[0] == (byte)'\r' && tail.Span[1] == (byte)'\n');
+                if (endsHere)
+                {
+                    builder.Append("\n… Line ").Append(Number(first)).Append(" ends exactly at this window.");
+                }
+                else
+                {
+                    var nextColumn = (column + shown).ToString(CultureInfo.InvariantCulture);
+                    builder.Append("\n… (truncated) Line ").Append(Number(first)).Append(" continues at character ")
+                        .Append(nextColumn).Append("; continue with offset=")
+                        .Append(first.ToString(CultureInfo.InvariantCulture)).Append(", column=")
+                        .Append(nextColumn).Append('.');
+                }
+            }
+            else if (last < total)
+            {
+                // The offset printed here is copy-pasteable as JSON: a thousands separator would make `{"offset":2,001}`
+                // unparseable. Human-facing counts in the same line keep their grouping.
+                builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
+                    .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
+                    .Append(". Continue with offset=")
+                    .Append((last + 1).ToString(CultureInfo.InvariantCulture)).Append('.');
+            }
+            else if (first > 1)
+            {
+                builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
+                    .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
+                    .Append("; the artifact ends here.");
             }
 
             return new ToolResult(builder.ToString());
@@ -86,6 +264,83 @@ public sealed class ReadArtifactTool : ITool
             return new ToolResult($"read_artifact failed: {exception.Message}", IsError: true);
         }
     }
+
+    /// <summary>
+    /// Every line start, in bytes, by one streaming pass: a scan rather than a full read, so a 24 MB artifact costs the line
+    /// list and not a second copy of its text. A trailing newline does not open a further empty line, which is the count the
+    /// answer's "of N lines" states.
+    /// </summary>
+    private async Task<List<long>> LineStartsAsync(string id, long size, CancellationToken ct)
+    {
+        var starts = new List<long>(1024) { 0 };
+        long position = 0;
+        while (position < size)
+        {
+            var count = (int)Math.Min(ScanWindowBytes, size - position);
+            var chunk = await artifacts.ReadAsync(id, position, count, ct).ConfigureAwait(false);
+            if (chunk.Length == 0)
+            {
+                break;
+            }
+
+            var span = chunk.Span;
+            for (var index = 0; index < span.Length; index++)
+            {
+                if (span[index] == (byte)'\n')
+                {
+                    starts.Add(position + index + 1);
+                }
+            }
+
+            position += span.Length;
+        }
+
+        if (starts.Count > 1 && starts[^1] == size)
+        {
+            starts.RemoveAt(starts.Count - 1);
+        }
+
+        return starts;
+    }
+
+    /// <summary>
+    /// Prints the window with its line numbers. Decoding stops cleanly at an incomplete trailing sequence instead of emitting
+    /// a replacement character: the window's end can be a byte cut inside one long line, and half a Chinese character is not
+    /// text the model can read.
+    /// </summary>
+    private static int AppendLines(StringBuilder builder, ReadOnlySpan<byte> bytes, int firstLine, bool suffix)
+    {
+        // Two fresh decoders, not one reused: the byte window can end inside a multi-byte character, and flush:false leaves
+        // that incomplete tail unconsumed instead of answering U+FFFD for it.
+        var chars = new char[Encoding.UTF8.GetDecoder().GetCharCount(bytes, flush: false)];
+        var written = Encoding.UTF8.GetDecoder().GetChars(bytes, chars.AsSpan(), flush: false);
+        var text = new string(chars, 0, written);
+        if (text.EndsWith('\n'))
+        {
+            // Whole lines: the last line's own terminator is not an extra empty line.
+            text = text[..^1];
+        }
+
+        var lines = text.Split('\n');
+        var width = (firstLine + lines.Length - 1).ToString(CultureInfo.InvariantCulture).Length;
+        var printedRunes = 0;
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var number = (firstLine + index).ToString(CultureInfo.InvariantCulture);
+            var line = lines[index].TrimEnd('\r');
+            // A window that starts inside a line prints that line's suffix, and says so: the number alone would read as the
+            // whole line.
+            builder.Append(' ', width - number.Length).Append(number).Append('→')
+                .Append(suffix && index == 0 ? "…" : string.Empty).Append(line).Append('\n');
+            // Characters as printed, so a CRLF file's carriage return never counts as a column the caller would then have to
+            // ask for.
+            printedRunes += line.EnumerateRunes().Count();
+        }
+
+        return printedRunes;
+    }
+
+    private static string Number(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
 }
 
 /// <summary>Full-text search over the agent's session, including messages compacted out of the context.</summary>

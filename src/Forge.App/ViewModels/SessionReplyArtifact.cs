@@ -4,15 +4,18 @@ using Forge.App.Services;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The shell's "open the full report behind a receipt" entry (forge-core "reply receipt"): a report past the receipt's caps
-/// (4000 characters / 250 lines) is stored as an artifact and the receipt carries its id, so the card offers that pointer back
-/// instead of leaving the user with a number. The card is a leaf of the transcript, so the shell installs the opener here the
-/// same way it installs <see cref="EditorFileOpener.Handler"/>.
+/// The shell's "open the stored full output behind a pointer" entry: a receipt's report past its caps and a tool result the
+/// loop spilled into an artifact are both stored output with only an id to name them, so both cards hand that id here. The
+/// cards are leaves of the transcript, so the shell installs the opener the same way it installs
+/// <see cref="EditorFileOpener.Handler"/>.
 /// </summary>
-internal static class ReceiptReportOpener
+internal static class ArtifactOpener
 {
-    /// <summary>Opens one artifact by id; null in a host without a shell (a transcript rebuilt on its own draws no entry).</summary>
-    internal static Action<string>? Handler { get; set; }
+    /// <summary>
+    /// Opens one artifact by id as a file named <c>fileName</c> (a report is markdown, a spilled tool result is a log); null in
+    /// a host without a shell (a transcript rebuilt on its own draws no entry).
+    /// </summary>
+    internal static Action<string, string>? Handler { get; set; }
 }
 
 /// <summary>
@@ -30,9 +33,10 @@ internal static class ReceiptReport
     /// the artifact id's hash, so two receipts never share a file and no stored name can write outside the folder. Runs on a
     /// pool thread.
     /// </summary>
-    internal static string? Materialize(ArtifactInfo info, ReadOnlyMemory<byte> content)
+    internal static string? Materialize(ArtifactInfo info, ReadOnlyMemory<byte> content, string fileName)
     {
         ArgumentNullException.ThrowIfNull(info);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
         if (content.IsEmpty)
         {
             return null;
@@ -41,7 +45,7 @@ internal static class ReceiptReport
         var folder = Folder;
         Directory.CreateDirectory(folder);
         TempFiles.Sweep(folder);
-        var path = TempFiles.PathFor(folder, info.Id, "report.md");
+        var path = TempFiles.PathFor(folder, info.Id, fileName);
         File.WriteAllBytes(path, content.ToArray());
         return path;
     }

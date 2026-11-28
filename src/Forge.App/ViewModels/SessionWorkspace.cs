@@ -181,6 +181,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// session that investigates with scripts and one that investigates with typed calls look identical in a total.</summary>
     private int turnScriptCalls;
 
+    /// <summary>Results the loop moved into an artifact this turn, and the characters it moved. Together with
+    /// <see cref="turnResultChars"/> (what stayed inline) this is the only per-turn measurement of the problem the per-turn
+    /// output budget exists for - the session totals in the usage popover cannot say whether one turn carried the weight.</summary>
+    private int turnSpillCalls;
+
+    private long turnSpilledChars;
+
+    /// <summary>Times the model read a spilled result back this turn: the other half of the answer, whether spent room was
+    /// recoverable or just lost.</summary>
+    private int turnArtifactReads;
+
     /// <summary>Requests of the naming turn that carried the naming line: incremented from the agent loop's thread, so the cap
     /// holds without a lock. The window never reopens, so the counter never has to be reset.</summary>
     private int namingRequests;
@@ -2396,6 +2407,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         turnToolCalls = 0;
         Interlocked.Exchange(ref turnScriptCalls, 0);
         Interlocked.Exchange(ref turnResultChars, 0);
+        Interlocked.Exchange(ref turnSpillCalls, 0);
+        Interlocked.Exchange(ref turnSpilledChars, 0);
+        Interlocked.Exchange(ref turnArtifactReads, 0);
         turnRetryReason = null;
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
@@ -2835,6 +2849,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 {
                     Interlocked.Increment(ref turnScriptCalls);
                 }
+
+                if (string.Equals(finished.Call.Name, Core.Agents.ReadArtifactTool.Name, StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref turnArtifactReads);
+                }
+                else if (Core.Agents.SpillNote.TryParse(finished.Result.Content, out _, out var spilled))
+                {
+                    Interlocked.Increment(ref turnSpillCalls);
+                    Interlocked.Add(ref turnSpilledChars, spilled);
+                }
             }
 
             if (Interlocked.Decrement(ref runningTools) < 0)
@@ -3050,6 +3074,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             case AgentToolFinished finishedTool:
                 FinishTool(finishedTool.AgentId, finishedTool.Call.Id);
                 Card(finishedTool.AgentId)?.CompleteTool(finishedTool.Call, finishedTool.Result);
+                // The strip's numbers read the same result the row does: a spill note names its artifact, a read_artifact call
+                // names itself. A sub-agent without a strip of its own simply has none to tell.
+                InstrumentsOf(finishedTool.AgentId)?.NoteToolFinished(finishedTool.Call.Name, finishedTool.Result.Content);
                 break;
             case AgentTurnCompleted completed:
                 // The turn-start snapshots, read before AddTurnUsage replaces the instance counters: the child's turn row
@@ -3468,7 +3495,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private void LogTurnToolUsage(int turn) =>
         AppLogs.Usage.ZLogInformation(
             $"turn tools session={SessionId} turn={turn} calls={turnToolCalls} "
-            + $"scripts={Volatile.Read(ref turnScriptCalls)} result_chars={Interlocked.Read(ref turnResultChars)}");
+            + $"scripts={Volatile.Read(ref turnScriptCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
+            + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
+            + $"artifact_reads={Volatile.Read(ref turnArtifactReads)}");
 
     /// <summary>The characters of text a tool result carried into the conversation, without flattening images into
     /// placeholders first: this runs on the event thread for every finished call.</summary>

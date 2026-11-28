@@ -99,7 +99,7 @@ public sealed class ListTool : ToolBase, IBoundedOutputTool
             lines.Add("(empty)");
         }
 
-        return new ValueTask<ToolResult>(new ToolResult(BoundedOutput.Join(lines, "List a subdirectory with `path` instead.")));
+        return new ValueTask<ToolResult>(new ToolResult(BoundedOutput.Join(lines, "List a subdirectory with `path` instead.", context.InlineBudgetChars)));
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;

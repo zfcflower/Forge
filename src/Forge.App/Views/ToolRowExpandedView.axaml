@@ -57,6 +57,13 @@
               AutomationProperties.AutomationId="tool-result-toggle">
         <TextBlock Classes="caption" Text="{Binding ResultToggleText}" />
       </Button>
+      <!-- The stored full output, when the loop spilled this result: the row only carries its preview. -->
+      <Button Classes="link"
+              Command="{Binding OpenArtifactCommand}"
+              IsVisible="{Binding HasArtifact}"
+              AutomationProperties.AutomationId="tool-open-artifact">
+        <TextBlock Classes="caption" Text="{Binding OpenArtifactLabel}" />
+      </Button>
     </StackPanel>
     <!-- Result images (wave W4) and the live output tail (wave W8). -->
     <views:ToolRowImagesView />

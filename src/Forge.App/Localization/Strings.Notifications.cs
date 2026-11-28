@@ -52,7 +52,7 @@ internal static class NotificationsStrings
     public const string SaveFailedTitleKey = "notifications.title.saveFailed";
     public const string EditorFailedTitleKey = "notifications.title.editorFailed";
     public const string SessionReplyTitleKey = "notifications.title.sessionReply";
-    public const string ReceiptReportMissingTitleKey = "notifications.title.receiptReportMissing";
+    public const string ArtifactMissingTitleKey = "notifications.title.artifactMissing";
     public const string WithdrawRefusedTitleKey = "notifications.title.withdrawRefused";
 
     // Bodies that are one sentence of their own.
@@ -112,8 +112,8 @@ internal static class NotificationsStrings
     /// <summary>Headline of the "a session reply arrived" notification.</summary>
     public static LocText SessionReplyTitle => new(SessionReplyTitleKey);
 
-    /// <summary>Headline of the "the full report behind a receipt is gone" notification.</summary>
-    public static LocText ReceiptReportMissingTitle => new(ReceiptReportMissingTitleKey);
+    /// <summary>Headline of the "the stored output behind a pointer is gone" notification: a receipt's report and a spilled tool result alike.</summary>
+    public static LocText ArtifactMissingTitle => new(ArtifactMissingTitleKey);
 
     /// <summary>One approval card started waiting: which session asked, and for which tool.</summary>
     public static LocText ApprovalWaiting(string session, string tool) => new(ApprovalWaitingBody, session, tool);
@@ -203,7 +203,7 @@ internal static class NotificationsStrings
         Loc.Register(SaveFailedTitleKey, "保存失败", "Save failed");
         Loc.Register(EditorFailedTitleKey, "编辑器操作失败", "Editor failed");
         Loc.Register(SessionReplyTitleKey, "会话回复已到达", "A session reply arrived");
-        Loc.Register(ReceiptReportMissingTitleKey, "完整报告已不存在", "The full report is gone");
+        Loc.Register(ArtifactMissingTitleKey, "完整输出已不存在", "The full output is gone");
 
         Loc.Register(ApprovalWaitingBody, "{0} 请求执行 {1}", "{0} wants to run {1}");
         Loc.Register(

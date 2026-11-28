@@ -100,7 +100,7 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
     public string ArtifactId { get; }
 
     /// <summary>Whether the card offers the stored full report: the receipt names an artifact and a shell can open it.</summary>
-    public bool HasArtifact => ArtifactId.Length > 0 && ReceiptReportOpener.Handler is not null;
+    public bool HasArtifact => ArtifactId.Length > 0 && ArtifactOpener.Handler is not null;
 
     /// <summary>Opens the artifact the receipt points at in the preview tab.</summary>
     public RelayCommand OpenReportCommand { get; }
@@ -122,7 +122,7 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
     {
         if (ArtifactId.Length > 0)
         {
-            ReceiptReportOpener.Handler?.Invoke(ArtifactId);
+            ArtifactOpener.Handler?.Invoke(ArtifactId, "report.md");
         }
     }
 

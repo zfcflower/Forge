@@ -48,7 +48,12 @@ public sealed class McpServerManagerOptions
     /// <summary>Zero or negative gives up after the first failure instead of retrying.</summary>
     public int MaxReconnectAttempts { get; init; } = 5;
 
-    public int MaxResultChars { get; init; } = 64 * 1024;
+    /// <summary>
+    /// Head-kept cap on one tool result: a memory guard rather than the context's boundary. The agent loop spills anything past
+    /// its own (much smaller) threshold into a stored artifact that the model can read back, so this cap is set far above that
+    /// threshold to keep the loop - the one cutter that keeps what it cuts - the only place text is dropped.
+    /// </summary>
+    public int MaxResultChars { get; init; } = 4 * 1024 * 1024;
 
     /// <summary>
     /// A tool whose <c>inputSchema</c> is longer than this (compact JSON characters) is not offered to the model: every request

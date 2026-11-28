@@ -164,6 +164,9 @@ public sealed class AgentLoop(AgentLoopServices services)
         // that request's first delta - still has everything it said here. Every harness-terminated settle reads this; a
         // normal end never does, it answers with the reply the run ended on, exactly as the user saw it.
         instance.BeginRunText();
+        // The turn's tool-output account starts at zero here: the budget is per turn, and the finished turns' entries carry
+        // no tool results at all, so nothing from an earlier turn could be counted into this one.
+        instance.ResetTurnToolOutput();
 
         var noEvidenceLimit = services.Options.NoEvidenceTurnLimit;
         var noEvidenceTurns = 0;
@@ -1337,6 +1340,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 }
 
                 ct.ThrowIfCancellationRequested();
+                var from = index;
                 var current = tools.Current();
                 var end = index;
                 while (end < calls.Length && IsReadOnly(current, calls[end]))
@@ -1344,16 +1348,29 @@ public sealed class AgentLoop(AgentLoopServices services)
                     end++;
                 }
 
+                // One allowance per batch, taken before any of its calls runs: every call in the batch sees the same number,
+                // so the result a call gets cannot depend on which sibling finished first (the read-only calls run
+                // concurrently, and a per-call running total would make the same turn's bytes differ between runs).
+                var limit = end == index ? 1 : end - index;
+                var allowance = InlineAllowance(instance, limit);
+                var batchContext = context with { InlineBudgetChars = allowance };
                 if (end == index)
                 {
-                    results[index] = await RunOneAsync(instance, tools, calls[index], context, sink, ct).ConfigureAwait(false);
+                    results[index] = await RunOneAsync(
+                            instance, tools, calls[index], batchContext, allowance, sink, ct)
+                        .ConfigureAwait(false);
                     index++;
                 }
                 else
                 {
-                    await RunBatchAsync(instance, tools, calls, results, index, end, context, sink, ct).ConfigureAwait(false);
+                    await RunBatchAsync(instance, tools, calls, results, index, end, batchContext, allowance, sink, ct)
+                        .ConfigureAwait(false);
                     index = end;
                 }
+
+                // Counted after the batch, in call order, from what actually reached the conversation: a result the loop
+                // spilled costs its preview, not its full text.
+                instance.AddTurnToolOutput(AddedChars(calls, results, from, end));
             }
 
             if (steering is null && control is not null && control.TakeSteering() is { } trailing)
@@ -1381,6 +1398,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         int from,
         int to,
         ToolContext context,
+        int allowance,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1389,7 +1407,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 results,
                 from,
                 to,
-                call => RunOneAsync(instance, tools, call, context, sink, ct))
+                call => RunOneAsync(instance, tools, call, context, allowance, sink, ct))
             .ConfigureAwait(false);
 
         // The whole set has answered, each call into its own slot; only then does a cancelled turn end the run, so the tool
@@ -1446,6 +1464,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         ToolSelection tools,
         ToolCallBlock block,
         ToolContext context,
+        int allowance,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1523,7 +1542,7 @@ public sealed class AgentLoop(AgentLoopServices services)
             toolCalls.End(instance.Id, call.Id, callSource);
         }
 
-        result = await SpillAsync(instance, tool, result, ct).ConfigureAwait(false);
+        result = await SpillAsync(instance, tool, result, allowance, ct).ConfigureAwait(false);
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(call.Id, result.Blocks, result.IsError);
     }
@@ -1580,10 +1599,66 @@ public sealed class AgentLoop(AgentLoopServices services)
         }
     }
 
-    private async Task<ToolResult> SpillAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
+    /// <summary>The floor one call keeps once the turn's budget is spent: room for a file's head and the line to continue from.</summary>
+    private const int MinInlineChars = 4_000;
+
+    /// <summary>
+    /// How many characters each call of a batch of <paramref name="calls"/> may put inline. The turn's remaining budget is
+    /// divided by the batch size, so a batch cannot overspend it however many calls the model issued at once, and the floor
+    /// keeps the answer usable after the budget is gone (a self-bounding tool then returns its head plus the offset that
+    /// continues it). Unlimited when no budget is configured, so a host that turns it off behaves exactly as before.
+    /// </summary>
+    private int InlineAllowance(AgentInstance instance, int calls)
     {
-        var threshold = services.Options.ArtifactThresholdChars;
-        if (services.Artifacts is not { } artifacts || result.IsError || threshold <= 0)
+        var budget = services.Options.TurnToolOutputChars;
+        if (budget <= 0 || calls <= 0)
+        {
+            return int.MaxValue;
+        }
+
+        var ceiling = Math.Max(MinInlineChars, services.Options.ArtifactThresholdChars);
+        var remaining = budget - instance.TurnToolOutputChars;
+        return remaining <= MinInlineChars
+            ? MinInlineChars
+            : (int)Math.Clamp(remaining / calls, MinInlineChars, ceiling);
+    }
+
+    /// <summary>
+    /// What a batch actually added to the conversation, in call order. <c>read_artifact</c> is not counted: it is the way back
+    /// to text the budget already moved out, so charging the way back would shrink every later answer for using it.
+    /// </summary>
+    private static long AddedChars(ToolCallBlock[] calls, ContentBlock?[] results, int from, int to)
+    {
+        long total = 0;
+        for (var index = from; index < to; index++)
+        {
+            if (results[index] is not ToolResultBlock block
+                || string.Equals(calls[index].Name, ReadArtifactTool.Name, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (var content in block.Blocks)
+            {
+                if (content is TextBlock text)
+                {
+                    total += text.Text.Length;
+                }
+            }
+        }
+
+        return total;
+    }
+
+    private async Task<ToolResult> SpillAsync(AgentInstance instance, ITool tool, ToolResult result, int allowance, CancellationToken ct)
+    {
+        // The turn's remaining output budget lowers the threshold: past it, a result is spilled instead of spending the rest
+        // of the turn's room on one answer. Never below what the preview itself needs - a "cut" that keeps more than the
+        // limit would be a cut that grows the text.
+        var threshold = Math.Max(
+            Math.Min(services.Options.ArtifactThresholdChars, allowance),
+            services.Options.ArtifactPreviewChars + 1);
+        if (services.Artifacts is not { } artifacts || result.IsError || services.Options.ArtifactThresholdChars <= 0)
         {
             return result;
         }
@@ -1604,20 +1679,44 @@ public sealed class AgentLoop(AgentLoopServices services)
         var info = await artifacts
             .PutAsync(instance.SessionId, string.Concat(tool.Definition.Name, "-", instance.Id), bytes, ct)
             .ConfigureAwait(false);
-        var preview = Math.Clamp(services.Options.ArtifactPreviewChars, 0, text.Length);
-        var builder = new StringBuilder(preview + 256);
+        // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
+        // second copy nobody needs while claiming nothing was left out.
+        var preview = Math.Clamp(services.Options.ArtifactPreviewChars, 0, text.Length - 1);
         // Head and tail: the end of a command's output (an error summary, a result line) is as useful as its start.
         var head = preview - preview / 2;
         var tail = preview / 2;
-        builder.Append(text, 0, head);
-        if (tail > 0)
+        // Cut on character boundaries - half a surrogate pair arrives at the provider as an escape it cannot decode.
+        if (head > 0 && char.IsLowSurrogate(text[head]))
         {
-            builder.Append("\n[… ").Append(text.Length - head - tail).Append(" characters omitted …]\n").Append(text, text.Length - tail, tail);
+            head--;
         }
 
-        builder.Append("\n\n[output truncated:").Append(bytes.Length).Append(" bytes stored as artifact '").Append(info.Id)
-            .Append("'. Read it with the read_artifact tool: artifact_id \"").Append(info.Id)
-            .Append("\", offset, length.]");
+        var tailStart = text.Length - tail;
+        if (tail > 0 && char.IsLowSurrogate(text[tailStart]))
+        {
+            tailStart--;
+        }
+
+        if (tailStart < head)
+        {
+            tailStart = head;
+        }
+
+        var lines = SpillNote.LineCount(text);
+        var builder = new StringBuilder(preview + 256);
+        builder.Append(text, 0, head);
+        if (tailStart > head)
+        {
+            builder.Append("\n[… cut …]\n").Append(text, tailStart, text.Length - tailStart);
+        }
+
+        builder.Append("\n\n").Append(SpillNote.Render(
+            info.Id,
+            head,
+            text.Length - tailStart,
+            text.Length,
+            lines,
+            lines > 400 ? -400 : 1));
         var spilled = new List<ContentBlock> { new TextBlock(builder.ToString()) };
         spilled.AddRange(result.Blocks.OfType<ImageBlock>());
         return new ToolResult(spilled, result.IsError);
