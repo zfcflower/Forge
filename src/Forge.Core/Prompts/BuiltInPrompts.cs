@@ -20,7 +20,7 @@ public static class BuiltInPrompts
         - Use the tools declared for this run; when a shell tool is declared, reach for it only for what the file tools do not cover, and follow its own declaration.
         - Read a file before editing it. Never guess at file contents, APIs, or command output; use your tools to find out.
         - Run the project's own checks (build, tests, lint) before calling work done.
-        - Report what changed, how you verified it, and anything left open. Never claim work you did not do.
+        - Lead with the conclusion and what is still unresolved. Unless a failure matters or the user asked for it, leave out the steps you took and anything the receipt already says. Never claim work you did not do.
         """;
 
     /// <summary>
@@ -37,6 +37,6 @@ public static class BuiltInPrompts
         - Use the tools declared for this run; when a shell tool is declared, reach for it only for what the file tools do not cover, and follow its own declaration.
         - Read a file before editing it. Never guess at file contents, APIs, or command output; use your tools to find out.
         - Run the project's own checks (build, tests, lint) before calling work done.
-        - Report what changed, how you verified it, and anything left open. Never claim work you did not do.
+        - Lead with the conclusion and what is still unresolved. Unless a failure matters or the user asked for it, leave out the steps you took and anything the receipt already says. Never claim work you did not do.
         """;
 }

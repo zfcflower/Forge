@@ -31,8 +31,9 @@ public sealed class ReadContextTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read a turn of this session back in full: its task and the answer it produced. The turn number is the turn= of " +
-        "the receipt line under an answer; a [compacted: …] block names the turns it stands in for.",
+        "Read a turn of this session back: its task and the answer it produced, in the same form the request gives a " +
+        "finished turn. The turn number is the turn= of the receipt line under an answer; a [compacted: …] block names " +
+        "the turns it stands in for.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -86,6 +87,8 @@ public sealed class ReadContextTool : ITool
                 break;
             }
 
+            // The same entry the request carries, which is what makes this the way back to a turn the fold replaced: one
+            // renderer, so a turn read here and a turn read in the request can never disagree.
             builder.Append(ManagedContext.RenderEntry(row)).Append("\n\n");
             count++;
         }
