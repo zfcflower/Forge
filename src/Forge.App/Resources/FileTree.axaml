@@ -1,0 +1,80 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:vm="using:Forge.App.ViewModels"
+                    xmlns:wc="using:Forge.App.Workbench.Controls">
+  <!-- The file tree's row anatomy, shared by every panel that lists files: the files panel's 全部 tab and the artifacts
+       panel. One template means the two trees cannot drift apart in indentation, icons, hit target or the named dot.
+       The tree itself (virtualized flat list + one row menu) is Views/FileTreeList.cs. -->
+
+  <!-- One indent step, sized by the mark; the guide line is centred in the chevron slot so it lines up under the
+       ancestor's chevron. -->
+  <DataTemplate x:Key="IndentGuideTemplate" x:DataType="vm:IndentMark">
+    <Border Width="{Binding Step}" VerticalAlignment="Stretch">
+      <Grid VerticalAlignment="Stretch">
+        <!-- The line sits 11 px into the step: the row's chevron box is 6 px of inset plus a 10 px box, so 11 is the
+             centre of the ancestor's chevron (and of the icon block that follows it). Centring it in a 8 px column put
+             it 7 px to the left of that column and the guides missed the rows they belong to. -->
+        <Border Width="1"
+                Margin="11,0,0,0"
+                HorizontalAlignment="Left"
+                IsVisible="{Binding DrawLine}"
+                Background="{DynamicResource BorderBrush}" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="FileNodeTemplate" x:DataType="vm:FileNodeViewModel">
+    <Border Classes="tree-row">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <ItemsControl Grid.Column="0"
+                      VerticalAlignment="Stretch"
+                      ItemsSource="{Binding Guides}"
+                      ItemTemplate="{StaticResource IndentGuideTemplate}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
+        <Border Grid.Column="1" Classes="tree-row-content">
+          <Button Classes="tree-row-hit"
+                  Command="{Binding ToggleCommand}"
+                  AutomationProperties.AutomationId="file-row"
+                  AutomationProperties.Name="{Binding Name}">
+            <Grid ColumnDefinitions="Auto,Auto,*">
+              <Border Grid.Column="0" Width="10" Margin="6,0,0,0">
+                <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                               Classes="tree-chevron"
+                               Rotated="{Binding ChevronRotated}"
+                               IsVisible="{Binding IsDirectory}"
+                               Width="12"
+                               Height="12"
+                               HorizontalAlignment="Center" />
+              </Border>
+              <wc:FluentIcon Grid.Column="1"
+                             Classes="tree-icon"
+                             Data="{Binding Icon}"
+                             Margin="6,0,4,0" />
+              <TextBlock Grid.Column="2"
+                         Text="{Binding Name}"
+                         TextWrapping="NoWrap"
+                         VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" />
+            </Grid>
+          </Button>
+        </Border>
+        <!-- The artifacts panel's dot: this file is one a reply of the session pointed at. The files tree never names a
+             path, so the row keeps the column and draws nothing. -->
+        <Ellipse Grid.Column="2"
+                 Width="6"
+                 Height="6"
+                 Margin="0,0,8,0"
+                 VerticalAlignment="Center"
+                 Fill="{DynamicResource BrandActionBrush}"
+                 IsVisible="{Binding IsNamed}"
+                 AutomationProperties.AutomationId="file-row-named"
+                 AutomationProperties.Name="{Binding RelativePath}" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+</ResourceDictionary>

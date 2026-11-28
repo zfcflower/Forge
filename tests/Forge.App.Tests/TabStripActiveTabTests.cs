@@ -19,7 +19,7 @@ public sealed class TabStripActiveTabTests
     [Fact]
     public Task Activating_a_clipped_tab_scrolls_it_into_the_strip() => SharedUi.RunAsync(() =>
     {
-        using var layout = new WorkbenchLayout(new object(), new object(), new object(), new object(), new object());
+        using var layout = new WorkbenchLayout(new object(), new object(), new object(), new object(), new object(), new object());
         var window = new Window { Width = 560, Height = 420, Content = new WorkbenchHost { Layout = layout } };
         window.Show();
         SharedUi.Settle(window);

@@ -237,6 +237,9 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     /// <summary>The decoder behind lazily loaded previews; it may be replaced.</summary>
     internal static IImageCodec Codec { get; set; } = AvaloniaImageCodec.Instance;
 
+    /// <summary>See <c>FileChipViewModel.Workspace</c>: where this picture's file copy belongs.</summary>
+    internal string? Workspace { get; init; }
+
     public ImageBlock Block { get; }
 
     public long EncodedBytes { get; }
@@ -290,23 +293,32 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     }
 }
 
-/// <summary>One image waiting in the composer: a thumbnail, its size caption and a remove button.</summary>
-internal sealed class PendingImageViewModel : ImageThumbnailViewModel
+/// <summary>One image waiting in the composer: a thumbnail, its size caption, a remove button and the click that previews it.</summary>
+internal sealed class PendingImageViewModel : ImageThumbnailViewModel, IAttachmentFile
 {
     public PendingImageViewModel(ImageBlock block, long encodedBytes, Bitmap? thumbnail, Action<PendingImageViewModel> remove)
         : base(block, encodedBytes, thumbnail)
     {
         ArgumentNullException.ThrowIfNull(remove);
         RemoveCommand = new RelayCommand(() => remove(this));
+        OpenCommand = new AsyncRelayCommand(_ => AttachmentOpener.OpenAsync(this));
     }
 
     public RelayCommand RemoveCommand { get; }
+
+    /// <summary>Previews the picture in FORGE's own preview, exactly as a picture of a sent message is.</summary>
+    public AsyncRelayCommand OpenCommand { get; }
+
+    AttachmentKind IAttachmentFile.Kind => AttachmentKind.Image;
+
+    string? IAttachmentFile.Materialize() => AttachmentFiles.Materialize(Block, Workspace);
 }
 
-/// <summary>One image of a sent user message in the transcript: its thumbnail, and the click that opens it.</summary>
-internal sealed class TranscriptImageViewModel : ImageThumbnailViewModel, IAttachmentFile
+/// <summary>An image of a message - a sent bubble in the transcript, or a chip waiting above the input: its thumbnail, and the
+/// click that opens it.</summary>
+internal sealed class MessageImageViewModel : ImageThumbnailViewModel, IAttachmentFile
 {
-    public TranscriptImageViewModel(ImageBlock block)
+    public MessageImageViewModel(ImageBlock block)
         : base(block, ContentPlaceholders.DecodedLength(block.Data), thumbnail: null)
     {
         OpenCommand = new AsyncRelayCommand(_ => AttachmentOpener.OpenAsync(this));
@@ -317,5 +329,5 @@ internal sealed class TranscriptImageViewModel : ImageThumbnailViewModel, IAttac
 
     AttachmentKind IAttachmentFile.Kind => AttachmentKind.Image;
 
-    string? IAttachmentFile.Materialize() => AttachmentFiles.Materialize(Block);
+    string? IAttachmentFile.Materialize() => AttachmentFiles.Materialize(Block, Workspace);
 }

@@ -14,8 +14,9 @@ using Forge.App.Localization;
 namespace Forge.App.Workbench.Controls;
 
 /// <summary>
-/// A window of its own for one <see cref="FloatingItem"/>: a tab, or the files panel with the preview group on its left.
-/// The window owns only geometry and the dock button — content comes from the same view models and data templates.
+/// A window of its own for one <see cref="FloatingItem"/>: a tab, or one page of the inspector's files/artifacts group with the
+/// preview group on its left. The window owns only geometry and the dock button — content comes from the same view models and
+/// data templates.
 /// </summary>
 internal sealed class FloatingPanelWindow : Window
 {
@@ -145,7 +146,7 @@ internal sealed class FloatingPanelWindow : Window
     {
         var grid = new Grid { RowDefinitions = new RowDefinitions($"{PanelChrome.TitleBarHeight},*") };
         grid.Children.Add(BuildTitleBar());
-        var body = item.Tab is { } tab ? BuildTabBody(tab) : BuildFilesBody();
+        var body = BuildPageBody();
         Grid.SetRow(body, 1);
         grid.Children.Add(body);
 
@@ -190,18 +191,17 @@ internal sealed class FloatingPanelWindow : Window
         AutomationProperties.SetName(dock, ShellStrings.DockBack);
         dock.Click += OnDockClick;
         dockButton = dock;
-        titleLabel = label;
 
-        var filesPanel = item.FilesPanel;
-        var content = new Grid { ColumnDefinitions = new ColumnDefinitions(filesPanel is null ? "*,Auto" : "*,Auto,Auto") };
+        // A page window keeps the title row the files panel had before the group existed: the page's name, the group's tools,
+        // the dock button - the preview column beside it already says which page this is.
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
         content.Children.Add(label);
-
-        var dockColumn = 1;
-        if (filesPanel is not null)
+        titleLabel = label;
+        if (item.Tab.Group is { } owner)
         {
             var tools = new ItemsControl
             {
-                ItemsSource = filesPanel.HeaderTools,
+                ItemsSource = owner.HeaderTools,
                 ItemTemplate = new HeaderToolTemplate(),
                 Margin = new Thickness(0, 0, 2, 0),
                 HorizontalAlignment = HorizontalAlignment.Right,
@@ -214,10 +214,9 @@ internal sealed class FloatingPanelWindow : Window
             };
             Grid.SetColumn(tools, 1);
             content.Children.Add(tools);
-            dockColumn = 2;
         }
 
-        Grid.SetColumn(dock, dockColumn);
+        Grid.SetColumn(dock, 2);
         content.Children.Add(dock);
         bar.Child = content;
 
@@ -228,78 +227,71 @@ internal sealed class FloatingPanelWindow : Window
 
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e) => WindowCaption.Handle(this, e);
 
-    private Control BuildTabBody(TabModel tab)
+    /// <summary>
+    /// The window's body: the page on the right and, when it rode along, the preview column on the left. A tab that did not take
+    /// the preview column fills the window on its own, with no empty gap where that column would be.
+    /// </summary>
+    private Control BuildPageBody()
     {
         tabContent = new ContentControl
         {
-            Content = tab.Content,
+            Content = item.Tab.Content,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
-        tab.PropertyChanged += OnTabChanged;
-        watchedTab = tab;
-        return tabContent;
-    }
+        item.Tab.PropertyChanged += OnTabChanged;
+        watchedTab = item.Tab;
 
-    private Control BuildFilesBody()
-    {
+        if (item.PreviewTabs is not { } preview)
+        {
+            return tabContent;
+        }
+
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"Auto,{WorkbenchMetrics.PanelSplitterWidth},*") };
 
-        if (item.PreviewTabs is { } preview)
+        previewContent = new ContentControl
         {
-            previewContent = new ContentControl
-            {
-                Content = preview.ActiveTab?.Content,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Stretch,
-            };
-            var strip = new PanelTabStrip { Layout = layout, Group = preview, Height = PanelChrome.TitleBarHeight };
-            var column = new Grid { RowDefinitions = new RowDefinitions($"{PanelChrome.TitleBarHeight},*") };
-            column.Children.Add(strip);
-            Grid.SetRow(previewContent, 1);
-            column.Children.Add(previewContent);
-
-            previewColumn = new Border
-            {
-                Child = column,
-                IsVisible = preview.HasDockedTab,
-            };
-            grid.Children.Add(previewColumn);
-
-            preview.PropertyChanged += OnPreviewChanged;
-            preview.Tabs.CollectionChanged += OnPreviewTabsChanged;
-            watchedPreview = preview;
-            SubscribePreviewTabs(preview.Tabs);
-            RefreshPreviewWidth();
-        }
-
-        var files = new ContentControl
-        {
-            Content = item.FilesPanel?.Content,
+            Content = preview.ActiveTab?.Content,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
-        Grid.SetColumn(files, 2);
-        grid.Children.Add(files);
+        var strip = new PanelTabStrip { Layout = layout, Group = preview, Height = PanelChrome.TitleBarHeight };
+        var column = new Grid { RowDefinitions = new RowDefinitions($"{PanelChrome.TitleBarHeight},*") };
+        column.Children.Add(strip);
+        Grid.SetRow(previewContent, 1);
+        column.Children.Add(previewContent);
 
-        if (item.PreviewTabs is { } previewGroup)
+        previewColumn = new Border
         {
-            // The line between the preview and the files column is the same splitter the docked inspector uses: it draws the
-            // 1 px line itself and the drag writes the shared PreviewWidth, so both hosts agree on that width. It stays the
-            // last child and is centred in the 1 px column, so its 6 px hit band lies over both neighbours and takes the
-            // press as the docked one does, without pushing the columns apart.
-            previewSplitter = new PanelSplitter
-            {
-                Layout = layout,
-                Kind = PanelSplitterKind.Preview,
-                PreviewOnLeft = true,
-                IsVisible = previewGroup.HasDockedTab,
-                Width = WorkbenchMetrics.SplitterHitWidth,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            Grid.SetColumn(previewSplitter, 1);
-            grid.Children.Add(previewSplitter);
-        }
+            Child = column,
+            IsVisible = preview.HasDockedTab,
+        };
+        grid.Children.Add(previewColumn);
+
+        preview.PropertyChanged += OnPreviewChanged;
+        preview.Tabs.CollectionChanged += OnPreviewTabsChanged;
+        watchedPreview = preview;
+        SubscribePreviewTabs(preview.Tabs);
+        RefreshPreviewWidth();
+
+        Grid.SetColumn(tabContent, 2);
+        grid.Children.Add(tabContent);
+
+        // The line between the preview and the page is the same splitter the docked inspector uses: it draws the 1 px line
+        // itself and the drag writes the shared PreviewWidth, so both hosts agree on that width. It stays the last child and is
+        // centred in the 1 px column, so its 6 px hit band lies over both neighbours and takes the press as the docked one does,
+        // without pushing the columns apart.
+        previewSplitter = new PanelSplitter
+        {
+            Layout = layout,
+            Kind = PanelSplitterKind.Preview,
+            PreviewOnLeft = true,
+            IsVisible = preview.HasDockedTab,
+            Width = WorkbenchMetrics.SplitterHitWidth,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        Grid.SetColumn(previewSplitter, 1);
+        grid.Children.Add(previewSplitter);
 
         return grid;
     }
@@ -341,8 +333,8 @@ internal sealed class FloatingPanelWindow : Window
     }
 
     /// <summary>
-    /// The dock button's text and the files panel's heading are built in code, so this window reads them again on a
-    /// language switch; a tab's title is content and is left as it is (the files panel has no such title).
+    /// The dock button's text and the window's own title are built in code, so this window reads them again on a language
+    /// switch; a tab's title is content and is left as it is.
     /// </summary>
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
@@ -360,13 +352,13 @@ internal sealed class FloatingPanelWindow : Window
             AutomationProperties.SetName(button, ShellStrings.DockBack);
         }
 
-        if (item.Tab is null && titleLabel is not null)
+        if (titleLabel is not null)
         {
             titleLabel.Text = WindowTitle;
         }
     }
 
-    private string WindowTitle => item.Tab?.Title ?? ShellStrings.FilesTitle;
+    private string WindowTitle => item.Tab.Title;
 
     private void OnTabChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -379,6 +371,11 @@ internal sealed class FloatingPanelWindow : Window
         {
             Title = tab.Title;
             AutomationProperties.SetName(this, tab.Title);
+            if (titleLabel is not null)
+            {
+                // The row's own label is what the user reads: a language switch retitles the tab and this window has to follow.
+                titleLabel.Text = tab.Title;
+            }
         }
 
         if (tabContent is not null && e.PropertyName == nameof(TabModel.Content))

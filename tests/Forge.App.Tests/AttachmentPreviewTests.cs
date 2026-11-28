@@ -52,7 +52,7 @@ public sealed class AttachmentPreviewTests
     {
         using var openers = new Openers();
         var image = new ImageBlock("image/png", Convert.ToBase64String(Png));
-        var tile = new TranscriptImageViewModel(image);
+        var tile = new MessageImageViewModel(image);
 
         await AttachmentOpener.OpenAsync(tile);
 
@@ -68,7 +68,7 @@ public sealed class AttachmentPreviewTests
     {
         using var openers = new Openers();
         var block = TextAttachment.Create("notes.md", "# the attached heading");
-        var chip = new TranscriptFileViewModel(block, "notes.md", AttachmentKind.Text, "text/plain", 20);
+        var chip = new MessageFileViewModel(block, "notes.md", AttachmentKind.Text, "text/plain", 20);
 
         await AttachmentOpener.OpenAsync(chip);
 
@@ -83,7 +83,7 @@ public sealed class AttachmentPreviewTests
     {
         using var openers = new Openers();
         var block = new FileBlock("application/pdf", Convert.ToBase64String("%PDF-1.4 the report"u8), "quarterly.pdf");
-        var chip = new TranscriptFileViewModel(block, "quarterly.pdf", AttachmentKind.Pdf, "application/pdf", 19);
+        var chip = new MessageFileViewModel(block, "quarterly.pdf", AttachmentKind.Pdf, "application/pdf", 19);
 
         await AttachmentOpener.OpenAsync(chip);
 

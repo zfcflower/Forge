@@ -24,6 +24,7 @@
         <ResourceInclude Source="avares://Forge.App/Resources/Icons.axaml" />
         <ResourceInclude Source="avares://Forge.App/Resources/Tokens.axaml" />
         <ResourceInclude Source="avares://Forge.App/Resources/Workbench.axaml" />
+        <ResourceInclude Source="avares://Forge.App/Resources/FileTree.axaml" />
       </ResourceDictionary.MergedDictionaries>
       <!-- The user-requested accent of the round marker: a deep Tiffany blue, readable on both theme variants. -->
       <SolidColorBrush x:Key="TiffanyInkBrush" Color="#1B9EAA" />
@@ -61,6 +62,9 @@
     </DataTemplate>
     <DataTemplate DataType="vm:SpecTreeViewModel" x:DataType="vm:SpecTreeViewModel">
       <views:SpecTreeToolView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ArtifactsPanelViewModel" x:DataType="vm:ArtifactsPanelViewModel">
+      <views:ArtifactsToolView />
     </DataTemplate>
     <DataTemplate DataType="vm:ProblemsPanelViewModel" x:DataType="vm:ProblemsPanelViewModel">
       <views:ProblemsPanelView />
@@ -438,7 +442,7 @@
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:TranscriptImageViewModel">
+            <DataTemplate x:DataType="vm:MessageImageViewModel">
               <!-- A click opens the picture in FORGE's own preview: its bytes become a file under the temp folder first. -->
               <Button Classes="attachment-tile"
                       Margin="6,0,0,4"
@@ -468,7 +472,7 @@
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:TranscriptFileViewModel">
+            <DataTemplate x:DataType="vm:MessageFileViewModel">
               <!-- A text or source file opens in the editor; a PDF, audio or video goes to the system's own application. -->
               <Button Classes="attachment-tile"
                       Margin="6,0,0,4"

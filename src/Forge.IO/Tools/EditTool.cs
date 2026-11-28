@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
 
@@ -70,6 +71,11 @@ public sealed class EditTool : ToolBase, IToolCallScope
         var limit = Math.Clamp(options().EditMaxFileBytes, 1, ToolOptions.MaxEditMaxFileBytes);
         var root = Root(context);
         var path = WorkspacePath.Resolve(root, requested, rootIsReal: false, context.OutOfWorkspaceAllowed);
+        // A temporary target is refused here as well: editing a file there loses the edit with the process.
+        if (TemporaryFolders.Swallows(path, root))
+        {
+            return new ToolResult(TemporaryRefusal.Text(Definition.Name, FileOps.Display(root, path)), IsError: true);
+        }
         var display = FileOps.Display(root, path);
         if (Directory.Exists(path))
         {

@@ -245,7 +245,8 @@ internal sealed class QueuedMessageViewModel : ObservableObject
         bool isInterjection,
         Action<QueuedMessageViewModel> withdraw,
         IReadOnlyList<ContentBlock>? attachments = null,
-        Interjection? interjection = null)
+        Interjection? interjection = null,
+        string? workspace = null)
     {
         ArgumentNullException.ThrowIfNull(withdraw);
         Text = text;
@@ -253,14 +254,16 @@ internal sealed class QueuedMessageViewModel : ObservableObject
         IsInterjection = isInterjection;
         Interjection = interjection;
         WithdrawCommand = new RelayCommand(() => withdraw(this));
+        (Images, Files) = MessageAttachmentTiles.Build(Attachments, workspace);
     }
 
     public QueuedMessageViewModel(
         ComposerPrompt prompt,
         bool isInterjection,
         Action<QueuedMessageViewModel> withdraw,
-        Interjection? interjection = null)
-        : this(prompt.Text, isInterjection, withdraw, prompt.Attachments, interjection)
+        Interjection? interjection = null,
+        string? workspace = null)
+        : this(prompt.Text, isInterjection, withdraw, prompt.Attachments, interjection, workspace)
     {
         Orchestration = prompt.Orchestration;
         Mentions = prompt.Mentions;
@@ -273,11 +276,15 @@ internal sealed class QueuedMessageViewModel : ObservableObject
 
     public bool HasAttachments => Attachments.Count > 0;
 
-    /// <summary>"Images ×2" when only images are attached, "Attachments ×3" otherwise; empty without attachments.</summary>
-    public string AttachmentsLabel =>
-        Attachments.Count == 0 ? string.Empty
-        : Attachments.All(static block => block is ImageBlock) ? ImageStrings.Count(Attachments.Count)
-        : AttachmentStrings.Count(Attachments.Count);
+    /// <summary>The images the message carries, as clickable thumbnails on the chip.</summary>
+    public IReadOnlyList<MessageImageViewModel> Images { get; }
+
+    public bool HasImages => Images.Count > 0;
+
+    /// <summary>The other attachments the message carries, as clickable chips.</summary>
+    public IReadOnlyList<MessageFileViewModel> Files { get; }
+
+    public bool HasFiles => Files.Count > 0;
 
     /// <summary>The message as it will be sent, its session mentions included.</summary>
     public ComposerPrompt Prompt => new(Text, Attachments, Orchestration) { Mentions = Mentions };
@@ -307,11 +314,7 @@ internal sealed class QueuedMessageViewModel : ObservableObject
 
     public RelayCommand WithdrawCommand { get; }
 
-    public void RefreshText()
-    {
-        OnPropertyChanged(nameof(Label));
-        OnPropertyChanged(nameof(AttachmentsLabel));
-    }
+    public void RefreshText() => OnPropertyChanged(nameof(Label));
 }
 
 /// <summary>

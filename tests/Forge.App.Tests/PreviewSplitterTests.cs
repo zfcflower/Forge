@@ -25,7 +25,7 @@ public sealed class PreviewSplitterTests
         layout.OpenTab(layout.PreviewTabs, "file:a.cs", TabKind.FilePreview, new object(), "a.cs");
         var (window, _) = Place(layout);
 
-        layout.FloatFilesPanel();
+        layout.FloatTab(layout.FilesTab);
         SharedUi.Settle(window);
         var floating = window.OwnedWindows.Single();
         var splitter = floating.GetVisualDescendants().OfType<PanelSplitter>().Single();
@@ -88,7 +88,7 @@ public sealed class PreviewSplitterTests
     });
 
     private static WorkbenchLayout NewLayout() =>
-        new(new object(), new object(), new object(), new object(), new object());
+        new(new object(), new object(), new object(), new object(), new object(), new object());
 
     private static (Window Window, WorkbenchHost Host) Place(WorkbenchLayout layout)
     {

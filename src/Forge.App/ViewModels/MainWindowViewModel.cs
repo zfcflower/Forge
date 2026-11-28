@@ -187,6 +187,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private Review.ReviewServices? reviewServices;
     private PanelToolButton? openChangesTool;
+    private readonly FileClipboard fileClipboard;
     private PanelToolButton? addProjectTool;
     private PanelToolButton? refreshProjectsTool;
     private PanelToolButton? newGeneralSessionTool;
@@ -303,6 +304,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ConfirmGitRowActionAsync,
             DescribePullRequestAsync,
             OpenChecksForPullRequest);
+        // One clipboard for both inspector trees: a report copied in the artifacts page pastes beside a source file.
+        fileClipboard = new FileClipboard();
         Files = new FilesPanelViewModel(
             composition.Git,
             path => OpenFile(path, newTab: false),
@@ -312,11 +315,20 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             changeReview: Changes,
             gitSync: GitSync,
             reveal: RevealAsync,
-            trash: (path, ct) => composition.Trash.MoveToTrashAsync(path, ct));
+            trash: (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
+            clipboard: fileClipboard);
         Services.EditorFileOpener.Handler = path => OpenFile(path, newTab: false);
         Todos = new TodoListViewModel(composition.Todos, composition.TodoStepCommitter);
         Reviews = new ReviewPanelViewModel(reviews, path => ShowChangesAsync(path));
         Specs = new SpecTreeViewModel(root => new SpecGraph(root), path => OpenFile(path, newTab: false));
+        Artifacts = new ArtifactsPanelViewModel(
+            // The named set is what the agent's own replies point at: one read of this session's messages, nothing cached.
+            (sessionId, ct) => SessionRepliesAsync(sessionId, ct),
+            path => OpenFile(path, newTab: false),
+            RevealAsync,
+            (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
+            fileClipboard,
+            path => OpenFile(path, newTab: true));
 
         // One aggregator for every language session of the app: the pool spans workspaces, so the list does too. Null when
         // there is no editor layer at all (a headless composition), and the panel then simply has nothing to show.
@@ -324,7 +336,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Problems = new ProblemsPanelViewModel(problemsDiagnostics, OpenProblem);
         ShowChangesCommand = new RelayCommand(() => ShowChangesAsync(null));
         NewTerminalCommand = new RelayCommand(OpenTerminal);
-        Workbench = new WorkbenchLayout(Projects, Files, Todos, Reviews, Specs, GeneralChats, Problems);
+        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Problems);
         terminals = new TerminalWorkbench(
             Workbench,
             composition.Preferences,
@@ -343,7 +355,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ShellStrings.OpenChangesTooltip,
             "IconChangesDocument",
             ShowChangesCommand);
-        Workbench.FilesPanel.HeaderTools.Add(openChangesTool);
+        Workbench.InspectorFiles.HeaderTools.Add(openChangesTool);
         // Each left-column panel keeps its own tools in its title bar: the panel chrome owns the bar, so a toolbar inside the
         // body would read as a second, broken title row. General chats add a chat, projects add a project and refresh the tree.
         addProjectTool = CreateAddProjectTool();
@@ -430,6 +442,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public ProblemsPanelViewModel Problems { get; }
 
     public SpecTreeViewModel Specs { get; }
+
+    /// <summary>The artifacts tree: what the agent produced for the user, per session or across the project.</summary>
+    public ArtifactsPanelViewModel Artifacts { get; }
 
     public ChangesViewModel Changes { get; }
 
@@ -1295,6 +1310,37 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ActiveSession = fallback;
         }
     }
+
+    /// <summary>
+    /// What this session's assistant messages say: the text the artifacts panel matches a file against to decide whether the
+    /// agent pointed at it. Read off the dispatcher, one pass, and a failure answers nothing rather than failing the panel.
+    /// </summary>
+    private Task<IReadOnlyList<string>> SessionRepliesAsync(string sessionId, CancellationToken ct) =>
+        BackgroundRead.RunAsync(
+            async token =>
+            {
+                var texts = new List<string>();
+                await foreach (var stored in composition.Sessions
+                                   .ReadAsync(sessionId, 1, null, token)
+                                   .ConfigureAwait(false))
+                {
+                    if (stored.Message.Role != MessageRole.Assistant)
+                    {
+                        continue;
+                    }
+
+                    foreach (var block in stored.Message.Content)
+                    {
+                        if (block is TextBlock text && text.Text.Length > 0)
+                        {
+                            texts.Add(text.Text);
+                        }
+                    }
+                }
+
+                return (IReadOnlyList<string>)texts;
+            },
+            ct);
 
     /// <summary>One session row for the batch above; a store failure skips that tab instead of failing the whole restore.</summary>
     private static async Task<SessionInfo?> ReadSessionRowAsync(ISessionStore store, string sessionId)
@@ -3068,6 +3114,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             Todos.Attach(null);
             Reviews.Attach(PanelContext.Empty);
             Specs.Attach(PanelContext.Empty);
+            Artifacts.Attach(PanelContext.Empty);
             GitSync.Attach(PanelContext.Empty);
             // Same tail as the non-empty path: the finished menu, the sub-agent tabs and the tree's current row go together.
             SyncSubAgentRegion();
@@ -3088,6 +3135,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Todos.Attach(session.SessionId);
         Reviews.Attach(context);
         Specs.Attach(context);
+        Artifacts.Attach(context);
         GitSync.Attach(context);
         ReapplyReviewOwners();
         SyncSubAgentRegion();
@@ -3775,7 +3823,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        var tools = Workbench.FilesPanel.HeaderTools;
+        var tools = Workbench.InspectorFiles.HeaderTools;
         var index = tools.IndexOf(existing);
         if (index < 0)
         {
@@ -3901,6 +3949,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Projects.Dispose();
         GeneralChats.Dispose();
         Files.Dispose();
+        Artifacts.Dispose();
         Changes.Dispose();
         Todos.Dispose();
         Reviews.Dispose();

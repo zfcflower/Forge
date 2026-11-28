@@ -229,7 +229,7 @@ internal sealed partial class MainWindowViewModel : IPaletteHost
                 Workbench.ToggleMinimize(Workbench.ProjectPanel);
                 break;
             case PaletteCommandIds.ToggleFiles:
-                Workbench.ToggleMinimize(Workbench.FilesPanel);
+                Workbench.ToggleMinimize(Workbench.InspectorFiles);
                 break;
             case PaletteCommandIds.TogglePreview:
                 Workbench.TogglePreviewCoverMain();

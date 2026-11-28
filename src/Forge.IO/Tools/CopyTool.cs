@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
 
@@ -48,6 +49,10 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
         }
 
         var destination = FileOps.ResolveTarget(root, to, context.OutOfWorkspaceAllowed);
+        if (TemporaryFolders.Swallows(destination, root))
+        {
+            return new ToolResult(TemporaryRefusal.Text(Definition.Name, FileOps.Display(root, destination)), IsError: true);
+        }
         var pairs = new List<(string Source, string Target)>();
         if (into)
         {

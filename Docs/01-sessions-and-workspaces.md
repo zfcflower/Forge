@@ -24,6 +24,17 @@
 - 稀疏检出只在项目行“+”的新建工作区对话框中提供：`git worktree add --no-checkout` → `sparse-checkout set --cone` → `checkout`，任一步失败收回本次创建。
 - 分叉/合并/移除等生命周期动作的 git 原语在 `Forge.Workspace`；会话记录与事务在 `forge.db`。
 
+### 工作区里的两个约定目录
+
+| 目录 | 内容 | git |
+|---|---|---|
+| `.forge/` | 配置：`AGENTS.md`（项目层提示词）、`mcp.json`、`prompts/`·`commands/`·`agents/`、`screenshots.json` | 由仓库自己决定，通常提交 |
+| `.forge/context/` | Agent 给**用户**的产物：`reports/`、`mockups/`、`data/`、`attachments/`、`_work/`（草稿，可重建） | **不进 git**：session 解析时 `WorkspaceSeed`（`Forge.IO`）建好这棵树并写一个内容为 `*` 的 `.gitignore`；已存在的 `.gitignore` 不重写 |
+
+- seed 只尝试一次、失败不阻塞会话（只读检出、被文件占位都返回 false，需要它的那次写入会自己报错）。
+- 提示词里的路径是 `WorkspaceLayout` 的常量插值，与 seed 用的目录同源，不会漂移；路径本身就是用户在回复里点开的入口（`LinkTarget`）。
+- 写进 `.forge/context/` 不受工作区外审批约束（它就在工作区里）；写到**系统临时目录**会被直接拒绝——`write`/`edit`/`copy`/`move` 按目标路径判定，`bash` 按命令文本里是否点名临时路径判定，它们给同一段“该写哪里”的文案（见 `Forge.IO/SPEC.md`「读与写」）；工作区自己位于临时目录时不受影响。
+
 ## 1.3 只读查看与“恢复会话”
 
 - 打开会话从不改状态；非 `Active` 会话（历史行、按 id 打开、已归档、已删除）开成**只读标签**：不建 `SessionRuntime`，子 Agent 经 `ChildQuery` 回放，**不显示输入区**（composer 与旧只读条都不出现，标签只有转录；恢复会话入口在树的右键菜单）。

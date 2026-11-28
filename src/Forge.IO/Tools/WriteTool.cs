@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
 
@@ -41,6 +42,13 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
         if (Directory.Exists(path))
         {
             return new ToolResult($"{Definition.Name}: '{display}' is a directory.", IsError: true);
+        }
+
+        // The one accident worth refusing outright: a file written into a temporary folder is gone when the process is, and the
+        // user never sees it. A workspace that itself lives under a temp folder (an automation run) is not this case.
+        if (TemporaryFolders.Swallows(path, root))
+        {
+            return new ToolResult(TemporaryRefusal.Text(Definition.Name, display), IsError: true);
         }
 
         long written;

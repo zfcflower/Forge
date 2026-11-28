@@ -48,6 +48,13 @@ parent: forge-architecture
 ### 读与写
 
 - **`read` 有界且按字节算。** 默认窗口 2000 行 / 256 KiB(硬上限 20000 行 / 1 MiB)。行窗口走流式跳过与截取:读 100 行不会把 100 MiB 读进内存(本机实测三种大小的分配都在 14–16 KB)。行号右对齐,宽度按本次窗口最后一行算;表头只在**整读**时写 `<path>: N lines`(N 就是文件行数);带 `offset` 或被 `limit`/`max_bytes` 截断时改写 `<path>: lines 600–729`,`offset` 越过末尾时写 `<path>: the file ends before line N`。文件总行数不扫全文件(与“不得整体读入”冲突),所以窗口读从不声称它是多少——把窗口行数印成文件行数会被读成文件长度(生产库里 75 次截断读都带着那种表头)。单次返回另有 32,000 字符上限(等于循环的 spill 阈值,`read` 不会被转成 artifact):按整行截断,尾部给出已显示的行范围和续读的 `offset`;首行本身超过上限时只截这一行。`read`、`find`、`ls`、`grep` 都实现 `IBoundedOutputTool`,循环不再对它们的结果做 spill。
+- **临时目录一律拒绝，写工具与 shell 都算。** 判定集中在 `TemporaryFolders.Swallows(path, workspaceRoot)`（目标在工作区内时不拦——自动化会话的工作区本身就可能落在临时根里）与 `TemporaryCommand.Names(command, workspaceRoot)`；路径判定覆盖工作区外、落在 `Path.GetTempPath()`/`TMPDIR`/`TEMP`/`TMP`（POSIX 另加 `/tmp`、`/var/tmp`）之下的目标。
+  - **内置写工具**：`write`（解析路径之后、拿 `PathGate` 租约之前）、`edit`（解析之后）、`copy`/`move` 的**目标**。四者返回同一段文案（`TemporaryRefusal.Text`）：原因 + 该用 `.forge/context/_work/`、交付物放 `.forge/context/` + "路径就是用户点开的入口"。这是唯一"批准了也照样拒绝"的写：跨工作区写要用户批准，而批准换不来一个不会消失的文件。
+  - **`bash`**：命令文本里**点名**了临时路径就在启动前拒绝（`TemporaryCommand`：`/tmp`、`/var/tmp` 按路径分量边界匹配；`%TEMP%`/`%TMP%`/`%TMPDIR%`/`$TEMP`/`$TMP`/`$TMPDIR`/`${…}`、`AppData/Local/Temp` 直接命中；其余临时根按分隔符归一后比对）。扫描前先抹掉命令里出现的**本工作区根**，所以工作区自己在临时目录时（自动化、测试）不受影响；测试靠 `RecordingRunner` 断言"被拒的请求根本没启动"。
+  - **规则是"点名临时路径"，不是"写临时路径"**：区分读写要 shell 解析器，而漏判方向会留洞。代价是读临时路径同被拒（消息让重跑时换工作区路径）。
+  - **够不到的地方，明写**：裸 `mktemp`、语言运行时自己的临时文件、命令里算出来的路径（`$(… | base64 -d)`）、工具自己展开的变量。
+- **工作区产物目录的 seed(`WorkspaceSeed`)。** `EnsureArtifacts(root)` 建 `.forge/context/` 与 `reports/`、`mockups/`、`data/`、`attachments/`、`_work/`，并在 `.forge/context/.gitignore` 写入 `*`：整棵子树不进 git，且不碰仓库自己的 `.gitignore`。幂等：已存在的 `.gitignore` 不重写（用户加的例外归用户）。尽力而为：`.forge/context` 被文件占位、目录只读或写入被拒时返回 false 而不抛——会话不因一个可有可无的目录失败，真正需要它的那次写入自己会报错。目录名与 `WorkspaceLayout`（`Forge.Abstractions`）同源，和提示词里 `# Artifacts` 段插的是同一批常量。
+
 - **`read` 的整形参数(W1)。** `paths[]`(≤64,一次读多文件)、`pattern`(字面、大小写敏感的行过滤器)+ `context`(0–5,超出截图并自报)、`max_chars`(1000–32000,整份答案的预算)。规则:①`path` 与 `paths` 只能二选一,两者都缺或多都报错;②**单 `path` 且无 `pattern` 时输出与改造前逐字节相同**(热路径与既有断言都不受影响),`max_chars` 只改那个上限;③多文件/`pattern` 模式下每个文件一块,块头写 `<path>: N matching lines`(pattern 模式;窗口被截断时补 `in lines A–B`)或沿用 `<path>: N lines` / `<path>: lines A–B`,每行 `N→text`,非连续片段之间用一行 `…` 隔开;④读不到的文件**就地写一行**(`<path>: does not exist` / `is a directory` / 二进制),其余文件照常返回;全部失败才是 `IsError`;⑤预算用尽时在该文件内截断并写 `… (cut at line N by max_chars; continue that file with offset=N+1)`,其后未读到的文件汇总成 `… (K more files not returned: a, b, c; raise max_chars, read them in a smaller group, or narrow with pattern)`。`pattern` 只过滤调用方点名的文件,**不做仓库发现**:发现文件仍是 `grep` 的职责。每个被读文件在读之前照旧 stat 并记入版本账本。
 - **编码策略明确。** 嗅探 BOM(UTF-8 / UTF-16LE / UTF-16BE);无 BOM 时按 UTF-8 **严格**解码,且只严格校验前 8 KiB(此后按宽松解码,因为半行截断本就会切在多字节字符中间)。首 8 KiB 含 `0x00` 或严格解码失败的,判为二进制/非 UTF-8 并报错(带字节数),不返回乱码。
 - **`edit` 要求唯一匹配。** 0 次出现、以及多于 1 次又没给 `replace_all`,都返回错误并给出文件行数与前两处行号:猜一处是最坏的结果。匹配在归一 LF 之后做(见下一条行尾契约)。读-改-写整段持同一把 `PathGate` 租约,写回走 `AtomicFile`。
@@ -215,3 +222,4 @@ parent: forge-architecture
 - `bash` 的输出只在结束时一次性返回,不流式进 UI;`ls` 的截断发生在遍历顺序上而不是排序之后(保留的是遍历顺序的前 N 条,再排序)。
 - 已知分配成本(基准实测):`FileWalker` 约 353 B/文件(全路径 + 相对路径 + 分类);托管 `grep` 一次 1 万文件扫描分配约 82 MB、gen0 92 次,主因是每个文件 `rent + Encoding.UTF8.GetString` 整文件成串。两者都不影响内存上界(逐文件释放),但值得在需要时改成按行跨字节解码与复用相对路径缓冲。
 - 回收站服务:过期清理、容量上限、网络盘导出兜底与 jsonl 镜像联动均推迟。
+- **`.forge/context/` 不进搜索与 spec 扫描的忽略表。** 忽略机制按**目录名**匹配(`ToolOptions.IgnoredDirectories` 与 `SpecGraph` 的 `SkippedDirectories` 都是 `Contains(名字)`),表达不了"只忽略嵌套的 `.forge/context`"这种路径;把整个 `.forge` 加进去又会连带藏起 `AGENTS.md`、`prompts/` 这类该被搜到的配置。现状:该目录里的文件会被 `grep`/`find`/spec 扫描看到(有 `.gitignore(*)` 只影响 git 类工具)。要排除得由调用方用 `path`/`glob` 限定,或将来让忽略表支持相对路径。

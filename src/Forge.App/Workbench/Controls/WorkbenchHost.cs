@@ -230,7 +230,7 @@ internal sealed partial class WorkbenchHost : Panel
         {
             var inspector = regionRects[(int)RegionRole.Inspector];
             // Same width the presenter lays the column out at, so the covered area ends exactly where the files column begins.
-            var filesColumnVisible = layout.FilesPanel.IsVisible || layout.InspectorTools.IsVisible;
+            var filesColumnVisible = layout.InspectorFiles.IsVisible || layout.InspectorTools.IsVisible;
             var previewWidth = RegionPresenter.PreviewColumnWidth(layout, inspector.Width, filesColumnVisible);
             var column = layout.IsPreviewLeftOfFiles
                 ? new Rect(inspector.X, inspector.Y, previewWidth, inspector.Height)
@@ -811,7 +811,7 @@ internal sealed partial class WorkbenchHost : Panel
             return previewWidth;
         }
 
-        if (ReferenceEquals(panel, layout.FilesPanel))
+        if (ReferenceEquals(panel, layout.InspectorFiles))
         {
             return WorkbenchMetrics.DefaultInspectorWidth
                 + (layout.PreviewTabs.IsVisible ? previewWidth + WorkbenchMetrics.PanelSplitterWidth : 0);

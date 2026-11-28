@@ -194,23 +194,32 @@ public sealed class ToolPermissionTests : IDisposable
     [Fact]
     public async Task A_write_outside_the_workspace_runs_only_for_an_allowed_call()
     {
-        var target = Path.Combine(root, "outside.txt");
+        // Beside the test assembly rather than beside the temp workspace: a temporary target is refused even for an allowed
+        // call now (its file would disappear), and that rule is covered in WorkspaceArtifactsTests. This test is about the
+        // approval gate, so its target has to be a path the gate alone decides.
+        var target = Path.Combine(AppContext.BaseDirectory, $"outside-{Guid.NewGuid():n}.txt");
         var arguments = JsonSerializer.Serialize(new { path = target, content = "hi" });
+        try
+        {
+            var denied = await new WriteTool().InvokeAsync(
+                new ToolCall("call", "write", arguments),
+                new ToolContext("session", workspace),
+                TestContext.Current.CancellationToken);
+            Assert.True(denied.IsError);
+            Assert.Contains("outside the workspace", denied.Content, StringComparison.Ordinal);
+            Assert.False(File.Exists(target));
 
-        var denied = await new WriteTool().InvokeAsync(
-            new ToolCall("call", "write", arguments),
-            new ToolContext("session", workspace),
-            TestContext.Current.CancellationToken);
-        Assert.True(denied.IsError);
-        Assert.Contains("outside the workspace", denied.Content, StringComparison.Ordinal);
-        Assert.False(File.Exists(target));
-
-        var allowed = await new WriteTool().InvokeAsync(
-            new ToolCall("call", "write", arguments),
-            new ToolContext("session", workspace) { OutOfWorkspaceAllowed = true },
-            TestContext.Current.CancellationToken);
-        Assert.False(allowed.IsError, allowed.Content);
-        Assert.Equal("hi", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+            var allowed = await new WriteTool().InvokeAsync(
+                new ToolCall("call", "write", arguments),
+                new ToolContext("session", workspace) { OutOfWorkspaceAllowed = true },
+                TestContext.Current.CancellationToken);
+            Assert.False(allowed.IsError, allowed.Content);
+            Assert.Equal("hi", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            File.Delete(target);
+        }
     }
 
     [Fact]

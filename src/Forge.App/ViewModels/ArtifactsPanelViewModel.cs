@@ -1,0 +1,465 @@
+using Forge.Abstractions;
+using Forge.App.Localization;
+using Forge.App.Services;
+
+namespace Forge.App.ViewModels;
+
+/// <summary>
+/// The artifacts panel: what the agent produced for the user, as a tree of the workspace's <c>.forge/context</c> folders. Two
+/// scopes (this session's worktree, or every worktree of the project) and an eye that hides the files no reply ever pointed at.
+/// </summary>
+/// <remarks>
+/// The tree is the same <see cref="FileNodeViewModel"/> list the files panel shows: one row anatomy, one context menu, one
+/// tap-to-activate rule. Only the index differs - the artifacts live under a git-ignored folder, so the panel enumerates the
+/// paths itself and hands them to <see cref="FileIndex.FromPaths"/> instead of letting git list them.
+/// <para>Everything here is git-ignored by the folder's own seeded <c>.gitignore</c>, so the panel never asks git what changed.
+/// The named set is the paths the session's own assistant messages carry, which is the closest thing to a publish channel this
+/// product has: the reply names the path, the tree dots it.</para>
+/// </remarks>
+internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
+{
+    private readonly Func<string, CancellationToken, Task<IReadOnlyList<string>>>? replies;
+    private readonly Action<string> openFile;
+    private readonly Action<string> openInNewTab;
+    private readonly Func<string, Task> reveal;
+    private readonly Func<string, CancellationToken, Task>? trash;
+    private readonly FileClipboard clipboard;
+    private readonly FlatTree<FileNodeViewModel> tree = new();
+    private readonly HashSet<string> expandedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private PanelContext context = PanelContext.Empty;
+    private bool allSessions;
+    private bool hideUnnamed;
+    private int thisSessionCount;
+    private int allSessionsCount;
+
+    /// <summary>Serialises refreshes: a scope click, an eye click and an attach can overlap, and the tree is one collection.</summary>
+    private readonly SemaphoreSlim gate = new(1, 1);
+
+    /// <summary>One watcher per worktree's context folder: the panel has no refresh button, so a change must arrive by itself.</summary>
+    private readonly List<FileSystemWatcher> watchers = [];
+
+    /// <summary>Coalesces a burst of writes (a build of several files) into one rebuild.</summary>
+    private System.Threading.Timer? settle;
+
+    /// <summary>The UI context the watchers post through; null in a headless test, which then refreshes inline.</summary>
+    private readonly SynchronizationContext? ui = SynchronizationContext.Current;
+
+    /// <summary>The thread the tree was built on (the UI thread); a language notification from another one is not ours.</summary>
+    private readonly int uiThread = Environment.CurrentManagedThreadId;
+
+    public ArtifactsPanelViewModel(
+        Func<string, CancellationToken, Task<IReadOnlyList<string>>>? replies,
+        Action<string> openFile,
+        Func<string, Task> reveal,
+        Func<string, CancellationToken, Task>? trash,
+        FileClipboard clipboard,
+        Action<string> openInNewTab)
+    {
+        this.replies = replies;
+        this.openFile = openFile;
+        this.openInNewTab = openInNewTab;
+        this.reveal = reveal;
+        this.trash = trash;
+        this.clipboard = clipboard;
+        ToggleEyeCommand = new RelayCommand(() => HideUnnamed = !HideUnnamed);
+        ThisSessionCommand = new RelayCommand(() => AllSessions = false);
+        AllSessionsCommand = new RelayCommand(() => AllSessions = true);
+        Loc.Instance.LanguageChanged += OnLanguageChanged;
+    }
+
+    /// <summary>The visible rows, in display order: the flat list the shared file tree virtualizes.</summary>
+    public RangeObservableCollection<FileNodeViewModel> Rows => tree.Rows;
+
+    /// <summary>The two segments of the scope row, styled like the files panel's 全部 / 已改动.</summary>
+    public RelayCommand ThisSessionCommand { get; }
+
+    public RelayCommand AllSessionsCommand { get; }
+
+    public RelayCommand ToggleEyeCommand { get; }
+
+    /// <summary>Every worktree of the project rather than this session's own.</summary>
+    public bool AllSessions
+    {
+        get => allSessions;
+        set
+        {
+            if (allSessions == value)
+            {
+                return;
+            }
+
+            allSessions = value;
+            OnPropertyChanged(nameof(AllSessions));
+            OnPropertyChanged(nameof(IsAllSessions));
+            OnPropertyChanged(nameof(IsThisSession));
+            _ = RefreshAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>The eye: hide the files no reply ever named, leaving what the agent actually pointed at.</summary>
+    public bool HideUnnamed
+    {
+        get => hideUnnamed;
+        set
+        {
+            if (hideUnnamed == value)
+            {
+                return;
+            }
+
+            hideUnnamed = value;
+            OnPropertyChanged(nameof(HideUnnamed));
+            OnPropertyChanged(nameof(EyeTip));
+            OnPropertyChanged(nameof(EyeName));
+            _ = RefreshAsync(CancellationToken.None);
+        }
+    }
+
+    public bool IsAllSessions => AllSessions;
+
+    public bool IsThisSession => !AllSessions;
+
+    public string ThisSessionName => InspectorStrings.ArtifactsThisSession;
+
+    public string AllSessionsName => InspectorStrings.ArtifactsAllSessions;
+
+    /// <summary>The icon's name is the contract: <c>Eye Tracking On</c> while the unnamed files are hidden, <c>Eye Tracking Off</c>
+    /// while they show — the same two strings in either language.</summary>
+    public string EyeName => HideUnnamed ? InspectorStrings.ArtifactsEyeOn : InspectorStrings.ArtifactsEyeOff;
+
+    public string EyeTip => HideUnnamed ? InspectorStrings.ArtifactsShowUnnamed : InspectorStrings.ArtifactsHideUnnamed;
+
+    /// <summary>The 本次会话 badge: the files this worktree's context folder holds, with the eye applied like the tree.</summary>
+    public int ThisSessionCount => thisSessionCount;
+
+    /// <summary>The 所有会话 badge: every listed worktree's files, with the eye applied.</summary>
+    public int AllSessionsCount => allSessionsCount;
+
+    /// <summary>True while the tree has nothing to show; the row then carries one line saying why instead of a count.</summary>
+    public bool IsEmpty => Rows.Count == 0;
+
+    public string EmptyText => InspectorStrings.ArtifactsEmpty;
+
+    public void Attach(PanelContext panelContext)
+    {
+        var changed = !string.Equals(context.SessionId, panelContext.SessionId, StringComparison.Ordinal)
+                      || !string.Equals(context.WorkingDirectory, panelContext.WorkingDirectory, StringComparison.OrdinalIgnoreCase);
+        context = panelContext;
+        if (changed)
+        {
+            _ = RefreshAsync(CancellationToken.None);
+        }
+    }
+
+    public async Task RefreshAsync(CancellationToken ct)
+    {
+        await gate.WaitAsync(ct).ConfigureAwait(true);
+        try
+        {
+            await RefreshCoreAsync(ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task RefreshCoreAsync(CancellationToken ct)
+    {
+        if (!context.HasSession || context.WorkingDirectory.Length == 0)
+        {
+            Replace([], 0, 0);
+            StopWatching();
+            return;
+        }
+
+        var named = await NamedAsync(ct).ConfigureAwait(true);
+        var repliesText = string.Join(' ', named);
+
+        // Both scopes are counted over every worktree of the project, so the two badges always mean "how many rows that scope
+        // has": this session's view is what its own replies pointed at, the all-sessions view is the whole tree (narrowed by
+        // the eye). Only the all-sessions view carries a worktree row per session, so two `reports/` never merge.
+        var worktrees = SiblingWorktrees(context.WorkingDirectory);
+        var mineRoot = Path.GetFullPath(context.WorkingDirectory);
+        var several = worktrees.Count > 1;
+        var roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var indexed = new List<string>();
+        var mine = 0;
+        var total = 0;
+        foreach (var worktree in worktrees)
+        {
+            var folder = WorkspaceLayout.ContextPath(worktree);
+            if (!Directory.Exists(folder))
+            {
+                continue;
+            }
+
+            var isMine = string.Equals(Path.GetFullPath(worktree), mineRoot, StringComparison.OrdinalIgnoreCase);
+            var inScope = allSessions || isMine;
+            var prefix = allSessions && several ? Path.GetFileName(worktree) : string.Empty;
+            if (inScope)
+            {
+                roots[prefix] = folder;
+            }
+
+            foreach (var path in EnumerateFiles(folder))
+            {
+                var relative = Relative(folder, path);
+                var key = NamedKey(relative);
+                var pointedAt = Named(repliesText, key);
+                if (isMine && pointedAt)
+                {
+                    mine++;
+                }
+
+                if (hideUnnamed && !pointedAt)
+                {
+                    continue;
+                }
+
+                total++;
+                // This session's own view is the hand-over: the files its own replies named, nothing else.
+                if (!inScope || (!allSessions && !pointedAt))
+                {
+                    continue;
+                }
+
+                indexed.Add(prefix.Length == 0 ? relative : prefix + "/" + relative);
+            }
+        }
+
+        // The named dot is the one thing the "all sessions" scope adds to a row: there it says "a reply of this session
+        // pointed at this file", which is what tells this session's artifacts from every other worktree's.
+        var showNamed = allSessions;
+        var actions = new FileRowActions(
+            path => openFile(Absolute(roots, path)),
+            path => openInNewTab(Absolute(roots, path)),
+            path => Absolute(roots, path),
+            path => reveal(path),
+            trash,
+            new FileClipboardActions(clipboard.Remember, clipboard.PasteIntoAsync, () => clipboard.HasFile),
+            showNamed ? path => !IsDirectoryPath(roots, path) && Named(repliesText, NamedKeyOf(roots, path)) : null);
+
+        var index = FileIndex.FromPaths(indexed);
+        var built = new List<FileNodeViewModel>();
+        var expanded = new HashSet<string>(expandedPaths, StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in index.List(string.Empty))
+        {
+            var node = new FileNodeViewModel(entry, index, actions, 0, null, OnExpansionChanged);
+            Expand(node, expanded);
+            built.Add(node);
+        }
+
+        Replace(FlatTree<FileNodeViewModel>.Flatten(built), mine, total);
+        Watch(worktrees);
+    }
+
+    /// <summary>
+    /// Whether a reply pointed at this path. The match is "the reply's text contains the path" - the model writes the location
+    /// inside a sentence ("已写入 .forge/context/reports/x.md"), so an exact comparison against the whole reply would never hit.
+    /// </summary>
+    private static bool Named(string repliesText, string key) =>
+        repliesText.Length > 0 && key.Length > 0 && repliesText.Contains(key, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The row's real path: its worktree's context folder plus what follows the worktree's segment.</summary>
+    private static string Absolute(Dictionary<string, string> roots, string indexPath) =>
+        Path.Combine(RootOf(roots, indexPath), RelativeIn(roots, indexPath).Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>The worktree-relative form of a row: <c>.forge/context/…</c>, as the agent writes it in a reply.</summary>
+    private static string NamedKeyOf(Dictionary<string, string> roots, string indexPath) => NamedKey(RelativeIn(roots, indexPath));
+
+    /// <summary>Whether an index path is a folder, from the index itself: a folder never takes the named dot.</summary>
+    private static bool IsDirectoryPath(Dictionary<string, string> roots, string indexPath) => Directory.Exists(Absolute(roots, indexPath));
+
+    private static string NamedKey(string contextRelative) => WorkspaceLayout.ContextDirectory + "/" + contextRelative;
+
+    private static string RootOf(Dictionary<string, string> roots, string indexPath)
+    {
+        var separator = indexPath.IndexOf('/');
+        return separator > 0 && roots.TryGetValue(indexPath[..separator], out var root) ? root : roots[string.Empty];
+    }
+
+    private static string RelativeIn(Dictionary<string, string> roots, string indexPath)
+    {
+        var separator = indexPath.IndexOf('/');
+        return separator > 0 && roots.ContainsKey(indexPath[..separator]) ? indexPath[(separator + 1)..] : indexPath;
+    }
+
+    /// <summary>Watches every listed worktree's context folder, replacing whatever was watched before.</summary>
+    private void Watch(IReadOnlyList<string> worktrees)
+    {
+        StopWatching();
+        foreach (var worktree in worktrees)
+        {
+            var folder = WorkspaceLayout.ContextPath(worktree);
+            try
+            {
+                if (!Directory.Exists(folder))
+                {
+                    continue;
+                }
+
+                var watcher = new FileSystemWatcher(folder)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    InternalBufferSize = 32 * 1024,
+                };
+                watcher.Created += OnChanged;
+                watcher.Changed += OnChanged;
+                watcher.Deleted += OnChanged;
+                watcher.Renamed += OnChanged;
+                watcher.EnableRaisingEvents = true;
+                watchers.Add(watcher);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // A folder the OS refuses to watch costs instant updates, not the tree: the next attach rebuilds it.
+            }
+        }
+    }
+
+    private void StopWatching()
+    {
+        foreach (var watcher in watchers)
+        {
+            watcher.Dispose();
+        }
+
+        watchers.Clear();
+    }
+
+    private void OnChanged(object sender, FileSystemEventArgs e) => Schedule();
+
+    /// <summary>One rebuild per quiet moment: a burst of writes must not rebuild the tree per file.</summary>
+    private void Schedule()
+    {
+        settle?.Dispose();
+        settle = new System.Threading.Timer(_ => RebuildFromWatcher(), null, 250, Timeout.Infinite);
+    }
+
+    private void RebuildFromWatcher()
+    {
+        if (ui is { } context)
+        {
+            context.Post(_ => _ = RefreshAsync(CancellationToken.None), null);
+            return;
+        }
+
+        _ = RefreshAsync(CancellationToken.None);
+    }
+
+    private void Replace(List<FileNodeViewModel> rows, int mine, int total)
+    {
+        tree.Replace(rows);
+        thisSessionCount = mine;
+        allSessionsCount = total;
+        OnPropertyChanged(nameof(ThisSessionCount));
+        OnPropertyChanged(nameof(AllSessionsCount));
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    private void OnExpansionChanged(FileNodeViewModel node)
+    {
+        if (node.IsExpanded)
+        {
+            expandedPaths.Add(node.RelativePath);
+        }
+        else
+        {
+            expandedPaths.Remove(node.RelativePath);
+        }
+
+        tree.ExpansionChanged(node);
+    }
+
+    private static void Expand(FileNodeViewModel node, HashSet<string> expanded)
+    {
+        if (!node.IsDirectory || !expanded.Contains(node.RelativePath))
+        {
+            return;
+        }
+
+        node.IsExpanded = true;
+        foreach (var child in node.Children)
+        {
+            Expand(child, expanded);
+        }
+    }
+
+    /// <summary>The session's assistant reply texts, off the dispatcher; nothing to match when the session has no replies.</summary>
+    private async Task<IReadOnlyList<string>> NamedAsync(CancellationToken ct) =>
+        replies is null || !context.HasSession
+            ? []
+            : await replies(context.SessionId, ct).ConfigureAwait(true);
+
+    /// <summary>Worktree-relative, <c>/</c>-separated: the form the agent writes in a reply, and the key the eye matches.</summary>
+    private static string Relative(string worktree, string path) =>
+        Path.GetRelativePath(worktree, path).Replace('\\', '/');
+
+    private static IEnumerable<string> EnumerateFiles(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).ToArray();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The project's other worktrees, from FORGE's own layout (<c>&lt;repo&gt;.worktrees/&lt;slug&gt;</c>): every session of the
+    /// project lives under that one directory, so the folder answers "all sessions" without a store query and without listing
+    /// another project's work.
+    /// </summary>
+    private static IReadOnlyList<string> SiblingWorktrees(string workingDirectory)
+    {
+        var full = Path.GetFullPath(workingDirectory);
+        var parent = Path.GetDirectoryName(full);
+        var group = parent is null ? null : Path.GetFileName(parent);
+        if (group is null || !group.EndsWith(".worktrees", StringComparison.OrdinalIgnoreCase))
+        {
+            return [full];
+        }
+
+        var roots = new List<string> { full };
+        try
+        {
+            foreach (var sibling in Directory.EnumerateDirectories(parent!))
+            {
+                if (!string.Equals(Path.GetFullPath(sibling), full, StringComparison.OrdinalIgnoreCase))
+                {
+                    roots.Add(Path.GetFullPath(sibling));
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return roots;
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (Environment.CurrentManagedThreadId != uiThread)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(ThisSessionName));
+        OnPropertyChanged(nameof(AllSessionsName));
+        OnPropertyChanged(nameof(EyeTip));
+        OnPropertyChanged(nameof(EmptyText));
+    }
+
+    public void Dispose()
+    {
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        settle?.Dispose();
+        StopWatching();
+        gate.Dispose();
+    }
+}

@@ -304,10 +304,62 @@
                               ToolTip.Tip="{Binding Text}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                           <TextBlock Classes="queued-label" Text="{Binding Label}" VerticalAlignment="Center" />
-                          <TextBlock Classes="queued-label"
-                                     Text="{Binding AttachmentsLabel}"
-                                     IsVisible="{Binding HasAttachments}"
-                                     VerticalAlignment="Center" />
+                          <!-- The message's attachments stand where their count used to: each one is its own small tile, so the
+                               chip stays one line and a click opens it exactly as in the transcript or under the input. -->
+                          <ItemsControl ItemsSource="{Binding Images}"
+                                        IsVisible="{Binding HasImages}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="composer-queued-images">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="3" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:MessageImageViewModel">
+                                <Button Classes="attachment-tile"
+                                        Command="{Binding OpenCommand}"
+                                        ToolTip.Tip="{Binding Caption}"
+                                        AutomationProperties.AutomationId="composer-queued-attachment-open"
+                                        AutomationProperties.Name="{Binding [session.attachments.openImage], Source={x:Static loc:Loc.Instance}}">
+                                  <Border Classes="queued-thumb">
+                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                  </Border>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <ItemsControl ItemsSource="{Binding Files}"
+                                        IsVisible="{Binding HasFiles}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="composer-queued-files">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="3" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:MessageFileViewModel">
+                                <Button Classes="attachment-tile"
+                                        Command="{Binding OpenCommand}"
+                                        ToolTip.Tip="{Binding Name}"
+                                        AutomationProperties.AutomationId="composer-queued-attachment-open"
+                                        AutomationProperties.Name="{Binding [session.attachments.open], Source={x:Static loc:Loc.Instance}}">
+                                  <Border Classes="queued-file">
+                                    <StackPanel Orientation="Horizontal" Spacing="3">
+                                      <wc:FluentIcon Data="{StaticResource IconChangesDocument}"
+                                                     Width="11"
+                                                     Height="11"
+                                                     VerticalAlignment="Center" />
+                                      <TextBlock Classes="queued-file-name"
+                                                 Text="{Binding Name}"
+                                                 VerticalAlignment="Center" />
+                                    </StackPanel>
+                                  </Border>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
                           <TextBlock Text="{Binding Preview}"
                                      MaxWidth="260"
                                      TextTrimming="CharacterEllipsis"
@@ -344,9 +396,16 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:PendingImageViewModel">
                       <Panel Width="56" Height="56" Margin="0,0,6,6" ToolTip.Tip="{Binding Caption}">
-                        <Border Classes="image-thumb" Width="56" Height="56">
-                          <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
-                        </Border>
+                        <!-- The thumbnail previews the picture; the remove button stays its own control on top, so the click
+                             that opens and the click that removes never share one target. -->
+                        <Button Classes="attachment-tile"
+                                Command="{Binding OpenCommand}"
+                                AutomationProperties.AutomationId="composer-attachment-open"
+                                AutomationProperties.Name="{Binding [session.attachments.openImage], Source={x:Static loc:Loc.Instance}}">
+                          <Border Classes="image-thumb" Width="56" Height="56">
+                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                          </Border>
+                        </Button>
                         <Button Classes="icon composer-mini image-remove"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Top"
@@ -373,11 +432,19 @@
                     <DataTemplate x:DataType="vm:PendingFileViewModel">
                       <Border Classes="queued-chip" Margin="0,0,6,6" ToolTip.Tip="{Binding Name}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                          <wc:FluentIcon Data="{StaticResource IconChangesDocument}" Width="14" Height="14" VerticalAlignment="Center" />
-                          <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Name}" MaxWidth="200" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Classes="caption" Text="{Binding Caption}" />
-                          </StackPanel>
+                          <!-- The chip's body opens the file; the remove button is a sibling, never a button inside a button. -->
+                          <Button Classes="attachment-tile"
+                                  Command="{Binding OpenCommand}"
+                                  AutomationProperties.AutomationId="composer-file-open"
+                                  AutomationProperties.Name="{Binding [session.attachments.open], Source={x:Static loc:Loc.Instance}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <wc:FluentIcon Data="{StaticResource IconChangesDocument}" Width="14" Height="14" VerticalAlignment="Center" />
+                              <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="caption" Text="{Binding Caption}" />
+                              </StackPanel>
+                            </StackPanel>
+                          </Button>
                           <Button Classes="icon composer-mini"
                                   VerticalAlignment="Center"
                                   Command="{Binding RemoveCommand}"

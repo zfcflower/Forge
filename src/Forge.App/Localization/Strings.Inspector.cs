@@ -17,6 +17,37 @@ namespace Forge.App.Localization;
 /// </summary>
 internal static class InspectorStrings
 {
+    // ---------------------------------------------------------------- artifacts panel
+
+    public const string ArtifactsTitleKey = "artifacts.title";
+    public const string ArtifactsThisSessionKey = "artifacts.scope.this";
+    public const string ArtifactsAllSessionsKey = "artifacts.scope.all";
+    public const string ArtifactsHideUnnamedKey = "artifacts.eye.hide";
+    public const string ArtifactsShowUnnamedKey = "artifacts.eye.show";
+    public const string ArtifactsEmptyKey = "artifacts.empty";
+    public const string ArtifactsEyeOnKey = "artifacts.eye.on";
+    public const string ArtifactsEyeOffKey = "artifacts.eye.off";
+
+    public static string ArtifactsTitle => Loc.Instance[ArtifactsTitleKey];
+
+    public static string ArtifactsThisSession => Loc.Instance[ArtifactsThisSessionKey];
+
+    public static string ArtifactsAllSessions => Loc.Instance[ArtifactsAllSessionsKey];
+
+    /// <summary>What the eye says when the unnamed files are showing (so the next click hides them).</summary>
+    public static string ArtifactsHideUnnamed => Loc.Instance[ArtifactsHideUnnamedKey];
+
+    /// <summary>What the eye says when the unnamed files are hidden.</summary>
+    public static string ArtifactsShowUnnamed => Loc.Instance[ArtifactsShowUnnamedKey];
+
+    public static string ArtifactsEmpty => Loc.Instance[ArtifactsEmptyKey];
+
+    /// <summary>The eye icon's name while the unnamed files are hidden: the string is a contract, not copy.</summary>
+    public static string ArtifactsEyeOn => Loc.Instance[ArtifactsEyeOnKey];
+
+    /// <summary>The eye icon's name while they show.</summary>
+    public static string ArtifactsEyeOff => Loc.Instance[ArtifactsEyeOffKey];
+
     // ---------------------------------------------------------------- files panel
     public const string FilesAll = "files.all";
     public const string FilesAllName = "files.all.name";
@@ -35,8 +66,6 @@ internal static class InspectorStrings
     public const string FilesCopyRelativePath = "files.copyRelativePath";
     public const string FilesPaste = "files.paste";
     public const string FilesDelete = "files.delete";
-    public const string FilesRefresh = "files.refresh";
-    public const string FilesRefreshName = "files.refresh.name";
     public const string FilesTabTitlePattern = "files.tabTitle";
     public const string FilesMissing = "files.missing";
     public const string FilesTooLarge = "files.tooLarge";
@@ -189,6 +218,15 @@ internal static class InspectorStrings
     /// <summary>Idempotent: registering the same key with the same texts twice is a no-op.</summary>
     internal static void Register()
     {
+        Loc.Register(ArtifactsTitleKey, "产物", "Artifacts");
+        Loc.Register(ArtifactsThisSessionKey, "本次会话", "This session");
+        Loc.Register(ArtifactsAllSessionsKey, "所有会话", "All sessions");
+        Loc.Register(ArtifactsHideUnnamedKey, "只显示代理在回复里点过的文件", "Show only the files the agent pointed at");
+        Loc.Register(ArtifactsShowUnnamedKey, "显示它顺手写下的全部文件", "Show every file it wrote too");
+        Loc.Register(ArtifactsEmptyKey, "还没有产物", "No artifacts yet");
+        // The icon's accessible name is required to read exactly this, in either language.
+        Loc.Register(ArtifactsEyeOnKey, "Eye Tracking On", "Eye Tracking On");
+        Loc.Register(ArtifactsEyeOffKey, "Eye Tracking Off", "Eye Tracking Off");
         Loc.Register(FilesAll, "全部", "All");
         Loc.Register(FilesAllName, "全部文件", "All files");
         Loc.Register(FilesChanged, "已改动", "Changed");
@@ -206,8 +244,6 @@ internal static class InspectorStrings
         Loc.Register(FilesCopyRelativePath, "复制相对路径", "Copy relative path");
         Loc.Register(FilesPaste, "粘贴", "Paste");
         Loc.Register(FilesDelete, "删除", "Delete");
-        Loc.Register(FilesRefresh, "刷新", "Refresh");
-        Loc.Register(FilesRefreshName, "刷新文件", "Refresh files");
         Loc.Register(FilesTabTitlePattern, "{0}", "{0}");
         Loc.Register(FilesMissing, "文件不存在：{0}", "File not found: {0}");
         Loc.Register(FilesTooLarge, "文件过大，无法显示：{0} 字节", "File too large to display: {0} bytes");

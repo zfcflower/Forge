@@ -6,33 +6,54 @@ using ZLogger;
 namespace Forge.App.Services;
 
 /// <summary>
-/// An attachment of a sent message as the file something else opens: the message carries the bytes inline, while a preview
-/// tab and an OS application both open <em>files</em>, so the bytes are written under the temp folder — under the attachment's
-/// own name, because the extension is what tells the preview and the OS what they are looking at — and the same attachment
-/// always lands on the same path. Everything runs on a pool thread: decoding a multi-megabyte base64 payload is not a UI job.
+/// An attachment of a message as a file in the workspace: the message carries the bytes inline, while the user and the agent
+/// both deal in paths, so the bytes are written under <c>.forge/context/attachments/</c> under the attachment's own name (the
+/// extension is what tells the preview, the OS and the agent what they are looking at). The copy is content-addressed, so the
+/// same attachment always lands on the same path and a second click or a re-send reuses it instead of piling up copies.
+/// Everything runs on a pool thread: decoding a multi-megabyte base64 payload is not a UI job.
+/// <para>These copies are the user's files: nothing here ever deletes or sweeps them. A host without a workspace (a replay
+/// built on its own) keeps the old temp folder, which does get swept, because there is nowhere else to put the bytes.</para>
 /// </summary>
 internal static class AttachmentFiles
 {
-    /// <summary>Where the copies go; nothing else lives here.</summary>
-    internal static string Folder { get; } = TempFiles.Folder("forge-attachments");
+    /// <summary>Where copies go in a host without a workspace: the temp folder, which is swept by <see cref="TempFiles"/>.</summary>
+    private static string TempFolder => TempFiles.Folder("forge-attachments");
+
+    /// <summary>Where one workspace's attachment copies go: its artifacts folder, which the prompt points the model at.</summary>
+    internal static string FolderIn(string workspaceRoot) =>
+        Path.Combine(WorkspaceLayout.ContextPath(workspaceRoot), WorkspaceLayout.AttachmentsFolder);
+
+    /// <summary>
+    /// Writes every attachment of one outgoing message into the workspace, so the file exists before it is clicked and the
+    /// agent can be pointed at a real path. Best effort per block: a failure is traced and the rest are still written - the
+    /// message itself is already carrying the bytes, so a missing copy costs a click, never the turn.
+    /// </summary>
+    internal static void Persist(IReadOnlyList<ContentBlock> blocks, string? workspaceRoot)
+    {
+        ArgumentNullException.ThrowIfNull(blocks);
+        foreach (var block in blocks)
+        {
+            Materialize(block, workspaceRoot);
+        }
+    }
 
     /// <summary>A picture as a PNG/JPEG/GIF/WebP file, or null when the bytes are not one or cannot be written.</summary>
-    internal static string? Materialize(ImageBlock image)
+    internal static string? Materialize(ImageBlock image, string? workspaceRoot)
     {
         ArgumentNullException.ThrowIfNull(image);
-        return Write($"image|{image.MediaType}|{image.Data}", "image" + ExtensionOf(image.MediaType, ".png"), () => Decode(image.Data));
+        return Write($"image|{image.MediaType}|{image.Data}", "image" + ExtensionOf(image.MediaType, ".png"), () => Decode(image.Data), workspaceRoot);
     }
 
     /// <summary>A PDF, audio or video file under its own name, or null when it cannot be written.</summary>
-    internal static string? Materialize(FileBlock file)
+    internal static string? Materialize(FileBlock file, string? workspaceRoot)
     {
         ArgumentNullException.ThrowIfNull(file);
         var name = FileNameOf(file.Name, file.MediaType);
-        return Write($"file|{file.MediaType}|{file.Data}", name, () => Decode(file.Data));
+        return Write($"file|{file.MediaType}|{file.Data}", name, () => Decode(file.Data), workspaceRoot);
     }
 
     /// <summary>The text of an inlined text or source file, written back under its own name, or null when it cannot be written.</summary>
-    internal static string? Materialize(TextBlock text)
+    internal static string? Materialize(TextBlock text, string? workspaceRoot)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (!TextAttachment.TryExtract(text.Text, out var name, out var content))
@@ -41,18 +62,33 @@ internal static class AttachmentFiles
         }
 
         var fileName = FileNameOf(name, "text/plain");
-        return Write($"text|{name}|{content}", fileName, () => System.Text.Encoding.UTF8.GetBytes(content));
+        return Write($"text|{name}|{content}", fileName, () => System.Text.Encoding.UTF8.GetBytes(content), workspaceRoot);
     }
+
+    /// <summary>
+    /// The file any attachment block becomes - a picture, a PDF/audio/video file or an inlined text file; null for a block
+    /// that is not an attachment. The one place the three shapes of a message's attachment are unwrapped, so a chip waiting in
+    /// the composer and the same chip in a sent message cannot drift apart.
+    /// </summary>
+    internal static string? Materialize(ContentBlock block, string? workspaceRoot) => block switch
+    {
+        ImageBlock image => Materialize(image, workspaceRoot),
+        FileBlock file => Materialize(file, workspaceRoot),
+        TextBlock text => Materialize(text, workspaceRoot),
+        _ => null,
+    };
 
     /// <summary>
     /// The file's path: written once per content, so a second click reuses it, and never at all when the target already exists.
     /// A failure to decode or write is traced and answers null — a click that cannot open is not an error to raise.
     /// </summary>
-    private static string? Write(string key, string fileName, Func<byte[]> read)
+    private static string? Write(string key, string fileName, Func<byte[]> read, string? workspaceRoot)
     {
         try
         {
-            var path = TempFiles.PathFor(Folder, key, fileName);
+            var inWorkspace = !string.IsNullOrWhiteSpace(workspaceRoot);
+            var folder = inWorkspace ? FolderIn(workspaceRoot!) : TempFolder;
+            var path = TempFiles.PathFor(folder, key, fileName);
             if (TempFiles.Exists(path))
             {
                 return path;
@@ -64,8 +100,13 @@ internal static class AttachmentFiles
                 return null;
             }
 
-            Directory.CreateDirectory(Folder);
-            TempFiles.Sweep(Folder);
+            Directory.CreateDirectory(folder);
+            if (!inWorkspace)
+            {
+                // Only the temp folder is swept: the workspace copy is the user's file and nothing here may delete it.
+                TempFiles.Sweep(folder);
+            }
+
             File.WriteAllBytes(path, bytes);
             return path;
         }

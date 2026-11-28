@@ -239,19 +239,9 @@ internal sealed partial class PanelChrome : TemplatedControl
 
     private void OnFloatClick(object? sender, RoutedEventArgs e)
     {
-        if (Model is TabGroupModel group)
+        if (Model is TabGroupModel group && group.ActiveTab is { } tab)
         {
-            if (group.ActiveTab is { } tab)
-            {
-                Layout?.FloatTab(tab);
-            }
-
-            return;
-        }
-
-        if (Model is { CanFloat: true })
-        {
-            Layout?.FloatFilesPanel();
+            Layout?.FloatTab(tab);
         }
     }
 
@@ -527,7 +517,7 @@ internal sealed partial class PanelChrome : TemplatedControl
         // The drawer holds one panel and has no splitter to drag one back: folding it to its title bar would leave the
         // drawer all but empty, so the minimize button is only offered to a panel docked in a region.
         MinimizeVisible = fixedMinimize || (model.CanMinimize && !IsDrawerContent);
-        FloatVisible = !model.IsFloating && (model.CanFloat || group?.ActiveTab is not null);
+        FloatVisible = !model.IsFloating && group?.ActiveTab is not null;
         FloatIcon = WorkbenchIcons.Find(this, "IconWindowExternal");
         FloatTooltip = ShellStrings.Float;
         FloatAutomationId = "panel-" + model.Id + "-float";

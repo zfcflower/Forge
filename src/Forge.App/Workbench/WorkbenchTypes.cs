@@ -26,8 +26,15 @@ internal enum TabKind
     Review,
     Specs,
 
+    /// <summary>The files tree of the inspector's files/artifacts group; a fixed tab, never persisted.</summary>
+    Files,
+
+    /// <summary>The artifacts tree beside it, fixed as well.</summary>
+    Artifacts,
+
     /// <summary>The workspace-wide diagnostic list of the inspector's tools group.</summary>
     Problems,
+
 
     /// <summary>An interactive terminal of the active session; it lives in the bottom group and is never persisted.</summary>
     Terminal,
@@ -51,7 +58,13 @@ internal static class WorkbenchIds
 {
     public const string ProjectPanel = "projects";
     public const string GeneralPanel = "general-chats";
-    public const string FilesPanel = "files";
+
+    /// <summary>
+    /// The inspector's files/artifacts tab group. The value is the one the files panel used before it became a group, so a
+    /// stored height or floating window keyed on the old panel restores straight onto the group.
+    /// </summary>
+    public const string InspectorFiles = "files";
+
     public const string MainTabs = "main";
     public const string BottomTabs = "bottom";
     public const string PreviewTabs = "preview";
@@ -60,6 +73,8 @@ internal static class WorkbenchIds
     public const string TodoTab = "todo";
     public const string ReviewTab = "review";
     public const string SpecsTab = "specs";
+    public const string FilesTab = "files-tab";
+    public const string ArtifactsTab = "artifacts";
     public const string ProblemsTab = "problems";
     public const string ChangesTab = "changes";
 
@@ -135,8 +150,8 @@ internal static class WorkbenchMetrics
     public const double FloatingTabHeight = 640;
 
     /// <summary>
-    /// Default size of the floating files window: the preview column travels into that window beside the files column, so it
-    /// opens wide enough to hold both at their docked defaults instead of squeezing the preview to nothing.
+    /// Default size of a floating page that took the preview column with it: the preview travels into that window beside the
+    /// page, so it opens wide enough to hold both at their docked defaults instead of squeezing the preview to nothing.
     /// </summary>
     public const double FloatingFilesWidth = DefaultPreviewWidth + DefaultInspectorWidth + PanelSplitterWidth;
     public const double FloatingFilesHeight = 420;

@@ -60,7 +60,7 @@ public sealed class BottomGroupChromeTests
     });
 
     private static WorkbenchLayout NewLayout() =>
-        new(new object(), new object(), new object(), new object(), new object());
+        new(new object(), new object(), new object(), new object(), new object(), new object());
 
     /// <summary>Shows the workspace and returns the window and the bottom group's own title bar.</summary>
     private static (Window Window, PanelChrome Chrome) Show(WorkbenchLayout layout)

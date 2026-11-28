@@ -22,7 +22,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
     private readonly PanelModel projectPanel;
     private readonly PanelModel? generalPanel;
-    private readonly PanelModel filesPanel;
+    private readonly TabGroupModel fileTabs;
     private readonly TabGroupModel mainTabs;
     private readonly TabGroupModel bottomTabs;
     private readonly TabGroupModel previewTabs;
@@ -80,7 +80,8 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
     /// <summary>Builds the default layout: Project | Main | Inspector, all docked, preview closed, bottom group empty.</summary>
     /// <param name="projectContent">View model of the project panel.</param>
-    /// <param name="filesContent">View model of the files panel.</param>
+    /// <param name="filesContent">View model of the files tab of the inspector's files/artifacts group.</param>
+    /// <param name="artifactsContent">View model of the artifacts tab beside it.</param>
     /// <param name="todo">View model of the TODO tab of the inspector tools group.</param>
     /// <param name="review">View model of the review tab.</param>
     /// <param name="specs">View model of the spec tree tab.</param>
@@ -89,6 +90,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     public WorkbenchLayout(
         object projectContent,
         object filesContent,
+        object artifactsContent,
         object todo,
         object review,
         object specs,
@@ -107,13 +109,6 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
             CanPin = true,
         };
 
-        filesPanel = new PanelModel(WorkbenchIds.FilesPanel, RegionRole.Inspector, ShellStrings.FilesTitle)
-        {
-            Content = filesContent,
-            CanPin = true,
-            CanFloat = true,
-        };
-
         mainTabs = new TabGroupModel(WorkbenchIds.MainTabs, RegionRole.Main, ShellStrings.DocumentsTitle);
 
         bottomTabs = new TabGroupModel(WorkbenchIds.BottomTabs, RegionRole.Main, ShellStrings.SubAgentsTitle);
@@ -122,6 +117,17 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         {
             CanPin = true,
         };
+
+        // The files panel and the artifacts panel are one group, not two panels: the tabs are drawn by the group's own
+        // chrome on its title row (the same strip the tools group uses), and pin, auto-hide, splitter heights and the
+        // floating window all follow the group as one unit.
+        fileTabs = new TabGroupModel(WorkbenchIds.InspectorFiles, RegionRole.Inspector, FilesTabsTitle)
+        {
+            CanPin = true,
+        };
+        fileTabs.Tabs.Add(CreateTab(WorkbenchIds.FilesTab, TabKind.Files, filesContent, ShellStrings.FilesTitle, closable: false, fileTabs));
+        fileTabs.Tabs.Add(CreateTab(WorkbenchIds.ArtifactsTab, TabKind.Artifacts, artifactsContent, InspectorStrings.ArtifactsTitle, closable: false, fileTabs));
+        fileTabs.ActiveTab = fileTabs.Tabs[0];
 
         inspectorTools = new TabGroupModel(WorkbenchIds.InspectorTools, RegionRole.Inspector, BaseInspectorToolsTitle)
         {
@@ -154,14 +160,15 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         main.Panels.Add(mainTabs);
         main.Panels.Add(bottomTabs);
         inspector.Panels.Add(previewTabs);
-        inspector.Panels.Add(filesPanel);
+        inspector.Panels.Add(fileTabs);
+
         inspector.Panels.Add(inspectorTools);
 
         Order.Add(project);
         Order.Add(main);
         Order.Add(inspector);
 
-        groups = [mainTabs, bottomTabs, previewTabs, inspectorTools];
+        groups = [mainTabs, bottomTabs, previewTabs, fileTabs, inspectorTools];
         foreach (var group in groups)
         {
             group.PropertyChanged += OnGroupPropertyChanged;
@@ -186,18 +193,23 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         {
             generalPanel.Title = ShellStrings.GeneralChatsTitle;
         }
-        filesPanel.Title = ShellStrings.FilesTitle;
         mainTabs.Title = ShellStrings.DocumentsTitle;
         bottomTabs.Title = ShellStrings.SubAgentsTitle;
         previewTabs.Title = ShellStrings.PreviewTitle;
         inspectorTools.Title = InspectorToolsTitle;
+        fileTabs.Title = FilesTabsTitle;
 
+        RefreshFixedTabTitle(WorkbenchIds.FilesTab, ShellStrings.FilesTitle);
+        RefreshFixedTabTitle(WorkbenchIds.ArtifactsTab, InspectorStrings.ArtifactsTitle);
         RefreshFixedTabTitle(WorkbenchIds.TodoTab, ShellStrings.TodoTitle);
         RefreshFixedTabTitle(WorkbenchIds.ReviewTab, ShellStrings.ReviewTitle);
         RefreshFixedTabTitle(WorkbenchIds.SpecsTab, ShellStrings.SpecTreeTitle);
         RefreshFixedTabTitle(WorkbenchIds.ProblemsTab, ShellStrings.ProblemsTitle);
         RefreshFixedTabTitle(WorkbenchIds.ChangesTab, ShellStrings.ChangesTitle);
     }
+
+    /// <summary>The tabs the inspector's files/artifacts group holds, in order: its title bar is the strip, the window's name this.</summary>
+    private static string FilesTabsTitle => ShellStrings.FilesTitle + " | " + InspectorStrings.ArtifactsTitle;
 
     /// <summary>The tabs the inspector tools group holds, in order: it has no single heading to name it.</summary>
     private static string BaseInspectorToolsTitle =>
@@ -503,7 +515,14 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     /// <summary>The general-chats panel above the projects; null when the layout was built without one.</summary>
     public PanelModel? GeneralPanel => generalPanel;
 
-    public PanelModel FilesPanel => filesPanel;
+    /// <summary>The files/artifacts group of the inspector column: two fixed tabs on one title row.</summary>
+    public TabGroupModel InspectorFiles => fileTabs;
+
+    /// <summary>The group's files tab (the 文件 page).</summary>
+    public TabModel FilesTab => fileTabs.Tabs[0];
+
+    /// <summary>The group's artifacts tab (the 产物 page).</summary>
+    public TabModel ArtifactsTab => fileTabs.Tabs[1];
 
     /// <summary>Session tabs.</summary>
     public TabGroupModel MainTabs => mainTabs;
@@ -928,7 +947,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
         bool wasActive = group.ActiveTab == tab;
         group.Tabs.RemoveAt(index);
-        RemoveFloating(tab, null);
+        RemoveFloating(tab);
 
         if (wasActive)
         {
@@ -972,7 +991,11 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
     public ObservableCollection<FloatingItem> Floating { get; } = [];
 
-    /// <summary>Moves a tab to a window of its own; the group activates its neighbour. <paramref name="geometry"/> null uses the default size.</summary>
+    /// <summary>
+    /// Moves a tab to a window of its own; the group activates its neighbour. A page of the files/artifacts group takes the
+    /// preview column with it - that is the column beside it, and the window it opens in is sized for both. <paramref name="geometry"/>
+    /// null uses the default size for the kind of window this is.
+    /// </summary>
     public FloatingItem FloatTab(TabModel tab, FloatGeometry? geometry = null)
     {
         ArgumentNullException.ThrowIfNull(tab);
@@ -985,12 +1008,17 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
             }
         }
 
+        // Only one window can hold the preview group: the first page to float takes it, the other page floats alone.
+        bool ridesPreview = RidesPreview(tab);
+        var (width, height) = PageWindowSize(ridesPreview);
         var item = new FloatingItem(
             tab,
-            geometry ?? FloatGeometry.Default(WorkbenchMetrics.FloatingTabWidth, WorkbenchMetrics.FloatingTabHeight));
+            ridesPreview ? previewTabs : null,
+            geometry ?? FloatGeometry.Default(width, height));
         Subscribe(item);
         Floating.Add(item);
         tab.IsFloating = true;
+        previewTabs.IsFloating |= ridesPreview;
 
         if (tab.Group is { } group && group.ActiveTab == tab)
         {
@@ -998,32 +1026,6 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         }
 
         RecomposeVisibility();
-        OnLayoutChanged();
-        return item;
-    }
-
-    /// <summary>Moves the files panel, with the preview group, to a window of its own.</summary>
-    public FloatingItem FloatFilesPanel(FloatGeometry? geometry = null)
-    {
-        for (int i = 0; i < Floating.Count; i++)
-        {
-            if (Floating[i].FilesPanel == filesPanel)
-            {
-                return Floating[i];
-            }
-        }
-
-        var item = new FloatingItem(
-            filesPanel,
-            previewTabs,
-            geometry ?? FloatGeometry.Default(WorkbenchMetrics.FloatingFilesWidth, WorkbenchMetrics.FloatingFilesHeight));
-        Subscribe(item);
-        Floating.Add(item);
-        filesPanel.IsFloating = true;
-        previewTabs.IsFloating = true;
-
-        RecomposeVisibility();
-        Fit();
         OnLayoutChanged();
         return item;
     }
@@ -1040,21 +1042,12 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         Unsubscribe(item);
         Floating.Remove(item);
 
-        if (item.Tab is { } tab)
+        item.Tab.IsFloating = false;
+        if (item.Tab.Group is { } group && group.Tabs.IndexOf(item.Tab) >= 0)
         {
-            tab.IsFloating = false;
-            if (tab.Group is { } group && group.Tabs.IndexOf(tab) >= 0)
-            {
-                group.ActiveTab = tab;
-            }
-
-            RecomposeVisibility();
-            GrowInspectorToMinimum();
-            OnLayoutChanged();
-            return;
+            group.ActiveTab = item.Tab;
         }
 
-        filesPanel.IsFloating = false;
         if (item.PreviewTabs is { } preview)
         {
             preview.IsFloating = false;
@@ -1064,6 +1057,18 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         GrowInspectorToMinimum();
         OnLayoutChanged();
     }
+
+    /// <summary>
+    /// The size a window is opened at when the caller only knows where it goes (the tab drag-out): the default for the kind of
+    /// window this is, i.e. wide enough for the preview column when the tab takes it.
+    /// </summary>
+    public (double Width, double Height) FloatingSizeFor(TabModel tab) => PageWindowSize(RidesPreview(tab));
+
+    private bool RidesPreview(TabModel tab) => ReferenceEquals(tab.Group, fileTabs) && !previewTabs.IsFloating;
+
+    private static (double Width, double Height) PageWindowSize(bool ridesPreview) => ridesPreview
+        ? (WorkbenchMetrics.FloatingFilesWidth, WorkbenchMetrics.FloatingFilesHeight)
+        : (WorkbenchMetrics.FloatingTabWidth, WorkbenchMetrics.FloatingTabHeight);
 
     /// <summary>Set by the window before it closes; from then on closing floating windows does not dock them.</summary>
     public bool IsShuttingDown { get; set; }
@@ -1246,19 +1251,15 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
                 continue;
             }
 
-            if (entry.Id == WorkbenchIds.FilesPanel)
-            {
-                FloatFilesPanel(GeometryOf(entry, WorkbenchMetrics.FloatingFilesWidth, WorkbenchMetrics.FloatingFilesHeight));
-                continue;
-            }
-
-            TabModel? tab = FindTab(entry.Id);
+            // The files page used to be keyed on the panel it lived in; a snapshot from before the group restores onto the page.
+            TabModel? tab = entry.Id == WorkbenchIds.InspectorFiles ? fileTabs.Tabs[0] : FindTab(entry.Id);
             if (tab is null || tab.IsFloating)
             {
                 continue;
             }
 
-            FloatTab(tab, GeometryOf(entry, WorkbenchMetrics.FloatingTabWidth, WorkbenchMetrics.FloatingTabHeight));
+            var (width, height) = FloatingSizeFor(tab);
+            FloatTab(tab, GeometryOf(entry, width, height));
         }
     }
 
@@ -1484,9 +1485,10 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
     private void RecomposeVisibility()
     {
-        filesPanel.IsVisible = !filesPanel.IsFloating;
+        // A group with every page in a window of its own has nothing left to show: its title row would be an empty strip.
+        fileTabs.IsVisible = fileTabs.HasDockedTab;
 
-        bool previewVisible = !filesPanel.IsFloating && previewTabs.HasDockedTab;
+        bool previewVisible = !previewTabs.IsFloating && previewTabs.HasDockedTab;
         bool wasPreviewVisible = previewTabs.IsVisible;
         previewTabs.IsVisible = previewVisible;
         if (previewVisible != wasPreviewVisible)
@@ -1601,19 +1603,23 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
     private void Unsubscribe(FloatingItem item) => item.PropertyChanged -= OnFloatingItemChanged;
 
-    private void RemoveFloating(TabModel? tab, PanelModel? files)
+    private void RemoveFloating(TabModel? tab)
     {
+        if (tab is null)
+        {
+            return;
+        }
+
         for (int i = Floating.Count - 1; i >= 0; i--)
         {
-            FloatingItem item = Floating[i];
-            bool matches = tab is not null ? item.Tab == tab : item.FilesPanel == files;
-            if (!matches)
+            if (Floating[i].Tab != tab)
             {
                 continue;
             }
 
-            Unsubscribe(item);
+            Unsubscribe(Floating[i]);
             Floating.RemoveAt(i);
+            return;
         }
     }
 

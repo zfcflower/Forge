@@ -72,36 +72,15 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
         DateTimeOffset at,
         IReadOnlyList<ContentBlock>? attachments = null,
         int? round = null,
-        TimeSpan? gapSincePrevious = null)
+        TimeSpan? gapSincePrevious = null,
+        string? workspace = null)
     {
         Text = text;
         At = at;
         Time = TextFormat.Clock(at);
         Round = round;
         GapSincePrevious = gapSincePrevious;
-        if (attachments is not { Count: > 0 })
-        {
-            Images = [];
-            Files = [];
-            return;
-        }
-
-        List<TranscriptImageViewModel>? images = null;
-        List<TranscriptFileViewModel>? files = null;
-        foreach (var block in attachments)
-        {
-            if (block is ImageBlock image)
-            {
-                (images ??= []).Add(new TranscriptImageViewModel(image));
-            }
-            else if (FileChipViewModel.Describe(block) is { } chip)
-            {
-                (files ??= []).Add(new TranscriptFileViewModel(block, chip.Name, chip.Kind, chip.MediaType, chip.Bytes));
-            }
-        }
-
-        Images = images is null ? [] : images;
-        Files = files is null ? [] : files;
+        (Images, Files) = MessageAttachmentTiles.Build(attachments, workspace);
     }
 
     public string Text { get; }
@@ -109,12 +88,12 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
     public bool HasText => Text.Length > 0;
 
     /// <summary>The images the message carried, as thumbnails; empty for a text-only message.</summary>
-    public IReadOnlyList<TranscriptImageViewModel> Images { get; }
+    public IReadOnlyList<MessageImageViewModel> Images { get; }
 
     public bool HasImages => Images.Count > 0;
 
     /// <summary>The other attachments the message carried, as chips.</summary>
-    public IReadOnlyList<TranscriptFileViewModel> Files { get; }
+    public IReadOnlyList<MessageFileViewModel> Files { get; }
 
     public bool HasFiles => Files.Count > 0;
 
@@ -1414,6 +1393,13 @@ internal sealed class TranscriptViewModel : ObservableObject
     }
 
     /// <summary>
+    /// The workspace this transcript belongs to: the folder a message's attachments are copied into, so the file behind a chip
+    /// is one the user can also find. Null where the transcript is built without a session (a replay), which keeps the temp
+    /// copy instead.
+    /// </summary>
+    internal string? Workspace { get; init; }
+
+    /// <summary>
     /// What the transcript list binds to: one container per round. Every row of a round lives inside that round, so rows of
     /// different rounds are never siblings and the axis of one round cannot be crossed by another. The panel prices a round
     /// it has not realized yet as the sum of its rows (see <c>TranscriptStackPanel</c>) instead of one average per round.
@@ -1485,7 +1471,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         UserMessageViewModel message;
         if (CollapseOlderTurns)
         {
-            message = new UserMessageViewModel(text, at, attachments);
+            message = new UserMessageViewModel(text, at, attachments, workspace: Workspace);
         }
         else
         {
@@ -1506,7 +1492,7 @@ internal sealed class TranscriptViewModel : ObservableObject
                 lastUserAt = at;
             }
 
-            message = new UserMessageViewModel(text, at, attachments, round + 1, gap);
+            message = new UserMessageViewModel(text, at, attachments, round + 1, gap, Workspace);
             pendingUserMessage = message;
         }
 

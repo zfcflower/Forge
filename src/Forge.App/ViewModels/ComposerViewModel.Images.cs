@@ -154,7 +154,7 @@ internal sealed partial class ComposerViewModel
             new ImageBlock(prepared.MediaType, base64),
             prepared.Bytes.Length,
             prepared.Thumbnail,
-            RemoveAttachment));
+            RemoveAttachment) { Workspace = workspace });
         AttachmentError = null;
         OnAttachmentsChanged();
         return AttachmentRejection.None;
@@ -311,7 +311,7 @@ internal sealed partial class ComposerViewModel
                         image,
                         ContentPlaceholders.DecodedLength(image.Data),
                         thumbnail: null,
-                        RemoveAttachment));
+                        RemoveAttachment) { Workspace = workspace });
                 }
 
                 continue;
@@ -319,7 +319,7 @@ internal sealed partial class ComposerViewModel
 
             if (Files.Count < FileAttachmentRules.MaxFilesPerMessage && FileChipViewModel.Describe(block) is { } file)
             {
-                Files.Add(new PendingFileViewModel(block, file.Name, file.Kind, file.MediaType, file.Bytes, RemoveFile));
+                Files.Add(new PendingFileViewModel(block, file.Name, file.Kind, file.MediaType, file.Bytes, RemoveFile) { Workspace = workspace });
             }
         }
 
@@ -390,7 +390,7 @@ internal sealed partial class ComposerViewModel
             return RefuseWithToast(AttachmentRejection.NotText, AttachmentStrings.NotText(name));
         }
 
-        Files.Add(new PendingFileViewModel(block, name, kind, mediaType, data.LongLength, RemoveFile));
+        Files.Add(new PendingFileViewModel(block, name, kind, mediaType, data.LongLength, RemoveFile) { Workspace = workspace });
         AttachmentError = null;
         OnAttachmentsChanged();
         return AttachmentRejection.None;

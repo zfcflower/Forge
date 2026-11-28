@@ -200,5 +200,5 @@ public sealed class BottomGroupFoldTests
         Assert.False(layout.IsBottomMinimized);
     }
 
-    private static WorkbenchLayout NewLayout() => new(new object(), new object(), new object(), new object(), new object());
+    private static WorkbenchLayout NewLayout() => new(new object(), new object(), new object(), new object(), new object(), new object());
 }

@@ -92,12 +92,12 @@ public sealed class DockDrawerTests
     {
         using var layout = NewLayout();
         var (window, host) = Show(layout, RegionRole.Inspector);
-        Click(StripOf(host, RegionRole.Inspector), WorkbenchIds.FilesPanel);
+        Click(StripOf(host, RegionRole.Inspector), WorkbenchIds.InspectorFiles);
         SharedUi.Settle(window);
 
-        Assert.Same(layout.FilesPanel, layout.DrawerPanel);
+        Assert.Same(layout.InspectorFiles, layout.DrawerPanel);
         var presenter = PresenterOf(host, RegionRole.Inspector);
-        Assert.Same(layout.FilesPanel, OnlyLaidOutPanel(presenter));
+        Assert.Same(layout.InspectorFiles, OnlyLaidOutPanel(presenter));
 
         // Mirrored: the outline is on the drawer's left, so the body starts one pixel in and ends on the surface's edge.
         var surface = DrawerSurface(host);
@@ -195,10 +195,10 @@ public sealed class DockDrawerTests
         var (window, host) = Show(layout, RegionRole.Inspector);
         var presenter = PresenterOf(host, RegionRole.Inspector);
 
-        Click(StripOf(host, RegionRole.Inspector), WorkbenchIds.FilesPanel);
+        Click(StripOf(host, RegionRole.Inspector), WorkbenchIds.InspectorFiles);
         SharedUi.Settle(window);
         Assert.Equal(WorkbenchMetrics.DefaultInspectorWidth, DrawerSurface(host).Bounds.Width);
-        Assert.Same(layout.FilesPanel, OnlyLaidOutPanel(presenter));
+        Assert.Same(layout.InspectorFiles, OnlyLaidOutPanel(presenter));
 
         // The two are pinned together: opening a file in the files drawer opens the preview column on its left.
         layout.OpenTab(layout.PreviewTabs, "file:a.cs", TabKind.FilePreview, new object(), "a.cs");
@@ -207,7 +207,7 @@ public sealed class DockDrawerTests
         var previewWidth = Math.Max(WorkbenchMetrics.PreviewMinWidth, layout.PreviewWidth);
         Assert.Equal(WorkbenchMetrics.DefaultInspectorWidth + previewWidth + WorkbenchMetrics.PanelSplitterWidth, DrawerSurface(host).Bounds.Width);
         var preview = ChromeOf(presenter, layout.PreviewTabs);
-        var files = ChromeOf(presenter, layout.FilesPanel);
+        var files = ChromeOf(presenter, layout.InspectorFiles);
         Assert.Equal(previewWidth, preview.Bounds.Width);
         Assert.Equal(preview.Bounds.Right + WorkbenchMetrics.PanelSplitterWidth, files.Bounds.X);
         // Both are drawer content: neither may fold to its title bar inside the drawer.
@@ -235,12 +235,12 @@ public sealed class DockDrawerTests
         layout.OpenTab(layout.PreviewTabs, "file:a.cs", TabKind.FilePreview, new object(), "a.cs");
         var (window, host) = Show(layout, RegionRole.Inspector);
         var presenter = PresenterOf(host, RegionRole.Inspector);
-        Click(StripOf(host, RegionRole.Inspector), WorkbenchIds.FilesPanel);
+        Click(StripOf(host, RegionRole.Inspector), WorkbenchIds.InspectorFiles);
         SharedUi.Settle(window);
 
         var surfaceWidth = DrawerSurface(host).Bounds.Width;
         var preview = ChromeOf(presenter, layout.PreviewTabs).Bounds.Width;
-        var files = ChromeOf(presenter, layout.FilesPanel).Bounds.Width;
+        var files = ChromeOf(presenter, layout.InspectorFiles).Bounds.Width;
         var splitter = presenter.GetVisualDescendants().OfType<PanelSplitter>().Single(s => s.Kind == PanelSplitterKind.Preview);
         var from = splitter.TranslatePoint(new Point(splitter.Bounds.Width / 2, splitter.Bounds.Height / 2), window)!.Value;
         window.MouseDown(from, MouseButton.Left);
@@ -251,7 +251,7 @@ public sealed class DockDrawerTests
         // Dragging the line resizes the preview column; the files column gives up what the preview takes, and the drawer itself
         // keeps the width it opened at.
         Assert.Equal(preview + 60, ChromeOf(presenter, layout.PreviewTabs).Bounds.Width);
-        Assert.Equal(files - 60, ChromeOf(presenter, layout.FilesPanel).Bounds.Width);
+        Assert.Equal(files - 60, ChromeOf(presenter, layout.InspectorFiles).Bounds.Width);
         Assert.Equal(surfaceWidth, DrawerSurface(host).Bounds.Width);
 
         window.Close();
@@ -305,7 +305,7 @@ public sealed class DockDrawerTests
     });
 
     private static WorkbenchLayout NewLayout() =>
-        new(new object(), new object(), new object(), new object(), new object(), generalContent: new object());
+        new(new object(), new object(), new object(), new object(), new object(), new object(), generalContent: new object());
 
     /// <summary>Puts the workspace in a window and lays it out once, every region docked.</summary>
     private static (Window Window, WorkbenchHost Host) Place(WorkbenchLayout layout)

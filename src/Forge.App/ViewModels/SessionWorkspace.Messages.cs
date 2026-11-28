@@ -313,7 +313,8 @@ internal sealed partial class SessionWorkspaceViewModel
                 new QueuedMessageViewModel(
                     new ComposerPrompt(leftover.Text, [.. leftover.Attachments]),
                     isInterjection: false,
-                    WithdrawQueued));
+                    WithdrawQueued,
+                    workspace: WorkDir));
         }
 
         OnQueueChanged();
