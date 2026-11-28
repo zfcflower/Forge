@@ -288,13 +288,14 @@ internal sealed partial class PanelTabStrip : TemplatedControl
         var screen = top?.PointToScreen(position);
         var x = screen is { } pixel ? pixel.X / scaling : 0;
         var y = screen is { } origin ? origin.Y / scaling : 0;
+        var (width, height) = Layout.FloatingSizeFor(tab);
         Layout.FloatTab(
             tab,
             new FloatGeometry(
                 Math.Max(0, x - 80),
                 Math.Max(0, y - (PanelChrome.TitleBarHeight / 2)),
-                WorkbenchMetrics.FloatingTabWidth,
-                WorkbenchMetrics.FloatingTabHeight,
+                width,
+                height,
                 false));
     }
 

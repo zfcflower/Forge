@@ -1,0 +1,87 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:views="using:Forge.App.Views"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             x:Class="Forge.App.Views.ArtifactsToolView"
+             x:DataType="vm:ArtifactsPanelViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/TreeStyles.axaml" />
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="Auto,*" Background="Transparent">
+    <!-- The scope row (本次会话 / 所有会话) is the files panel's scope row: the same 28 px toolbar band with the same 1 px
+         bottom line, the same tab buttons, and one count badge per tab (so the row no longer spells a total out in words).
+         On its right edge sits the eye that hides the files no reply ever pointed at. No refresh button: the panel's watcher
+         rebuilds the tree by itself. -->
+    <Border Grid.Row="0"
+            Classes="toolbar"
+            Height="28"
+            Padding="8,0"
+            Background="{DynamicResource PanelBandBrush}">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsThisSession}"
+                  Command="{Binding ThisSessionCommand}"
+                  AutomationProperties.AutomationId="artifacts-this-session"
+                  AutomationProperties.Name="{Binding ThisSessionName}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding ThisSessionName}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding ThisSessionCount}"
+                           AutomationProperties.AutomationId="artifacts-this-session-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsAllSessions}"
+                  Command="{Binding AllSessionsCommand}"
+                  AutomationProperties.AutomationId="artifacts-all-sessions"
+                  AutomationProperties.Name="{Binding AllSessionsName}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding AllSessionsName}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding AllSessionsCount}"
+                           AutomationProperties.AutomationId="artifacts-all-sessions-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+        <!-- Why the tree is empty; with rows on screen the badges already carry the numbers. -->
+        <TextBlock Grid.Column="1"
+                   Classes="caption"
+                   VerticalAlignment="Center"
+                   Margin="8,0"
+                   IsVisible="{Binding IsEmpty}"
+                   Text="{Binding EmptyText}" />
+        <!-- The eye narrows the all-sessions tree; this session's own view is already only what its replies named, so the
+             button has nothing to hide there and stays away. -->
+        <Button Grid.Column="2"
+                Classes="ghost icon"
+                IsVisible="{Binding IsAllSessions}"
+                Command="{Binding ToggleEyeCommand}"
+                ToolTip.Tip="{Binding EyeTip}"
+                AutomationProperties.AutomationId="artifacts-eye"
+                AutomationProperties.Name="{Binding EyeName}">
+          <Panel>
+            <!-- Eye: the unnamed files are showing (nothing hidden). Eye off: they are hidden. -->
+            <wc:FluentIcon Data="{StaticResource IconEye}" Width="14" Height="14" IsVisible="{Binding !HideUnnamed}" />
+            <wc:FluentIcon Data="{StaticResource IconEyeHide}" Width="14" Height="14" IsVisible="{Binding HideUnnamed}" />
+          </Panel>
+        </Button>
+      </Grid>
+    </Border>
+
+    <!-- The same flat file tree the files panel shows: row anatomy, context menu and tap-to-activate come from the shared
+         row template and FileTreeList, so the two panels cannot drift apart. In the all-sessions scope a file the agent
+         named in a reply carries the dot on its right. -->
+    <views:FileTreeList Grid.Row="1"
+                        ItemsSource="{Binding Rows}"
+                        ItemTemplate="{StaticResource FileNodeTemplate}"
+                        AutomationProperties.AutomationId="artifacts-tree"
+                        AutomationProperties.Name="{Binding [artifacts.title], Source={x:Static loc:Loc.Instance}}" />
+  </Grid>
+</UserControl>

@@ -11,6 +11,10 @@ namespace Forge.Core.Prompts;
 public sealed class PromptComposer : IPromptComposer
 {
     public const string SystemHeading = "# System";
+
+    /// <summary>The artifacts section: stable bytes, and not part of the <see cref="SystemHeading"/> layer so a replaced
+    /// <c>system</c> slot keeps it.</summary>
+    public const string ArtifactsHeading = "# Artifacts";
     public const string GlobalAgentHeading = "# Global Agent";
     public const string ProjectAgentHeading = "# Project Agent";
     public const string RoleHeading = "# Role";
@@ -25,6 +29,7 @@ public sealed class PromptComposer : IPromptComposer
 
         var builder = new StringBuilder(2048);
         AppendSection(builder, SystemHeading, SystemLayer(layers.System));
+        AppendSection(builder, ArtifactsHeading, BuiltInPrompts.Artifacts);
         AppendLayer(builder, GlobalAgentHeading, layers.GlobalAgent);
         AppendLayer(builder, ProjectAgentHeading, layers.ProjectAgent);
         AppendLayer(builder, RoleHeading, input.AgentRole);

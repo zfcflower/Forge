@@ -68,6 +68,15 @@ internal sealed class FileIndex
             Walk(root, paths, ct);
         }
 
+        return FromPaths(paths);
+    }
+
+    /// <summary>
+    /// Index of an explicit path list ('/'-separated relatives). The artifacts tree lives in <c>.forge/context</c>, which is
+    /// git-ignored and therefore invisible to both listings above, so its panel hands the paths in itself.
+    /// </summary>
+    public static FileIndex FromPaths(IReadOnlyList<string> paths)
+    {
         var index = new FileIndex(paths.Count);
         foreach (var path in paths)
         {

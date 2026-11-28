@@ -29,14 +29,37 @@ internal sealed record PanelContext(string SessionId, string WorkingDirectory, s
 // ---------------------------------------------------------------- files
 
 /// <summary>
+/// What a file row can do, supplied by the panel that owns the tree. Every row command and every context-menu item goes
+/// through this table, so the files tree and the artifacts tree share one row type and one menu instead of two copies: a
+/// panel that cannot reveal or delete simply passes null and the menu drops the item.
+/// </summary>
+internal sealed record FileRowActions(
+    Action<string> Open,
+    Action<string> OpenInNewTab,
+    Func<string, string> FullPath,
+    Func<string, Task>? Reveal = null,
+    Func<string, CancellationToken, Task>? Trash = null,
+
+    /// <summary>The 复制/粘贴 pair both trees offer; a panel built without one simply omits both items.</summary>
+    FileClipboardActions? Clipboard = null,
+
+    /// <summary>Whether a reply of the session named this path; only the artifacts tree answers it.</summary>
+    Func<string, bool>? IsNamed = null);
+
+/// <summary>The file clipboard of a row menu: 复制 remembers the row's path, 粘贴 writes it into the row's own folder.</summary>
+internal sealed record FileClipboardActions(
+    Action<string> Remember,
+    Func<string, CancellationToken, Task> PasteInto,
+    Func<bool> HasRemembered);
+
+/// <summary>
 /// One node of the lazy file tree. Children come from the immutable <see cref="FileIndex"/>, and the tree is shown as one
 /// flat, virtualized list of the rows that are currently visible (see <see cref="FlatTree{T}"/>).
 /// </summary>
 internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNodeViewModel>
 {
     private readonly FileIndex index;
-    private readonly Action<string> open;
-    private readonly Action<string> openInNewTab;
+    private readonly FileRowActions actions;
     private readonly Action<FileNodeViewModel> expansionChanged;
     private readonly FileNodeViewModel? parent;
     private readonly List<FileNodeViewModel> children = [];
@@ -46,8 +69,7 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     public FileNodeViewModel(
         FileEntry entry,
         FileIndex index,
-        Action<string> open,
-        Action<string> openInNewTab,
+        FileRowActions actions,
         int depth,
         FileNodeViewModel? parent,
         Action<FileNodeViewModel> expansionChanged)
@@ -57,14 +79,19 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         IsDirectory = entry.IsDirectory;
         Depth = depth;
         this.index = index;
-        this.open = open;
-        this.openInNewTab = openInNewTab;
+        this.actions = actions;
         this.expansionChanged = expansionChanged;
         this.parent = parent;
         guideMask = GuideMaskOf(parent);
         ToggleCommand = new RelayCommand(Toggle);
-        OpenCommand = new RelayCommand(() => this.open(RelativePath));
-        OpenInNewTabCommand = new RelayCommand(() => this.openInNewTab(RelativePath));
+        OpenInNewTabCommand = new RelayCommand(() => actions.OpenInNewTab(RelativePath));
+        RevealCommand = new RelayCommand(() => _ = actions.Reveal?.Invoke(actions.FullPath(RelativePath)));
+        DeleteCommand = new AsyncRelayCommand(DeleteAsync, () => actions.Trash is not null);
+        if (actions.Clipboard is { } clipboard)
+        {
+            CopyCommand = new RelayCommand(() => clipboard.Remember(FullPath));
+            PasteCommand = new AsyncRelayCommand(PasteAsync, () => clipboard.HasRemembered());
+        }
     }
 
     public string Name { get; }
@@ -85,11 +112,34 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
 
     public IReadOnlyList<FileNodeViewModel> Children => children;
 
+    /// <summary>Opens a file or folds a folder: the row's own click, and the menu's 打开.</summary>
     public RelayCommand ToggleCommand { get; }
 
-    public RelayCommand OpenCommand { get; }
-
     public RelayCommand OpenInNewTabCommand { get; }
+
+    /// <summary>Shows the row in the OS file manager; does nothing when the panel has nowhere to reveal it.</summary>
+    public RelayCommand RevealCommand { get; }
+
+    /// <summary>Moves the row to the OS recycle bin; disabled when the panel was built without a trash.</summary>
+    public AsyncRelayCommand DeleteCommand { get; }
+
+    /// <summary>Remembers this row's path for 粘贴; null when the panel has no file clipboard.</summary>
+    public RelayCommand? CopyCommand { get; }
+
+    /// <summary>Pastes the remembered path into this row's folder; null when the panel has no file clipboard.</summary>
+    public AsyncRelayCommand? PasteCommand { get; }
+
+    /// <summary>The row's absolute path, as the clipboard and the reveal/trash verbs need it.</summary>
+    public string FullPath => actions.FullPath(RelativePath);
+
+    /// <summary>Whether the panel can show this row in the OS file manager; the menu drops the item when it cannot.</summary>
+    public bool CanReveal => actions.Reveal is not null;
+
+    /// <summary>Whether the panel can move this row to the OS recycle bin.</summary>
+    public bool CanDelete => actions.Trash is not null;
+
+    /// <summary>Whether the session's own replies named this path: the artifacts tree's dot, always false in the files tree.</summary>
+    public bool IsNamed => actions.IsNamed?.Invoke(RelativePath) == true;
 
     /// <summary>Chevron points right when collapsed, down when expanded.</summary>
     public bool ChevronRotated => isExpanded;
@@ -128,7 +178,24 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
             return;
         }
 
-        open(RelativePath);
+        actions.Open(RelativePath);
+    }
+
+    private async Task DeleteAsync(CancellationToken ct)
+    {
+        if (actions.Trash is { } trash)
+        {
+            await trash(FullPath, ct).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Pastes the remembered path beside this row: the folder the row lives in is the target.</summary>
+    internal async Task PasteAsync(CancellationToken ct)
+    {
+        if (actions.Clipboard is { } clipboard && Path.GetDirectoryName(FullPath) is { Length: > 0 } directory)
+        {
+            await clipboard.PasteInto(directory, ct).ConfigureAwait(true);
+        }
     }
 
     private void LoadChildren()
@@ -140,7 +207,7 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
 
         foreach (var entry in index.List(RelativePath))
         {
-            children.Add(new FileNodeViewModel(entry, index, open, openInNewTab, Depth + 1, this, expansionChanged));
+            children.Add(new FileNodeViewModel(entry, index, actions, Depth + 1, this, expansionChanged));
         }
     }
 
@@ -256,9 +323,8 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     private readonly Func<string, Task> reveal;
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Git.GitSyncViewModel? gitSync;
+    private readonly FileClipboard clipboard;
     private LocText error;
-    private FileNodeViewModel? contextRow;
-    private string? copiedFile;
     private bool isLoading;
     private int selectedTab;
     private int refreshGeneration;
@@ -288,12 +354,14 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         ChangesViewModel? changeReview = null,
         Git.GitSyncViewModel? gitSync = null,
         Func<string, Task>? reveal = null,
-        Func<string, CancellationToken, Task>? trash = null)
+        Func<string, CancellationToken, Task>? trash = null,
+        FileClipboard? clipboard = null)
     {
         this.git = git;
         this.gitSync = gitSync;
         this.reveal = reveal ?? (static _ => Task.CompletedTask);
         this.trash = trash;
+        this.clipboard = clipboard ?? new FileClipboard();
         this.openFile = openFile;
         this.openFileInNewTab = openFileInNewTab;
         this.openChanges = openChanges;
@@ -311,11 +379,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             changedTree.SetSelected(changeReview.SelectedFile);
         }
         ChangedCommand = new AsyncRelayCommand(ct => RefreshAsync(ct), () => true, OnFailed);
-        OpenCommand = new RelayCommand(OpenContextRow, () => ContextRow is not null);
-        RevealCommand = new RelayCommand(() => _ = RevealAsync(), () => ContextRow is not null);
-        CopyFileCommand = new RelayCommand(CopyFile, () => ContextRow is not null);
-        PasteCommand = new AsyncRelayCommand(PasteAsync, () => ContextRow is not null && copiedFile is not null, OnFailed);
-        DeleteCommand = new AsyncRelayCommand(DeleteAsync, () => ContextRow is not null && trash is not null, OnFailed);
         AllTabCommand = new RelayCommand(() => SelectedTab = 0);
         ChangedTabCommand = new RelayCommand(() => SelectedTab = 1);
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -358,190 +421,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         await RefreshAsync(ct).ConfigureAwait(true);
     }
 
-    /// <summary>
-    /// The row the context menu was opened on. The menu is a single instance that lives on the list (a per-row menu is
-    /// destroyed by the next watcher refresh, which closed it while the user was reading it), so the row travels through
-    /// this property and every item acts on it.
-    /// </summary>
-    public FileNodeViewModel? ContextRow
-    {
-        get => contextRow;
-        set
-        {
-            if (ReferenceEquals(contextRow, value))
-            {
-                return;
-            }
-
-            contextRow = value;
-            OnPropertyChanged(nameof(ContextRow));
-            OnPropertyChanged(nameof(ContextRowIsFile));
-            OpenCommand.NotifyCanExecuteChanged();
-            RevealCommand.NotifyCanExecuteChanged();
-            CopyFileCommand.NotifyCanExecuteChanged();
-            PasteCommand.NotifyCanExecuteChanged();
-            DeleteCommand.NotifyCanExecuteChanged();
-        }
-    }
-
-    /// <summary>True while the menu is about a file: "open in new tab" is the one item a folder does not get.</summary>
-    public bool ContextRowIsFile => contextRow is { IsDirectory: false };
-
-    /// <summary>"Open": a file goes to the editor, a folder expands or collapses the way a click on it does.</summary>
-    public RelayCommand OpenCommand { get; }
-
-    /// <summary>"Reveal in the file manager": a folder opens, a file is selected inside its folder.</summary>
-    public RelayCommand RevealCommand { get; }
-
-    /// <summary>Remembers the file for <see cref="PasteCommand"/>; the copied path also goes to the OS clipboard as text.</summary>
-    public RelayCommand CopyFileCommand { get; }
-
-    /// <summary>Copies the remembered file into the folder the context row lives in.</summary>
-    public AsyncRelayCommand PasteCommand { get; }
-
-    /// <summary>Moves the file to the OS recycle bin.</summary>
-    public AsyncRelayCommand DeleteCommand { get; }
-
-    /// <summary>Absolute path of a row, or empty when the panel has no working directory.</summary>
-    public string FullPathOf(FileNodeViewModel row) =>
-        Context.WorkingDirectory.Length == 0 ? string.Empty : Path.Combine(Context.WorkingDirectory, row.RelativePath);
-
-    private void OpenContextRow()
-    {
-        if (ContextRow is not { } row)
-        {
-            return;
-        }
-
-        if (row.IsDirectory)
-        {
-            row.ToggleCommand.Execute(null);
-            return;
-        }
-
-        if (FullPathOf(row) is { Length: > 0 } path)
-        {
-            openFile(path);
-        }
-    }
-
-    private async Task RevealAsync()
-    {
-        if (ContextRow is { } row && FullPathOf(row) is { Length: > 0 } path)
-        {
-            await reveal(path).ConfigureAwait(true);
-        }
-    }
-
-    private void CopyFile()
-    {
-        if (ContextRow is { } row && FullPathOf(row) is { Length: > 0 } path
-            && (File.Exists(path) || Directory.Exists(path)))
-        {
-            copiedFile = path;
-            PasteCommand.NotifyCanExecuteChanged();
-        }
-    }
-
-    private async Task PasteAsync(CancellationToken ct)
-    {
-        if (copiedFile is not { Length: > 0 } source || ContextRow is not { } row)
-        {
-            return;
-        }
-
-        var sourceIsDirectory = Directory.Exists(source);
-        if (!sourceIsDirectory && !File.Exists(source))
-        {
-            return;
-        }
-
-        var directory = Path.GetDirectoryName(FullPathOf(row));
-        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
-        {
-            return;
-        }
-
-        try
-        {
-            var target = FreeName(directory, Path.GetFileName(source), sourceIsDirectory);
-            if (sourceIsDirectory)
-            {
-                CopyDirectory(source, target);
-            }
-            else
-            {
-                File.Copy(source, target);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            OnFailed(exception);
-            return;
-        }
-
-        await RefreshAsync(ct).ConfigureAwait(true);
-    }
-
-    private async Task DeleteAsync(CancellationToken ct)
-    {
-        if (trash is null || ContextRow is not { } row || FullPathOf(row) is not { Length: > 0 } path)
-        {
-            return;
-        }
-
-        try
-        {
-            await trash(path, ct).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            OnFailed(exception);
-            return;
-        }
-
-        await RefreshAsync(ct).ConfigureAwait(true);
-    }
-
-    /// <summary>The first name in <paramref name="directory"/> that is a free variant of <paramref name="name"/> ("a - copy.txt").</summary>
-    private static string FreeName(string directory, string name, bool isDirectory = false)
-    {
-        var candidate = Path.Combine(directory, name);
-        if (!File.Exists(candidate) && !Directory.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        var stem = isDirectory ? name : Path.GetFileNameWithoutExtension(name);
-        var extension = isDirectory ? string.Empty : Path.GetExtension(name);
-        for (var index = 2; ; index++)
-        {
-            candidate = Path.Combine(directory, $"{stem} - copy{index.ToString(CultureInfo.InvariantCulture)}{extension}");
-            if (!File.Exists(candidate) && !Directory.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-    }
-
-    /// <summary>Copies a folder tree into a path that does not exist yet (paste of a folder).</summary>
-    private static void CopyDirectory(string source, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var file in Directory.EnumerateFiles(source))
-        {
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
-        }
-
-        foreach (var child in Directory.EnumerateDirectories(source))
-        {
-            CopyDirectory(child, Path.Combine(target, Path.GetFileName(child)));
-        }
-    }
-
-    /// <summary>The refresh button belongs to the 全部 tab (and the legacy list); the changed tree has the fold toggle instead.</summary>
-    public bool ShowRefreshButton => !ShowSharedChanges;
-
     /// <summary>The 全部 tab's own fold-all tool: visible only while it has a folder to fold.</summary>
     public bool ShowCollapseAllButton => !ShowSharedChanges && HasExpandedFiles;
 
@@ -574,7 +453,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
                 OnPropertyChanged(nameof(IsChangedTab));
                 OnPropertyChanged(nameof(ShowSharedChanges));
                 OnPropertyChanged(nameof(ShowFallbackChanges));
-                OnPropertyChanged(nameof(ShowRefreshButton));
                 OnPropertyChanged(nameof(ShowFoldingButton));
             }
         }
@@ -759,15 +637,43 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         CancellationToken ct)
     {
         var built = await FileIndex.BuildAsync(workingDirectory, git, ct).ConfigureAwait(false);
+        var actions = new FileRowActions(
+            openFile,
+            openFileInNewTab,
+            path => Path.Combine(workingDirectory, path),
+            reveal,
+            trash is null ? null : TrashAsync,
+            new FileClipboardActions(clipboard.Remember, clipboard.PasteIntoAsync, () => clipboard.HasFile));
         var roots = new List<FileNodeViewModel>();
         foreach (var entry in built.List(string.Empty))
         {
-            var node = new FileNodeViewModel(entry, built, openFile, openFileInNewTab, 0, null, OnExpansionChanged);
+            var node = new FileNodeViewModel(entry, built, actions, 0, null, OnExpansionChanged);
             Expand(node, expanded);
             roots.Add(node);
         }
 
         return (built, FlatTree<FileNodeViewModel>.Flatten(roots));
+    }
+
+    /// <summary>Moves one path to the OS recycle bin, then rebuilds the tree; the row's DeleteCommand.</summary>
+    public async Task TrashAsync(string path, CancellationToken ct)
+    {
+        if (trash is null || path.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await trash(path, ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            OnFailed(exception);
+            return;
+        }
+
+        await RefreshAsync(ct).ConfigureAwait(true);
     }
 
     private static void Expand(FileNodeViewModel node, HashSet<string> expanded)

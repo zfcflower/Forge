@@ -14,67 +14,6 @@
     <StyleInclude Source="avares://Forge.App/Resources/ChangeMenuStyles.axaml" />
   </UserControl.Styles>
   <UserControl.Resources>
-    <!-- One indent step, sized by the mark; the guide line is centred in the chevron slot so it lines up under
-         the ancestor's chevron. -->
-    <DataTemplate x:Key="IndentGuideTemplate" x:DataType="vm:IndentMark">
-      <Border Width="{Binding Step}" VerticalAlignment="Stretch">
-        <Grid VerticalAlignment="Stretch">
-          <!-- The line sits 11 px into the step: the row's chevron box is 6 px of inset plus a 10 px box, so 11 is the
-               centre of the ancestor's chevron (and of the icon block that follows it). Centring it in a 8 px column put
-               it 7 px to the left of that column and the guides missed the rows they belong to. -->
-          <Border Width="1"
-                  Margin="11,0,0,0"
-                  HorizontalAlignment="Left"
-                  IsVisible="{Binding DrawLine}"
-                  Background="{DynamicResource BorderBrush}" />
-        </Grid>
-      </Border>
-    </DataTemplate>
-
-    <DataTemplate x:Key="FileNodeTemplate" x:DataType="vm:FileNodeViewModel">
-      <Border Classes="tree-row">
-        <Grid ColumnDefinitions="Auto,*">
-          <ItemsControl Grid.Column="0"
-                        VerticalAlignment="Stretch"
-                        ItemsSource="{Binding Guides}"
-                        ItemTemplate="{StaticResource IndentGuideTemplate}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-          </ItemsControl>
-          <Border Grid.Column="1" Classes="tree-row-content">
-            <Button Classes="tree-row-hit"
-                    Command="{Binding ToggleCommand}"
-                    AutomationProperties.AutomationId="file-row"
-                    AutomationProperties.Name="{Binding Name}">
-              <Grid ColumnDefinitions="Auto,Auto,*">
-                <Border Grid.Column="0" Width="10" Margin="6,0,0,0">
-                  <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
-                                 Classes="tree-chevron"
-                                 Rotated="{Binding ChevronRotated}"
-                                 IsVisible="{Binding IsDirectory}"
-                                 Width="12"
-                                 Height="12"
-                                 HorizontalAlignment="Center" />
-                </Border>
-                <wc:FluentIcon Grid.Column="1"
-                               Classes="tree-icon"
-                               Data="{Binding Icon}"
-                               Margin="6,0,4,0" />
-                <TextBlock Grid.Column="2"
-                           Text="{Binding Name}"
-                           TextWrapping="NoWrap"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
-              </Grid>
-            </Button>
-          </Border>
-        </Grid>
-      </Border>
-    </DataTemplate>
-
     <!-- The 已改动 tree: the same row anatomy as the 全部 tree (chevron, indent guides, icon, name) plus the diff counts
          at the right edge. An added file's name is drawn in the success green; a binary file shows only its status letter. -->
     <DataTemplate x:Key="ChangedNodeTemplate" x:DataType="vm:ChangedTreeNodeViewModel">
@@ -188,16 +127,7 @@
             </StackPanel>
           </Button>
         </StackPanel>
-        <!-- The right-hand button follows the tab: refresh for 全部, fold/unfold-all for the 已改动 tree. -->
-        <Button Grid.Column="1"
-                Classes="ghost icon"
-                Command="{Binding ChangedCommand}"
-                IsVisible="{Binding ShowRefreshButton}"
-                ToolTip.Tip="{Binding [files.refresh], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="refresh-files"
-                AutomationProperties.Name="{Binding [files.refresh.name], Source={x:Static loc:Loc.Instance}}">
-          <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="14" Height="14" />
-        </Button>
+        <!-- No refresh button: the panel's watcher rebuilds the tree on every change, so there is nothing to press. -->
         <!-- The 全部 tab's fold-all tool: the file tree keeps its open folders between refreshes, so this is how the
              reader closes all of them at once (it only shows while at least one is open). -->
         <Button Grid.Column="1"
@@ -464,70 +394,15 @@
       </StackPanel>
     </Border>
 
-    <ListBox x:Name="TreeList"
-             Grid.Row="3"
-             IsVisible="{Binding IsAllTab}"
-             ItemsSource="{Binding Rows}"
-             ItemTemplate="{StaticResource FileNodeTemplate}"
-             Padding="8"
-             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-             AutomationProperties.AutomationId="files-tree"
-             AutomationProperties.Name="{Binding [files.tree.name], Source={x:Static loc:Loc.Instance}}">
-      <!-- One menu for the whole list, not one per row: the rows are rebuilt by every watcher tick, and a context menu
-           that belongs to a row closes the moment its owner leaves the tree. The view fills in the row under the pointer
-           before it opens (see the code-behind) and cancels the menu for a folder: this list is the file tier. -->
-      <ListBox.ContextMenu>
-        <ContextMenu x:Name="TreeMenu"
-                     Opening="OnTreeContextOpening"
-                     AutomationProperties.AutomationId="files-context-menu">
-          <MenuItem Header="{Binding [files.open], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding OpenCommand}"
-                    AutomationProperties.AutomationId="files-menu-open" />
-          <!-- The one item a folder does not get: a folder has nothing to open in a tab. -->
-          <MenuItem Header="{Binding [files.openInNewTab], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding ContextRow.OpenInNewTabCommand}"
-                    IsVisible="{Binding ContextRowIsFile}"
-                    AutomationProperties.AutomationId="files-menu-open-new-tab" />
-          <MenuItem Header="{Binding [files.reveal], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding RevealCommand}"
-                    AutomationProperties.AutomationId="files-menu-reveal" />
-          <Separator />
-          <MenuItem Header="{Binding [files.copyPath], Source={x:Static loc:Loc.Instance}}"
-                    Click="OnCopyFullPathClick"
-                    AutomationProperties.AutomationId="files-menu-copy-path" />
-          <MenuItem Header="{Binding [files.copyRelativePath], Source={x:Static loc:Loc.Instance}}"
-                    Click="OnCopyRelativePathClick"
-                    AutomationProperties.AutomationId="files-menu-copy-relative-path" />
-          <Separator />
-          <MenuItem Header="{Binding [files.copy], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding CopyFileCommand}"
-                    AutomationProperties.AutomationId="files-menu-copy" />
-          <MenuItem Header="{Binding [files.paste], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding PasteCommand}"
-                    AutomationProperties.AutomationId="files-menu-paste" />
-          <Separator />
-          <!-- The header carries the icon, not the item's content: a child control in the item body is an Items entry,
-               which turned this row into a one-entry submenu. -->
-          <MenuItem Foreground="{DynamicResource StatusErrorBrush}"
-                    AutomationProperties.AutomationId="files-menu-delete"
-                    Command="{Binding DeleteCommand}">
-            <MenuItem.Header>
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <wc:FluentIcon Data="{StaticResource IconTrash}" Width="14" Height="14" />
-                <TextBlock Text="{Binding [files.delete], Source={x:Static loc:Loc.Instance}}"
-                           Foreground="{DynamicResource StatusErrorBrush}"
-                           VerticalAlignment="Center" />
-              </StackPanel>
-            </MenuItem.Header>
-          </MenuItem>
-        </ContextMenu>
-      </ListBox.ContextMenu>
-      <ListBox.ItemsPanel>
-        <ItemsPanelTemplate>
-          <VirtualizingStackPanel />
-        </ItemsPanelTemplate>
-      </ListBox.ItemsPanel>
-    </ListBox>
+    <!-- The shared flat file tree: the row template, the one row menu and the tap-to-activate gesture come from
+         Views/FileTreeList.cs, which the artifacts panel uses for its own list. -->
+    <views:FileTreeList x:Name="TreeList"
+                        Grid.Row="3"
+                        IsVisible="{Binding IsAllTab}"
+                        ItemsSource="{Binding Rows}"
+                        ItemTemplate="{StaticResource FileNodeTemplate}"
+                        AutomationProperties.AutomationId="files-tree"
+                        AutomationProperties.Name="{Binding [files.tree.name], Source={x:Static loc:Loc.Instance}}" />
 
     <ListBox x:Name="ChangedDiffList"
              Grid.Row="3"

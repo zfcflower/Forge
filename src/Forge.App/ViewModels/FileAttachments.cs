@@ -302,6 +302,39 @@ internal static class FileAttachmentRules
 }
 
 /// <summary>
+/// The attachments of one message as the tiles a click opens them: a picture becomes a thumbnail, a PDF or an audio/video file
+/// and an inlined text file become chips. A message is the same thing whether it was sent (the transcript's bubble) or is still
+/// waiting (the queue's or an interjection's chip), so both are built here and cannot render one message two ways.
+/// </summary>
+internal static class MessageAttachmentTiles
+{
+    internal static (IReadOnlyList<MessageImageViewModel> Images, IReadOnlyList<MessageFileViewModel> Files) Build(
+        IReadOnlyList<ContentBlock>? attachments, string? workspace = null)
+    {
+        if (attachments is not { Count: > 0 })
+        {
+            return ([], []);
+        }
+
+        List<MessageImageViewModel>? images = null;
+        List<MessageFileViewModel>? files = null;
+        foreach (var block in attachments)
+        {
+            if (block is ImageBlock image)
+            {
+                (images ??= []).Add(new MessageImageViewModel(image) { Workspace = workspace });
+            }
+            else if (FileChipViewModel.Describe(block) is { } chip)
+            {
+                (files ??= []).Add(new MessageFileViewModel(block, chip.Name, chip.Kind, chip.MediaType, chip.Bytes) { Workspace = workspace });
+            }
+        }
+
+        return (images is null ? [] : images, files is null ? [] : files);
+    }
+}
+
+/// <summary>
 /// A non-image attachment shown as a chip (icon, name, size): a <see cref="FileBlock"/> (PDF, audio, video) or a text file
 /// inlined as a <see cref="TextBlock"/>.
 /// </summary>
@@ -316,6 +349,13 @@ internal abstract class FileChipViewModel : ObservableObject
         MediaType = mediaType;
         Bytes = bytes;
     }
+
+    /// <summary>
+    /// The workspace this chip's file copy belongs in: the attachment's bytes land under its artifacts folder, so the file the
+    /// user opens is a file the user can also find. Null where there is no workspace (a replay built on its own), which falls
+    /// back to the temp folder.
+    /// </summary>
+    internal string? Workspace { get; init; }
 
     /// <summary>The block the message carries.</summary>
     public ContentBlock Block { get; }
@@ -356,8 +396,8 @@ internal abstract class FileChipViewModel : ObservableObject
     }
 }
 
-/// <summary>A file waiting in the composer, with a remove button.</summary>
-internal sealed class PendingFileViewModel : FileChipViewModel
+/// <summary>A file waiting in the composer, with the click that opens it and a remove button.</summary>
+internal sealed class PendingFileViewModel : FileChipViewModel, IAttachmentFile
 {
     public PendingFileViewModel(
         ContentBlock block, string name, AttachmentKind kind, string mediaType, long bytes, Action<PendingFileViewModel> remove)
@@ -365,15 +405,24 @@ internal sealed class PendingFileViewModel : FileChipViewModel
     {
         ArgumentNullException.ThrowIfNull(remove);
         RemoveCommand = new RelayCommand(() => remove(this));
+        OpenCommand = new AsyncRelayCommand(_ => AttachmentOpener.OpenAsync(this));
     }
 
     public RelayCommand RemoveCommand { get; }
+
+    /// <summary>Opens a text or source file in the editor; a PDF, audio or video goes to the system's own application.</summary>
+    public AsyncRelayCommand OpenCommand { get; }
+
+    AttachmentKind IAttachmentFile.Kind => Kind;
+
+    string? IAttachmentFile.Materialize() => AttachmentFiles.Materialize(Block, Workspace);
 }
 
-/// <summary>One non-image attachment of a sent user message in the transcript: its chip, and the click that opens it.</summary>
-internal sealed class TranscriptFileViewModel : FileChipViewModel, IAttachmentFile
+/// <summary>One non-image attachment of a message - a sent bubble in the transcript, or a chip waiting above the input: its
+/// chip, and the click that opens it.</summary>
+internal sealed class MessageFileViewModel : FileChipViewModel, IAttachmentFile
 {
-    public TranscriptFileViewModel(ContentBlock block, string name, AttachmentKind kind, string mediaType, long bytes)
+    public MessageFileViewModel(ContentBlock block, string name, AttachmentKind kind, string mediaType, long bytes)
         : base(block, name, kind, mediaType, bytes)
     {
         OpenCommand = new AsyncRelayCommand(_ => AttachmentOpener.OpenAsync(this));
@@ -382,10 +431,5 @@ internal sealed class TranscriptFileViewModel : FileChipViewModel, IAttachmentFi
     /// <summary>Opens a text or source file in the editor; a PDF, audio or video goes to the system's own application.</summary>
     public AsyncRelayCommand OpenCommand { get; }
 
-    string? IAttachmentFile.Materialize() => Block switch
-    {
-        FileBlock file => AttachmentFiles.Materialize(file),
-        TextBlock text => AttachmentFiles.Materialize(text),
-        _ => null,
-    };
+    string? IAttachmentFile.Materialize() => AttachmentFiles.Materialize(Block, Workspace);
 }

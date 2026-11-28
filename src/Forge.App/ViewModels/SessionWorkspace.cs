@@ -348,7 +348,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         this.instrumentSources = instrumentSourcesResolved;
         this.sessionComposer = sessionComposer;
         this.saveAsInstruction = saveAsInstruction;
-        Transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        Transcript = new TranscriptViewModel(collapseOlderTurns: false) { Workspace = session.WorkspacePath };
         ComposerHistory = new ComposerHistoryViewModel(() => Transcript);
 
         // A failed turn that ran no tool is replayed through this session's own turn entry. The button itself lives on the
@@ -667,7 +667,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Composer.RestoreAttachments(state.DraftAttachments);
         foreach (var prompt in state.Queued)
         {
-            queued.Add(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued));
+            queued.Add(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir));
         }
 
         if (state.Queued.Count > 0)
@@ -1687,6 +1687,23 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         };
     }
 
+    /// <summary>
+    /// Copies an outgoing message's attachments into the workspace's artifacts folder before the turn carries them: the bytes
+    /// travel inline either way, so this is what leaves the user (and the agent) a file to open and to point at. Runs on a pool
+    /// thread because decoding a large base64 payload is not a UI job, and best effort because a missing copy costs a click.
+    /// </summary>
+    private Task PersistAttachmentsAsync(ComposerPrompt prompt)
+    {
+        if (prompt.Attachments.Count == 0 || string.IsNullOrWhiteSpace(WorkDir))
+        {
+            return Task.CompletedTask;
+        }
+
+        var workspace = WorkDir;
+        var attachments = prompt.Attachments;
+        return Task.Run(() => AttachmentFiles.Persist(attachments, workspace));
+    }
+
     private bool HasSendableQueue() => queued.Any(message => !message.IsInterjection);
 
     private bool CanSendWhileRunning() => !isReadOnlyView && !isHandingOver && isRunning && HasDraft() && !Composer.AttachmentsBlocked;
@@ -1779,11 +1796,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // turn is the one they asked for and not two turns racing for the same session.
         CancelAutoResume();
         var typed = draft.Trim();
-        if (TryParseCompactCommand(typed, out var focus) && !Composer.HasAttachments)
+        if (IsCompactCommand(typed) && !Composer.HasAttachments)
         {
             Draft = string.Empty;
             queuePaused = false;
-            await CompactNowAsync(focus).ConfigureAwait(true);
+            await CompactNowAsync().ConfigureAwait(true);
             return;
         }
 
@@ -1812,46 +1829,22 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private bool compacting;
 
-    internal static bool IsCompactCommand(string text) => TryParseCompactCommand(text, out _);
-
     /// <summary>
-    /// <c>/compact</c> (command word in any case) alone or followed by whitespace and focus text; <paramref name="focus"/> is
-    /// that text trimmed, null when there is none. <c>/compactfoo</c> is not the command.
+    /// Whether <paramref name="text"/> is the <c>/compact</c> command: the command word alone, in any case, with nothing
+    /// after it. Folding is deterministic, so the command takes no focus text - anything typed after it (or inside a word
+    /// like <c>/compactfoo</c>) makes the text an ordinary message the model reads.
     /// </summary>
-    internal static bool TryParseCompactCommand(string text, out string? focus)
-    {
-        focus = null;
-        var trimmed = text.AsSpan().Trim();
-        if (!trimmed.StartsWith(CompactCommandText, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var rest = trimmed[CompactCommandText.Length..];
-        if (rest.IsEmpty)
-        {
-            return true;
-        }
-
-        if (!char.IsWhiteSpace(rest[0]))
-        {
-            return false;
-        }
-
-        var remainder = rest.Trim();
-        focus = remainder.IsEmpty ? null : remainder.ToString();
-        return true;
-    }
+    internal static bool IsCompactCommand(string text) =>
+        text.AsSpan().Trim().Equals(CompactCommandText, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether a manual compaction can start: a live, idle session (no turn, no compaction under way).</summary>
     public bool CanCompactNow => !disposed && !isReadOnlyView && runtime is not null && !isRunning && !gating && !isHandingOver && !compacting;
 
     /// <summary>
     /// Manual folding (<c>/compact</c>, the context gauge): folds every settled turn but the newest few regardless of the
-    /// threshold - deterministic, so a focus text has nothing to steer - and re-enables automatic folding. Sending stays
-    /// blocked while it runs; the outcome is a notice.
+    /// threshold, and ignores the automatic-folding switch. Sending stays blocked while it runs; the outcome is a notice.
     /// </summary>
-    public async Task CompactNowAsync(string? focus = null)
+    public async Task CompactNowAsync()
     {
         if (disposed || isReadOnlyView || runtime is not { } live)
         {
@@ -1878,7 +1871,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         Volatile.Write(ref measured, context);
                     }
                 },
-                focus,
                 CancellationToken.None).ConfigureAwait(true);
             if (result is null)
             {
@@ -1921,7 +1913,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued), queued.Count);
+        AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir), queued.Count);
         if (!isRunning)
         {
             ScheduleNext();
@@ -1935,7 +1927,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return false;
         }
 
-        var message = new QueuedMessageViewModel(text.Trim(), isInterjection: false, WithdrawQueued);
+        var message = new QueuedMessageViewModel(text.Trim(), isInterjection: false, WithdrawQueued, workspace: WorkDir);
         if (withdrawn is not null)
         {
             reviewWithdrawn.Add(message, withdrawn);
@@ -2100,6 +2092,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // turn's own: the root's instance on a root tab, this tab's own agent-session instance on an agent-session tab (the
         // root's belongs to another conversation). A draft whose session row does not exist yet has no instance to reach, so
         // its message queues like the root's does before its turn starts.
+        // The chip's later click opens the copy under the workspace, so the copy is started here too; it is not awaited because
+        // the click that sent the interjection must not wait on a multi-megabyte decode.
+        _ = PersistAttachmentsAsync(prompt);
+
         var delivered = isRunning && runtime is { } live
             ? agentSession is null
                 ? live.TryInterject(prompt.Text, prompt.Attachments)
@@ -2107,7 +2103,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             : null;
         var front = queued.TakeWhile(message => message.IsInterjection).Count();
         AddQueued(
-            new QueuedMessageViewModel(prompt, isInterjection: delivered is not null, WithdrawQueued, delivered),
+            new QueuedMessageViewModel(prompt, isInterjection: delivered is not null, WithdrawQueued, delivered, workspace: WorkDir),
             delivered is not null ? front : 0);
         if (!isRunning)
         {
@@ -2128,7 +2124,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (!isRunning)
         {
             queuePaused = false;
-            AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued), 0);
+            AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
             ScheduleNext();
             return;
         }
@@ -2289,7 +2285,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     new QueuedMessageViewModel(
                         new ComposerPrompt(leftover.Text, [.. leftover.Attachments]),
                         isInterjection: false,
-                        WithdrawQueued));
+                        WithdrawQueued,
+                        workspace: WorkDir));
             }
 
             OnQueueChanged();
@@ -2322,7 +2319,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // Something else started in between: the redirect waits in the queue like any other message.
             if (redirect is not null)
             {
-                AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued), 0);
+                AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
             }
 
             return;
@@ -2373,6 +2370,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // here rather than at each caller is what makes "a user message always wins" true for paths that never go through
         // SendAsync; the automatic round itself has already dropped its own pending token, so this is a no-op for it.
         CancelAutoResume();
+
+        // Both kinds of turn persist their attachments first: the bytes travel inline either way, so the copy is what leaves
+        // the user (and the agent) a file to open.
+        await PersistAttachmentsAsync(prompt).ConfigureAwait(true);
 
         if (agentSession is not null)
         {
@@ -2609,7 +2610,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             }
             else
             {
-                AddQueued(new QueuedMessageViewModel(rejected, isInterjection: false, WithdrawQueued), 0);
+                AddQueued(new QueuedMessageViewModel(rejected, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
             }
         }
     }

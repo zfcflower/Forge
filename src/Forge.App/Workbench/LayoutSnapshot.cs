@@ -84,7 +84,10 @@ internal sealed class RegionSnapshot
     public bool AutoHidden { get; set; }
 }
 
-/// <summary>A floating window: the tab id it holds, or <see cref="WorkbenchIds.FilesPanel"/>, and its geometry.</summary>
+/// <summary>
+/// A floating window: the id of the tab it holds. <see cref="WorkbenchIds.InspectorFiles"/> is the legacy value of the files
+/// page (the files panel was keyed on it before the group), so a snapshot written before the group restores onto that page.
+/// </summary>
 internal sealed class FloatingSnapshot
 {
     [JsonPropertyName("id")]

@@ -78,9 +78,6 @@ internal class PanelModel(string id, RegionRole region, string title) : Observab
     /// <summary>The pin / auto-hide button applies (panels of a side region and the bottom group).</summary>
     public bool CanPin { get; init; }
 
-    /// <summary>The panel itself can move to a window of its own (only the files panel).</summary>
-    public bool CanFloat { get; init; }
-
     public bool IsFloating
     {
         get => isFloating;
@@ -215,35 +212,30 @@ internal sealed class TabModel(string id, TabKind kind, object content, string t
 }
 
 /// <summary>
-/// Something living in a window of its own: one tab, or the files panel (which takes the preview group with it).
-/// The view keeps one window per item and writes the geometry back while the window moves.
+/// Something living in a window of its own: one tab, or one page of the inspector's files/artifacts group, which takes the
+/// preview group with it. The view keeps one window per item and writes the geometry back while the window moves.
 /// </summary>
 internal sealed class FloatingItem : ObservableObject
 {
     private FloatGeometry geometry;
 
-    public FloatingItem(TabModel tab, FloatGeometry geometry)
+    public FloatingItem(TabModel tab, TabGroupModel? previewTabs, FloatGeometry geometry)
     {
         Tab = tab;
-        Id = tab.Id;
-        this.geometry = geometry;
-    }
-
-    public FloatingItem(PanelModel filesPanel, TabGroupModel previewTabs, FloatGeometry geometry)
-    {
-        FilesPanel = filesPanel;
         PreviewTabs = previewTabs;
-        Id = filesPanel.Id;
+        Id = tab.Id;
         this.geometry = geometry;
     }
 
     public string Id { get; }
 
-    public TabModel? Tab { get; }
+    public TabModel Tab { get; }
 
-    public PanelModel? FilesPanel { get; }
-
-    /// <summary>Set with <see cref="FilesPanel"/>: the preview group rides along, still on the files panel's Main-facing side.</summary>
+    /// <summary>
+    /// Set when the preview column rode along: the files page and the artifacts page are the column the preview sits beside, so
+    /// a page opened in a window keeps it. Null for a tab of any other group, and for the second page floated while the preview
+    /// already lives in another window.
+    /// </summary>
     public TabGroupModel? PreviewTabs { get; }
 
     public FloatGeometry Geometry

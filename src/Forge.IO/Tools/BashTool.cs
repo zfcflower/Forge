@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
 
@@ -94,6 +95,13 @@ public sealed class BashTool : ToolBase, IToolCallScope
         var seconds = Math.Clamp(requestedSeconds, ToolOptions.MinShellTimeoutSeconds, ToolOptions.MaxShellTimeoutSeconds);
         var captureBytes = Math.Clamp(bounds.ShellCaptureBytes, 1, ToolOptions.MaxShellCaptureBytes);
         var workingDirectory = ResolveWorkingDirectory(Root(context), ToolJson.OptionalString(arguments, "workdir"), context.OutOfWorkspaceAllowed);
+
+        // A shell is the one tool whose writes the path guards cannot see: the command text is what gets checked, and naming a
+        // temporary path at all is the signal (a write there is lost with the process).
+        if (TemporaryCommand.Names(command, Root(context)) is { } temporary)
+        {
+            return new ToolResult(TemporaryRefusal.Text(Definition.Name, temporary), IsError: true);
+        }
 
         var commands = BashCommandAnalyzer.Analyze(command);
         if (BashPolicy.Check(commands, context.Tools, Root(context)) is { } refusal)

@@ -70,7 +70,10 @@ public partial class SessionView : UserControl
         SessionInstrumentsViewModel instruments,
         Action<TurnLedgerPageReader> showLedger)
     {
-        var flyout = new MenuFlyout();
+        // Upward, left edge on the chip: the strip sits at the top of the composer card, which sits on the window's bottom
+        // edge, so a menu that opened downward would be cut by it. The model and orchestration chips just below open the
+        // same way.
+        var flyout = new MenuFlyout { Placement = PlacementMode.TopEdgeAlignedLeft };
         var resources = new MenuItem
         {
             Header = InstrumentsStrings.ResourcesCurrent,

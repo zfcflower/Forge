@@ -263,6 +263,32 @@
       <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
     </Style>
 
+    <!-- A queued chip's attachment tiles: a picture as an 18px thumbnail, any other file as a chip with its name. Both sit at
+         the queued label's height so the chip stays the single line it was, and both are the content of an
+         `attachment-tile` button (app-level sheet), whose bare chrome is what gives the click. -->
+    <Style Selector="Border.queued-thumb">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="ClipToBounds" Value="True" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+    </Style>
+    <Style Selector="Border.queued-file">
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Padding" Value="3,0" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    </Style>
+    <Style Selector="TextBlock.queued-file-name">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="MaxWidth" Value="90" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
 
     <Style Selector="Border.composer-suggestions">
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />

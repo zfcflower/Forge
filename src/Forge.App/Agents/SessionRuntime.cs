@@ -10,6 +10,7 @@ using Forge.Core.Providers;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
 using Forge.HostClient;
+using Forge.IO;
 using Forge.Mcp;
 using Forge.Workspace;
 using Forge.App.Logging;
@@ -1558,6 +1559,15 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // restarted session can hand its task to the child that already did it (forge-core "子 Agent 复用").
         await RestoreSubAgentsOnceAsync(built).ConfigureAwait(false);
 
+        // Once per runtime: the artifacts tree the prompt tells the model to write into (forge-core "Artifacts"). Best effort
+        // on purpose - a read-only checkout must not fail a session over a folder it can also do without, and the write that
+        // needed it reports its own failure.
+        if (!seededArtifacts)
+        {
+            seededArtifacts = true;
+            WorkspaceSeed.EnsureArtifacts(Session.WorkspacePath);
+        }
+
         return (built, agent);
     }
 
@@ -1598,6 +1608,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return (host, root);
         }
     }
+
+    /// <summary>Whether this runtime already offered the workspace its artifacts folder (one attempt per runtime).</summary>
+    private bool seededArtifacts;
 
     /// <summary>
     /// Runs the recovery for this runtime and awaits the same task afterwards. It is bound to the host it recovered into: a

@@ -214,7 +214,7 @@ internal sealed class RegionPresenter : Panel
 
         if (soloPanel is { } solo)
         {
-            if (ReferenceEquals(solo, Layout.FilesPanel))
+            if (ReferenceEquals(solo, Layout.InspectorFiles))
             {
                 // The files column is never alone in a drawer: the preview column travels with it, laid out exactly as it is
                 // in the pinned inspector (preview column, 1 px line, files column), minus the panels stacked below it.
@@ -447,9 +447,9 @@ internal sealed class RegionPresenter : Panel
     private void ArrangeInspector(Rect body, bool includeBelow = true)
     {
         var previewChrome = ChromeOf(Layout.PreviewTabs);
-        var filesChrome = ChromeOf(Layout.FilesPanel);
+        var filesChrome = ChromeOf(Layout.InspectorFiles);
         var previewVisible = previewChrome is not null && Layout.PreviewTabs.IsVisible;
-        var filesVisible = filesChrome is not null && Layout.FilesPanel.IsVisible;
+        var filesVisible = filesChrome is not null && Layout.InspectorFiles.IsVisible;
 
         // Everything docked below the files panel (Git, then the tool group), in panel order; the column is one stack whose
         // top slot is the files panel and whose lines all drag.
@@ -458,7 +458,7 @@ internal sealed class RegionPresenter : Panel
         {
             foreach (var panel in Layout.GetRegion(RegionRole.Inspector).Panels)
             {
-                if (ReferenceEquals(panel, Layout.PreviewTabs) || ReferenceEquals(panel, Layout.FilesPanel))
+                if (ReferenceEquals(panel, Layout.PreviewTabs) || ReferenceEquals(panel, Layout.InspectorFiles))
                 {
                     continue;
                 }
