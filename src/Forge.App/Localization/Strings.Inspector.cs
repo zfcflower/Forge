@@ -108,6 +108,7 @@ internal static class InspectorStrings
     public const string ProblemsTruncated = "problems.truncated";
     public const string ProblemsRowDescriptionPattern = "problems.row.description";
     public const string ProblemsRowCodePattern = "problems.row.code";
+    public const string ProblemsRowPicked = "problems.row.picked";
     public const string ProblemsFilterAll = "problems.filter.all";
     public const string ProblemsFilterErrors = "problems.filter.errors";
     public const string ProblemsFilterWarnings = "problems.filter.warnings";
@@ -320,6 +321,7 @@ internal static class InspectorStrings
         Loc.Register(ProblemsTruncated, "只显示前 {0} 条。", "Only the first {0} are shown.");
         Loc.Register(ProblemsRowDescriptionPattern, "{0} — {1}", "{0} — {1}");
         Loc.Register(ProblemsRowCodePattern, "{0}({1})", "{0}({1})");
+        Loc.Register(ProblemsRowPicked, "已选中", "Selected");
         Loc.Register(ProblemsFilterAll, "全部", "All");
         Loc.Register(ProblemsFilterErrors, "错误", "Errors");
         Loc.Register(ProblemsFilterWarnings, "警告", "Warnings");

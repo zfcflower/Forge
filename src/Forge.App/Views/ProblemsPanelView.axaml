@@ -185,6 +185,7 @@
                       Classes="tree-row-content"
                       Classes.picked="{Binding IsPicked}">
                 <Button Classes="tree-row-hit"
+                        Click="OnRowClick"
                         AutomationProperties.AutomationId="problem-row"
                         AutomationProperties.ItemStatus="{Binding PickedStatus}"
                         AutomationProperties.Name="{Binding Description}">
