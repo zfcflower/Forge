@@ -19,8 +19,9 @@ public sealed class LanguageRegistry
     private readonly List<(string Extension, LanguageDefinition Language)> _byExtension = [];
     private readonly List<string> _loadErrors = [];
     private readonly HashSet<string> _configured = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _serverPinned = new(StringComparer.OrdinalIgnoreCase);
 
-    private LanguageRegistry(IEnumerable<LanguageDefinition> languages, IEnumerable<string>? configured = null)
+    private LanguageRegistry(IEnumerable<LanguageDefinition> languages, IEnumerable<string>? configured = null, IEnumerable<string>? serverPinned = null)
     {
         foreach (var language in languages)
         {
@@ -30,6 +31,11 @@ public sealed class LanguageRegistry
         foreach (var id in configured ?? [])
         {
             _configured.Add(id);
+        }
+
+        foreach (var id in serverPinned ?? [])
+        {
+            _serverPinned.Add(id);
         }
 
         BuildIndexes();
@@ -42,7 +48,10 @@ public sealed class LanguageRegistry
     public IReadOnlyCollection<string> ConfiguredLanguageIds => _configured;
 
     /// <summary>
-    /// Returns a registry where each discovered server serves its language, unless the user configured that language.
+    /// Returns a registry where each discovered server serves its language. A language the user configured keeps what the user
+    /// wrote: a <c>server</c> they named is used first and the discovered one becomes its <see cref="LanguageDefinition.Fallback"/>
+    /// (taken only when the configured one cannot start), an explicit "no server" stays none, and an entry that says nothing
+    /// about the server (just <c>settings</c>, extensions…) gets the discovered server with the user's values layered on top.
     /// A language the registry did not know at all is added with the extensions and file names discovery carries, so a
     /// server found for an unconfigured language still opens for the right files.
     /// </summary>
@@ -57,34 +66,83 @@ public sealed class LanguageRegistry
 
         foreach (var server in servers)
         {
+            languages.TryGetValue(server.LanguageId, out var existing);
+            var discovered = new LanguageDefinition(
+                server.LanguageId,
+                server.Extensions,
+                server.FileNames,
+                server.Server,
+                server.InitializationOptions,
+                DisplayName(server.LanguageId),
+                server.Origin,
+                server.Settings);
+
             if (_configured.Contains(server.LanguageId))
             {
+                if (existing is null)
+                {
+                    // Disabled by the user: nothing comes back.
+                    continue;
+                }
+
+                // What the language is (its files, its name) comes from discovery wherever the user did not say; which server
+                // serves it is the user's if they named one.
+                var inherited = existing with
+                {
+                    Extensions = existing.Extensions.Count > 0 ? existing.Extensions : server.Extensions,
+                    FileNames = existing.FileNames.Count > 0 ? existing.FileNames : server.FileNames,
+                    DisplayName = existing.DisplayName ?? discovered.DisplayName,
+                };
+                languages[server.LanguageId] = _serverPinned.Contains(server.LanguageId)
+                    ? inherited.Server is null ? inherited : inherited with { Fallback = discovered }
+                    : inherited with
+                    {
+                        Server = server.Server,
+                        ServerOrigin = server.Origin,
+                        InitializationOptions = MergeSettings(server.InitializationOptions, existing.InitializationOptions),
+                        Settings = MergeSettings(server.Settings, existing.Settings),
+                    };
                 continue;
             }
 
-            languages.TryGetValue(server.LanguageId, out var existing);
             languages[server.LanguageId] = existing is null
-                ? new LanguageDefinition(
-                    server.LanguageId,
-                    server.Extensions,
-                    server.FileNames,
-                    server.Server,
-                    server.InitializationOptions,
-                    DisplayName(server.LanguageId),
-                    server.Origin)
+                ? discovered
                 : existing with
                 {
                     Server = server.Server,
                     ServerOrigin = server.Origin,
                     InitializationOptions = server.InitializationOptions ?? existing.InitializationOptions,
+                    Settings = server.Settings ?? existing.Settings,
                     Extensions = existing.Extensions.Count > 0 ? existing.Extensions : server.Extensions,
                     FileNames = existing.FileNames.Count > 0 ? existing.FileNames : server.FileNames,
                 };
         }
 
-        var merged = new LanguageRegistry(languages.Values, _configured);
+        var merged = new LanguageRegistry(languages.Values, _configured, _serverPinned);
         merged._loadErrors.AddRange(_loadErrors);
         return merged;
+    }
+
+    /// <summary>The user's settings laid over the defaults: objects merge key by key, any other value of the user's wins.</summary>
+    private static JsonNode? MergeSettings(JsonNode? defaults, JsonNode? user)
+    {
+        if (user is null)
+        {
+            return defaults?.DeepClone();
+        }
+
+        if (defaults is not JsonObject baseObject || user is not JsonObject userObject)
+        {
+            return user.DeepClone();
+        }
+
+        var result = (JsonObject)baseObject.DeepClone();
+        foreach (var (key, value) in userObject)
+        {
+            result[key] = result[key] is JsonObject && value is JsonObject ? MergeSettings(result[key], value) : value?.DeepClone();
+        }
+
+        return result;
     }
 
     private static string DisplayName(string languageId) => languageId switch
@@ -220,14 +278,15 @@ public sealed class LanguageRegistry
         };
         var errors = new List<string>();
         var configured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        await ApplyFileAsync(userConfigPath ?? UserConfigPath, languages, errors, configured, ct).ConfigureAwait(false);
+        await ApplyFileAsync(userConfigPath ?? UserConfigPath, languages, errors, configured, pinned, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(workspacePath))
         {
-            await ApplyFileAsync(WorkspaceConfigPath(workspacePath), languages, errors, configured, ct).ConfigureAwait(false);
+            await ApplyFileAsync(WorkspaceConfigPath(workspacePath), languages, errors, configured, pinned, ct).ConfigureAwait(false);
         }
 
-        var registry = new LanguageRegistry(languages.Values, configured);
+        var registry = new LanguageRegistry(languages.Values, configured, pinned);
         registry._loadErrors.AddRange(errors);
         return registry;
     }
@@ -237,7 +296,8 @@ public sealed class LanguageRegistry
         JsonNode? root,
         IDictionary<string, LanguageDefinition> languages,
         ICollection<string> errors,
-        ICollection<string>? configured = null)
+        ICollection<string>? configured = null,
+        ICollection<string>? serverPinned = null)
     {
         ArgumentNullException.ThrowIfNull(languages);
         ArgumentNullException.ThrowIfNull(errors);
@@ -272,6 +332,7 @@ public sealed class LanguageRegistry
                 ? parsedName
                 : existing?.DisplayName;
             var initializationOptions = definition["initializationOptions"]?.DeepClone() ?? existing?.InitializationOptions;
+            var settings = definition["settings"]?.DeepClone() ?? existing?.Settings;
 
             LanguageServerConfig? server;
             var hasServerProperty = definition.TryGetPropertyValue("server", out var serverNode);
@@ -282,6 +343,7 @@ public sealed class LanguageRegistry
             else if (serverNode is null)
             {
                 server = null;
+                serverPinned?.Add(id);
             }
             else if (serverNode is JsonObject serverObject && serverObject["command"] is JsonValue commandValue &&
                      commandValue.TryGetValue<string>(out var command) && !string.IsNullOrWhiteSpace(command))
@@ -317,6 +379,10 @@ public sealed class LanguageRegistry
                 server = environmentValid
                     ? new LanguageServerConfig(command, arguments, environment)
                     : existing?.Server;
+                if (environmentValid)
+                {
+                    serverPinned?.Add(id);
+                }
             }
             else
             {
@@ -324,7 +390,7 @@ public sealed class LanguageRegistry
                 server = existing?.Server;
             }
 
-            languages[id] = new LanguageDefinition(id, extensions, fileNames, server, initializationOptions, displayName);
+            languages[id] = new LanguageDefinition(id, extensions, fileNames, server, initializationOptions, displayName, Settings: settings);
         }
     }
 
@@ -333,6 +399,7 @@ public sealed class LanguageRegistry
         IDictionary<string, LanguageDefinition> languages,
         ICollection<string> errors,
         ICollection<string> configured,
+        ICollection<string> serverPinned,
         CancellationToken ct)
     {
         if (!File.Exists(path))
@@ -344,7 +411,7 @@ public sealed class LanguageRegistry
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, useAsync: true);
             var node = await JsonNode.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-            ApplyJson(node, languages, errors, configured);
+            ApplyJson(node, languages, errors, configured, serverPinned);
         }
         catch (OperationCanceledException)
         {

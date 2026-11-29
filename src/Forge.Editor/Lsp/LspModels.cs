@@ -24,8 +24,26 @@ public static class LspUri
         return new Uri(System.IO.Path.GetFullPath(path)).AbsoluteUri;
     }
 
-    public static string? ToPath(string? uri) =>
-        uri is not null && Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile ? parsed.LocalPath : null;
+    /// <summary>
+    /// The local path of a <c>file:</c> URI. Servers spell a Windows drive differently (<c>file:///C:/x</c>, and tsserver's
+    /// <c>file:///c%3A/x</c> with a lower-case letter and an escaped colon, which the framework reads as the path
+    /// <c>/c:/x</c>), and a path that came out wrong made every diagnostic and edit from such a server look like another file's.
+    /// </summary>
+    public static string? ToPath(string? uri)
+    {
+        if (uri is null || !Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile)
+        {
+            return null;
+        }
+
+        var path = parsed.LocalPath;
+        if (OperatingSystem.IsWindows() && path.Length >= 3 && path[0] is '/' or '\\' && char.IsAsciiLetter(path[1]) && path[2] == ':')
+        {
+            return System.IO.Path.GetFullPath(path[1..]);
+        }
+
+        return path;
+    }
 
     public static bool SameFile(string uri, string path) =>
         string.Equals(ToPath(uri), System.IO.Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
@@ -95,7 +113,16 @@ public sealed class DiagnosticsStore
 
     public DiagnosticSnapshot? Get(string uri) => _byUri.TryGetValue(uri, out var snapshot) ? snapshot : null;
 
-    public DiagnosticSnapshot? GetForPath(string path) => string.IsNullOrWhiteSpace(path) ? null : Get(LspUri.FromPath(path));
+    /// <summary>The set for a file, whichever way the server spelled its URI.</summary>
+    public DiagnosticSnapshot? GetForPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        return Get(LspUri.FromPath(path)) ?? _byUri.Values.FirstOrDefault(snapshot => LspUri.SameFile(snapshot.Uri, path));
+    }
 
     public IReadOnlyList<DiagnosticSnapshot> Snapshot() => [.. _byUri.Values];
 
@@ -226,7 +253,25 @@ public sealed record CompletionItem(
     string? SortText,
     InsertTextFormat InsertTextFormat = InsertTextFormat.PlainText,
     IReadOnlyList<LspTextEdit>? AdditionalTextEdits = null,
-    string? FilterText = null);
+    string? FilterText = null,
+    System.Text.Json.JsonElement? Data = null)
+{
+    /// <summary>True when the server withheld the item's extra edits (auto-import) until <c>completionItem/resolve</c>.</summary>
+    public bool NeedsResolve => Data is not null && AdditionalTextEdits is null;
+}
+
+/// <summary>One callable shape of a signature help answer. Parameter ranges index into <see cref="Label"/>.</summary>
+public sealed record SignatureInfo(string Label, string? Documentation, IReadOnlyList<LspRange1D> Parameters, int? ActiveParameter);
+
+/// <summary>A half-open character range inside one string (a parameter inside its signature label).</summary>
+public readonly record struct LspRange1D(int Start, int End);
+
+public sealed record SignatureHelp(IReadOnlyList<SignatureInfo> Signatures, int ActiveSignature, int ActiveParameter);
+
+public readonly record struct DocumentHighlight(LspRange Range, int Kind);
+
+/// <summary>One match of <c>workspace/symbol</c>; <paramref name="Range"/> is null when the server only knows the file.</summary>
+public sealed record WorkspaceSymbolInfo(string Name, SymbolKind Kind, string? ContainerName, string Uri, LspRange? Range);
 
 /// <param name="MalformedItems">Items the server sent with an invalid label, kind, format or edit; they are excluded and must be reported by the caller.</param>
 public sealed record CompletionResult(IReadOnlyList<CompletionItem> Items, bool IsIncomplete, int MalformedItems = 0);

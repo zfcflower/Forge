@@ -130,6 +130,45 @@ internal static class EditorLspEditApplier
         return true;
     }
 
+    /// <summary>
+    /// Applies edits a server sent late (the auto-import of a completion item that was resolved after it was accepted): their
+    /// offsets are those of the completion request, so they are mapped through every change since — the ones the popup's own
+    /// log saw, then the ones <paramref name="after"/> saw.
+    /// </summary>
+    public static bool TryApplyLate(TextDocument document, IReadOnlyList<EditorLspEdit> edits, EditorLspChangeLog popup, EditorLspChangeLog after)
+    {
+        var mapped = new List<EditorLspEdit>(edits.Count);
+        foreach (var edit in edits)
+        {
+            if (!popup.TryMapUntouched(edit.Start, edit.End, out var start, out var end) ||
+                !after.TryMapUntouched(start, end, out start, out end) || start > end || end > document.TextLength)
+            {
+                return false;
+            }
+
+            mapped.Add(edit with { Start = start, End = end });
+        }
+
+        mapped.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.End.CompareTo(b.End));
+        for (var i = 1; i < mapped.Count; i++)
+        {
+            if (mapped[i].Start < mapped[i - 1].End)
+            {
+                return false;
+            }
+        }
+
+        using (document.RunUpdate())
+        {
+            for (var i = mapped.Count - 1; i >= 0; i--)
+            {
+                document.Replace(mapped[i].Start, mapped[i].End - mapped[i].Start, mapped[i].NewText);
+            }
+        }
+
+        return true;
+    }
+
     private static bool TryMap(EditorLspEdit edit, bool isMain, EditorLspChangeLog log, int length, out EditorLspEdit mapped)
     {
         mapped = default;

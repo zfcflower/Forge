@@ -212,6 +212,122 @@ public static class ToolScopes
         "path", "file", "dir", "folder", "cwd", "workdir", "root", "target", "source", "src", "dest", "dst", "input", "output",
     ];
 
+    /// <summary>What a command line is cut on to get fragments that can stand alone as paths.</summary>
+    private static readonly char[] ShellSeparators =
+    [
+        ' ', '\t', '\r', '\n', '"', '\'', '(', ')', ',', ';', '|', '&', '{', '}', '<', '>',
+    ];
+
+    /// <summary>
+    /// Every piece of a command line that can stand alone as a path: the words, whatever a quote, bracket or comma sets apart (an
+    /// interpreter payload such as <c>python -c "open('/etc/x','w')"</c>), the right-hand side of an assignment
+    /// (<c>OUT=/tmp/x tool</c>, whose left side the analyzer drops) and the tail glued to a switch (<c>-I/abs/include</c>,
+    /// <c>--output=/tmp/x</c>). Still a guard rail, not a shell: a value a variable or a script file supplies is not seen.
+    /// </summary>
+    public static void AddShellFragments(string command, List<string> into)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(into);
+        foreach (var word in command.Split(ShellSeparators, StringSplitOptions.RemoveEmptyEntries))
+        {
+            AddWord(word, into);
+            if (word.IndexOf('=') < 0)
+            {
+                continue;
+            }
+
+            foreach (var part in word.Split('='))
+            {
+                if (part.Length > 0)
+                {
+                    AddWord(part, into);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// One word, plus the path glued to a switch in it (<c>-I/abs/include</c>, <c>/log:C:\x</c>). On Windows a word that starts
+    /// with <c>/</c> and has no further separator is a switch (<c>cmd /c</c>, <c>findstr /s</c>, <c>dotnet build /p:X=1</c>), not
+    /// a path: the platform would read it as the current drive's root, which no command means. <c>/dev/null</c> is the one device
+    /// every shell redirects to, on any platform, and touches nothing.
+    /// </summary>
+    private static void AddWord(string word, List<string> into)
+    {
+        var separator = word.IndexOfAny(['/', '\\'], word[0] == '/' ? 1 : 0);
+        var isSwitch = OperatingSystem.IsWindows() && word[0] == '/' && separator < 0;
+        if (!isSwitch && !word.Equals("/dev/null", StringComparison.Ordinal))
+        {
+            into.Add(word);
+        }
+
+        if (word[0] is '-' or '/' && separator >= 0)
+        {
+            into.Add(word[separator..]);
+        }
+    }
+
+    /// <summary>
+    /// The strings of a call's arguments that name a place outside the workspace, whatever their key: each string whole plus its
+    /// shell fragments. Reading more than a tool's own scope check does can only add paths, so a grant built from this list
+    /// covers a call only when it covers everything the check could have seen. Empty when the arguments are not JSON.
+    /// </summary>
+    public static IReadOnlyList<string> OutsidePaths(string? argumentsJson, string workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return [];
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(argumentsJson);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        using (document)
+        {
+            var found = new List<string>();
+            CollectOutside(document.RootElement, workingDirectory, found);
+            return found.Distinct(StringComparer.Ordinal).ToArray();
+        }
+    }
+
+    private static void CollectOutside(JsonElement element, string workingDirectory, List<string> into)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                if (element.GetString() is not { Length: > 0 } text)
+                {
+                    break;
+                }
+
+                var candidates = new List<string> { text };
+                AddShellFragments(text, candidates);
+                into.AddRange(candidates.Where(candidate => NamesOutside(candidate, workingDirectory)).Select(candidate => candidate.Trim()));
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    CollectOutside(item, workingDirectory, into);
+                }
+
+                break;
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                {
+                    CollectOutside(property.Value, workingDirectory, into);
+                }
+
+                break;
+        }
+    }
+
     public static ToolCallScope Of(ITool tool, ToolCall call, string workingDirectory)
     {
         ArgumentNullException.ThrowIfNull(tool);

@@ -40,6 +40,8 @@ internal sealed partial class FileDocumentViewModel
     private RelayCommand? toggleWrapCommand;
     private RelayCommand? toggleEditCommand;
     private RelayCommand? openExternallyCommand;
+    private RelayCommand? toggleMarkdownPreviewCommand;
+    private bool markdownSource;
     private FilePreviewViewModel? preview;
     private FilePreviewSettings? previewSettings;
     private Func<byte[], Bitmap?>? imageDecoder;
@@ -168,6 +170,11 @@ internal sealed partial class FileDocumentViewModel
             var full = System.IO.Path.GetFullPath(filePath);
             await ReleaseCoreAsync().ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
+            if (!string.Equals(path, full, StringComparison.Ordinal))
+            {
+                markdownSource = false;
+            }
+
             Path = full;
             fileName = System.IO.Path.GetFileName(full);
             OnPropertyChanged(nameof(TabTitle));
@@ -277,6 +284,7 @@ internal sealed partial class FileDocumentViewModel
         OnPropertyChanged(nameof(IsEditing));
         OnPropertyChanged(nameof(EditText));
         OnPropertyChanged(nameof(HasDocument));
+        NotifyMarkdownMode();
         OnPropertyChanged(nameof(EditorDocument));
         NotifyDirty();
         if (pool is not null && workspace is not null)
@@ -409,14 +417,44 @@ internal sealed partial class FileDocumentViewModel
     {
         OnPropertyChanged(nameof(TabTitle));
         OnPropertyChanged(nameof(ExternalOpenLabel));
+        OnPropertyChanged(nameof(MarkdownToggleLabel));
         OnPropertyChanged(nameof(Error));
         OnPropertyChanged(nameof(SaveError));
         OnPropertyChanged(nameof(LspStatus));
+        OnPropertyChanged(nameof(LspBanner));
         OnPropertyChanged(nameof(EditorNotice));
         OnPropertyChanged(nameof(FoldingNotice));
         OnPropertyChanged(nameof(EditorActionNotice));
         OnPropertyChanged(nameof(CopyError));
         preview?.RefreshText();
+    }
+
+    /// <summary>A loaded Markdown file: it opens rendered, and the toolbar switches it to the source editor and back.</summary>
+    public bool IsMarkdownFile => document is not null && FileDiffViewModel.IsMarkdownPath(path);
+
+    public bool IsMarkdownPreview => IsMarkdownFile && !markdownSource;
+
+    public bool IsSourceVisible => document is not null && !IsMarkdownPreview;
+
+    /// <summary>The text the rendered view shows: the document as it stands, read when the preview is shown or the file reloads.</summary>
+    public string MarkdownText => IsMarkdownPreview ? CurrentText : string.Empty;
+
+    /// <summary>The toolbar button's label: it names the mode the click switches to.</summary>
+    public string MarkdownToggleLabel => Loc.Instance[IsMarkdownPreview ? DiffStrings.Source : DiffStrings.Preview];
+
+    public RelayCommand ToggleMarkdownPreviewCommand => toggleMarkdownPreviewCommand ??= new RelayCommand(() =>
+    {
+        markdownSource = !markdownSource;
+        NotifyMarkdownMode();
+    });
+
+    private void NotifyMarkdownMode()
+    {
+        OnPropertyChanged(nameof(IsMarkdownFile));
+        OnPropertyChanged(nameof(IsMarkdownPreview));
+        OnPropertyChanged(nameof(IsSourceVisible));
+        OnPropertyChanged(nameof(MarkdownText));
+        OnPropertyChanged(nameof(MarkdownToggleLabel));
     }
 
     /// <summary>Whether the current file is a page: opened as editable source, handed to the browser in one click.</summary>
@@ -489,6 +527,7 @@ internal sealed partial class FileDocumentViewModel
         OnPropertyChanged(nameof(NewLineText));
         OnPropertyChanged(nameof(HasDocument));
         OnPropertyChanged(nameof(EditorDocument));
+        NotifyMarkdownMode();
         NotifyDirty();
         var pool = sessions;
         var workspace = Workspace;
@@ -518,6 +557,7 @@ internal sealed partial class FileDocumentViewModel
 
             session = opened;
             SetLspStatus(StatusFor(opened));
+            UpdateLspBanner(opened);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -564,15 +604,15 @@ internal sealed partial class FileDocumentViewModel
             return new LocText(InspectorStrings.FilesLspStopped);
         }
 
-        if (opened is null ||
-            sessions?.Registry.GetById(opened.LanguageId) is not { ServerOrigin: { } origin, Server: { } server })
+        // The session knows which server it really runs: after a fallback that is not the one the language table names.
+        if (opened?.Options.ServerOrigin is not { } origin)
         {
             return default;
         }
 
         return new LocText(
             InspectorStrings.FilesLspServer,
-            LocText.Literal(ServerName(server)),
+            LocText.Literal(ServerName(opened.Launch.Command, opened.Launch.Arguments ?? [])),
             LocText.Literal(origin));
     }
 
@@ -580,15 +620,15 @@ internal sealed partial class FileDocumentViewModel
     /// What to call the server: a launcher hides the real one (<c>dotnet Microsoft.CodeAnalysis.LanguageServer.dll</c> and
     /// <c>node jsonServerMain.js</c> both read as "dotnet"/"node"), so the launched file names the server.
     /// </summary>
-    private static string ServerName(LanguageServerConfig server)
+    private static string ServerName(string serverCommand, IReadOnlyList<string> arguments)
     {
-        var command = System.IO.Path.GetFileName(server.Command);
-        if (server.Arguments.Count == 0 || command is not ("dotnet" or "dotnet.exe" or "node" or "node.exe"))
+        var command = System.IO.Path.GetFileName(serverCommand);
+        if (arguments.Count == 0 || command is not ("dotnet" or "dotnet.exe" or "node" or "node.exe"))
         {
             return command;
         }
 
-        var launched = System.IO.Path.GetFileName(server.Arguments[0]);
+        var launched = System.IO.Path.GetFileName(arguments[0]);
         return launched.Length == 0 ? command : launched;
     }
 

@@ -73,6 +73,7 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
     private readonly ApprovalQueue queue;
     private readonly ApprovalRules rules;
     private readonly string projectId;
+    private readonly OutsideDirectoryGrants directoryGrants = new();
 
     /// <summary>
     /// The user-driven child sessions of this root, so a card of one of them names that session instead of the root; null
@@ -164,10 +165,16 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         // An outside call is never answered by a remembered rule or by a run grant. Those keys carry the tool and its side
         // effect only, so a remembered "write" would become a permanent licence to write anywhere - exactly what the workspace
         // boundary exists to prevent - and the loop hands the tool its outside permission whenever the request was outside,
-        // regardless of who said Allow. Such a call therefore always asks, and its card hides the buttons that would promise
-        // otherwise.
+        // regardless of who said Allow. Such a call asks, and its card hides the buttons that would promise otherwise; the one
+        // answer it may get without a card is a directory the user allowed for this session, and only when every outside place
+        // the call names is inside one.
         if (request.Scope == ToolCallScope.OutsideWorkspace)
         {
+            if (directoryGrants.Covers(request))
+            {
+                return ApprovalDecision.Allow;
+            }
+
             return await AskAsync(request, requesterSessionId, ct).ConfigureAwait(false);
         }
 
@@ -229,6 +236,7 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
     private async Task<ApprovalDecision> AskAsync(ApprovalRequest request, string? requesterSessionId, CancellationToken ct)
     {
         var outside = request.Scope == ToolCallScope.OutsideWorkspace;
+        var offeredDirectories = outside ? OutsideDirectoryGrants.Offer(request) : null;
 
         // A script run's inner calls join their (run, tool) group first: the group hands out one ask at a time, so a
         // fanned-out call waits behind the card the fan-out's first call already showing instead of stacking its own. An
@@ -268,7 +276,8 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
                     request.ArgumentsJson,
                     mcpToolInfo?.Invoke(request.ToolName),
                     request.RunKey,
-                    OutsideWorkspace: outside),
+                    OutsideWorkspace: outside,
+                    OutsideDirectories: offeredDirectories),
                 queue.Dispatcher,
                 rules);
 
@@ -289,6 +298,11 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
                 if (outcome.Remember is { } scope && !outside)
                 {
                     Remember(request, scope);
+                }
+
+                if (outcome is { IsAllowed: true, AllowDirectories: true } && offeredDirectories is not null)
+                {
+                    directoryGrants.Allow(offeredDirectories);
                 }
 
                 if (outcome.AllowRestOfRun && !outside && request.RunKey is { } grantedRun)

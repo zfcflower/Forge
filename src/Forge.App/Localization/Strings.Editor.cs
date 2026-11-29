@@ -36,6 +36,7 @@ internal static class EditorStrings
     public const string MenuFolding = "editor.menu.folding";
     public const string MenuCommands = "editor.menu.commands";
     public const string MenuFind = "editor.menu.find";
+    public const string MenuFormat = "editor.menu.format";
     public const string MenuReplace = "editor.menu.replace";
     public const string MenuToggleFold = "editor.menu.toggleFold";
     public const string MenuFoldAll = "editor.menu.foldAll";
@@ -93,6 +94,7 @@ internal static class EditorStrings
         Loc.Register(MenuFolding, "折叠", "Folding");
         Loc.Register(MenuCommands, "转换", "Transform");
         Loc.Register(MenuFind, "查找…", "Find…");
+        Loc.Register(MenuFormat, "格式化文档", "Format document");
         Loc.Register(MenuReplace, "替换…", "Replace…");
         Loc.Register(MenuToggleFold, "折叠/展开当前块", "Toggle fold");
         Loc.Register(MenuFoldAll, "全部折叠", "Fold all");

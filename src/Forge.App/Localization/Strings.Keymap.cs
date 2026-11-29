@@ -52,6 +52,7 @@ internal static class KeymapStrings
     public const string ActionEditorReplaceKey = "keymap.action.editor.replace";
     public const string ActionEditorCodeActionKey = "keymap.action.editor.codeAction";
     public const string ActionEditorRenameKey = "keymap.action.editor.rename";
+    public const string ActionEditorFormatKey = "keymap.action.editor.format";
 
     // ---- view actions ----
 
@@ -59,6 +60,7 @@ internal static class KeymapStrings
     public const string ActionNextUnviewedChangeKey = "keymap.action.view.nextUnviewedChange";
     public const string ActionLspCompletionKey = "keymap.action.view.lspCompletion";
     public const string ActionLspReferencesKey = "keymap.action.view.lspReferences";
+    public const string ActionLspWorkspaceSymbolKey = "keymap.action.view.lspWorkspaceSymbol";
 
     /// <summary>Registers this table before any code of the assembly runs (module initializer, AOT safe).</summary>
     [ModuleInitializer]
@@ -123,11 +125,13 @@ internal static class KeymapStrings
         Loc.Register(ActionEditorReplaceKey, "替换", "Replace");
         Loc.Register(ActionEditorCodeActionKey, "代码操作", "Code actions");
         Loc.Register(ActionEditorRenameKey, "重命名符号", "Rename symbol");
+        Loc.Register(ActionEditorFormatKey, "格式化文档", "Format document");
 
         Loc.Register(ActionSaveDocumentKey, "保存文件", "Save file");
         Loc.Register(ActionNextUnviewedChangeKey, "下一个未查看改动", "Next unviewed change");
         Loc.Register(ActionLspCompletionKey, "代码补全", "Code completion");
         Loc.Register(ActionLspReferencesKey, "查找引用", "Find references");
+        Loc.Register(ActionLspWorkspaceSymbolKey, "转到工作区符号", "Go to workspace symbol");
     }
 
     /// <summary>The action's localized display name, resolved at call time so a language switch re-reads it.</summary>

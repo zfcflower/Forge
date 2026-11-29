@@ -146,7 +146,10 @@ internal static class EditorLspMapping
             var order = string.CompareOrdinal(a.SortKey, b.SortKey);
             return order != 0 ? order : string.CompareOrdinal(a.Label, b.Label);
         });
-        return new EditorLspCompletionMap(new EditorLspCompletion(text.Version, offset, prefixStart, items, result.IsIncomplete), snippets, invalid);
+        return new EditorLspCompletionMap(
+            new EditorLspCompletion(text.Version, offset, prefixStart, items, result.IsIncomplete, new EditorLspResolveContext(text, encoding, newLine)),
+            snippets,
+            invalid);
     }
 
     /// <summary>
@@ -259,11 +262,11 @@ internal static class EditorLspMapping
 
         mapped = new EditorLspCompletionItem(
             item.Label, string.IsNullOrEmpty(item.FilterText) ? item.Label : item.FilterText, item.Kind, item.Detail,
-            EditorLspMarkup.ToPlain(item.Documentation, 1200, 20), item.SortText ?? item.Label, main, additional);
+            EditorLspMarkup.ToPlain(item.Documentation, 1200, 20), item.SortText ?? item.Label, main, additional, item.NeedsResolve ? item : null);
         return true;
     }
 
-    private static bool TryMapEdit(LspTextEdit edit, TextSnapshot text, PositionEncoding encoding, string newLine, out EditorLspEdit mapped)
+    internal static bool TryMapEdit(LspTextEdit edit, TextSnapshot text, PositionEncoding encoding, string newLine, out EditorLspEdit mapped)
     {
         mapped = default;
         if (!TryStrictOffset(text, edit.Range.Start, encoding, out var start) ||

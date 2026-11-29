@@ -58,6 +58,9 @@ public sealed class StderrRing
         _lines = new Queue<string>(capacity);
     }
 
+    /// <summary>Raised outside the ring's lock for every stored line, so a host can log a server's stderr as it arrives.</summary>
+    public event Action<string>? LineAdded;
+
     public void Add(string line)
     {
         if (string.IsNullOrEmpty(line))
@@ -65,14 +68,17 @@ public sealed class StderrRing
             return;
         }
 
+        var stored = line.Length > _maxChars ? line[.._maxChars] : line;
         lock (_gate)
         {
-            _lines.Enqueue(line.Length > _maxChars ? line[.._maxChars] : line);
+            _lines.Enqueue(stored);
             while (_lines.Count > _capacity)
             {
                 _lines.Dequeue();
             }
         }
+
+        LineAdded?.Invoke(stored);
     }
 
     /// <summary>Newest lines first, at most <paramref name="maxLines"/> of them.</summary>

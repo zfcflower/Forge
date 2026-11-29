@@ -86,6 +86,9 @@ internal sealed partial class FileDocumentViewModel
     /// <summary>Whether the attached server offers code actions; the bulb and Ctrl+. have nothing to show otherwise.</summary>
     internal bool SupportsCodeActions => session?.Client?.Capabilities is { SupportsCodeActions: true };
 
+    /// <summary>Whether the attached server completes; typing a word only opens the list when it does.</summary>
+    internal bool SupportsCompletion => session?.Client?.Capabilities is { SupportsCompletion: true };
+
     /// <summary>Whether the attached server renames symbols; F2 has no entry when it does not.</summary>
     internal bool SupportsRename => session?.Client?.Capabilities is { SupportsRename: true };
 
@@ -255,9 +258,18 @@ internal sealed partial class FileDocumentViewModel
     private static string? MissingReferences(EditorLspRequest request) =>
         request.Session.Client?.Capabilities is { SupportsReferences: false } ? InspectorStrings.EditorLspFeatureReferences : null;
 
-    internal async Task<EditorLspCompletion?> RequestCompletionAsync(int offset, CancellationToken ct)
+    /// <summary>
+    /// Completion at <paramref name="offset"/>; <paramref name="triggerCharacter"/> is the declared trigger the user just
+    /// typed (null for Ctrl+Space and as-you-type requests). <paramref name="automatic"/> keeps a request the user did not
+    /// ask for quiet: no status text for a server that has nothing to offer.
+    /// </summary>
+    internal async Task<EditorLspCompletion?> RequestCompletionAsync(
+        int offset,
+        string? triggerCharacter,
+        bool automatic,
+        CancellationToken ct)
     {
-        if (await BeginEditorRequestAsync(offset, ct, silent: false, MissingCompletion).ConfigureAwait(true) is not { } scope)
+        if (await BeginEditorRequestAsync(offset, ct, silent: automatic, MissingCompletion).ConfigureAwait(true) is not { } scope)
         {
             return null;
         }
@@ -267,7 +279,7 @@ internal sealed partial class FileDocumentViewModel
         CompletionResult? result;
         try
         {
-            result = await request.Session.RequestCompletionAsync(request.Document, offset, linked.Token).ConfigureAwait(true);
+            result = await request.Session.RequestCompletionAsync(request.Document, offset, triggerCharacter, linked.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -275,7 +287,11 @@ internal sealed partial class FileDocumentViewModel
         }
         catch (Exception exception) when (IsLspFailure(exception))
         {
-            ReportEditorLspFailure(exception, request, linked.Token);
+            if (!automatic)
+            {
+                ReportEditorLspFailure(exception, request, linked.Token);
+            }
+
             return null;
         }
 
@@ -286,7 +302,11 @@ internal sealed partial class FileDocumentViewModel
 
         if (result is null)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspNoResponse));
+            if (!automatic)
+            {
+                SetLspStatus(new LocText(InspectorStrings.EditorLspNoResponse));
+            }
+
             return null;
         }
 
@@ -314,7 +334,11 @@ internal sealed partial class FileDocumentViewModel
             return null;
         }
 
-        if (mapped.InvalidItems > 0)
+        if (automatic)
+        {
+            // Nothing the user asked for: the status line keeps whatever they were last told.
+        }
+        else if (mapped.InvalidItems > 0)
         {
             SetLspStatus(new LocText(InspectorStrings.EditorLspInvalidItems, TextFormat.Number(mapped.InvalidItems)));
         }

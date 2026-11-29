@@ -32,7 +32,13 @@ public sealed record LspServerCapabilities(
     bool SupportsRename = false,
     bool SupportsPrepareRename = false,
     bool SupportsInlayHints = false,
-    bool SupportsInlayHintResolve = false)
+    bool SupportsInlayHintResolve = false,
+    bool SupportsSignatureHelp = false,
+    IReadOnlyList<string>? SignatureTriggerCharacters = null,
+    bool SupportsDocumentHighlight = false,
+    bool SupportsFormatting = false,
+    bool SupportsRangeFormatting = false,
+    bool SupportsWorkspaceSymbol = false)
 {
     public static LspServerCapabilities Parse(JsonElement result, PositionEncoding preferred)
     {
@@ -112,7 +118,38 @@ public sealed record LspServerCapabilities(
             SupportsRename: Has(capabilities, "renameProvider"),
             SupportsPrepareRename: ProviderFlag(capabilities, "renameProvider", "prepareProvider"),
             SupportsInlayHints: Has(capabilities, "inlayHintProvider"),
-            SupportsInlayHintResolve: ProviderFlag(capabilities, "inlayHintProvider", "resolveProvider"));
+            SupportsInlayHintResolve: ProviderFlag(capabilities, "inlayHintProvider", "resolveProvider"),
+            SupportsSignatureHelp: Has(capabilities, "signatureHelpProvider"),
+            SignatureTriggerCharacters: ParseSignatureTriggers(capabilities),
+            SupportsDocumentHighlight: Has(capabilities, "documentHighlightProvider"),
+            SupportsFormatting: Has(capabilities, "documentFormattingProvider"),
+            SupportsRangeFormatting: Has(capabilities, "documentRangeFormattingProvider"),
+            SupportsWorkspaceSymbol: Has(capabilities, "workspaceSymbolProvider"));
+    }
+
+    /// <summary>Characters that open or keep signature help (<c>triggerCharacters</c> and <c>retriggerCharacters</c>), single characters only.</summary>
+    private static IReadOnlyList<string> ParseSignatureTriggers(JsonElement capabilities)
+    {
+        if (capabilities.ValueKind != JsonValueKind.Object ||
+            !capabilities.TryGetProperty("signatureHelpProvider", out var provider) ||
+            provider.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        var triggers = new List<string>();
+        foreach (var name in (ReadOnlySpan<string>)["triggerCharacters", "retriggerCharacters"])
+        {
+            foreach (var trigger in ReadStrings(provider, name))
+            {
+                if (trigger.Length == 1 && !char.IsControl(trigger[0]) && !triggers.Contains(trigger))
+                {
+                    triggers.Add(trigger);
+                }
+            }
+        }
+
+        return triggers;
     }
 
     /// <summary>True when <paramref name="provider"/> is an options object whose <paramref name="flag"/> is <c>true</c>.</summary>

@@ -11,7 +11,8 @@ public sealed record DiscoveredLanguageServer(
     IReadOnlyList<string> FileNames,
     LanguageServerConfig Server,
     string Origin,
-    System.Text.Json.Nodes.JsonNode? InitializationOptions = null);
+    System.Text.Json.Nodes.JsonNode? InitializationOptions = null,
+    System.Text.Json.Nodes.JsonNode? Settings = null);
 
 /// <summary>Where discovery looks. The defaults are this machine; a caller may pass a temporary tree instead.</summary>
 public sealed record LanguageServerDiscoveryOptions(
@@ -88,9 +89,6 @@ public static class LanguageServerDiscovery
     /// <summary>Most sub-folders of an installation folder that are examined for a nested <c>resources/app</c>.</summary>
     public const int MaxInstallationChildren = 8;
 
-    /// <summary>Upper bound of projects the Roslyn server auto-loads for one workspace.</summary>
-    public const int RoslynAutoLoadProjects = 100;
-
     private const string RoslynAssembly = "Microsoft.CodeAnalysis.LanguageServer.dll";
 
     /// <summary>Every server this build knows how to start, whether it exists or not.</summary>
@@ -119,7 +117,7 @@ public static class LanguageServerDiscovery
 
         DiscoverExtensionServers(search, resolve, found, taken);
         DiscoverApplicationServers(search, resolve, found, taken);
-        AttachTypeScriptServerPath(search, resolve, found);
+        AttachTypeScriptDefaults(search, resolve, found);
         return found;
     }
 
@@ -127,9 +125,10 @@ public static class LanguageServerDiscovery
     /// <c>typescript-language-server</c> exits with "Could not find a valid TypeScript installation" unless it is told where
     /// <c>tsserver.js</c> lives (a workspace-local <c>node_modules</c> is its only other source). The path is looked up next
     /// to the server binary, in the npm global prefix, and in the editor installations; when nothing is found the server is
-    /// left without options so a workspace-local TypeScript can still serve it.
+    /// left without options so a workspace-local TypeScript can still serve it. Every TypeScript/JavaScript server also gets
+    /// the setting that makes it type-check plain JavaScript, which it does not do by default.
     /// </summary>
-    private static void AttachTypeScriptServerPath(
+    private static void AttachTypeScriptDefaults(
         LanguageServerDiscoveryOptions search,
         Func<string, string?> resolve,
         List<DiscoveredLanguageServer> found)
@@ -144,17 +143,20 @@ public static class LanguageServerDiscovery
             }
 
             tsserver ??= FindTsserver(server.Server.Command, search, resolve);
-            if (tsserver is null)
-            {
-                continue;
-            }
-
             found[index] = server with
             {
-                InitializationOptions = new System.Text.Json.Nodes.JsonObject
+                // The server type-checks plain JavaScript only when told to; without this a JS file shows syntax errors and
+                // nothing else (a jsconfig.json in the project still overrides it).
+                Settings = new System.Text.Json.Nodes.JsonObject
                 {
-                    ["tsserver"] = new System.Text.Json.Nodes.JsonObject { ["path"] = tsserver },
+                    ["implicitProjectConfiguration"] = new System.Text.Json.Nodes.JsonObject { ["checkJs"] = true },
                 },
+                InitializationOptions = tsserver is null
+                    ? null
+                    : new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["tsserver"] = new System.Text.Json.Nodes.JsonObject { ["path"] = tsserver },
+                    },
             };
         }
     }
@@ -473,8 +475,8 @@ public static class LanguageServerDiscovery
             CSharpExtensions,
             [],
             "ms-dotnettools.csharp-",
-            (directory, resolve) => LaunchFile(directory, resolve, "dotnet", RoslynAssembly, "--stdio", "--logLevel", "Information", "--autoLoadProjects", RoslynAutoLoadProjects.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                ?? LaunchFile(directory, resolve, "dotnet", Path.Combine(".roslyn", RoslynAssembly), "--stdio", "--logLevel", "Information", "--autoLoadProjects", RoslynAutoLoadProjects.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            (directory, resolve) => LaunchFile(directory, resolve, "dotnet", RoslynAssembly, "--stdio", "--logLevel", "Warning")
+                ?? LaunchFile(directory, resolve, "dotnet", Path.Combine(".roslyn", RoslynAssembly), "--stdio", "--logLevel", "Warning")
                 ?? LaunchFile(directory, resolve, null, Path.Combine("omnisharp", OperatingSystem.IsWindows() ? "OmniSharp.exe" : "OmniSharp"), "-lsp")),
     ];
 

@@ -23,6 +23,8 @@ public sealed record LanguageSessionPoolOptions
 /// </summary>
 public sealed class LanguageSessionPool : IAsyncDisposable
 {
+    private (string Failed, string Reason)? _lastFailure;
+
     private readonly object _gate = new();
     private readonly Dictionary<SessionKey, SessionSlot> _sessions = [];
     private readonly SemaphoreSlim _startGate = new(1, 1);
@@ -55,6 +57,12 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     /// A session was shut down and forgotten — closed on request, retired by the idle sweep or disposed with the pool.
     /// </summary>
     public event EventHandler<LanguageSession>? SessionClosed;
+
+    /// <summary>
+    /// The server the user configured for a language could not start, so the discovered one serves it instead. Raised outside
+    /// the pool's lock, once per session start.
+    /// </summary>
+    public event EventHandler<ServerFallbackEventArgs>? ServerFellBack;
 
     public IReadOnlyList<LanguageSession> Sessions
     {
@@ -100,6 +108,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         }
 
         LanguageSession? created = null;
+        ServerFallbackEventArgs? fellBack = null;
         await _startGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -114,22 +123,21 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 return existing;
             }
 
-            var session = new LanguageSession(
-                new LanguageServerLaunch(language.Server.Command, language.Server.Arguments, language.Server.Environment, key.Workspace),
-                new LanguageSessionOptions
-                {
-                    WorkspacePath = key.Workspace,
-                    LanguageId = language.Id,
-                    InitializationOptions = language.InitializationOptions,
-                    RestartPolicy = _options.RestartPolicy,
-                    RequestTimeout = _options.RequestTimeout,
-                    Log = _options.Log,
-                });
-
-            var started = await session.TryStartAsync(ct).ConfigureAwait(false);
-            if (!started)
+            var session = await StartAsync(language, key.Workspace, ct).ConfigureAwait(false);
+            if (session is null && language.Fallback is { Server: not null } fallback &&
+                !(fallback.Server.Command == language.Server.Command && fallback.Server.Arguments.SequenceEqual(language.Server.Arguments)))
             {
-                await session.DisposeAsync().ConfigureAwait(false);
+                var (failed, reason) = _lastFailure ?? (language.Server.Command, string.Empty);
+                _options.Log?.Invoke($"configured server '{failed}' for {language.Id} did not start ({reason}); using '{fallback.Server!.Command}'");
+                session = await StartAsync(fallback, key.Workspace, ct).ConfigureAwait(false);
+                if (session is not null)
+                {
+                    fellBack = new ServerFallbackEventArgs(language.Id, failed, fallback.Server.Command, fallback.ServerOrigin, reason);
+                }
+            }
+
+            if (session is null)
+            {
                 return null;
             }
 
@@ -170,9 +178,41 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         if (created is not null)
         {
             SessionStarted?.Invoke(this, created);
+            if (fellBack is not null)
+            {
+                ServerFellBack?.Invoke(this, fellBack);
+            }
         }
 
         return created;
+    }
+
+    /// <summary>A started session for <paramref name="language"/>, or null (the reason is kept for the caller) when its server does not come up.</summary>
+    private async Task<LanguageSession?> StartAsync(LanguageDefinition language, string workspace, CancellationToken ct)
+    {
+        var server = language.Server!;
+        var session = new LanguageSession(
+            new LanguageServerLaunch(server.Command, server.Arguments, server.Environment, workspace),
+            new LanguageSessionOptions
+            {
+                WorkspacePath = workspace,
+                LanguageId = language.Id,
+                InitializationOptions = language.InitializationOptions,
+                Settings = language.Settings,
+                ServerOrigin = language.ServerOrigin,
+                RestartPolicy = _options.RestartPolicy,
+                RequestTimeout = _options.RequestTimeout,
+                Log = _options.Log,
+            });
+
+        if (await session.TryStartAsync(ct).ConfigureAwait(false))
+        {
+            return session;
+        }
+
+        _lastFailure = (server.Command, session.LastError ?? string.Empty);
+        await session.DisposeAsync().ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>Detects the language of a document, marks it and opens it in its session.</summary>
@@ -443,4 +483,18 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             StringComparer.OrdinalIgnoreCase.GetHashCode(Workspace),
             StringComparer.OrdinalIgnoreCase.GetHashCode(LanguageId));
     }
+}
+
+/// <summary>A configured language server did not start and a discovered one took its place.</summary>
+public sealed class ServerFallbackEventArgs(string languageId, string failedCommand, string usedCommand, string? usedOrigin, string reason) : EventArgs
+{
+    public string LanguageId { get; } = languageId;
+
+    public string FailedCommand { get; } = failedCommand;
+
+    public string UsedCommand { get; } = usedCommand;
+
+    public string? UsedOrigin { get; } = usedOrigin;
+
+    public string Reason { get; } = reason;
 }
