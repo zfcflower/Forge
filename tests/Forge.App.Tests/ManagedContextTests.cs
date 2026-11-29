@@ -77,9 +77,20 @@ public sealed class ManagedContextTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<TurnLedgerEntry>> ListAsync(string sessionId, CancellationToken ct) =>
+        // Like the real store: a folded row keeps its numbers and loses its text.
+        public Task<IReadOnlyList<TurnLedgerEntry>> ListLiveAsync(string sessionId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<TurnLedgerEntry>>(
-                [.. Rows.Where(row => row.SessionId == sessionId).OrderBy(row => row.TurnSequence)]);
+                [.. Rows.Where(row => row.SessionId == sessionId).OrderBy(row => row.TurnSequence)
+                    .Select(static row => row.Folded
+                        ? row with { TaskText = string.Empty, ConclusionText = string.Empty, ReadFiles = [], ChangedFiles = [], Specs = [], Messages = [] }
+                        : row)]);
+
+        public Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TurnLedgerEntry>>(
+                [.. Rows
+                    .Where(row => row.SessionId == sessionId && row.TurnSequence >= fromTurn && row.TurnSequence <= (toTurn ?? long.MaxValue))
+                    .OrderBy(row => row.TurnSequence)
+                    .Take(maxTurns)]);
 
         public Task<TurnLedgerEntry?> GetAsync(string sessionId, long turnSequence, CancellationToken ct) =>
             Task.FromResult(Rows.FirstOrDefault(row => row.SessionId == sessionId && row.TurnSequence == turnSequence));
@@ -178,8 +189,10 @@ public sealed class ManagedContextTests : IDisposable
             Task.FromResult<IReadOnlyList<SearchHit>>([]);
     }
 
-    /// <summary>Answers each request with the scripted message and records what it was handed.</summary>
-    private sealed class ScriptedProvider(Func<int, ChatMessage> script) : IChatProvider
+    /// <summary>Answers each request with the scripted message and records what it was handed. `promptTokens` is what the fake
+    /// reply reports as its prompt size: a compaction measures the context against the last real prompt first, so a test that
+    /// cares about a measured shrinkage has to report a realistic one.</summary>
+    private sealed class ScriptedProvider(Func<int, ChatMessage> script, int promptTokens = 10) : IChatProvider
     {
         private int calls;
 
@@ -202,11 +215,41 @@ public sealed class ManagedContextTests : IDisposable
                 }
             }
 
-            yield return new MessageCompleted(message, new TokenUsage(10, 5), StopReason.EndTurn);
+            yield return new MessageCompleted(message, new TokenUsage(promptTokens, 5), StopReason.EndTurn);
         }
     }
 
     private static ChatRequest RequestOf(ScriptedProvider provider, int index) => provider.Requests[index];
+
+    /// <summary>Refuses the first request the way a provider does when the prompt is too long (413), then answers.</summary>
+    private sealed class OverflowOnceProvider : IChatProvider
+    {
+        private int calls;
+
+        public List<ChatRequest> Requests { get; } = [];
+
+        public string Id => "overflow-once";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            Requests.Add(request);
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                throw new ProviderException("prompt is too long", retryable: false, statusCode: 413);
+            }
+
+            var message = Says("Answered.");
+            foreach (var block in message.Content.OfType<TextBlock>())
+            {
+                yield return new TextDelta(block.Text);
+            }
+
+            yield return new MessageCompleted(message, new TokenUsage(10, 5), StopReason.EndTurn);
+        }
+    }
 
     private static string Flat(ChatMessage message) =>
         string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text));
@@ -513,6 +556,90 @@ public sealed class ManagedContextTests : IDisposable
     }
 
     [Fact]
+    public async Task A_turn_too_big_for_the_window_moves_its_old_results_out_and_keeps_the_newest_ones_and_the_store_whole()
+    {
+        // One turn, six different batches of 20,000 characters each (the same batch again would end it as "no new evidence"), in a window that holds about three: no finished turn exists to fold,
+        // so before this the turn could only run into the provider's refusal. The oldest results become a first line and the
+        // call that reads them back; the newest four are what the model is working from and stay as they were.
+        // The provider reports no prompt size, so the loop measures the history itself - the way it does for a model whose usage it
+        // has not seen yet - instead of trusting the 10 tokens the other fakes in this file report.
+        var store = new NumberedStore();
+        var tool = new SequencedDumpTool();
+        var provider = new ScriptedProvider(index => index <= 6
+            ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"call_{index}", SequencedDumpTool.Name, $"{{\"n\":{index}}}")])
+            : Says(Answered), promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = store,
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 20_000 } },
+        });
+        var root = host.CreateRoot("s1", workspace);
+        var events = new List<AgentEvent>();
+
+        await foreach (var evt in host.RunAsync(root, "dig through everything", TestContext.Current.CancellationToken))
+        {
+            events.Add(evt);
+        }
+
+        var results = RequestOf(provider, 6).Messages
+            .Where(static message => message.Role == MessageRole.Tool)
+            .Select(static message => Assert.IsType<ToolResultBlock>(Assert.Single(message.Content)).Content)
+            .ToArray();
+        Assert.Equal(6, results.Length);
+        Assert.Contains(events, static evt => evt is AgentCompacted);
+        foreach (var index in new[] { 0, 1 })
+        {
+            Assert.StartsWith($"batch-{index + 1} xxx", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history(from_seq=", results[index], StringComparison.Ordinal);
+            Assert.True(results[index].Length < 500, $"result {index + 1} was kept at {results[index].Length} characters");
+        }
+
+        Assert.Equal(
+            Enumerable.Range(3, 4).Select(static number => SequencedDumpTool.Text(number)),
+            results.Skip(2));
+
+        // The note's call is a real one: the seq it names reads the original back, byte for byte, from the store.
+        var note = results[0];
+        var from = note.IndexOf("from_seq=", StringComparison.Ordinal) + "from_seq=".Length;
+        var seq = long.Parse(note[from..note.IndexOf(',', from)], System.Globalization.CultureInfo.InvariantCulture);
+        await foreach (var stored in store.ReadAsync("s1", seq, seq, TestContext.Current.CancellationToken))
+        {
+            Assert.Equal(SequencedDumpTool.Text(1), Assert.IsType<ToolResultBlock>(Assert.Single(stored.Message.Content)).Content);
+        }
+    }
+
+    [Fact]
+    public async Task A_turn_that_fits_its_window_keeps_every_result_it_has_produced()
+    {
+        // The same six batches in a window of a million tokens: nothing is over any line, so nothing moves.
+        var tool = new SequencedDumpTool();
+        var provider = new ScriptedProvider(index => index <= 6
+            ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"call_{index}", SequencedDumpTool.Name, $"{{\"n\":{index}}}")])
+            : Says(Answered), promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = new NumberedStore(),
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 1_000_000 } },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot("s1", workspace), "dig through everything");
+
+        Assert.Equal(
+            Enumerable.Range(1, 6).Select(static number => SequencedDumpTool.Text(number)),
+            RequestOf(provider, 6).Messages
+                .Where(static message => message.Role == MessageRole.Tool)
+                .Select(static message => Assert.IsType<ToolResultBlock>(Assert.Single(message.Content)).Content));
+    }
+
+    [Fact]
     public async Task A_message_delivered_between_turns_survives_the_rebuild_and_is_read_by_the_model()
     {
         // A receipt delivered while the session is idle is stored as a user message and appended to the instance. The managed
@@ -594,6 +721,43 @@ public sealed class ManagedContextTests : IDisposable
         Assert.Equal(2, shown[0].GetProperty("seq").GetInt64());
         Assert.Equal("steer \"1\"", shown[0].GetProperty("text").GetString());
         Assert.Equal(2, parsed.RootElement.GetProperty("more").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(TurnLedgerStatus.Settled, null)]
+    [InlineData(TurnLedgerStatus.Cancelled, "cancelled")]
+    [InlineData(TurnLedgerStatus.Failed, "failed")]
+    [InlineData(TurnLedgerStatus.Limit, "limit")]
+    [InlineData(TurnLedgerStatus.Stalled, "stalled")]
+    public void A_receipt_says_how_a_cut_off_turn_ended_and_says_nothing_for_a_finished_one(TurnLedgerStatus status, string? end)
+    {
+        var ledger = new SeededLedger();
+        ledger.Seed("s1", 1, "task", "I will now update the", 1, 10);
+        var row = ledger.Rows[0] with { Status = status };
+
+        using var parsed = System.Text.Json.JsonDocument.Parse(ManagedContext.RenderReceipt(row));
+
+        Assert.Equal(end, parsed.RootElement.TryGetProperty("end", out var value) ? value.GetString() : null);
+    }
+
+    [Fact]
+    public void A_receipt_names_ten_reads_and_counts_the_rest_but_never_cuts_the_writes()
+    {
+        var ledger = new SeededLedger();
+        ledger.Seed("s1", 1, "task", "done", 1, 10);
+        var row = ledger.Rows[0] with
+        {
+            ReadFiles = [.. Enumerable.Range(1, 13).Select(index => $"src/R{index}.cs")],
+            ChangedFiles = [.. Enumerable.Range(1, 13).Select(index => $"src/W{index}.cs")],
+        };
+
+        using var parsed = System.Text.Json.JsonDocument.Parse(ManagedContext.RenderReceipt(row));
+
+        var reads = parsed.RootElement.GetProperty("reads").EnumerateArray().Select(static value => value.GetString()).ToArray();
+        Assert.Equal(Enumerable.Range(1, 10).Select(index => $"src/R{index}.cs"), reads);
+        Assert.Equal(3, parsed.RootElement.GetProperty("readsMore").GetInt32());
+        Assert.Equal(13, parsed.RootElement.GetProperty("writes").GetArrayLength());
+        Assert.False(parsed.RootElement.TryGetProperty("writesMore", out _));
     }
 
     [Fact]
@@ -717,6 +881,80 @@ public sealed class ManagedContextTests : IDisposable
         Assert.Contains(reply, read.Content, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_overflowed_request_folds_down_to_the_newest_turn_alone()
+    {
+        var ledger = new SeededLedger();
+        for (var turn = 1; turn <= 6; turn++)
+        {
+            ledger.Seed("s1", turn, $"task {turn}", $"conclusion {turn}", turn * 10, turn * 10 + 5);
+        }
+
+        var provider = new OverflowOnceProvider();
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = null,
+            Options = new AgentOptions
+            {
+                // A window far larger than the context: nothing folds on its own, so the fold below is the overflow's doing.
+                Compaction = new CompactionPolicy
+                {
+                    ContextWindow = _ => 10_000_000,
+                    TriggerRatio = 0.99,
+                    EmergencyRatio = 1,
+                },
+            },
+        });
+        var root = host.CreateRoot("s1", workspace);
+
+        await RunTurnAsync(host, root, "seventh turn");
+
+        // KeepRecentTurns stays at its default of three, yet an overflow keeps only the newest turn: this is the one fold that
+        // has to free as much as it can, the dropped turns stay readable through read_context, and the alternative is a
+        // refused request. The resend happens once, on the same turn.
+        Assert.Equal(new long[] { 1, 2, 3, 4, 5 }, ledger.Rows.Where(row => row.Folded).Select(row => row.TurnSequence).Order().ToArray());
+        Assert.Equal(2, provider.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Manual_compaction_keeps_the_configured_count_and_not_just_the_newest_turn()
+    {
+        // The overflow fold goes down to one turn because it must free everything it can; /compact is the user asking for a
+        // fold, not for the most aggressive one, so it keeps the configured count. The two depths share one code path and are
+        // told apart only by the count they pass, which is exactly what a careless edit collapses.
+        var ledger = new SeededLedger();
+        for (var turn = 1; turn <= 6; turn++)
+        {
+            ledger.Seed("s1", turn, $"task {turn}", $"conclusion {turn}", turn * 10, turn * 10 + 5);
+        }
+
+        var host = new AgentHost(new AgentHostOptions
+        {
+            // A prompt size the fake reply reports: the manual fold measures the context against it, and a 10-token one would
+            // make the fold look like it grew the context.
+            Providers = _ => new ScriptedProvider(_ => Says(Answered), promptTokens: 5_000),
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = null,
+        });
+        var root = host.CreateRoot("s1", workspace);
+
+        // One turn first: the instance carries no history until a run reads the ledger, so compacting a fresh one would have
+        // nothing to fold (and measures nothing).
+        await RunTurnAsync(host, root, "seventh turn");
+
+        var result = await host.CompactAsync(root, null, CancellationToken.None);
+
+        // Seven settled turns, three kept: 1..4 fold, 5..7 stay verbatim.
+        Assert.Equal(new long[] { 1, 2, 3, 4 }, ledger.Rows.Where(row => row.Folded).Select(row => row.TurnSequence).Order().ToArray());
+        Assert.NotNull(result);
+    }
+
     private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
 
     private static ChatMessage WithCall(string name, string arguments) =>
@@ -727,6 +965,23 @@ public sealed class ManagedContextTests : IDisposable
         await foreach (var _ in host.RunAsync(root, task, CancellationToken.None))
         {
         }
+    }
+
+    /// <summary>A tool whose n-th answer is 20,000 characters that open with its own number, so a result can be told apart and measured.</summary>
+    private sealed class SequencedDumpTool : ITool
+    {
+        public const string Name = "dump";
+
+        private int calls;
+
+        public static string Text(int number) => $"batch-{number} ".PadRight(20_000, 'x');
+
+        public ToolDefinition Definition { get; } = new(Name, "answers a long text", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult(Text(Interlocked.Increment(ref calls))));
     }
 
     /// <summary>Answers one call with a marker the next turn must no longer see once the turn became an entry.</summary>

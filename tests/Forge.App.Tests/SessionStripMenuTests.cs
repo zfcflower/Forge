@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Forge.Abstractions;
 using Forge.App.Localization;
@@ -34,6 +35,19 @@ public sealed class SessionStripMenuTests
         Assert.Equal("strip-resources-current", AutomationProperties.GetAutomationId(item));
         // The window's own command is what the entry runs, so its enabled state stays the overlay's business.
         Assert.Same(strip.OpenInspectorCommand, item.Command);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_menu_opens_upward_off_the_windows_bottom_edge() => SharedUi.RunAsync(() =>
+    {
+        // The strip sits on top of the composer card, and the card sits on the window's bottom edge: a menu dropped downward
+        // from the chip is cut by that edge, so the chip's menu has to grow up out of it, left edge on the chip - the same
+        // direction the model and orchestration chips below already use.
+        using var strip = Strip();
+        var menu = SessionView.ResourceMenu(strip, _ => { });
+
+        Assert.Equal(PlacementMode.TopEdgeAlignedLeft, menu.Placement);
         return Task.CompletedTask;
     });
 

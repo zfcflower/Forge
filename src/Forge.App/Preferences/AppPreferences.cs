@@ -162,7 +162,7 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Characters of one tool result that stay inline before the rest becomes an artifact; clamped to [4000, 256000].</summary>
     public const int MinChatArtifactSpillChars = 4000;
     public const int MaxChatArtifactSpillChars = 256000;
-    public const int DefaultChatArtifactSpillChars = 32000;
+    public const int DefaultChatArtifactSpillChars = 16000;
 
     /// <summary>Characters of that result kept as a preview (head and tail); clamped to [500, 100000].</summary>
     public const int MinChatArtifactPreviewChars = 500;

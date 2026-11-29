@@ -68,7 +68,7 @@ internal sealed record CompactionSettings(
 }
 
 /// <summary>
-/// The <c>compaction</c> section of <c>settings.json</c> (<c>{"enabled":true,"triggerPercent":85,"targetPercent":50}</c>),
+/// The <c>compaction</c> section of <c>settings.json</c> (<c>{"enabled":true,"triggerPercent":85,"keepRecentTurns":3,"emergencyPercent":95}</c>),
 /// following the same file rules as <see cref="AgentDefaultsStore"/>: only this node is replaced on save, writes take
 /// <see cref="SettingsFileMutex"/> and go through <see cref="AtomicFile"/>, a file that is not a JSON object is refused
 /// rather than overwritten, and loading never throws: a missing, damaged or out-of-range section reads as the defaults

@@ -728,22 +728,14 @@ public sealed class AgentHost
 
     /// <summary>
     /// Manual compaction of <paramref name="instance"/> (the <c>/compact</c> command): ignores the threshold and whether
-    /// automatic compaction is enabled, folds every settled turn but the newest few into the managed view, then re-enables automatic
-    /// compaction for the instance. The caller must not run a turn of the same instance concurrently. Null when there was
-    /// nothing to compact; <see cref="AgentCompacted"/> is reported through <paramref name="sink"/> when it did; throws
-    /// null when there was nothing to fold.
+    /// automatic compaction is enabled, and folds every settled turn but the newest few into the managed view. The caller
+    /// must not run a turn of the same instance concurrently. Null when there was nothing to compact;
+    /// <see cref="AgentCompacted"/> is reported through <paramref name="sink"/> when it did.
     /// </summary>
-    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct) =>
-        CompactAsync(instance, sink, null, ct);
-
-    /// <summary>
-    /// <see cref="CompactAsync(AgentInstance, IAgentEventSink?, CancellationToken)"/> with the user's focus text
-    /// (folding is deterministic, so the focus text a caller passes has no effect).
-    /// </summary>
-    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, string? instructions, CancellationToken ct)
+    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        return loop.CompactNowAsync(instance, sink, instructions, ct);
+        return loop.CompactNowAsync(instance, sink, ct);
     }
 
     /// <summary>

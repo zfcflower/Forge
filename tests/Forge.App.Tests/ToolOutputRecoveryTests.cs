@@ -73,9 +73,11 @@ public sealed class ToolOutputRecoveryTests
             .ToArray();
     }
 
-    private async Task<CapturingProvider> RunAsync(string workspace, IArtifactStore artifacts, ITool tool, AgentOptions options)
+    private async Task<CapturingProvider> RunAsync(string workspace, IArtifactStore artifacts, ITool tool, AgentOptions options, string arguments = "{}")
     {
-        var provider = new CapturingProvider(index => index == 1 ? CallsTool("c1", tool.Definition.Name) : Says("done"));
+        var provider = new CapturingProvider(index => index == 1
+            ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", tool.Definition.Name, arguments)])
+            : Says("done"));
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
@@ -287,7 +289,7 @@ public sealed class ToolOutputRecoveryTests
                 {
                     ArtifactThresholdChars = 32_000,
                     ArtifactPreviewChars = 2_000,
-                    TurnToolOutputChars = 10_000,
+                    TurnToolOutputTokens = 2_500,
                 },
             });
             var root = host.CreateRoot("session-turn-budget", directory);
@@ -325,6 +327,110 @@ public sealed class ToolOutputRecoveryTests
     }
 
     [Fact]
+    public async Task By_default_a_long_result_of_a_tool_that_does_not_bound_itself_is_spilled_and_a_long_read_is_not()
+    {
+        var directory = TempDirectories.Create("forge-default-spill");
+        try
+        {
+            var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+            // 20,000 characters: past the 16,000 spill threshold, inside the 32,000 a read pages at.
+            var answer = string.Join('\n', Enumerable.Range(1, 200).Select(index => $"row {index:D3} ".PadRight(99, 'z')));
+            File.WriteAllText(Path.Combine(directory, "big.txt"), answer);
+
+            var dumped = await RunAsync(directory, artifacts, new DumpTool(answer), new AgentOptions());
+            var read = await RunAsync(directory, artifacts, new Forge.IO.Tools.ReadTool(), new AgentOptions(), """{"path":"big.txt"}""");
+
+            Assert.True(SpillNote.TryParse(ToolResultText(dumped.Requests[1]), out _, out var stored));
+            Assert.Equal(answer.Length, stored);
+            var page = ToolResultText(read.Requests[1]);
+            Assert.DoesNotContain("[truncated: kept", page, StringComparison.Ordinal);
+            Assert.Contains("row 200 ", page, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public async Task The_turn_budget_is_spent_in_tokens_so_the_same_characters_in_Chinese_leave_less_room()
+    {
+        // 12,000 characters of Latin cost about 3,000 tokens and of Chinese about 7,500 (the loop's own estimate), so after the
+        // same first read a Chinese-heavy turn has spent most of its 10,000 tokens and a Latin one still has most of them.
+        async Task<int> SecondReadLengthAsync(char filler)
+        {
+            var directory = TempDirectories.Create("forge-turn-budget-tokens");
+            try
+            {
+                var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+                File.WriteAllText(
+                    Path.Combine(directory, "first.txt"),
+                    string.Join('\n', Enumerable.Range(1, 120).Select(_ => new string(filler, 100))));
+                File.WriteAllText(
+                    Path.Combine(directory, "big.txt"),
+                    string.Join('\n', Enumerable.Range(1, 1_200).Select(index => $"line {index:D4} " + new string('x', 88))));
+                var provider = new CapturingProvider(index => index switch
+                {
+                    1 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", "{\"path\":\"first.txt\"}")]),
+                    2 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "read", "{\"path\":\"big.txt\"}")]),
+                    _ => Says("done"),
+                });
+                var host = new AgentHost(new AgentHostOptions
+                {
+                    Providers = _ => provider,
+                    Tools = [new Forge.IO.Tools.ReadTool()],
+                    Layers = new PromptLayers("sys", null, null),
+                    Artifacts = artifacts,
+                    Options = new AgentOptions { TurnToolOutputTokens = 10_000 },
+                });
+                await foreach (var _ in host.RunAsync(host.CreateRoot("session-turn-budget-tokens", directory), "go", TestContext.Current.CancellationToken))
+                {
+                }
+
+                return ToolResults(provider.Requests[2]).Single().Length;
+            }
+            finally
+            {
+                TempDirectories.Delete(directory);
+            }
+        }
+
+        var afterLatin = await SecondReadLengthAsync('a');
+        var afterChinese = await SecondReadLengthAsync('字');
+
+        Assert.InRange(afterLatin, 24_000, 28_500);
+        Assert.InRange(afterChinese, 7_000, 10_500);
+    }
+
+    [Fact]
+    public async Task Reading_an_artifact_back_takes_only_the_room_the_turn_has_left()
+    {
+        var directory = TempDirectories.Create("forge-artifact-room");
+        try
+        {
+            var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+            var text = string.Join('\n', Enumerable.Range(1, 400).Select(index => $"line {index:D3} ".PadRight(100, 'y')));
+            var info = await artifacts.PutAsync("session-artifact-room", "dump", Encoding.UTF8.GetBytes(text), TestContext.Current.CancellationToken);
+            var tool = new ReadArtifactTool(artifacts);
+            var call = new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}"}""");
+
+            var roomy = await tool.InvokeAsync(call, new ToolContext("session-artifact-room", directory), TestContext.Current.CancellationToken);
+            var spent = await tool.InvokeAsync(
+                call,
+                new ToolContext("session-artifact-room", directory) { InlineBudgetChars = 4_000 },
+                TestContext.Current.CancellationToken);
+
+            // 101 bytes a line: 316 lines fit the 32,000-byte window, 39 fit the 4,000 the spent turn leaves.
+            Assert.Contains("Shown lines 1–316 of 400. Continue with offset=317.", roomy.Content, StringComparison.Ordinal);
+            Assert.Contains("Shown lines 1–39 of 400. Continue with offset=40.", spent.Content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
     public async Task A_spent_turn_budget_lowers_the_spill_threshold()
     {
         var directory = TempDirectories.Create("forge-turn-spill");
@@ -341,7 +447,7 @@ public sealed class ToolOutputRecoveryTests
                 {
                     ArtifactThresholdChars = 32_000,
                     ArtifactPreviewChars = 2_000,
-                    TurnToolOutputChars = 5_000,
+                    TurnToolOutputTokens = 1_250,
                 });
 
             // 20,000 characters with 5,000 of turn room left: below the configured threshold but past what the turn can

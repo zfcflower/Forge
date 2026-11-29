@@ -20,7 +20,7 @@ internal sealed class TurnLedgerEvidence
     public const int MaxFiles = 50;
 
     /// <summary>
-    /// The file tools that change a file and the argument naming it. <c>copy</c> and <c>move</c> name their target.
+    /// The file tools that change a file and the argument naming it. <c>copy</c> and <c>move</c> name their target (a <c>move</c>'s source counts too).
     /// <c>read</c> is not listed here: it names its file through <c>path</c> or the <c>paths</c> array, both read below, and
     /// it belongs in the read set rather than this one.
     /// </summary>
@@ -92,6 +92,11 @@ internal sealed class TurnLedgerEvidence
             }
 
             AddFiles(changedFiles, StringArguments(call.ArgumentsJson, argument));
+            if (string.Equals(call.Name, "move", StringComparison.Ordinal))
+            {
+                // A move changes two paths: the one that appears and the one that is gone.
+                AddFiles(changedFiles, StringArguments(call.ArgumentsJson, "from"));
+            }
         }
     }
 

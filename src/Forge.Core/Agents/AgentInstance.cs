@@ -16,6 +16,7 @@ public sealed class AgentInstance
     private readonly Lock historyGate = new();
     private readonly StringBuilder streaming = new();
     private readonly StringBuilder runText = new();
+    private bool runRequestSpoke;
     private readonly Lock interjectionGate = new();
     private List<Interjection>? interjections;
     private int pendingInterjections;
@@ -160,10 +161,10 @@ public sealed class AgentInstance
     internal string PartialText => streaming.Length > 0 ? streaming.ToString() : lastText;
 
     /// <summary>
-    /// Everything the run has streamed so far, across all of its model requests: the display buffers are cleared between
-    /// requests (<see cref="BeginText"/>), so this is the only copy that spans the whole run. The run reads it at its start
-    /// (<see cref="BeginRunText"/>) and on every delta; a settle of a harness-terminated turn answers it, and a normal end
-    /// never does - the reply the run ended on is its answer.
+    /// What the run last said: the text of the newest model request of this run that produced any, so a request that only
+    /// called tools leaves the one before it standing. The display buffers are cleared between requests
+    /// (<see cref="BeginText"/>) and fall back to the previous turn's reply, so this is the only copy that is this run's own.
+    /// A settle of a turn the harness ended answers it, and a normal end never does - the reply the run ended on is its answer.
     /// </summary>
     internal string RunText => runText.ToString();
 
@@ -182,18 +183,18 @@ public sealed class AgentInstance
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
 
     /// <summary>
-    /// Characters of tool output this turn has put into its context so far. The loop resets it when a turn starts, adds what
+    /// Estimated tokens of tool output this turn has put into its context so far. The loop resets it when a turn starts, adds what
     /// each batch actually returned, and reads it to decide how much room the next call gets
-    /// (<see cref="AgentOptions.TurnToolOutputChars"/>). Loop-owned: the batches that fill it never run concurrently with each
+    /// (<see cref="AgentOptions.TurnToolOutputTokens"/>). Loop-owned: the batches that fill it never run concurrently with each
     /// other, and only the loop's own thread writes it.
     /// </summary>
-    internal long TurnToolOutputChars { get; private set; }
+    internal long TurnToolOutputTokens { get; private set; }
 
     /// <summary>Starts the turn's tool-output account at zero; called once when a turn starts.</summary>
-    internal void ResetTurnToolOutput() => TurnToolOutputChars = 0;
+    internal void ResetTurnToolOutput() => TurnToolOutputTokens = 0;
 
     /// <summary>Records what one finished batch put into the context, after it returned.</summary>
-    internal void AddTurnToolOutput(long chars) => TurnToolOutputChars += chars;
+    internal void AddTurnToolOutput(long tokens) => TurnToolOutputTokens += tokens;
 
     internal List<AgentMessage> Messages => history;
 
@@ -374,9 +375,25 @@ public sealed class AgentInstance
     internal void BeginText() => streaming.Clear();
 
     /// <summary>Empties <see cref="RunText"/>: a run starts with no text of its own, never the previous run's.</summary>
-    internal void BeginRunText() => runText.Clear();
+    internal void BeginRunText()
+    {
+        runText.Clear();
+        runRequestSpoke = false;
+    }
 
-    internal void AppendRunText(string text) => runText.Append(text);
+    /// <summary>A model request starts: its first delta replaces <see cref="RunText"/>, a request without text leaves it be.</summary>
+    internal void BeginRunRequest() => runRequestSpoke = false;
+
+    internal void AppendRunText(string text)
+    {
+        if (!runRequestSpoke)
+        {
+            runText.Clear();
+            runRequestSpoke = true;
+        }
+
+        runText.Append(text);
+    }
 
     internal void AppendText(string text) => streaming.Append(text);
 

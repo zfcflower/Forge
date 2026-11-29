@@ -26,7 +26,7 @@ internal static class SessionHistory
         var result = new List<AgentMessage>();
         if (ledger is not null)
         {
-            var rows = await ledger.ListAsync(sessionId, ct).ConfigureAwait(false);
+            var rows = await ledger.ListLiveAsync(sessionId, ct).ConfigureAwait(false);
             if (rows.Count > 0)
             {
                 foreach (var message in ManagedContext.Build(rows))

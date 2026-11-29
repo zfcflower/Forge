@@ -21,6 +21,17 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         "read_files_text, changed_files_text, specs_text, messages_text, from_seq, to_seq, answer_seq, provider, model, agent_kind, "
         + "agent_depth, folded, created_at, updated_at";
 
+    /// <summary>
+    /// <see cref="Columns"/> with the text of a folded row left unread: the live view renders a fold as a range, so a long
+    /// session's old answers are neither read from disk nor allocated each turn. Same ordinals as <see cref="Columns"/>.
+    /// </summary>
+    private const string LiveColumns =
+        "session_id, turn_sequence, status, CASE WHEN folded = 1 THEN '' ELSE task_text END, "
+        + "CASE WHEN folded = 1 THEN '' ELSE conclusion_text END, "
+        + "CASE WHEN folded = 1 THEN '' ELSE read_files_text END, CASE WHEN folded = 1 THEN '' ELSE changed_files_text END, "
+        + "CASE WHEN folded = 1 THEN '' ELSE specs_text END, CASE WHEN folded = 1 THEN '' ELSE messages_text END, "
+        + "from_seq, to_seq, answer_seq, provider, model, agent_kind, agent_depth, folded, created_at, updated_at";
+
     private readonly SqliteWriter _writer;
     private readonly string _databasePath;
     private readonly SemaphoreSlim initGate = new(1, 1);
@@ -203,15 +214,32 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             ct).ConfigureAwait(false);
     }
 
-    public Task<IReadOnlyList<TurnLedgerEntry>> ListAsync(string sessionId, CancellationToken ct)
+    public Task<IReadOnlyList<TurnLedgerEntry>> ListLiveAsync(string sessionId, CancellationToken ct) =>
+        QueryAsync(sessionId, LiveColumns, 0, null, -1, ct);
+
+    public Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct) =>
+        QueryAsync(sessionId, Columns, fromTurn, toTurn, maxTurns, ct);
+
+    private Task<IReadOnlyList<TurnLedgerEntry>> QueryAsync(
+        string sessionId,
+        string columns,
+        long fromTurn,
+        long? toTurn,
+        int maxTurns,
+        CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         return _writer.ReadAsync(
             async connection =>
             {
                 await using var command = connection.CreateCommand();
-                command.CommandText = $"SELECT {Columns} FROM turn_ledger WHERE session_id = $session ORDER BY turn_sequence";
+                command.CommandText =
+                    $"SELECT {columns} FROM turn_ledger WHERE session_id = $session AND turn_sequence >= $from "
+                    + "AND turn_sequence <= $to ORDER BY turn_sequence LIMIT $take";
                 command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$from", fromTurn);
+                command.Parameters.AddWithValue("$to", toTurn ?? long.MaxValue);
+                command.Parameters.AddWithValue("$take", maxTurns);
                 var entries = new List<TurnLedgerEntry>();
                 await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -330,6 +358,10 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
     {
         TurnLedgerStatus.Pending => StorageSchema.LedgerPending,
         TurnLedgerStatus.Settled => StorageSchema.LedgerSettled,
+        TurnLedgerStatus.Cancelled => StorageSchema.LedgerCancelled,
+        TurnLedgerStatus.Failed => StorageSchema.LedgerFailed,
+        TurnLedgerStatus.Limit => StorageSchema.LedgerLimit,
+        TurnLedgerStatus.Stalled => StorageSchema.LedgerStalled,
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown turn ledger status."),
     };
 
@@ -337,11 +369,15 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
     {
         StorageSchema.LedgerPending => TurnLedgerStatus.Pending,
         StorageSchema.LedgerSettled => TurnLedgerStatus.Settled,
+        StorageSchema.LedgerCancelled => TurnLedgerStatus.Cancelled,
+        StorageSchema.LedgerFailed => TurnLedgerStatus.Failed,
+        StorageSchema.LedgerLimit => TurnLedgerStatus.Limit,
+        StorageSchema.LedgerStalled => TurnLedgerStatus.Stalled,
         _ => throw StorageDb.Malformed(
             databasePath,
             "status",
             row,
-            $"'{value}' is not one of pending, settled",
+            $"'{value}' is not one of pending, settled, cancelled, failed, limit, stalled",
             null),
     };
 

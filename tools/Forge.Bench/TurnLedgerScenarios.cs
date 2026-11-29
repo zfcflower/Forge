@@ -154,7 +154,10 @@ internal static class TurnLedgerScenarios
 
         public Task CompleteAsync(TurnLedgerCompletion completion, CancellationToken ct) => Task.CompletedTask;
 
-        public Task<IReadOnlyList<TurnLedgerEntry>> ListAsync(string sessionId, CancellationToken ct) =>
+        public Task<IReadOnlyList<TurnLedgerEntry>> ListLiveAsync(string sessionId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TurnLedgerEntry>>([]);
+
+        public Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<TurnLedgerEntry>>([]);
 
         public Task<TurnLedgerEntry?> GetAsync(string sessionId, long turnSequence, CancellationToken ct) =>
@@ -324,7 +327,7 @@ internal static class TurnLedgerScenarios
     private const int ReloadFolded = 490;
 
     /// <summary>
-    /// What every turn start pays: <c>ListAsync</c> reads the session's whole ledger and <c>ManagedContext.Build</c> renders it.
+    /// What every turn start pays: <c>ListLiveAsync</c> reads the session's whole ledger and <c>ManagedContext.Build</c> renders it.
     /// A real SQLite store holds <see cref="ReloadTurns"/> settled turns (400-char task, 3,000-char answer, the first
     /// <see cref="ReloadFolded"/> folded); the baseline is the read alone, so the difference is the render. Report only.
     /// </summary>
@@ -361,16 +364,16 @@ internal static class TurnLedgerScenarios
                 {
                     Run = async operationToken =>
                     {
-                        var rows = await store.ListAsync(session, operationToken).ConfigureAwait(false);
+                        var rows = await store.ListLiveAsync(session, operationToken).ConfigureAwait(false);
                         var view = ManagedContext.Build(rows);
                         return new OpResult(Items: rows.Count, Signature: view.Count, Observation: $"rows={rows.Count} messages={view.Count}");
                     },
                     Baseline = async operationToken =>
                     {
-                        var rows = await store.ListAsync(session, operationToken).ConfigureAwait(false);
+                        var rows = await store.ListLiveAsync(session, operationToken).ConfigureAwait(false);
                         return new OpResult(Items: rows.Count, Signature: rows.Count);
                     },
-                    BaselineName = "ListAsync alone",
+                    BaselineName = "ListLiveAsync alone",
                     ProcessWideAllocation = true,
                     Iterations = 30,
                     Note = $"{ReloadTurns} settled turns (400-char task, 3,000-char answer), {ReloadFolded} folded; one op = one turn start's read + render",

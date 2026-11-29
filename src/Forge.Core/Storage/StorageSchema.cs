@@ -30,10 +30,15 @@ internal static class StorageSchema
     public const string TodoOriginAgent = "agent";
     public const string TodoOriginUser = "user";
 
-    /// <summary>The four states a <c>turn_ledger</c> row settles between: pending is what the loop opens a turn with, the
-    /// other three are its terminal states (forge-core "终结模板与 Turn Ledger").</summary>
+    /// <summary>The states a <c>turn_ledger</c> row passes through: pending is what the loop opens a turn with, the others
+    /// are its terminal states, one per way a turn ends (forge-core "Turn Ledger"). The column is plain text, so a state added
+    /// later needs no schema step.</summary>
     public const string LedgerPending = "pending";
     public const string LedgerSettled = "settled";
+    public const string LedgerCancelled = "cancelled";
+    public const string LedgerFailed = "failed";
+    public const string LedgerLimit = "limit";
+    public const string LedgerStalled = "stalled";
 
     /// <summary>
     /// The only text <c>sessions.child_driver</c> stores: a session the user opened under a root session. Every other

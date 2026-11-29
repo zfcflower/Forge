@@ -13,11 +13,14 @@ namespace Forge.Core.Agents;
 /// (forge-core "托管上下文").
 /// <para>The current turn is never rendered here: its raw exchange (user, assistant, every tool call and result) is what
 /// the loop appends to the request while it runs, and only the finished turn becomes an entry.</para>
-/// <para>An entry is <b>two</b> messages, not one: the task as a <c>user</c> message and the report as an <c>assistant</c>
-/// one. The split is what keeps a provider's cache alive across turns: a gateway that compares whole messages (and welds
-/// adjacent same-role ones together) can only reuse a prefix that ends on a message boundary, so one-message entries made
-/// the entire history a single indivisible block that any new turn invalidated (measured: 0% read against opencode's
-/// gateway, 84% once split - forge-core "托管上下文与确定性折叠").</para>
+/// <para>An entry reaches the request as <b>four</b> messages - the task as a <c>user</c> message, the report as an
+/// <c>assistant</c> one, then the receipt's own <c>assistant</c> tool call and the <c>tool</c> result it carries. It is
+/// split rather than welded into one block because that is what keeps a provider's cache alive across turns: a gateway
+/// that compares whole messages (and welds adjacent same-role ones together) can only reuse a prefix that ends on a
+/// message boundary, so one-message entries made the entire history a single indivisible block that any new turn
+/// invalidated (measured: 0% read against opencode's gateway, 84% once split - forge-core "托管上下文与确定性折叠").
+/// <see cref="Legend"/> still calls a turn three messages: it names the ask, the answer and the receipt, leaving the
+/// tool call's own message to the protocol the model already knows.</para>
 /// </summary>
 internal static class ManagedContext
 {
@@ -72,7 +75,8 @@ internal static class ManagedContext
         text.Append("{\"turn\":").Append(entry.TurnSequence.ToString(CultureInfo.InvariantCulture))
             .Append(",\"seq\":\"").Append(entry.FromSeq.ToString(CultureInfo.InvariantCulture))
             .Append('-').Append(entry.ToSeq.ToString(CultureInfo.InvariantCulture)).Append('"');
-        AppendList(text, "reads", entry.ReadFiles);
+        AppendEnd(text, entry.Status);
+        AppendList(text, "reads", entry.ReadFiles, MaxReceiptReads, "readsMore");
         AppendList(text, "writes", entry.ChangedFiles);
         AppendList(text, "specs", entry.Specs);
         AppendMessages(text, entry.Messages);
@@ -128,15 +132,39 @@ internal static class ManagedContext
         }
     }
 
-    private static void AppendList(StringBuilder text, string key, IReadOnlyList<string> values)
+    /// <summary>
+    /// How a turn that did not finish on its own ended. Absent for a finished turn, so its bytes are the ones they always were:
+    /// a reply the run was cut off in reads as a finished answer to a model that is not told.
+    /// </summary>
+    private static void AppendEnd(StringBuilder text, TurnLedgerStatus status)
+    {
+        var end = status switch
+        {
+            TurnLedgerStatus.Cancelled => "cancelled",
+            TurnLedgerStatus.Failed => "failed",
+            TurnLedgerStatus.Limit => "limit",
+            TurnLedgerStatus.Stalled => "stalled",
+            _ => null,
+        };
+        if (end is not null)
+        {
+            text.Append(",\"end\":\"").Append(end).Append('"');
+        }
+    }
+
+    /// <summary>How many read files one receipt names; the rest are only counted. Every unfolded turn carries its receipt, and a read is the least useful thing in it.</summary>
+    private const int MaxReceiptReads = 10;
+
+    private static void AppendList(StringBuilder text, string key, IReadOnlyList<string> values, int max = int.MaxValue, string? moreKey = null)
     {
         if (values.Count == 0)
         {
             return;
         }
 
+        var shown = Math.Min(values.Count, max);
         text.Append(",\"").Append(key).Append("\":[");
-        for (var index = 0; index < values.Count; index++)
+        for (var index = 0; index < shown; index++)
         {
             if (index > 0)
             {
@@ -147,6 +175,10 @@ internal static class ManagedContext
         }
 
         text.Append(']');
+        if (values.Count > shown && moreKey is not null)
+        {
+            text.Append(",\"").Append(moreKey).Append("\":").Append((values.Count - shown).ToString(CultureInfo.InvariantCulture));
+        }
     }
 
     /// <summary>
@@ -223,8 +255,10 @@ internal static class ManagedContext
     public const string Legend =
         "[managed context] a finished turn is three messages: the user message that asked, the assistant message that "
         + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: turn feeds "
-        + "read_context's from_turn, seq feeds read_history's from_seq..to_seq, reads are the files opened, writes the files "
-        + "changed (read-and-changed counts as changed), specs the specs looked up, messages other user messages inside that turn "
+        + "read_context's from_turn, seq feeds read_history's from_seq..to_seq, end (only when present) says the turn did not "
+        + "finish on its own - cancelled, failed, limit or stalled - so its answer is only what was said before it was cut off, "
+        + "reads are the files opened (readsMore: how many more), writes the files changed through the file tools "
+        + "(read-and-changed counts as changed; what a bash command changed is not listed), specs the specs looked up, messages other user messages inside that turn "
         + "(a delivered report, a steer) as cut previews to read whole with read_history at their seq, more how many were left out. "
         + "A [compacted: ...] block replaces older "
         + "turns and names both lookups for them.";
