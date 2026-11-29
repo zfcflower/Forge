@@ -109,9 +109,13 @@ public partial class FilesToolView : UserControl
             return;
         }
 
-        panel.ChangedTreeForPicking.EnsurePicked(node);
+        var tree = panel.ChangedTreeForPicking;
+        tree.EnsurePicked(node);
         var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
         var partial = git.IsPartial;
+        menu.Items.Add(PickEntry("changed-menu-pick-viewed", Loc.Instance[GitStrings.PickViewed], tree, viewed: true, panel.CanPickByViewed));
+        menu.Items.Add(PickEntry("changed-menu-pick-unviewed", Loc.Instance[GitStrings.PickUnviewed], tree, viewed: false, panel.CanPickByViewed));
+        menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry(
             "changed-menu-commit",
             partial ? Loc.Instance.Format(GitStrings.CommitPrimarySelected, git.ScopeCount) : Loc.Instance[GitStrings.CommitPrimary],
@@ -126,6 +130,14 @@ public partial class FilesToolView : UserControl
             git.BeginDiscardCommand));
         menu.ShowAt(ChangedDiffList, true);
         e.Handled = true;
+    }
+
+    private static MenuItem PickEntry(string id, string header, ChangedFileTree tree, bool viewed, bool marksReady)
+    {
+        var item = new MenuItem { Header = header, IsEnabled = marksReady && tree.CountViewed(viewed) > 0 };
+        item.Click += (_, _) => tree.PickViewed(viewed);
+        AutomationProperties.SetAutomationId(item, id);
+        return item;
     }
 
     private static MenuItem MenuEntry(string id, string header, System.Windows.Input.ICommand command)

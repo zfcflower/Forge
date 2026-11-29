@@ -41,14 +41,26 @@
                     AutomationProperties.ItemStatus="{Binding PickedStatus}"
                     AutomationProperties.Name="{Binding Path}">
               <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                <!-- The slot a folder's chevron uses is empty on a file: a file the user already marked 已查看 shows the eye there,
+                     at the row's start, in the theme colour. -->
                 <Border Grid.Column="0" Width="10" Margin="6,0,0,0">
-                  <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
-                                 Classes="tree-chevron"
-                                 Rotated="{Binding ChevronRotated}"
-                                 IsVisible="{Binding IsDirectory}"
-                                 Width="12"
-                                 Height="12"
-                                 HorizontalAlignment="Center" />
+                  <Panel>
+                    <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                                   Classes="tree-chevron"
+                                   Rotated="{Binding ChevronRotated}"
+                                   IsVisible="{Binding IsDirectory}"
+                                   Width="12"
+                                   Height="12"
+                                   HorizontalAlignment="Center" />
+                    <wc:FluentIcon Data="{StaticResource IconEye}"
+                                   Classes="viewed-eye"
+                                   IsVisible="{Binding File.IsViewed, FallbackValue=False}"
+                                   Width="12"
+                                   Height="12"
+                                   HorizontalAlignment="Center"
+                                   AutomationProperties.AutomationId="changed-viewed"
+                                   AutomationProperties.Name="{Binding [git.dock.viewed], Source={x:Static loc:Loc.Instance}}" />
+                  </Panel>
                 </Border>
                 <wc:FluentIcon Grid.Column="1"
                                Classes="tree-icon"

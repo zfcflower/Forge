@@ -114,4 +114,25 @@ public sealed class ChangedFilePickTests
         Assert.Equal("M", Row(tree, "edit.txt").StatusLetter);
         Assert.True(Row(tree, "edit.txt").IsStatusModified);
     }
+
+    [Fact]
+    public void Picking_viewed_files_takes_exactly_the_files_marked_viewed_and_the_other_way_round()
+    {
+        var seen = File("seen.cs");
+        var fresh = File("fresh.cs");
+        var also = File("docs/also.md");
+        seen.IsViewed = true;
+        also.IsViewed = true;
+        var tree = new ChangedFileTree(_ => { });
+        tree.Replace([seen, fresh, also]);
+
+        Assert.Equal(2, tree.CountViewed(viewed: true));
+        Assert.Equal(1, tree.CountViewed(viewed: false));
+
+        tree.PickViewed(viewed: true);
+        Assert.Equal(["docs/also.md", "seen.cs"], tree.Picked.Order());
+
+        tree.PickViewed(viewed: false);
+        Assert.Equal(["fresh.cs"], tree.Picked);
+    }
 }

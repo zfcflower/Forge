@@ -522,6 +522,9 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     internal ChangedFileTree ChangedTreeForPicking => changedTree;
 
+    /// <summary>Whether "select viewed / unviewed files" may answer: not while the marks are still being read onto new rows.</summary>
+    public bool CanPickByViewed => CanPick && changeReview?.MarksReady == true;
+
     private void RebuildChangedTree()
     {
         changedTree.Replace(changeReview!.Files);

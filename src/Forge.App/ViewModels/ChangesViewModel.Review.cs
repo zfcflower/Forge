@@ -238,6 +238,9 @@ internal sealed partial class ChangesViewModel
         UpdateReviewContext();
         UpdateVisibleFiles();
         RaiseReviewTotals();
+
+        // Every replacement builds new file view models with nothing viewed until the marks are read back onto them.
+        MarksReady = files.Count == 0 || reviewServices is null || !context.HasSession;
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(FileCountText));
         OnPropertyChanged(nameof(TotalAddedText));
@@ -289,6 +292,12 @@ internal sealed partial class ChangesViewModel
     }
 
     // ---------------------------------------------------------------- marks
+
+    /// <summary>
+    /// False between a replacement of <see cref="Files"/> and the moment the stored marks are on the new file view models: a
+    /// "viewed" answer given in that window would call every file unviewed.
+    /// </summary>
+    internal bool MarksReady { get; private set; } = true;
 
     private async Task LoadMarksAsync()
     {
@@ -343,6 +352,7 @@ internal sealed partial class ChangesViewModel
             (mark.Kind == ReviewMarkKind.Viewed ? viewed : kept).Add((mark.FilePath, mark.ItemHash));
         }
 
+        MarksReady = true;
         foreach (var file in snapshot)
         {
             file.SetViewed(viewed.Contains((file.Path, file.Fingerprint)));

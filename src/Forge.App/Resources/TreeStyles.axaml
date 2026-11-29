@@ -44,6 +44,11 @@
     <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>
 
+  <!-- The changed-files tree's "you already looked at this file" mark: the theme colour, so it reads as yours, not as a status. -->
+  <Style Selector="wc|FluentIcon.viewed-eye">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
   <!-- A row picked with Ctrl/Shift+click as the scope of the dock's commit, stash and discard: the selection background,
        one step stronger than the open file's, so a picked file that is also the open one still reads as picked. -->
   <Style Selector="Border.tree-row-content.picked">
