@@ -1,0 +1,199 @@
+using System.Text.Json.Nodes;
+using Forge.App.ViewModels;
+using Forge.Editor.Languages;
+using Forge.Editor.Lsp;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// Who serves a language when the user's languages.json and the servers found on the machine disagree: what the user wrote
+/// comes first, and the discovered server only fills in what they did not say or what does not start.
+/// </summary>
+[Collection("forge-app-ui")]
+public sealed class LanguageConfigurationTests : IDisposable
+{
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(20);
+
+    private readonly string root = Directory.CreateTempSubdirectory("forge-lsp-config-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
+    private static DiscoveredLanguageServer DiscoveredJavaScript() =>
+        new(
+            "javascript",
+            [".js"],
+            [],
+            LanguageServerConfig.Create("good-ls", "--stdio"),
+            "PATH",
+            Settings: JsonNode.Parse("""{"implicitProjectConfiguration":{"checkJs":true,"strict":true},"other":1}"""));
+
+    private async Task<LanguageRegistry> LoadAsync(string config)
+    {
+        var path = Path.Combine(root, "languages.json");
+        File.WriteAllText(path, config);
+        var registry = await LanguageRegistry.LoadAsync(null, path, TestContext.Current.CancellationToken);
+        return registry.WithDiscoveredServers([DiscoveredJavaScript()]);
+    }
+
+    [Fact]
+    public async Task An_entry_that_only_sets_settings_keeps_the_discovered_server_and_wins_the_keys_it_names()
+    {
+        var registry = await LoadAsync("""{"javascript":{"settings":{"implicitProjectConfiguration":{"checkJs":false}}}}""");
+
+        var javascript = registry.DetectByPath(@"C:\src\a.js")!;
+
+        Assert.Equal("good-ls", javascript.Server!.Command);
+        Assert.Equal("PATH", javascript.ServerOrigin);
+        Assert.Equal("""{"implicitProjectConfiguration":{"checkJs":false,"strict":true},"other":1}""", javascript.Settings!.ToJsonString());
+        Assert.Null(javascript.Fallback);
+    }
+
+    [Fact]
+    public async Task A_server_the_user_names_is_used_first_and_the_discovered_one_waits_as_its_fallback()
+    {
+        var registry = await LoadAsync("""{"javascript":{"server":{"command":"mine","args":["--x"]}}}""");
+
+        var javascript = registry.GetById("javascript")!;
+
+        Assert.Equal("mine", javascript.Server!.Command);
+        Assert.Null(javascript.ServerOrigin);
+        Assert.Equal("good-ls", javascript.Fallback!.Server!.Command);
+        Assert.Equal("PATH", javascript.Fallback.ServerOrigin);
+        // Which files the language covers still comes from discovery: the user named a server, not the language's extensions.
+        Assert.Equal("javascript", registry.DetectByPath(@"C:\src\a.js")?.Id);
+        Assert.Equal("JavaScript", javascript.DisplayName);
+    }
+
+    [Fact]
+    public async Task No_server_stays_no_server_and_a_disabled_language_stays_gone()
+    {
+        var none = await LoadAsync("""{"javascript":{"server":null,"extensions":[".js"]}}""");
+        var disabled = await LoadAsync("""{"javascript":{"disabled":true}}""");
+
+        Assert.Null(none.GetById("javascript")!.Server);
+        Assert.Null(none.GetById("javascript")!.Fallback);
+        Assert.Null(disabled.GetById("javascript"));
+    }
+
+    [Fact]
+    public async Task A_server_section_that_is_wrong_is_reported_and_the_discovered_server_serves_instead()
+    {
+        var registry = await LoadAsync("""{"javascript":{"server":{"args":["--stdio"]}}}""");
+
+        Assert.Equal("good-ls", registry.GetById("javascript")!.Server!.Command);
+        Assert.Contains("invalid server section", Assert.Single(registry.LoadErrors));
+    }
+
+    [Fact]
+    public async Task A_configured_server_that_cannot_start_is_replaced_by_the_discovered_one_with_a_notice()
+    {
+        var registry = await LoadAsync("""{"javascript":{"server":{"command":"missing-ls"}}}""");
+        var server = new ScriptedServer();
+        var previous = LanguageServerProcess.DefaultFactory;
+        LanguageServerProcess.DefaultFactory = (launch, _) => launch.Command == "missing-ls" ? new MissingProcess(launch) : new ScriptedProcess(server);
+        try
+        {
+            await using var pool = new LanguageSessionPool(registry);
+            ServerFallbackEventArgs? notice = null;
+            pool.ServerFellBack += (_, fallback) => notice = fallback;
+
+            var session = await pool.GetSessionAsync("javascript", root, TestContext.Current.CancellationToken);
+
+            Assert.Equal("good-ls", session!.Launch.Command);
+            Assert.Equal("PATH", session.Options.ServerOrigin);
+            Assert.Equal(("javascript", "missing-ls", "good-ls", "PATH"), (notice!.LanguageId, notice.FailedCommand, notice.UsedCommand, notice.UsedOrigin));
+        }
+        finally
+        {
+            LanguageServerProcess.DefaultFactory = previous;
+        }
+    }
+
+    [Fact]
+    public async Task A_configured_server_that_cannot_start_and_has_no_fallback_leaves_the_file_without_a_session()
+    {
+        var path = Path.Combine(root, "languages.json");
+        File.WriteAllText(path, """{"javascript":{"extensions":[".js"],"server":{"command":"missing-ls"}}}""");
+        var registry = await LanguageRegistry.LoadAsync(null, path, TestContext.Current.CancellationToken);
+        var previous = LanguageServerProcess.DefaultFactory;
+        LanguageServerProcess.DefaultFactory = (launch, _) => new MissingProcess(launch);
+        try
+        {
+            await using var pool = new LanguageSessionPool(registry);
+
+            Assert.Null(await pool.GetSessionAsync("javascript", root, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            LanguageServerProcess.DefaultFactory = previous;
+        }
+    }
+
+    [Theory]
+    [InlineData("app.js", "JavaScript", "typescript-language-server")]
+    [InlineData("index.html", "HTML", "vscode-langservers-extracted")]
+    [InlineData("Program.cs", "C#", "roslyn-language-server")]
+    public void A_file_of_a_known_language_names_what_to_install(string file, string language, string package)
+    {
+        var hint = LanguageServerHints.ForPath(file)!;
+
+        Assert.Equal(language, hint.DisplayName);
+        Assert.Contains(package, hint.Install);
+    }
+
+    [Fact]
+    public void A_file_no_known_server_serves_gets_no_hint()
+    {
+        Assert.Null(LanguageServerHints.ForPath("notes.md"));
+    }
+
+    [Fact]
+    public Task A_file_without_a_server_gets_a_banner_with_the_install_command_until_it_is_dismissed() => SharedUi.RunAsync(async () =>
+    {
+        var first = Path.Combine(root, "script.lua");
+        var second = Path.Combine(root, "other.lua");
+        File.WriteAllText(first, "print(1)");
+        File.WriteAllText(second, "print(2)");
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
+        var model = FileDocumentViewModel.Create(sessions: pool);
+        model.Workspace = root;
+
+        await model.LoadAsync(first, CancellationToken.None);
+        await model.LspOpening;
+
+        Assert.True(model.HasLspBanner);
+        Assert.Contains("Lua", model.LspBanner);
+        Assert.Contains("lua-language-server", model.LspBanner);
+
+        model.DismissLspBannerCommand.Execute(null);
+        Assert.False(model.HasLspBanner);
+
+        // One dismissal quiets the language: the next Lua file opens without the banner.
+        await model.LoadAsync(second, CancellationToken.None, discardEdits: true);
+        await model.LspOpening;
+        Assert.False(model.HasLspBanner);
+        await model.ReleaseDocumentAsync();
+    });
+
+    [Fact]
+    public async Task The_watcher_reports_a_new_file_the_server_asked_about_and_ignores_the_rest()
+    {
+        var reported = new TaskCompletionSource<IReadOnlyList<WatchedFileChange>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new WorkspaceWatcher(root, changes =>
+        {
+            reported.TrySetResult(changes);
+            return ValueTask.CompletedTask;
+        });
+        watcher.Register("w1", [new WatchedGlob("**/*.cs", 7)]);
+
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        File.WriteAllText(Path.Combine(root, "src", "notes.txt"), "x");
+        var wanted = Path.Combine(root, "src", "A.cs");
+        File.WriteAllText(wanted, "class A;");
+
+        var batch = await reported.Task.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
+
+        Assert.Equal([new WatchedFileChange(LspUri.FromPath(wanted), 1)], batch);
+    }
+}

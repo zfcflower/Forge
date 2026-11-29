@@ -33,6 +33,7 @@ internal static class ExtensionsStrings
     public const string ToolAllow = "Extensions.Tool.Allow";
     public const string ToolDeny = "Extensions.Tool.Deny";
     public const string ToolRememberSession = "Extensions.Tool.RememberSession";
+    public const string ToolAllowDirectories = "Extensions.Tool.AllowDirectories";
     public const string ToolRememberProject = "Extensions.Tool.RememberProject";
     public const string ToolRememberGlobal = "Extensions.Tool.RememberGlobal";
     public const string ToolRunScopeAllow = "Extensions.Tool.RunScopeAllow";
@@ -202,6 +203,7 @@ internal static class ExtensionsStrings
         Loc.Register(ToolArgumentsCollapse, "收起参数", "Hide arguments");
         Loc.Register(ToolAllow, "允许", "Allow");
         Loc.Register(ToolDeny, "拒绝", "Deny");
+        Loc.Register(ToolAllowDirectories, "本会话允许此目录", "Allow this directory for this session");
         Loc.Register(ToolRememberSession, "本会话记住", "Remember for this session");
         Loc.Register(ToolRememberProject, "本项目记住", "Remember for this project");
         Loc.Register(ToolRememberGlobal, "永久记住", "Always allow");

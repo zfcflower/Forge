@@ -33,10 +33,13 @@
 
 - 只做存在性检查：不下载、不安装、不执行探测命令；不存在的目录直接跳过。
 - 命中后静默使用，并在编辑器状态行写明“语言服务:<服务器名>(来源)”；找不到时说明已查过 PATH 与 VS Code 扩展/安装目录。
-- 用户在 `languages.json` 里配置过的语言（包括显式配成无服务器或 `disabled`）一律不被发现结果覆盖；未被配置的语言继承发现结果与扩展名表。
+- 用户在 `languages.json` 里写了的优先，发现的服务器只补缺与兜底（规则见下条与 Editor SPEC“用户配置优先”）；未配置的语言继承发现结果与扩展名表。
 - 带注释的 JSON 用独立 `jsonc` 语言（`.jsonc`、`tsconfig.json`/`jsconfig.json`/`devcontainer.json`、`.vscode` 下任意 `.json`）。
-- TypeScript 带 `initializationOptions.tsserver.path`（npm 全局 → npm prefix → 编辑器自带），找不到就不带。
-- Roslyn 另带 `--autoLoadProjects 100`，否则 `.cs` 停在“杂项文件”，没有诊断/悬停/跳转；同时声明 `window.workDoneProgress` 与 `workspace.diagnostics.refreshSupport`。
+- TypeScript/JavaScript 带 `initializationOptions.tsserver.path`（npm 全局 → npm prefix → 编辑器自带），找不到就不带；另带 `settings.implicitProjectConfiguration.checkJs = true`（经 `workspace/didChangeConfiguration` 推送），否则普通 JS 只报语法错。`languages.json` 里写了的优先：只写 `settings`/扩展名等（不提 `server`）时仍用发现的服务器，`settings` 按键深合并、用户的值赢；写了 `server` 就先用它，发现的服务器作为回退，只在它启动失败时换上并弹 Toast；`"server": null` 或 `disabled` 是明确的“不用”，不会被发现结果顶回来；`server` 段本身写错（无 `command`、`env` 非字符串）按配置有误处理，同样用发现的服务器，并弹 Toast 列出错误。
+- Roslyn 连上后由客户端发 `solution/open`（根目录的 `.slnx`/`.sln`）或 `project/open`（无解决方案时的 `.csproj`，上限见 Editor SPEC“客户端持有的服务器设置”），否则 `.cs` 停在“杂项文件”，没有诊断/悬停/跳转；同时声明 `window.workDoneProgress` 与 `workspace.diagnostics.refreshSupport`。
+- 客户端声明 `workspace.didChangeWatchedFiles.dynamicRegistration`：服务器 `client/registerCapability` 登记的 glob（相对工作区根，或绝对路径如包目录）由 `WorkspaceWatcher` 监视，150 ms 合并后用 `workspace/didChangeWatchedFiles` 报告；登记与服务器日志都在握手前就可能到达，所以经 `LspClientOptions` 的回调交付，不等调用方拿到客户端。
+- 没有服务器的已知语言文件：编辑器顶部横幅写出语言与安装命令（`LanguageServerHints`，只是建议，Forge 不下载安装），可关闭，关闭后同语言不再提示直到重启；服务器配了但起不来也在横幅里说明原因。一次性事件（回退到发现的服务器、`languages.json` 有误）用 Toast。
+- 服务器状态、`window/logMessage` 与 stderr 写入应用日志（`editor` 类别，前缀 `lsp`；服务器日志与 stderr 另带 `[语言]`，stderr 每会话只记前 200 行，完整的近期行在崩溃报告里）。
 - 不使用 Pylance（许可只允许在 VS Code 内使用）。
 
 ## 6.4 代码智能能力
@@ -46,11 +49,15 @@
 | 诊断 | 波浪线 + 行尾按严重度着色圆点 | 同时支持推送（`publishDiagnostics`，带 `versionSupport`）与拉取（`textDocument/diagnostic`，LSP 3.17）；拉取结果写回会话诊断存储并走与推送同一条映射/渲染/重放；视图绑定、编辑防抖 500 ms、`workspace/diagnostic/refresh` 时拉取；打开后有一次延时重拉兜底 |
 | 问题面板 | 右侧“问题”固定标签 | 跨文件、跨工作区列出所有语言会话当前诊断；按严重度/路径/行排序，四档筛选，标题给“错误数 · 警告数 · 总数”；超过 2000 条只列前 2000 并明说截断；双击/Enter 打开并定位（工作区取自诊断本身） |
 | 语义 token | 叠加在 TextMate 之上 | `semanticTokens` full/delta；`SemanticLineIndex` 按行分桶，只重建服务器真的改了分类的行；映射在 UI 线程之外；请求时机：视图绑定、编辑防抖 400 ms、`workspace/semanticTokens/refresh`、打开后 2.5 s 兜底；过期版本落地后立即再要一份 |
-| 补全 | Ctrl+Space / 服务器触发符 / 无会话时词表 | `triggerCharacters` 自动触发；`isIncomplete` 在下一个字符后重试；`InsertTextFormat.Snippet` 按纯文本插入（`${1:name}` → `name`，无默认值则不插入，取首项，畸形片段消失，不做 Tab 跳转）；无会话时用文档词表（光标附近窗口、200 项上限） |
+| 补全 | Ctrl+Space / 服务器触发符 / 无会话时词表 | `triggerCharacters` 自动触发（并作为补全上下文带给服务器）；服务器支持补全时，敲词的首个字符（ASCII 字母、`_`）在无列表时自动请求，随后的字母只在该请求未完成时把它顺延到停笔处（120ms 防抖），服务器无结果则静默、不退回词表、不写状态行；选中项 120 ms 后预取 `completionItem/resolve`（客户端声明 `resolveSupport: additionalTextEdits`），接受时带上自动 import 的附加编辑；预取未完成则先插入正文、答案到达后按期间的改动映射位置再补上（5 s 超时丢弃）；`isIncomplete` 在下一个字符后重试；`InsertTextFormat.Snippet` 按纯文本插入（`${1:name}` → `name`，无默认值则不插入，取首项，畸形片段消失，不做 Tab 跳转）；无会话时用文档词表（光标附近窗口、200 项上限） |
 | 悬停 | 鼠标悬停 | 纯文本展示 |
 | 跳转定义 | F12 / Ctrl（Cmd）+ 点击 | 只跟随第一个定义目标；跨文件沿源文件的工作区与固定评审会话打开，显式无所属会话不回退到活动会话 |
 | 查找引用 | Shift+F12 | `textDocument/references`（含声明），按“本文件在前，然后路径、行、列”排序去重，远程 URI 丢弃；结果 Flyout 贴在光标处；空结果是真答案（状态行写“没有找到引用”），服务器未声明时写“不支持查找引用” |
 | 重命名 | F2 | 服务器声明 `prepareProvider` 时先 `prepareRename` 取占位符；Enter 走 `textDocument/rename`；服务器不支持时 F2 不弹框，只在状态行说明 |
+| 签名提示 | 输入服务器声明的触发/重触发字符 | `textDocument/signatureHelp`（带触发上下文）；光标上方浮出当前重载，当前参数加粗加下划线，多个重载标 `n/m`；弹出期间每个字符与光标移动都重新请求（150 ms 防抖），答案为空或 Esc 关闭；不写状态行 |
+| 符号高亮 | 光标停住 | `documentHighlight`，250 ms 防抖，出现次数不足 2 时不画；范围随编辑漂移直到下一次答案 |
+| 格式化 | Shift+Alt+F / 编辑器菜单 | `textDocument/formatting`（有选区且服务器支持 `rangeFormatting` 时只格式化选区），缩进取编辑器设置；结果作为一次编辑应用；服务器不支持则状态行说明 |
+| 工作区符号 | Ctrl+T | 弹出搜索框，200 ms 防抖请求 `workspace/symbol`，最多 200 行；Enter 跳转，Esc 关闭；服务器不支持则状态行说明 |
 | 代码操作 | 灯泡 / Ctrl+. | 光标停 300 ms 后以零宽 range 请求；`data` 动作先 `codeAction/resolve` 再应用；`WorkspaceEdit` 只认文本编辑（同文件多处编辑必须互不重叠，打开中的文件走编辑器文档并合并成一个撤销步，其它文件线程池读—映射—原子写回）；文件资源操作与只带 `Command` 的动作不执行、只计数说明 |
 | 内联提示 | 编辑器菜单“显示 → 内联提示”（默认开） | `inlayHintProvider`；视图绑定、编辑防抖 500 ms、`workspace/inlayHint/refresh` 时按整文件 range 拉取，空 label 且 `resolveProvider` 时逐条 resolve（每次上限 32 条）；零文档长度元素，不改文本、不进光标与复制 |
 | 折叠 | 折叠边栏与命令 | 优先语言服务器 `textDocument/foldingRange`，否则结构启发式（括号族、缩进族、`#region`），XML/HTML 用库自带策略；文本变化 250 ms 防抖，结果按文档版本校验；超过 20000 行不折叠并在编辑器提示 |

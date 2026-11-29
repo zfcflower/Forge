@@ -79,6 +79,12 @@ internal sealed class EditorMenuBuilder(FileDocumentView view)
         transform.Items.Add(Item("editor-transform-delete-line", Text(EditorStrings.MenuDeleteLine), view.DeleteLineFromMenu));
         items.Add(transform);
 
+        if (view.CanFormatFromMenu)
+        {
+            items.Add(new Separator());
+            items.Add(Command("editor-format", EditorStrings.MenuFormat, KeymapApplier.Gesture(KeymapActionIds.EditorFormat), view.FormatFromMenu));
+        }
+
         items.Add(new Separator());
         items.Add(Command("editor-menu-find", EditorStrings.MenuFind, KeymapApplier.Gesture(KeymapActionIds.EditorFind), view.FindFromMenu));
         items.Add(Command("editor-menu-replace", EditorStrings.MenuReplace, KeymapApplier.Gesture(KeymapActionIds.EditorReplace), view.ReplaceFromMenu));

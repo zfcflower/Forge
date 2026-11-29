@@ -48,11 +48,13 @@ internal static class KeymapActionIds
     public const string EditorReplace = "editor.replace";
     public const string EditorCodeAction = "editor.codeAction";
     public const string EditorRename = "editor.rename";
+    public const string EditorFormat = "editor.format";
 
     public const string SaveDocument = "view.saveDocument";
     public const string NextUnviewedChange = "view.nextUnviewedChange";
     public const string LspCompletion = "view.lspCompletion";
     public const string LspReferences = "view.lspReferences";
+    public const string LspWorkspaceSymbol = "view.lspWorkspaceSymbol";
 }
 
 /// <summary>
@@ -103,6 +105,8 @@ internal static class KeymapCatalog
             new KeyGesture(Key.OemPeriod, KeyModifiers.Control)),
         new(KeymapActionIds.EditorRename, KeymapStrings.ActionEditorRenameKey, KeymapScope.Editor,
             new KeyGesture(Key.F2, KeyModifiers.None)),
+        new(KeymapActionIds.EditorFormat, KeymapStrings.ActionEditorFormatKey, KeymapScope.Editor,
+            new KeyGesture(Key.F, KeyModifiers.Shift | KeyModifiers.Alt)),
 
         // View commands (applied as code key bindings or key handlers, never XAML).
         new(KeymapActionIds.SaveDocument, KeymapStrings.ActionSaveDocumentKey, KeymapScope.View,
@@ -113,6 +117,8 @@ internal static class KeymapCatalog
             new KeyGesture(Key.Space, KeyModifiers.Control)),
         new(KeymapActionIds.LspReferences, KeymapStrings.ActionLspReferencesKey, KeymapScope.View,
             new KeyGesture(Key.F12, KeyModifiers.Shift)),
+        new(KeymapActionIds.LspWorkspaceSymbol, KeymapStrings.ActionLspWorkspaceSymbolKey, KeymapScope.View,
+            new KeyGesture(Key.T, KeyModifiers.Control)),
     ];
 
     /// <summary>The catalog in display order; a caller may hold the array (it is immutable).</summary>

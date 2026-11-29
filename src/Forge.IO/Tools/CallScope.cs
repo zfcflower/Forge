@@ -11,12 +11,6 @@ namespace Forge.IO.Tools;
 /// </summary>
 internal static class CallScope
 {
-    /// <summary>What a command line is cut on to get fragments that can stand alone as paths.</summary>
-    private static readonly char[] ShellSeparators =
-    [
-        ' ', '\t', '\r', '\n', '"', '\'', '(', ')', ',', ';', '|', '&', '{', '}', '<', '>',
-    ];
-
     /// <summary>The scope of a call from the path arguments it names (<c>path</c>, <c>from</c>, <c>to</c>, …).</summary>
     internal static ToolCallScope Of(string workingDirectory, ToolCall call, params string[] pathNames)
     {
@@ -63,52 +57,10 @@ internal static class CallScope
 
             if (Text(document.RootElement, "command") is { Length: > 0 } command)
             {
-                CollectFragments(command, values);
+                ToolScopes.AddShellFragments(command, values);
             }
 
             return Judge(workingDirectory, values, skipHomeRelative: false);
-        }
-    }
-
-    /// <summary>
-    /// Every piece of a command line that can stand alone as a path: the words, whatever a quote, bracket or comma sets apart (an
-    /// interpreter payload such as <c>python -c "open('/etc/x','w')"</c>), the right-hand side of an assignment
-    /// (<c>OUT=/tmp/x tool</c>, whose left side the analyzer drops) and the tail glued to a switch (<c>-I/abs/include</c>,
-    /// <c>--output=/tmp/x</c>). Still a guard rail, not a shell: a value a variable or a script file supplies is not seen.
-    /// </summary>
-    private static void CollectFragments(string command, List<string> into)
-    {
-        foreach (var word in command.Split(ShellSeparators, StringSplitOptions.RemoveEmptyEntries))
-        {
-            AddWord(word, into);
-            if (word.IndexOf('=') < 0)
-            {
-                continue;
-            }
-
-            foreach (var part in word.Split('='))
-            {
-                if (part.Length > 0)
-                {
-                    AddWord(part, into);
-                }
-            }
-        }
-    }
-
-    /// <summary>One word, plus the path glued to a switch in it (<c>-I/abs/include</c>, <c>/log:C:\x</c>).</summary>
-    private static void AddWord(string word, List<string> into)
-    {
-        into.Add(word);
-        if (word[0] is not ('-' or '/'))
-        {
-            return;
-        }
-
-        var separator = word.IndexOfAny(['/', '\\'], word[0] == '/' ? 1 : 0);
-        if (separator >= 0)
-        {
-            into.Add(word[separator..]);
         }
     }
 

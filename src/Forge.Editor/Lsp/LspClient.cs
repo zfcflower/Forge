@@ -23,6 +23,23 @@ public sealed record LspClientOptions
 
     public JsonNode? InitializationOptions { get; init; }
 
+    /// <summary>
+    /// Server settings the client owns: pushed once with <c>workspace/didChangeConfiguration</c> after the handshake and
+    /// returned for <c>workspace/configuration</c> (each requested <c>section</c> is a dotted path into this object).
+    /// </summary>
+    public JsonNode? Settings { get; init; }
+
+    /// <summary>
+    /// Messages the server logs. Given here rather than subscribed to on the client because a server logs while it
+    /// initializes (typescript-language-server names the TypeScript it picked), before any caller holds the client.
+    /// </summary>
+    public Action<string>? LogMessage { get; init; }
+
+    /// <summary>A server asked to be told about file changes; the same early-arrival reason as <see cref="LogMessage"/>.</summary>
+    public Action<string, IReadOnlyList<WatchedGlob>>? WatchersRegistered { get; init; }
+
+    public Action<string>? WatchersUnregistered { get; init; }
+
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     public PositionEncoding PreferredPositionEncoding { get; init; } = PositionEncoding.Utf16;
@@ -247,7 +264,7 @@ public sealed class LspClient : IAsyncDisposable
     {
         var uri = UriFor(document);
         _semanticTokens.TryRemove(uri, out _);
-        Diagnostics.Remove(uri);
+        Diagnostics.Remove(Diagnostics.GetForPath(document.Path!)?.Uri ?? uri);
         return _connection.SendNotificationAsync("textDocument/didClose", writer =>
         {
             writer.WriteStartObject();
@@ -259,7 +276,15 @@ public sealed class LspClient : IAsyncDisposable
         }, ct);
     }
 
-    public async Task<CompletionResult> RequestCompletionAsync(TextDocument document, int offset, CancellationToken ct = default)
+    /// <summary>
+    /// Completion at <paramref name="offset"/>. <paramref name="triggerCharacter"/> is the character the user just typed when
+    /// it is one the server declared; servers such as tsserver decide from it whether a position completes at all.
+    /// </summary>
+    public async Task<CompletionResult> RequestCompletionAsync(
+        TextDocument document,
+        int offset,
+        string? triggerCharacter = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (Capabilities is { SupportsCompletion: false })
@@ -278,11 +303,202 @@ public sealed class LspClient : IAsyncDisposable
             WritePosition(writer, position);
             writer.WritePropertyName("context");
             writer.WriteStartObject();
-            writer.WriteNumber("triggerKind", 1);
+            writer.WriteNumber("triggerKind", triggerCharacter is { Length: > 0 } ? 2 : 1);
+            if (triggerCharacter is { Length: > 0 })
+            {
+                writer.WriteString("triggerCharacter", triggerCharacter);
+            }
+
             writer.WriteEndObject();
             writer.WriteEndObject();
         }, timeout.Token).ConfigureAwait(false);
         return ParseCompletion(result);
+    }
+
+    /// <summary>
+    /// Sends the item back for <c>completionItem/resolve</c>, where a server that withheld the item's extra edits (an
+    /// auto-import's <c>import</c> line) produces them. Null when the server does not resolve or answered with a non-item.
+    /// </summary>
+    public async Task<CompletionItem?> ResolveCompletionAsync(CompletionItem item, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (Capabilities is { SupportsCompletionResolve: false } || item.Data is not { } data)
+        {
+            return null;
+        }
+
+        using var timeout = CreateTimeout(ct);
+        var result = await _connection.SendRequestAsync("completionItem/resolve", writer =>
+        {
+            // The server needs back what it sent: the label and the opaque data (plus the edit that shapes the insertion).
+            writer.WriteStartObject();
+            writer.WriteString("label", item.Label);
+            writer.WriteNumber("kind", (int)item.Kind);
+            writer.WritePropertyName("data");
+            data.WriteTo(writer);
+            if (item.TextEdit is { } textEdit)
+            {
+                writer.WritePropertyName("textEdit");
+                writer.WriteStartObject();
+                writer.WritePropertyName("range");
+                WriteRange(writer, textEdit.Range);
+                writer.WriteString("newText", textEdit.NewText);
+                writer.WriteEndObject();
+            }
+
+            if (item.InsertText is { } insertText)
+            {
+                writer.WriteString("insertText", insertText);
+            }
+
+            if (item.SortText is { } sortText)
+            {
+                writer.WriteString("sortText", sortText);
+            }
+
+            if (item.FilterText is { } filterText)
+            {
+                writer.WriteString("filterText", filterText);
+            }
+
+            writer.WriteEndObject();
+        }, timeout.Token).ConfigureAwait(false);
+        return TryParseCompletionItem(result);
+    }
+
+    /// <summary>The signature the call at <paramref name="offset"/> is typing, with the parameter it is on. Null when there is none.</summary>
+    public async Task<SignatureHelp?> RequestSignatureHelpAsync(
+        TextDocument document,
+        int offset,
+        string? triggerCharacter,
+        bool retrigger,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (Capabilities is { SupportsSignatureHelp: false })
+        {
+            return null;
+        }
+
+        var uri = UriFor(document);
+        var position = ToLsp(document.Snapshot.OffsetToPosition(offset, PositionEncoding));
+        using var timeout = CreateTimeout(ct);
+        var result = await _connection.SendRequestAsync("textDocument/signatureHelp", writer =>
+        {
+            writer.WriteStartObject();
+            WriteTextDocumentIdentifier(writer, uri);
+            writer.WritePropertyName("position");
+            WritePosition(writer, position);
+            writer.WritePropertyName("context");
+            writer.WriteStartObject();
+            writer.WriteNumber("triggerKind", triggerCharacter is { Length: > 0 } ? 2 : retrigger ? 3 : 1);
+            if (triggerCharacter is { Length: > 0 })
+            {
+                writer.WriteString("triggerCharacter", triggerCharacter);
+            }
+
+            writer.WriteBoolean("isRetrigger", retrigger);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, timeout.Token).ConfigureAwait(false);
+        return ParseSignatureHelp(result);
+    }
+
+    /// <summary>Every place in the document the symbol at <paramref name="offset"/> occurs.</summary>
+    public async Task<IReadOnlyList<DocumentHighlight>> RequestDocumentHighlightsAsync(TextDocument document, int offset, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (Capabilities is { SupportsDocumentHighlight: false })
+        {
+            return [];
+        }
+
+        var uri = UriFor(document);
+        var position = ToLsp(document.Snapshot.OffsetToPosition(offset, PositionEncoding));
+        using var timeout = CreateTimeout(ct);
+        var result = await _connection.SendRequestAsync("textDocument/documentHighlight", writer =>
+        {
+            writer.WriteStartObject();
+            WriteTextDocumentIdentifier(writer, uri);
+            writer.WritePropertyName("position");
+            WritePosition(writer, position);
+            writer.WriteEndObject();
+        }, timeout.Token).ConfigureAwait(false);
+        if (result.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var highlights = new List<DocumentHighlight>(result.GetArrayLength());
+        foreach (var item in result.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("range", out var rangeElement) &&
+                TryParseRangeStrict(rangeElement, out var range))
+            {
+                highlights.Add(new DocumentHighlight(range, ReadInt(item, "kind") ?? 1));
+            }
+        }
+
+        return highlights;
+    }
+
+    /// <summary>
+    /// The edits that format the document, or just <paramref name="range"/> when given. Null when the server cannot format
+    /// (the capability is absent) or refused; an empty list is a real answer — already formatted.
+    /// </summary>
+    public async Task<IReadOnlyList<LspTextEdit>?> RequestFormattingAsync(
+        TextDocument document,
+        LspRange? range,
+        int tabSize,
+        bool insertSpaces,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var useRange = range is not null && Capabilities is { SupportsRangeFormatting: true };
+        if (!useRange && Capabilities is { SupportsFormatting: false })
+        {
+            return null;
+        }
+
+        var uri = UriFor(document);
+        using var timeout = CreateTimeout(ct);
+        var result = await _connection.SendRequestAsync(useRange ? "textDocument/rangeFormatting" : "textDocument/formatting", writer =>
+        {
+            writer.WriteStartObject();
+            WriteTextDocumentIdentifier(writer, uri);
+            if (useRange)
+            {
+                writer.WritePropertyName("range");
+                WriteRange(writer, range!.Value);
+            }
+
+            writer.WritePropertyName("options");
+            writer.WriteStartObject();
+            writer.WriteNumber("tabSize", tabSize);
+            writer.WriteBoolean("insertSpaces", insertSpaces);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, timeout.Token).ConfigureAwait(false);
+        return result.ValueKind == JsonValueKind.Null ? null : ParseTextEdits(result);
+    }
+
+    /// <summary>Symbols of the whole workspace whose name matches <paramref name="query"/>.</summary>
+    public async Task<IReadOnlyList<WorkspaceSymbolInfo>> RequestWorkspaceSymbolsAsync(string query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (Capabilities is { SupportsWorkspaceSymbol: false })
+        {
+            return [];
+        }
+
+        using var timeout = CreateTimeout(ct);
+        var result = await _connection.SendRequestAsync("workspace/symbol", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("query", query);
+            writer.WriteEndObject();
+        }, timeout.Token).ConfigureAwait(false);
+        return ParseWorkspaceSymbols(result);
     }
 
     public async Task<IReadOnlyList<DocumentSymbol>> RequestDocumentSymbolsAsync(TextDocument document, CancellationToken ct = default)
@@ -656,7 +872,48 @@ public sealed class LspClient : IAsyncDisposable
             writer.WriteStartObject();
             writer.WriteEndObject();
         }, timeout.Token).ConfigureAwait(false);
+
+        // typescript-language-server checks plain JavaScript only when told to (checkJs defaults to false), and other
+        // servers read their configuration the same way: the client pushes what it owns once the handshake is done.
+        if (_options.Settings is { } settings)
+        {
+            await _connection.SendNotificationAsync("workspace/didChangeConfiguration", writer =>
+            {
+                writer.WriteStartObject();
+                writer.WritePropertyName("settings");
+                settings.WriteTo(writer);
+                writer.WriteEndObject();
+            }, timeout.Token).ConfigureAwait(false);
+        }
     }
+
+    /// <summary>
+    /// Roslyn starts with no project: until the client names a solution (<c>solution/open</c>) or projects
+    /// (<c>project/open</c>) every <c>.cs</c> file is a "miscellaneous file" without diagnostics, hover or navigation.
+    /// </summary>
+    public ValueTask OpenSolutionAsync(string solutionUri, CancellationToken ct = default) =>
+        _connection.SendNotificationAsync("solution/open", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("solution", solutionUri);
+            writer.WriteEndObject();
+        }, ct);
+
+    /// <inheritdoc cref="OpenSolutionAsync"/>
+    public ValueTask OpenProjectsAsync(IReadOnlyList<string> projectUris, CancellationToken ct = default) =>
+        _connection.SendNotificationAsync("project/open", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("projects");
+            writer.WriteStartArray();
+            foreach (var uri in projectUris)
+            {
+                writer.WriteStringValue(uri);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }, ct);
 
     private void WriteInitializeParams(Utf8JsonWriter writer)
     {
@@ -723,7 +980,14 @@ public sealed class LspClient : IAsyncDisposable
         writer.WriteStartObject();
         writer.WriteBoolean("dynamicRegistration", false);
         writer.WriteEndObject();
+        // The client watches the workspace for a server that asks (client/registerCapability): its own watcher would otherwise
+        // be the only thing telling it that a project file or a restored package changed on disk.
         writer.WritePropertyName("didChangeWatchedFiles");
+        writer.WriteStartObject();
+        writer.WriteBoolean("dynamicRegistration", true);
+        writer.WriteBoolean("relativePatternSupport", true);
+        writer.WriteEndObject();
+        writer.WritePropertyName("symbol");
         writer.WriteStartObject();
         writer.WriteBoolean("dynamicRegistration", false);
         writer.WriteEndObject();
@@ -774,8 +1038,16 @@ public sealed class LspClient : IAsyncDisposable
         writer.WriteEndArray();
         writer.WriteBoolean("deprecatedSupport", false);
         writer.WriteBoolean("preselectSupport", false);
+        // A server that holds back an auto-import's edit until resolve only does so when told which properties may arrive late.
+        writer.WritePropertyName("resolveSupport");
+        writer.WriteStartObject();
+        writer.WritePropertyName("properties");
+        writer.WriteStartArray();
+        writer.WriteStringValue("additionalTextEdits");
+        writer.WriteEndArray();
         writer.WriteEndObject();
-        writer.WriteBoolean("contextSupport", false);
+        writer.WriteEndObject();
+        writer.WriteBoolean("contextSupport", true);
         writer.WriteEndObject();
 
         writer.WritePropertyName("hover");
@@ -855,6 +1127,40 @@ public sealed class LspClient : IAsyncDisposable
         writer.WriteStartObject();
         writer.WriteBoolean("dynamicRegistration", false);
         writer.WriteBoolean("prepareSupport", true);
+        writer.WriteEndObject();
+
+        writer.WritePropertyName("signatureHelp");
+        writer.WriteStartObject();
+        writer.WriteBoolean("dynamicRegistration", false);
+        writer.WritePropertyName("signatureInformation");
+        writer.WriteStartObject();
+        writer.WritePropertyName("documentationFormat");
+        writer.WriteStartArray();
+        writer.WriteStringValue("markdown");
+        writer.WriteStringValue("plaintext");
+        writer.WriteEndArray();
+        writer.WritePropertyName("parameterInformation");
+        writer.WriteStartObject();
+        writer.WriteBoolean("labelOffsetSupport", true);
+        writer.WriteEndObject();
+        writer.WriteBoolean("activeParameterSupport", true);
+        writer.WriteEndObject();
+        writer.WriteBoolean("contextSupport", true);
+        writer.WriteEndObject();
+
+        writer.WritePropertyName("documentHighlight");
+        writer.WriteStartObject();
+        writer.WriteBoolean("dynamicRegistration", false);
+        writer.WriteEndObject();
+
+        writer.WritePropertyName("formatting");
+        writer.WriteStartObject();
+        writer.WriteBoolean("dynamicRegistration", false);
+        writer.WriteEndObject();
+
+        writer.WritePropertyName("rangeFormatting");
+        writer.WriteStartObject();
+        writer.WriteBoolean("dynamicRegistration", false);
         writer.WriteEndObject();
 
         // No `textEdits` support in the resolve properties: a hint is drawn text here, accepting one is not offered.
@@ -976,30 +1282,81 @@ public sealed class LspClient : IAsyncDisposable
             "workspace/configuration" => ConfigurationReply(parameters),
             "workspace/workspaceFolders" => WorkspaceFoldersReply(),
             "workspace/applyEdit" => JsonRpcReply.Unsupported("workspace/applyEdit is not supported by this client"),
-            "window/workDoneProgress/create" or "window/showMessageRequest" or "client/registerCapability" or "client/unregisterCapability" =>
-                JsonRpcReply.Null,
+            "client/registerCapability" => RegisterCapability(parameters),
+            "client/unregisterCapability" => UnregisterCapability(parameters),
+            "window/workDoneProgress/create" or "window/showMessageRequest" => JsonRpcReply.Null,
             "workspace/semanticTokens/refresh" or "workspace/inlayHint/refresh" or "workspace/codeAction/refresh" or "workspace/codeLens/refresh" or "workspace/diagnostic/refresh" =>
                 RefreshReply(method),
             _ => JsonRpcReply.Unsupported($"Unsupported server request '{method}'"),
         });
 
-    private static JsonRpcReply ConfigurationReply(JsonElement parameters)
+    /// <summary>One answer per requested item: the settings value at the item's dotted <c>section</c>, or null.</summary>
+    private JsonRpcReply ConfigurationReply(JsonElement parameters)
     {
-        var count = parameters.ValueKind == JsonValueKind.Object &&
+        var sections = new List<string?>();
+        if (parameters.ValueKind == JsonValueKind.Object &&
             parameters.TryGetProperty("items", out var items) &&
-            items.ValueKind == JsonValueKind.Array
-            ? items.GetArrayLength()
-            : 0;
+            items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                sections.Add(item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("section", out var section) &&
+                    section.ValueKind == JsonValueKind.String
+                    ? section.GetString()
+                    : null);
+            }
+        }
+
+        var settings = _options.Settings;
         return new JsonRpcReply(writer =>
         {
             writer.WriteStartArray();
-            for (var i = 0; i < count; i++)
+            foreach (var section in sections)
             {
-                writer.WriteNullValue();
+                var value = SettingAt(settings, section);
+                if (value is null)
+                {
+                    writer.WriteNullValue();
+                }
+                else
+                {
+                    value.WriteTo(writer);
+                }
             }
 
             writer.WriteEndArray();
         });
+    }
+
+    private static JsonNode? SettingAt(JsonNode? settings, string? section)
+    {
+        if (settings is null)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(section))
+        {
+            return settings;
+        }
+
+        // Servers name sections both ways: a nested object ("python" → "analysis") or one flat key ("python.analysis").
+        if (settings is JsonObject flat && flat.TryGetPropertyValue(section, out var exact))
+        {
+            return exact;
+        }
+
+        var node = settings;
+        foreach (var part in section.Split('.'))
+        {
+            if (node is not JsonObject obj || !obj.TryGetPropertyValue(part, out node))
+            {
+                return null;
+            }
+        }
+
+        return node;
     }
 
     private JsonRpcReply WorkspaceFoldersReply()
@@ -1019,6 +1376,103 @@ public sealed class LspClient : IAsyncDisposable
             writer.WriteEndArray();
         });
     }
+
+    /// <summary>Only file watching is acted on; every other dynamic registration is accepted and has no effect, as before.</summary>
+    private JsonRpcReply RegisterCapability(JsonElement parameters)
+    {
+        if (_options.WatchersRegistered is { } registered && parameters.ValueKind == JsonValueKind.Object &&
+            parameters.TryGetProperty("registrations", out var registrations) && registrations.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var registration in registrations.EnumerateArray())
+            {
+                if (registration.ValueKind != JsonValueKind.Object ||
+                    !registration.TryGetProperty("method", out var method) || method.GetString() != "workspace/didChangeWatchedFiles" ||
+                    !registration.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+                    !registration.TryGetProperty("registerOptions", out var options) || options.ValueKind != JsonValueKind.Object ||
+                    !options.TryGetProperty("watchers", out var watchers) || watchers.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var globs = new List<WatchedGlob>(watchers.GetArrayLength());
+                foreach (var watcher in watchers.EnumerateArray())
+                {
+                    if (watcher.ValueKind == JsonValueKind.Object && watcher.TryGetProperty("globPattern", out var pattern) &&
+                        ReadGlob(pattern) is { Length: > 0 } glob)
+                    {
+                        globs.Add(new WatchedGlob(glob, ReadInt(watcher, "kind") ?? 7));
+                    }
+                }
+
+                registered(id.GetString() ?? string.Empty, globs);
+            }
+        }
+
+        return JsonRpcReply.Null;
+    }
+
+    /// <summary>
+    /// A watcher's glob: a plain string, or a relative pattern (<c>baseUri</c> as a URI or a workspace folder, plus a pattern)
+    /// which becomes the absolute glob it means — Roslyn registers its watchers this way.
+    /// </summary>
+    private static string? ReadGlob(JsonElement pattern)
+    {
+        if (pattern.ValueKind == JsonValueKind.String)
+        {
+            return pattern.GetString();
+        }
+
+        if (pattern.ValueKind != JsonValueKind.Object || !pattern.TryGetProperty("pattern", out var relative) ||
+            relative.ValueKind != JsonValueKind.String || !pattern.TryGetProperty("baseUri", out var baseUri))
+        {
+            return null;
+        }
+
+        var uri = baseUri.ValueKind == JsonValueKind.String
+            ? baseUri.GetString()
+            : baseUri.ValueKind == JsonValueKind.Object && baseUri.TryGetProperty("uri", out var folder) && folder.ValueKind == JsonValueKind.String
+                ? folder.GetString()
+                : null;
+        return LspUri.ToPath(uri) is { Length: > 0 } basePath
+            ? basePath.Replace('\\', '/').TrimEnd('/') + "/" + relative.GetString()!.TrimStart('/')
+            : null;
+    }
+
+    private JsonRpcReply UnregisterCapability(JsonElement parameters)
+    {
+        if (_options.WatchersUnregistered is { } unregistered && parameters.ValueKind == JsonValueKind.Object &&
+            parameters.TryGetProperty("unregisterations", out var items) && items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+                {
+                    unregistered(id.GetString() ?? string.Empty);
+                }
+            }
+        }
+
+        return JsonRpcReply.Null;
+    }
+
+    /// <summary>Tells the server which files it asked about changed on disk.</summary>
+    public ValueTask DidChangeWatchedFilesAsync(IReadOnlyList<WatchedFileChange> changes, CancellationToken ct = default) =>
+        _connection.SendNotificationAsync("workspace/didChangeWatchedFiles", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("changes");
+            writer.WriteStartArray();
+            foreach (var change in changes)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("uri", change.Uri);
+                writer.WriteNumber("type", change.Type);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }, ct);
 
     private JsonRpcReply RefreshReply(string method)
     {
@@ -1051,7 +1505,9 @@ public sealed class LspClient : IAsyncDisposable
             case "window/logMessage":
                 if (parameters.TryGetProperty("message", out var logText) && logText.ValueKind == JsonValueKind.String)
                 {
-                    LogMessage?.Invoke(logText.GetString() ?? string.Empty);
+                    var text = logText.GetString() ?? string.Empty;
+                    _options.LogMessage?.Invoke(text);
+                    LogMessage?.Invoke(text);
                 }
 
                 break;
@@ -1209,70 +1665,86 @@ public sealed class LspClient : IAsyncDisposable
                 break;
             }
 
-            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("label", out var label) || label.ValueKind != JsonValueKind.String)
+            if (TryParseCompletionItem(item) is { } parsed)
+            {
+                items.Add(parsed);
+            }
+            else
             {
                 malformed++;
-                continue;
             }
-
-            var kind = CompletionItemKind.Text;
-            if (item.TryGetProperty("kind", out var kindElement) && kindElement.ValueKind != JsonValueKind.Null)
-            {
-                if (kindElement.ValueKind != JsonValueKind.Number || !kindElement.TryGetInt32(out var kindValue) || kindValue is < 1 or > 25)
-                {
-                    malformed++;
-                    continue;
-                }
-
-                kind = (CompletionItemKind)kindValue;
-            }
-
-            var detail = item.TryGetProperty("detail", out var detailElement) && detailElement.ValueKind == JsonValueKind.String
-                ? detailElement.GetString()
-                : null;
-
-            string? documentation = null;
-            if (item.TryGetProperty("documentation", out var documentationElement) && documentationElement.ValueKind != JsonValueKind.Null)
-            {
-                if (documentationElement.ValueKind == JsonValueKind.String)
-                {
-                    documentation = documentationElement.GetString();
-                }
-                else if (documentationElement.ValueKind == JsonValueKind.Object &&
-                    documentationElement.TryGetProperty("value", out var documentationValue) && documentationValue.ValueKind == JsonValueKind.String)
-                {
-                    documentation = documentationValue.GetString();
-                }
-                else
-                {
-                    malformed++;
-                    continue;
-                }
-            }
-
-            var insertText = item.TryGetProperty("insertText", out var insertElement) && insertElement.ValueKind == JsonValueKind.String
-                ? insertElement.GetString()
-                : null;
-
-            // A malformed edit must never become a 0:0 replacement; the item is excluded and counted.
-            if (!TryReadCompletionEdits(item, out var textEdit, out var additionalEdits, out var insertFormat))
-            {
-                malformed++;
-                continue;
-            }
-
-            var sortText = item.TryGetProperty("sortText", out var sortElement) && sortElement.ValueKind == JsonValueKind.String
-                ? sortElement.GetString()
-                : null;
-
-            var filterText = item.TryGetProperty("filterText", out var filterElement) && filterElement.ValueKind == JsonValueKind.String
-                ? filterElement.GetString()
-                : null;
-
-            items.Add(new CompletionItem(label.GetString() ?? string.Empty, kind, detail, documentation, insertText, textEdit, sortText, insertFormat, additionalEdits, filterText));
         }
 
         return new CompletionResult(items, isIncomplete, malformed);
+    }
+
+    /// <summary>One completion item, or null when the server sent an invalid label, kind, documentation or edit.</summary>
+    private CompletionItem? TryParseCompletionItem(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("label", out var label) || label.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var kind = CompletionItemKind.Text;
+        if (item.TryGetProperty("kind", out var kindElement) && kindElement.ValueKind != JsonValueKind.Null)
+        {
+            if (kindElement.ValueKind != JsonValueKind.Number || !kindElement.TryGetInt32(out var kindValue) || kindValue is < 1 or > 25)
+            {
+                return null;
+            }
+
+            kind = (CompletionItemKind)kindValue;
+        }
+
+        var detail = item.TryGetProperty("detail", out var detailElement) && detailElement.ValueKind == JsonValueKind.String
+            ? detailElement.GetString()
+            : null;
+
+        string? documentation = null;
+        if (item.TryGetProperty("documentation", out var documentationElement) && documentationElement.ValueKind != JsonValueKind.Null)
+        {
+            if (documentationElement.ValueKind == JsonValueKind.String)
+            {
+                documentation = documentationElement.GetString();
+            }
+            else if (documentationElement.ValueKind == JsonValueKind.Object &&
+                documentationElement.TryGetProperty("value", out var documentationValue) && documentationValue.ValueKind == JsonValueKind.String)
+            {
+                documentation = documentationValue.GetString();
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        var insertText = item.TryGetProperty("insertText", out var insertElement) && insertElement.ValueKind == JsonValueKind.String
+            ? insertElement.GetString()
+            : null;
+
+        // A malformed edit must never become a 0:0 replacement; the item is excluded and counted.
+        if (!TryReadCompletionEdits(item, out var textEdit, out var additionalEdits, out var insertFormat))
+        {
+            return null;
+        }
+
+        var sortText = item.TryGetProperty("sortText", out var sortElement) && sortElement.ValueKind == JsonValueKind.String
+            ? sortElement.GetString()
+            : null;
+
+        var filterText = item.TryGetProperty("filterText", out var filterElement) && filterElement.ValueKind == JsonValueKind.String
+            ? filterElement.GetString()
+            : null;
+
+        // Only a server that resolves items gets its `data` kept: it is the one thing resolve needs back. The element lives in
+        // the response's own (already cloned, retained) document, so keeping it copies nothing.
+        JsonElement? data = Capabilities is { SupportsCompletionResolve: true } &&
+            item.TryGetProperty("data", out var dataElement) && dataElement.ValueKind != JsonValueKind.Null
+            ? dataElement
+            : null;
+
+        return new CompletionItem(label.GetString() ?? string.Empty, kind, detail, documentation, insertText, textEdit, sortText, insertFormat, additionalEdits, filterText, data);
     }
 
     private static bool TryReadCompletionEdits(
@@ -1910,6 +2382,114 @@ public sealed class LspClient : IAsyncDisposable
         item.TryGetProperty("kind", out var kindElement) && kindElement.ValueKind == JsonValueKind.Number
             ? (SymbolKind)kindElement.GetInt32()
             : SymbolKind.Unknown;
+
+    private static SignatureHelp? ParseSignatureHelp(JsonElement result)
+    {
+        if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("signatures", out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var signatures = new List<SignatureInfo>(array.GetArrayLength());
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("label", out var labelElement) || labelElement.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var label = labelElement.GetString() ?? string.Empty;
+            var parameters = new List<LspRange1D>();
+            if (item.TryGetProperty("parameters", out var parameterArray) && parameterArray.ValueKind == JsonValueKind.Array)
+            {
+                var searchFrom = 0;
+                foreach (var parameter in parameterArray.EnumerateArray())
+                {
+                    parameters.Add(ParseParameterLabel(parameter, label, ref searchFrom));
+                }
+            }
+
+            signatures.Add(new SignatureInfo(label, ReadMarkup(item, "documentation"), parameters, ReadInt(item, "activeParameter")));
+        }
+
+        if (signatures.Count == 0)
+        {
+            return null;
+        }
+
+        var active = Math.Clamp(ReadInt(result, "activeSignature") ?? 0, 0, signatures.Count - 1);
+        return new SignatureHelp(signatures, active, ReadInt(result, "activeParameter") ?? 0);
+    }
+
+    /// <summary>A parameter's span in the signature label: a <c>[start, end]</c> pair, or the parameter text found after the previous one.</summary>
+    private static LspRange1D ParseParameterLabel(JsonElement parameter, string signature, ref int searchFrom)
+    {
+        if (parameter.ValueKind == JsonValueKind.Object && parameter.TryGetProperty("label", out var label))
+        {
+            if (label.ValueKind == JsonValueKind.Array && label.GetArrayLength() == 2 &&
+                label[0].TryGetInt32(out var start) && label[1].TryGetInt32(out var end) &&
+                start >= 0 && end >= start && end <= signature.Length)
+            {
+                searchFrom = end;
+                return new LspRange1D(start, end);
+            }
+
+            if (label.ValueKind == JsonValueKind.String && label.GetString() is { Length: > 0 } text &&
+                signature.IndexOf(text, searchFrom, StringComparison.Ordinal) is var index and >= 0)
+            {
+                searchFrom = index + text.Length;
+                return new LspRange1D(index, index + text.Length);
+            }
+        }
+
+        return new LspRange1D(0, 0);
+    }
+
+    private static int? ReadInt(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
+
+    private static string? ReadMarkup(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Object when value.TryGetProperty("value", out var text) && text.ValueKind == JsonValueKind.String => text.GetString(),
+            _ => null,
+        };
+    }
+
+    private static IReadOnlyList<WorkspaceSymbolInfo> ParseWorkspaceSymbols(JsonElement result)
+    {
+        if (result.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var symbols = new List<WorkspaceSymbolInfo>(result.GetArrayLength());
+        foreach (var item in result.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                !item.TryGetProperty("location", out var location) || location.ValueKind != JsonValueKind.Object ||
+                !location.TryGetProperty("uri", out var uri) || uri.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            LspRange? range = location.TryGetProperty("range", out var rangeElement) && TryParseRangeStrict(rangeElement, out var parsed) ? parsed : null;
+            var kind = ReadInt(item, "kind") is { } kindValue and >= 1 and <= 26 ? (SymbolKind)kindValue : SymbolKind.Unknown;
+            var container = item.TryGetProperty("containerName", out var containerElement) && containerElement.ValueKind == JsonValueKind.String
+                ? containerElement.GetString()
+                : null;
+            symbols.Add(new WorkspaceSymbolInfo(name.GetString() ?? string.Empty, kind, container, uri.GetString() ?? string.Empty, range));
+        }
+
+        return symbols;
+    }
 
     private static HoverInfo? ParseHover(JsonElement result)
     {

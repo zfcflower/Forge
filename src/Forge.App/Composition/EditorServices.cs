@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using Avalonia.Threading;
+using Forge.App.Localization;
+using Forge.App.Notifications;
 using Forge.Editor.Languages;
 using Forge.Editor.TextMate;
 using Forge.App.Logging;
@@ -73,7 +76,41 @@ internal sealed class EditorServices : IAsyncDisposable
             AppLogs.Editor.ZLogWarning($"language server discovery failed: {exception.Message}");
         }
 
-        return new EditorServices(languages, new LanguageSessionPool(languages), grammars, problem, discovered);
+        // Server state, window/logMessage and stderr land in the app log: without them a server that never loads a project
+        // or exits during the handshake leaves the editor silently without diagnostics and nothing to diagnose it from.
+        var pool = new LanguageSessionPool(languages, new LanguageSessionPoolOptions
+        {
+            Log = static message => AppLogs.Editor.ZLogInformation($"lsp {message}"),
+        });
+        // A configured server that cannot start is replaced by the discovered one; that is news the user did not ask for, so a
+        // toast tells them once (a repeat of the same sentence collapses into one toast).
+        pool.ServerFellBack += static (_, fallback) =>
+            NotificationCenter.Current?.Notify(
+                NotificationLevel.Warning,
+                new LocText(InspectorStrings.LspFallbackTitle),
+                new LocText(
+                    InspectorStrings.LspFallbackBody,
+                    LocText.Literal(fallback.LanguageId),
+                    LocText.Literal(fallback.FailedCommand),
+                    LocText.Literal(fallback.Reason.Length == 0 ? "?" : fallback.Reason.Split('\n')[0].Trim()),
+                    LocText.Literal(fallback.UsedCommand),
+                    LocText.Literal(fallback.UsedOrigin ?? "?")),
+                "lsp-fallback:" + fallback.LanguageId);
+
+        // A languages.json that does not parse (or names a server wrongly) is reported once, after the window exists.
+        if (languages.LoadErrors.Count > 0)
+        {
+            var errors = string.Join(Environment.NewLine, languages.LoadErrors);
+            Dispatcher.UIThread.Post(
+                () => NotificationCenter.Current?.Notify(
+                    NotificationLevel.Warning,
+                    new LocText(InspectorStrings.LspConfigTitle),
+                    LocText.Literal(errors),
+                    "lsp-config"),
+                DispatcherPriority.Background);
+        }
+
+        return new EditorServices(languages, pool, grammars, problem, discovered);
     }
 
     public async ValueTask DisposeAsync()

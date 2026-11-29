@@ -44,6 +44,10 @@ public partial class FileDocumentView
     private int renameOffset = -1;
     private int lspGeneration;
     private bool completionIncomplete;
+    private bool completionAutomatic;
+
+    /// <summary>Quiet period of a typing burst before the server is asked to complete the word being typed.</summary>
+    private const int AutomaticCompletionDelayMilliseconds = 120;
     private int hoverPendingOffset = -1;
     private int hoverStart = -1;
     private int hoverEnd = -1;
@@ -81,6 +85,7 @@ public partial class FileDocumentView
         {
             attached.HighlightingInstalled += OnHighlightingInstalled;
         }
+        AttachLspExtras(document);
         viewModel.EditorDiagnosticsChanged += OnEditorDiagnosticsChanged;
         viewModel.SemanticTokensChanged += OnSemanticTokensChanged;
         viewModel.InlayHintsChanged += OnInlayHintsChanged;
@@ -113,6 +118,7 @@ public partial class FileDocumentView
     {
         lspGeneration++;
         CancelEditorLspWork();
+        DetachLspExtras();
         var textView = Editor.TextArea.TextView;
         Editor.TextArea.TextEntered -= OnEditorLspTextEntered;
         textView.PointerHover -= OnEditorHover;
@@ -250,7 +256,7 @@ public partial class FileDocumentView
         if (KeymapApplier.Gesture(KeymapActionIds.LspCompletion).Matches(e))
         {
             e.Handled = true;
-            _ = ShowCompletionAsync();
+            _ = ShowCompletionAsync(null, automatic: false);
         }
         else if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None)
         {
@@ -272,18 +278,30 @@ public partial class FileDocumentView
             e.Handled = true;
             _ = StartRenameAsync();
         }
+        else if (KeymapApplier.Gesture(KeymapActionIds.EditorFormat).Matches(e))
+        {
+            e.Handled = true;
+            _ = FormatAsync();
+        }
+        else if (KeymapApplier.Gesture(KeymapActionIds.LspWorkspaceSymbol).Matches(e))
+        {
+            e.Handled = true;
+            OpenSymbolSearch();
+        }
         else if (referenceFlyout is not null && e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;
             CloseReferenceList();
         }
-        else if (completionWindow is { } popup && TryMoveCompletionSelection(popup.CompletionList, e))
+        else if (completionWindow is { } popup && TryMoveCompletionSelection(popup.CompletionList, e, completionAutomatic))
         {
             e.Handled = true;
         }
         else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
-            var hadWork = completionCts is not null || definitionCts is not null;
+            // A list the user did not ask for must not eat the key: Escape then belongs to whatever else is listening.
+            var hadWork = (completionCts is not null && !completionAutomatic) || definitionCts is not null;
+            CloseSignature();
             CancelEditorLspWork();
             if (hadWork)
             {
@@ -298,9 +316,11 @@ public partial class FileDocumentView
     /// synthetic path works there); doing it here is deterministic, and marking the event handled keeps the library from
     /// stepping twice. Modifier-free keys only: Ctrl+Home and friends stay with the editor.
     /// </summary>
-    private static bool TryMoveCompletionSelection(AvaloniaEdit.CodeCompletion.CompletionList list, KeyEventArgs e)
+    private static bool TryMoveCompletionSelection(AvaloniaEdit.CodeCompletion.CompletionList list, KeyEventArgs e, bool automatic)
     {
-        if (e.KeyModifiers != KeyModifiers.None || list.ListBox is not { } box || box.ItemCount == 0)
+        // A list that opened by itself while typing only owns the arrows: Home, End and the page keys keep moving the caret.
+        if (e.KeyModifiers != KeyModifiers.None || list.ListBox is not { } box || box.ItemCount == 0 ||
+            (automatic && e.Key is not (Key.Up or Key.Down)))
         {
             return false;
         }
@@ -336,6 +356,21 @@ public partial class FileDocumentView
             return;
         }
 
+        OnTextEnteredForSignature(viewModel, e.Text);
+
+        // A list the typed text filtered down to nothing would keep Enter and Tab for itself; the library filters after this
+        // event, so look once it has.
+        if (completionWindow is { } open)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(completionWindow, open) && open.CompletionList.ListBox?.ItemCount == 0)
+                {
+                    CloseCompletionWindow();
+                }
+            });
+        }
+
         // Typing invalidates the code action answer: the offsets the server computed no longer describe this text.
         codeActionOffset = -1;
         codeActionVersion = -1;
@@ -345,7 +380,7 @@ public partial class FileDocumentView
         // snapshot of what it already sent, not what the document now asks for.
         if (completionWindow is not null && completionIncomplete)
         {
-            _ = ShowCompletionAsync();
+            _ = ShowCompletionAsync(null, automatic: true);
             return;
         }
 
@@ -353,11 +388,28 @@ public partial class FileDocumentView
         {
             if (string.Equals(e.Text, trigger, StringComparison.Ordinal))
             {
-                _ = ShowCompletionAsync();
+                _ = ShowCompletionAsync(trigger, automatic: false);
                 return;
             }
         }
+
+        // Typing a word opens the list too, as in any code editor: without it a language only completes after `.` or Ctrl+Space,
+        // which for JavaScript and HTML (where most completions are plain identifiers and tags) looks like no completion at all.
+        // Once the list is open it filters by itself, so only an absent list asks the server; a word asks at its first letter,
+        // and the following letters only while that request is still pending (they move it to where the user stopped).
+        // A word the user dismissed the list for stays quiet until the next one.
+        if (completionWindow is null && viewModel.SupportsCompletion && e.Text.Length == 1 && IsAutomaticTrigger(e.Text[0]) &&
+            (completionCts is not null || !IsIdentifierBefore(Editor.CaretOffset - 2)))
+        {
+            _ = ShowCompletionAsync(null, automatic: true);
+        }
     }
+
+    private static bool IsAutomaticTrigger(char c) => char.IsAsciiLetter(c) || c == '_';
+
+    private bool IsIdentifierBefore(int offset) =>
+        offset >= 0 && Editor.Document is { } document && document.TextLength > offset &&
+        document.GetCharAt(offset) is var c && (char.IsLetterOrDigit(c) || c is '_' or '$');
 
     private void OnEditorLspPointerPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -416,7 +468,9 @@ public partial class FileDocumentView
         return true;
     }
 
-    private async Task ShowCompletionAsync()
+    /// <param name="triggerCharacter">The declared trigger the user typed, passed to the server as the completion context.</param>
+    /// <param name="automatic">A request the user did not ask for: when the server has nothing, stay silent instead of offering document words.</param>
+    private async Task ShowCompletionAsync(string? triggerCharacter, bool automatic)
     {
         if (lspModel is not { } viewModel || Editor.IsReadOnly || Editor.Document is not { } document)
         {
@@ -425,13 +479,21 @@ public partial class FileDocumentView
 
         CloseCompletionWindow();
         var generation = lspGeneration;
-        var offset = Editor.CaretOffset;
         var cts = ReplaceCts(ref completionCts);
-        var versionBefore = document.Version;
+        completionAutomatic = automatic;
         try
         {
-            var result = await viewModel.RequestCompletionAsync(offset, cts.Token).ConfigureAwait(true);
-            if (result is null)
+            if (automatic)
+            {
+                // Typing is a burst: each letter replaces the pending request, so the server is asked once the user pauses and
+                // for the caret where they stopped, instead of once per keystroke with answers that are stale on arrival.
+                await Task.Delay(AutomaticCompletionDelayMilliseconds, cts.Token).ConfigureAwait(true);
+            }
+
+            var offset = Editor.CaretOffset;
+            var versionBefore = document.Version;
+            var result = await viewModel.RequestCompletionAsync(offset, triggerCharacter, automatic, cts.Token).ConfigureAwait(true);
+            if (result is null && !automatic)
             {
                 // No session, no server completion, or a server that returned nothing: the words of the document are still
                 // something to offer, as long as this request is not a cancelled or superseded one.
@@ -496,13 +558,37 @@ public partial class FileDocumentView
             // visible selected row (see Resources/Controls.axaml).
             window.CompletionList.Classes.Add("completion");
             void ApplyFailed() => viewModel.ReportEditorLspNotice(new LocText(InspectorStrings.EditorLspApplyFailed));
+            Func<EditorLspCompletionItem, CancellationToken, Task<EditorLspEdit[]?>>? resolve = result.Resolve is { } context
+                ? (item, token) => viewModel.ResolveCompletionEditsAsync(item, context, token)
+                : null;
             for (var rank = 0; rank < result.Items.Count; rank++)
             {
-                window.CompletionList.CompletionData.Add(new EditorLspCompletionData(result.Items[rank], rank, log, ApplyFailed));
+                window.CompletionList.CompletionData.Add(
+                    new EditorLspCompletionData(result.Items[rank], rank, log, ApplyFailed, resolve));
             }
+
+            // The item under the selection has its late edits (an auto-import) asked for now, so Enter usually finds them.
+            EditorLspCompletionData? selected = null;
+            window.CompletionList.SelectionChanged += (_, _) =>
+            {
+                selected?.Deselect();
+                selected = window.CompletionList.SelectedItem as EditorLspCompletionData;
+                selected?.Prefetch();
+            };
 
             window.Closed += (_, _) =>
             {
+                // The library closes the window before it asks the accepted item to complete, so whether an item was accepted is
+                // only known once that call has happened: look at the end of this turn.
+                var offered = window.CompletionList.CompletionData.OfType<EditorLspCompletionData>().ToArray();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    foreach (var data in offered)
+                    {
+                        data.Release();
+                    }
+                });
+
                 log.Dispose();
                 if (ReferenceEquals(completionWindow, window))
                 {
@@ -844,6 +930,7 @@ public partial class FileDocumentView
     {
         codeActionMargin?.SetCaretLine(Editor.TextArea.Caret.Line);
         ScheduleCodeActionRefresh();
+        OnCaretMovedForExtras();
     }
 
     /// <summary>

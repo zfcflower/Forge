@@ -21,7 +21,8 @@ internal sealed record ToolApprovalCardRequest(
     string ArgumentsJson,
     McpApprovalServer? McpServer = null,
     string? RunKey = null,
-    bool OutsideWorkspace = false);
+    bool OutsideWorkspace = false,
+    IReadOnlyList<string>? OutsideDirectories = null);
 
 /// <summary>
 /// One tool call waiting for the user: session, tool name, side effect, working directory and the arguments as indented
@@ -71,6 +72,9 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
             () => Decide(ApprovalCardDecision.Allow, ApprovalScope.Project), () => CanRememberProject && !IsDecided);
         RememberGlobalCommand = new RelayCommand(
             () => Decide(ApprovalCardDecision.Allow, ApprovalScope.Global), () => CanRemember && !IsDecided);
+        AllowDirectoriesCommand = new RelayCommand(
+            () => TryComplete(new ApprovalCardOutcome(ApprovalCardDecision.Allow, AllowDirectories: true)),
+            () => CanAllowDirectories && !IsDecided);
         AllowRunCommand = new RelayCommand(
             () => Decide(ApprovalCardDecision.Allow, remember: null, allowRestOfRun: true), () => HasRunScope && !IsDecided);
         ToggleArgumentsCommand = new RelayCommand(ToggleArguments);
@@ -217,6 +221,17 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     /// <summary>The waiting-count line in the current language.</summary>
     public string RunPendingText => ExtensionsStrings.ToolRunPending(pendingCount);
+
+    /// <summary>
+    /// An outside call whose places could all be named offers "allow these directories for this session": a grant of the
+    /// directories themselves, not of the tool, so it cannot widen into writing anywhere.
+    /// </summary>
+    public bool CanAllowDirectories => request.OutsideDirectories is { Count: > 0 };
+
+    /// <summary>The directories the button would allow, one per line.</summary>
+    public string DirectoriesText => string.Join('\n', request.OutsideDirectories ?? []);
+
+    public RelayCommand AllowDirectoriesCommand { get; }
 
     public RelayCommand AllowCommand { get; }
 

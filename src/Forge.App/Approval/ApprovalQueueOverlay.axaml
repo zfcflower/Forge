@@ -115,20 +115,12 @@
                      Margin="0,6,0,0"
                      Text="{Binding RunPendingText}"
                      AutomationProperties.AutomationId="approval-run-pending" />
-          <WrapPanel Margin="0,6,0,0">
-            <Button Classes="primary"
-                    Margin="0,0,6,6"
-                    Command="{Binding AllowCommand}"
-                    Content="{Binding [Extensions.Tool.Allow], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="approval-allow"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.Allow], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="ghost"
-                    Margin="0,0,6,6"
-                    Command="{Binding DenyCommand}"
-                    Content="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="approval-deny"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}" />
-          </WrapPanel>
+          <SelectableTextBlock Classes="mono caption"
+                               Margin="0,6,0,0"
+                               IsVisible="{Binding CanAllowDirectories}"
+                               Text="{Binding DirectoriesText}"
+                               TextWrapping="Wrap"
+                               AutomationProperties.AutomationId="approval-directories" />
           <WrapPanel IsVisible="{Binding HasRunScope}" Margin="0,0,0,6">
             <Button Classes="ghost"
                     Margin="0,0,6,6"
@@ -158,6 +150,27 @@
                     Content="{Binding [Extensions.Tool.RememberGlobal], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-remember-global"
                     AutomationProperties.Name="{Binding [Extensions.Tool.RememberGlobal], Source={x:Static loc:Loc.Instance}}" />
+          </WrapPanel>
+          <WrapPanel Margin="0,6,0,0">
+            <Button Classes="tinted"
+                    Margin="0,0,6,6"
+                    Command="{Binding AllowCommand}"
+                    Content="{Binding [Extensions.Tool.Allow], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="approval-allow"
+                    AutomationProperties.Name="{Binding [Extensions.Tool.Allow], Source={x:Static loc:Loc.Instance}}" />
+            <Button Classes="tinted"
+                    Margin="0,0,6,6"
+                    IsVisible="{Binding CanAllowDirectories}"
+                    Command="{Binding AllowDirectoriesCommand}"
+                    Content="{Binding [Extensions.Tool.AllowDirectories], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="approval-allow-directories"
+                    AutomationProperties.Name="{Binding [Extensions.Tool.AllowDirectories], Source={x:Static loc:Loc.Instance}}" />
+            <Button Classes="ghost"
+                    Margin="0,0,6,6"
+                    Command="{Binding DenyCommand}"
+                    Content="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="approval-deny"
+                    AutomationProperties.Name="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}" />
           </WrapPanel>
         </StackPanel>
       </Border>

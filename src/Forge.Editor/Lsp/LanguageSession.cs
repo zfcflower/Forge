@@ -27,6 +27,12 @@ public sealed record LanguageSessionOptions
 
     public JsonNode? InitializationOptions { get; init; }
 
+    /// <summary>Where the server came from ("PATH", "VS Code"), or null for one the user configured.</summary>
+    public string? ServerOrigin { get; init; }
+
+    /// <summary>Server settings pushed after the handshake; see <see cref="LspClientOptions.Settings"/>.</summary>
+    public JsonNode? Settings { get; init; }
+
     public RestartPolicy RestartPolicy { get; init; } = new();
 
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
@@ -58,6 +64,7 @@ public sealed class LanguageSession : IAsyncDisposable
     private readonly List<IDisposable> _subscriptions = [];
 
     private LspClient? _client;
+    private WorkspaceWatcher? _watcher;
     private Task? _syncPump;
     private LanguageSessionState _state = LanguageSessionState.Stopped;
     private bool _crashed;
@@ -76,6 +83,7 @@ public sealed class LanguageSession : IAsyncDisposable
             ? factory(launch, _options.RestartPolicy)
             : new LanguageServerProcess(launch, _options.RestartPolicy, new StderrRing());
         _process.Exited += OnProcessExited;
+        _process.Stderr.LineAdded += OnServerStderr;
         Touch();
     }
 
@@ -335,8 +343,12 @@ public sealed class LanguageSession : IAsyncDisposable
     public async Task<SemanticTokensResult?> RequestSemanticTokensAsync(TextDocument document, CancellationToken ct = default) =>
         await InvokeAsync(document, client => client.RequestSemanticTokensAsync(document, ct), ct).ConfigureAwait(false);
 
-    public async Task<CompletionResult?> RequestCompletionAsync(TextDocument document, int offset, CancellationToken ct = default) =>
-        await InvokeAsync(document, client => client.RequestCompletionAsync(document, offset, ct), ct).ConfigureAwait(false);
+    public async Task<CompletionResult?> RequestCompletionAsync(
+        TextDocument document,
+        int offset,
+        string? triggerCharacter = null,
+        CancellationToken ct = default) =>
+        await InvokeAsync(document, client => client.RequestCompletionAsync(document, offset, triggerCharacter, ct), ct).ConfigureAwait(false);
 
     public async Task<IReadOnlyList<DocumentSymbol>?> RequestDocumentSymbolsAsync(TextDocument document, CancellationToken ct = default) =>
         await InvokeAsync(document, client => client.RequestDocumentSymbolsAsync(document, ct), ct).ConfigureAwait(false);
@@ -364,6 +376,103 @@ public sealed class LanguageSession : IAsyncDisposable
         string? previousResultId = null,
         CancellationToken ct = default) =>
         await InvokeNullableAsync(document, client => client.RequestDiagnosticsAsync(document, previousResultId, ct), ct).ConfigureAwait(false);
+
+    /// <summary>The extra edits (an auto-import) of a completion item the server withheld, or null when it has none or cannot resolve.</summary>
+    public async Task<CompletionItem?> ResolveCompletionAsync(CompletionItem item, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        Touch();
+        if (!TryLease())
+        {
+            return null;
+        }
+
+        try
+        {
+            var client = await EnsureClientAsync(ct).ConfigureAwait(false);
+            if (client is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return await client.ResolveCompletionAsync(item, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is LspProtocolException or LanguageServerCrashedException or IOException or InvalidOperationException)
+            {
+                LastError = ex.Message;
+                _options.Log?.Invoke($"Language server request failed: {ex.Message}");
+                return null;
+            }
+        }
+        finally
+        {
+            ReleaseLease();
+        }
+    }
+
+    public async Task<SignatureHelp?> RequestSignatureHelpAsync(
+        TextDocument document,
+        int offset,
+        string? triggerCharacter,
+        bool retrigger,
+        CancellationToken ct = default) =>
+        await InvokeNullableAsync(document, client => client.RequestSignatureHelpAsync(document, offset, triggerCharacter, retrigger, ct), ct).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<DocumentHighlight>?> RequestDocumentHighlightsAsync(TextDocument document, int offset, CancellationToken ct = default) =>
+        await InvokeAsync(document, client => client.RequestDocumentHighlightsAsync(document, offset, ct), ct).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<LspTextEdit>?> RequestFormattingAsync(
+        TextDocument document,
+        LspRange? range,
+        int tabSize,
+        bool insertSpaces,
+        CancellationToken ct = default) =>
+        await InvokeNullableAsync(document, client => client.RequestFormattingAsync(document, range, tabSize, insertSpaces, ct), ct).ConfigureAwait(false);
+
+    /// <summary>Workspace symbols matching <paramref name="query"/>; no document is synced, the question is about the whole workspace.</summary>
+    public async Task<IReadOnlyList<WorkspaceSymbolInfo>?> RequestWorkspaceSymbolsAsync(string query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        Touch();
+        if (!TryLease())
+        {
+            return null;
+        }
+
+        try
+        {
+            var client = await EnsureClientAsync(ct).ConfigureAwait(false);
+            if (client is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return await client.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is LspProtocolException or LanguageServerCrashedException or IOException or InvalidOperationException)
+            {
+                LastError = ex.Message;
+                _options.Log?.Invoke($"Language server request failed: {ex.Message}");
+                return null;
+            }
+        }
+        finally
+        {
+            ReleaseLease();
+        }
+    }
 
     /// <summary>Foldable ranges from the server, or null when the session is not ready or the server cannot fold.</summary>
     public async Task<IReadOnlyList<FoldingRange>?> RequestFoldingRangesAsync(TextDocument document, CancellationToken ct = default) =>
@@ -564,7 +673,9 @@ public sealed class LanguageSession : IAsyncDisposable
             }
         }
 
+        _watcher?.Dispose();
         _process.Exited -= OnProcessExited;
+        _process.Stderr.LineAdded -= OnServerStderr;
         _startGate.Dispose();
         _lifetime.Dispose();
     }
@@ -717,6 +828,12 @@ public sealed class LanguageSession : IAsyncDisposable
 
     private async Task<LspClient?> ConnectAsync(ProcessStreams streams, CancellationToken ct)
     {
+        // The watcher belongs to one connection: a restarted server registers its watchers again.
+        var watcher = new WorkspaceWatcher(
+            _options.WorkspacePath,
+            changes => Client is { } live ? live.DidChangeWatchedFilesAsync(changes) : ValueTask.CompletedTask,
+            _options.Log is { } log ? message => log($"[{_options.LanguageId}] {message}") : null);
+        Interlocked.Exchange(ref _watcher, watcher)?.Dispose();
         LspClient client;
         try
         {
@@ -729,6 +846,10 @@ public sealed class LanguageSession : IAsyncDisposable
                     WorkspaceFolders = _options.WorkspaceFolders,
                     LanguageId = _options.LanguageId,
                     InitializationOptions = _options.InitializationOptions,
+                    Settings = _options.Settings,
+                    LogMessage = OnServerLog,
+                    WatchersRegistered = watcher.Register,
+                    WatchersUnregistered = watcher.Unregister,
                     RequestTimeout = _options.RequestTimeout,
                     PreferredPositionEncoding = _options.PositionEncoding,
                 },
@@ -751,12 +872,47 @@ public sealed class LanguageSession : IAsyncDisposable
         client.RefreshRequested += OnClientRefreshRequested;
         client.BusyChanged += OnClientBusyChanged;
         client.Closed += OnClientClosed;
-        client.LogMessage += OnServerLog;
         _syncPump ??= Task.Run(() => SyncLoopAsync(_lifetime.Token));
 
         SetState(LanguageSessionState.Running);
+        await OpenRoslynWorkspaceAsync(client).ConfigureAwait(false);
         await ReopenDocumentsAsync(client, ct).ConfigureAwait(false);
         return client;
+    }
+
+    /// <summary>Names the solution (or projects) to Roslyn's server; any other server ignores this and finds its own project.</summary>
+    private async Task OpenRoslynWorkspaceAsync(LspClient client)
+    {
+        if (!RoslynWorkspace.IsRoslyn(Launch))
+        {
+            return;
+        }
+
+        // Not the caller's token: the session is already live, and a request that was cancelled while it started the server
+        // must not leave the server without a project for good.
+        var ct = _lifetime.Token;
+        var workspace = RoslynWorkspace.Locate(_options.WorkspacePath);
+        try
+        {
+            if (workspace.Solution is { } solution)
+            {
+                _options.Log?.Invoke($"opening solution {solution}");
+                await client.OpenSolutionAsync(LspUri.FromPath(solution), ct).ConfigureAwait(false);
+            }
+            else if (workspace.Projects.Count > 0)
+            {
+                _options.Log?.Invoke($"opening {workspace.Projects.Count} project(s) under {_options.WorkspacePath}");
+                await client.OpenProjectsAsync([.. workspace.Projects.Select(LspUri.FromPath)], ct).ConfigureAwait(false);
+            }
+            else
+            {
+                _options.Log?.Invoke($"no solution or project found under {_options.WorkspacePath}; .cs files stay miscellaneous");
+            }
+        }
+        catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
+        {
+            _options.Log?.Invoke($"opening the C# workspace failed: {ex.Message}");
+        }
     }
 
     private async Task ReopenDocumentsAsync(LspClient client, CancellationToken ct)
@@ -1096,7 +1252,20 @@ public sealed class LanguageSession : IAsyncDisposable
         }
     }
 
-    private void OnServerLog(string message) => _options.Log?.Invoke(message);
+    private void OnServerLog(string message) => _options.Log?.Invoke($"[{_options.LanguageId}] {message}");
+
+    /// <summary>Most stderr lines of one session that reach the host's log; a chatty server (one line per request) must not flood it, the ring keeps the recent ones for error reports.</summary>
+    private const int MaxLoggedStderrLines = 200;
+
+    private int _loggedStderrLines;
+
+    private void OnServerStderr(string line)
+    {
+        if (Interlocked.Increment(ref _loggedStderrLines) <= MaxLoggedStderrLines)
+        {
+            _options.Log?.Invoke($"[{_options.LanguageId}] stderr: {line}");
+        }
+    }
 
     private void OnProcessExited(object? sender, LanguageServerExitedEventArgs e)
     {

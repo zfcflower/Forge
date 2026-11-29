@@ -14,14 +14,22 @@ internal sealed record EditorLspCompletionItem(
     string? Documentation,
     string SortKey,
     EditorLspEdit Edit,
-    EditorLspEdit[] AdditionalEdits);
+    EditorLspEdit[] AdditionalEdits,
+    CompletionItem? Source = null);
+
+/// <summary>
+/// What mapping a completion item's late edits needs: the text its positions were computed against and how they are encoded.
+/// Shared by every item of one answer.
+/// </summary>
+internal sealed record EditorLspResolveContext(TextSnapshot Snapshot, PositionEncoding Encoding, string NewLine);
 
 internal sealed record EditorLspCompletion(
     int Version,
     int RequestOffset,
     int PrefixStart,
     IReadOnlyList<EditorLspCompletionItem> Items,
-    bool IsIncomplete);
+    bool IsIncomplete,
+    EditorLspResolveContext? Resolve = null);
 
 internal sealed record EditorLspCompletionMap(EditorLspCompletion Completion, int ConvertedSnippets, int InvalidItems);
 
