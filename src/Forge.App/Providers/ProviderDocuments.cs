@@ -177,8 +177,8 @@ internal sealed class ProviderEntryDocument
     public Dictionary<string, ModelMetadataSection>? ModelMeta { get; set; }
 
     /// <summary>
-    /// OpenAI-compatible endpoints: send <c>prompt_cache_key</c> (the session lineage id). Off by default because strict
-    /// endpoints reject unknown fields; never sent to DeepSeek.
+    /// OpenAI-compatible and Responses endpoints: send <c>prompt_cache_key</c> (the session lineage id). On unless this is
+    /// <c>false</c>; an endpoint that refuses the field is dropped from it for the rest of the process.
     /// </summary>
     [JsonPropertyName("sendPromptCacheKey")]
     public bool? SendPromptCacheKey { get; set; }

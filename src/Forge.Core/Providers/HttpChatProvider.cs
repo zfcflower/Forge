@@ -90,7 +90,8 @@ public abstract class HttpChatProvider : IChatProvider
 
     /// <summary>
     /// Whether a failure means the request asked for more than the server offers and should be sent once more in a reduced shape
-    /// (a beta the account does not accept, for one). At most one downgrade per request: a second failure is a real error.
+    /// (a beta the account does not accept, for one). At most <see cref="MaxDegrades"/> per request, because a refusal names one
+    /// field at a time; a failure after that is a real error.
     /// </summary>
     protected virtual bool CanDegrade(ProviderException failure) => false;
 
@@ -102,6 +103,8 @@ public abstract class HttpChatProvider : IChatProvider
     /// <summary>A sentence explaining the downgrade, attached to the turn's completion for the shell to show; null when not degraded.</summary>
     protected virtual string? DegradationNotice => null;
 
+    private const int MaxDegrades = 2;
+
     public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
         ChatRequest request,
         [EnumeratorCancellation] CancellationToken ct)
@@ -110,7 +113,7 @@ public abstract class HttpChatProvider : IChatProvider
         ct.ThrowIfCancellationRequested();
 
         var body = BuildBody(request);
-        var downgraded = false;
+        var degrades = 0;
         UsageAttempt? attempt = null;
         HttpResponseMessage response;
         for (var attemptNumber = 1; ; attemptNumber++)
@@ -119,10 +122,10 @@ public abstract class HttpChatProvider : IChatProvider
 #if DEBUG
             // Debug builds with FORGE_WIRE_DIR set keep this attempt's bytes. Nothing of this survives into Release: the
             // type and every call below are compiled out, so a shipped binary has no capture call to skip.
-            using var wire = WireDump.Start(message, body, Config.Id, downgraded ? 2 : 1, downgraded);
+            using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
 #endif
             attempt = new UsageAttempt(
-                Config.Id, request, Config.Wire?.Entrypoint, downgraded, Options.UsageRecorder);
+                Config.Id, request, Config.Wire?.Entrypoint, degrades > 0, Options.UsageRecorder);
             try
             {
                 response = await SendAsync(message, ct).ConfigureAwait(false);
@@ -132,7 +135,7 @@ public abstract class HttpChatProvider : IChatProvider
                 attempt.Observe(response);
                 break;
             }
-            catch (ProviderException failure) when (!downgraded && CanDegrade(failure))
+            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
             {
                 // The server refused part of the shape rather than the request: drop it and send once more, then remember for the
                 // rest of the process that this provider does not accept it. The refused attempt is recorded like any other.
@@ -140,7 +143,7 @@ public abstract class HttpChatProvider : IChatProvider
 #if DEBUG
                 wire?.Failed(failure);
 #endif
-                downgraded = true;
+                degrades++;
                 Degrade();
                 body = BuildBody(request);
             }
@@ -164,7 +167,7 @@ public abstract class HttpChatProvider : IChatProvider
 
         using var lease = response;
         var rateLimit = ReadRateLimit(response);
-        var notice = downgraded ? DegradationNotice : null;
+        var notice = degrades > 0 ? DegradationNotice : null;
         var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var idle = new IdleTimeoutStream(stream, _idleTimeout);
         var settled = attempt;
