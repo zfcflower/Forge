@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using Forge.App.Localization;
+using Forge.App.Notifications;
 using Forge.App.ViewModels;
 using Forge.Workspace;
 
@@ -33,6 +34,15 @@ internal sealed partial class GitSyncViewModel
 
     private IReadOnlyList<GitStatusEntry> changes = [];
 
+    /// <summary>
+    /// What the open commit form or discard confirmation acts on, fixed when it opened: a status read that lands meanwhile
+    /// (the agent reverted a file, a commit appeared) must not change what a confirmed "discard 1 file" discards.
+    /// </summary>
+    private IReadOnlyList<GitStatusEntry>? frozenScope;
+
+    /// <summary>The repository paths the user picked in the 已改动 tree; empty means "everything".</summary>
+    private IReadOnlyCollection<string> picked = [];
+
     /// <summary>Bumped by every write and every applied full read; a status read that started before the bump is stale.</summary>
     private int changesGeneration;
     private DockMode dockMode;
@@ -56,12 +66,12 @@ internal sealed partial class GitSyncViewModel
 
     private void CreateChangeCommands()
     {
-        BeginCommitCommand = new RelayCommand(() => SetDock(DockMode.Composing), () => CanWriteChanges());
+        BeginCommitCommand = new RelayCommand(() => Launch(BeginCommitAsync), () => CanWriteChanges());
         CancelDockCommand = new RelayCommand(() => SetDock(DockMode.Idle), () => dockMode != DockMode.Idle);
-        CommitCommand = new RelayCommand(() => Launch(() => CommitAsync(push: false)), CanCommit);
-        CommitAndPushCommand = new RelayCommand(() => Launch(() => CommitAsync(push: true)), () => CanCommit() && HasRemote && !IsDetached);
+        CommitCommand = new RelayCommand(() => Launch(() => CommitAsync(push: false), GitAction.Commit), CanCommit);
+        CommitAndPushCommand = new RelayCommand(() => Launch(() => CommitAsync(push: true), GitAction.Commit), () => CanCommit() && HasRemote && !IsDetached);
         AmendCommand = new RelayCommand(() => Launch(AmendAsync), CanAmend);
-        StashCommand = new RelayCommand(() => Launch(StashAsync), CanWriteChanges);
+        StashCommand = new RelayCommand(() => Launch(StashAsync), CanStash);
         BeginDiscardCommand = new RelayCommand(() => SetDock(DockMode.ConfirmingDiscard), CanDiscard);
         DiscardCommand = new RelayCommand(() => Launch(DiscardAsync), () => !busy && dockMode == DockMode.ConfirmingDiscard);
     }
@@ -84,10 +94,83 @@ internal sealed partial class GitSyncViewModel
 
     public bool HasChanges => changes.Count > 0;
 
-    /// <summary>Files git does not know yet, plus files staged as new: the ones a reset cannot bring back.</summary>
-    private int NewFileCount => changes.Count(IsNewFile);
+    /// <summary>What <see cref="ApplyChanges"/> last read, for the tree: it marks the files git does not track yet.</summary>
+    public IReadOnlyList<GitStatusEntry> WorkingTree => changes;
 
-    public string ChangesText => Loc.Instance.Format(GitStrings.ChangesSummary, ChangedCount);
+    /// <summary>Raised after the dirty set changed (a full read or a status read).</summary>
+    public event Action? WorkingTreeChanged;
+
+    /// <summary>
+    /// The changed files the dock's commit, amend, stash and discard act on: the picked ones, or all of them when nothing (or
+    /// everything, or only files that are no longer dirty) is picked.
+    /// </summary>
+    private IReadOnlyList<GitStatusEntry> Scope
+    {
+        get
+        {
+            if (frozenScope is not null)
+            {
+                return frozenScope;
+            }
+
+            if (picked.Count == 0)
+            {
+                return changes;
+            }
+
+            // A pick with nothing dirty left in it is an empty scope, never "everything": the verbs go quiet.
+            var chosen = changes.Where(entry => picked.Contains(entry.Path)).ToList();
+            return chosen.Count == changes.Count ? changes : chosen;
+        }
+    }
+
+    /// <summary>True when the dock acts on some of the changed files, not all of them.</summary>
+    public bool IsPartial
+    {
+        get
+        {
+            var scope = Scope;
+            if (scope.Count != changes.Count)
+            {
+                return true;
+            }
+
+            // A frozen scope can be as large as the tree and still be other files.
+            var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
+            return scope.Any(entry => !dirty.Contains(entry.Path));
+        }
+    }
+
+    /// <summary>The scope is empty: the picked files are no longer dirty.</summary>
+    private bool HasScope => Scope.Count > 0;
+
+    public int ScopeCount => Scope.Count;
+
+    /// <summary>The tree's pick changed: the dock labels and the verbs follow it.</summary>
+    public void SetPicked(IReadOnlyCollection<string> paths)
+    {
+        picked = paths;
+        RaiseTexts();
+        NotifyCommands();
+    }
+
+    /// <summary>
+    /// The scope as pathspecs, or null when it is the whole tree: the files themselves, and apart from them the old side of
+    /// every rename - already staged, so it can be committed but not added.
+    /// </summary>
+    private (List<string> Paths, List<string> Renamed)? ScopePaths() =>
+        IsPartial
+            ? ([.. Scope.Select(static entry => entry.Path)], [.. Scope.Where(static entry => entry.OriginalPath is not null).Select(static entry => entry.OriginalPath!)])
+            : null;
+
+    /// <summary>
+    /// A rename cannot be stashed on its own: git rejects the old path ("did not match") after it already started, and the
+    /// new path alone would leave the other half behind. The whole tree can always be stashed.
+    /// </summary>
+    private bool CanStash() => CanWriteChanges() && !(IsPartial && Scope.Any(static entry => entry.OriginalPath is not null));
+
+    /// <summary>Files a reset cannot bring back: untracked, staged as new, intent-to-add, or the target of a rename or copy.</summary>
+    private int NewFileCount => Scope.Count(IsNewFile);
 
     public bool IsIdle => dockMode == DockMode.Idle;
 
@@ -108,27 +191,27 @@ internal sealed partial class GitSyncViewModel
         }
     }
 
-    public string CommitButtonText => Loc.Instance.Format(GitStrings.CommitFiles, ChangedCount);
+    public string CommitButtonText => IsPartial
+        ? Loc.Instance.Format(GitStrings.CommitSubmitSelected, ScopeCount)
+        : Loc.Instance[GitStrings.CommitSubmit];
 
-    public string DiscardTitle => Loc.Instance.Format(GitStrings.DiscardTitle, ChangedCount);
+    public string DiscardTitle => Loc.Instance.Format(GitStrings.DiscardTitle, ScopeCount);
 
-    public string DiscardBody => Loc.Instance.Format(GitStrings.DiscardBody, ChangedCount - NewFileCount, NewFileCount);
+    /// <summary>Files that go back to HEAD: the tracked ones and the old side of every rename.</summary>
+    private int RestoredCount => Scope.Count(static entry => !IsNewFile(entry)) + Scope.Count(static entry => entry.OriginalPath is not null);
 
-    /// <summary>The line left of the button: what is dirty, else the pull request, else where the branch stands on the remote.</summary>
-    public string IdleReadout
-    {
-        get
-        {
-            if (HasChanges)
-            {
-                return ChangesText;
-            }
+    public string DiscardBody => Loc.Instance.Format(GitStrings.DiscardBody, RestoredCount, NewFileCount);
 
-            return HasPullRequestState
-                ? PullRequestLabel + " " + PullRequestNumberText
-                : RemoteStateText;
-        }
-    }
+    /// <summary>
+    /// The line left of the button: the pull request, else why there is no remote to push to. Where the branch stands
+    /// (ahead, behind) is the branch row's own numbers, and how many files are dirty the 已改动 tab's badge.
+    /// </summary>
+    public string IdleReadout => HasPullRequestState
+        ? PullRequestLabel + " " + PullRequestNumberText
+        : HasRemote && HasUpstream ? string.Empty : RemoteStateText;
+
+    /// <summary>A commit or a push is running: the button shows a dot instead of going quiet.</summary>
+    public bool IsPrimaryRunning => Running is GitAction.Push or GitAction.Commit;
 
     public GitPrimary PrimaryKind
     {
@@ -172,7 +255,9 @@ internal sealed partial class GitSyncViewModel
 
     public string PrimaryLabel => PrimaryKind switch
     {
-        GitPrimary.Commit => Loc.Instance[GitStrings.CommitPrimary],
+        GitPrimary.Commit => IsPartial
+            ? Loc.Instance.Format(GitStrings.CommitPrimarySelected, ScopeCount)
+            : Loc.Instance[GitStrings.CommitPrimary],
         GitPrimary.Push => HasUpstream ? Loc.Instance.Format(GitStrings.PushPrimary, Ahead) : Loc.Instance[GitStrings.ShipPublish],
         GitPrimary.OpenPullRequest => Loc.Instance[GitStrings.ShipCompose],
         GitPrimary.MergePullRequest => Loc.Instance[GitStrings.ShipMergePullRequest],
@@ -202,10 +287,11 @@ internal sealed partial class GitSyncViewModel
     {
         OnPropertyChanged(nameof(ChangedCount));
         OnPropertyChanged(nameof(HasChanges));
-        OnPropertyChanged(nameof(ChangesText));
         OnPropertyChanged(nameof(IsIdle));
         OnPropertyChanged(nameof(IsComposing));
         OnPropertyChanged(nameof(IsConfirmingDiscard));
+        OnPropertyChanged(nameof(IsPartial));
+        OnPropertyChanged(nameof(ScopeCount));
         OnPropertyChanged(nameof(CommitButtonText));
         OnPropertyChanged(nameof(DiscardTitle));
         OnPropertyChanged(nameof(DiscardBody));
@@ -268,10 +354,12 @@ internal sealed partial class GitSyncViewModel
         if (changes.Count == 0)
         {
             dockMode = DockMode.Idle;
+            frozenScope = null;
         }
 
         RaiseTexts();
         NotifyCommands();
+        WorkingTreeChanged?.Invoke();
     }
 
     // ---------------------------------------------------------------- the writes
@@ -282,7 +370,7 @@ internal sealed partial class GitSyncViewModel
     /// </summary>
     private bool HasUnmergedFiles => changes.Any(static entry => entry.Kind == GitStatusKind.Unmerged);
 
-    private bool CanWriteChanges() => gitWrites && CanOperate() && HasChanges && !HasOperation && !HasUnmergedFiles;
+    private bool CanWriteChanges() => gitWrites && CanOperate() && HasScope && !HasOperation && !HasUnmergedFiles;
 
     /// <summary>Throwing changes away is a reset to HEAD: with no commit yet there is nothing to reset to.</summary>
     private bool CanDiscard() => CanWriteChanges() && trash is not null && snapshot.Status?.HeadCommit is not null;
@@ -302,6 +390,13 @@ internal sealed partial class GitSyncViewModel
             return;
         }
 
+        // Entering a form fixes its scope; leaving it (or switching straight between the two) releases or refreshes it.
+        frozenScope = null;
+        if (mode != DockMode.Idle)
+        {
+            frozenScope = Scope.ToList();
+        }
+
         dockMode = mode;
         RaiseTexts();
         NotifyCommands();
@@ -314,6 +409,25 @@ internal sealed partial class GitSyncViewModel
         SetDock(DockMode.Idle);
     }
 
+    /// <summary>
+    /// Opens the form and, when it is empty, offers the subject of the plan step being worked on: that is what the step's own
+    /// commit would have been called. A suggestion that arrives after the user typed or left is dropped.
+    /// </summary>
+    private async Task BeginCommitAsync()
+    {
+        SetDock(DockMode.Composing);
+        if (commitMessage.Length > 0 || suggestCommitMessage is null || !HasContext)
+        {
+            return;
+        }
+
+        var suggestion = await suggestCommitMessage(context.SessionId).ConfigureAwait(true);
+        if (!disposed && dockMode == DockMode.Composing && commitMessage.Length == 0 && !string.IsNullOrWhiteSpace(suggestion))
+        {
+            CommitMessage = suggestion.Trim();
+        }
+    }
+
     private async Task CommitAsync(bool push)
     {
         if (busy)
@@ -323,15 +437,42 @@ internal sealed partial class GitSyncViewModel
 
         var message = commitMessage.Trim();
         var state = current;
+        var paths = ScopePaths();
         await RunOperationAsync(async (directory, token) =>
             {
-                await git.CommitAsync(directory, [], message, token).ConfigureAwait(false);
+                if (paths is null)
+                {
+                    await git.CommitAsync(directory, [], message, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await git.CommitPathsAsync(
+                            await RootOfAsync(directory, token).ConfigureAwait(false),
+                            paths.Value.Paths,
+                            message,
+                            token,
+                            paths.Value.Renamed)
+                        .ConfigureAwait(false);
+                }
+
                 return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultCommitted]);
             })
             .ConfigureAwait(true);
 
         // Only the worktree that committed continues: if another one was attached meanwhile, its form and its branch are not ours.
-        if (!IsCurrent(state) || state.Result.Failure != GitRemoteFailureKind.None)
+        if (state.Result.Failure != GitRemoteFailureKind.None)
+        {
+            return;
+        }
+
+        // The row's own line is easy to miss while the workbench shows something else, and a commit is the one write the
+        // user waits to hear back from: say it with the subject, whichever worktree is attached now.
+        notifications.Notify(
+            NotificationLevel.Success,
+            NotificationsStrings.GitCommittedTitle,
+            LocText.Literal(message.Split('\n', 2)[0].Trim()),
+            "git-commit:" + state.Key);
+        if (!IsCurrent(state))
         {
             return;
         }
@@ -343,21 +484,36 @@ internal sealed partial class GitSyncViewModel
         }
     }
 
-    private async Task AmendAsync() =>
+    /// <summary>The repository root: pathspecs of a partial write are root-relative, a session may live in a subdirectory.</summary>
+    private async Task<string> RootOfAsync(string directory, CancellationToken token) =>
+        await git.GetRepositoryRootAsync(directory, token).ConfigureAwait(false) ?? directory;
+
+    private async Task AmendAsync()
+    {
+        var paths = ScopePaths();
         await RunOperationAsync(async (directory, token) =>
             {
-                await git.AmendAsync(directory, token).ConfigureAwait(false);
+                await git.AmendAsync(
+                        paths is null ? directory : await RootOfAsync(directory, token).ConfigureAwait(false),
+                        paths?.Paths,
+                        token,
+                        paths?.Renamed)
+                    .ConfigureAwait(false);
                 return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultAmended]);
             })
             .ConfigureAwait(true);
+    }
 
-    private async Task StashAsync() =>
+    private async Task StashAsync()
+    {
+        var paths = ScopePaths();
         await RunOperationAsync(async (directory, token) =>
             {
-                await git.StashAsync(directory, token).ConfigureAwait(false);
+                await git.StashAsync(paths is null ? directory : await RootOfAsync(directory, token).ConfigureAwait(false), paths?.Paths, token).ConfigureAwait(false);
                 return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultStashed]);
             })
             .ConfigureAwait(true);
+    }
 
     /// <summary>
     /// Throws away every change. New files (untracked, or staged as new) go to the trash first because a reset cannot return
@@ -373,18 +529,31 @@ internal sealed partial class GitSyncViewModel
 
         var move = trash;
         var state = current;
+        var chosen = IsPartial ? Scope.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal) : null;
         await RunOperationAsync(async (directory, token) =>
             {
-                var root = await git.GetRepositoryRootAsync(directory, token).ConfigureAwait(false) ?? directory;
-                foreach (var entry in await git.GetStatusAsync(directory, token).ConfigureAwait(false))
+                var root = await RootOfAsync(directory, token).ConfigureAwait(false);
+                var entries = (await git.GetStatusAsync(directory, token).ConfigureAwait(false))
+                    .Where(entry => chosen is null || chosen.Contains(entry.Path))
+                    .ToList();
+                foreach (var entry in entries.Where(IsNewFile))
                 {
-                    if (IsNewFile(entry))
-                    {
-                        await move(Path.Combine(root, entry.Path), token).ConfigureAwait(false);
-                    }
+                    await move(Path.GetFullPath(Path.Combine(root, entry.Path)), token).ConfigureAwait(false);
                 }
 
-                await git.ResetToHeadAsync(directory, token).ConfigureAwait(false);
+                if (chosen is null)
+                {
+                    await git.ResetToHeadAsync(directory, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    var forget = entries.Where(IsNewFile).Select(static entry => entry.Path).ToList();
+                    var restore = entries.Where(static entry => !IsNewFile(entry)).Select(static entry => entry.Path)
+                        .Concat(entries.Where(static entry => entry.OriginalPath is not null).Select(static entry => entry.OriginalPath!))
+                        .ToList();
+                    await git.DiscardPathsAsync(root, restore, forget, token).ConfigureAwait(false);
+                }
+
                 return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultDiscarded]);
             })
             .ConfigureAwait(true);
@@ -401,7 +570,8 @@ internal sealed partial class GitSyncViewModel
     private static bool IsNewFile(GitStatusEntry entry) =>
         entry.Kind == GitStatusKind.Untracked
         || entry.IndexStatus == GitEntryStatus.Added
-        || entry.WorkTreeStatus == GitEntryStatus.Added;
+        || entry.WorkTreeStatus == GitEntryStatus.Added
+        || entry.OriginalPath is not null;
 
     // ---------------------------------------------------------------- the caret menu
 
@@ -423,14 +593,14 @@ internal sealed partial class GitSyncViewModel
         ShipActions.Add(new ShipActionViewModel(
             "stash",
             StashCommand,
-            CanWriteChanges,
-            () => Loc.Instance[GitStrings.Stash],
-            () => HasChanges ? string.Empty : Loc.Instance[GitStrings.NoChanges]));
+            CanStash,
+            () => IsPartial ? Loc.Instance.Format(GitStrings.StashSelected, ScopeCount) : Loc.Instance[GitStrings.Stash],
+            () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : IsPartial && Scope.Any(static entry => entry.OriginalPath is not null) ? Loc.Instance[GitStrings.StashRename] : string.Empty));
         ShipActions.Add(new ShipActionViewModel(
             "discard",
             BeginDiscardCommand,
             CanDiscard,
-            () => Loc.Instance[GitStrings.Discard],
+            () => IsPartial ? Loc.Instance.Format(GitStrings.DiscardSelected, ScopeCount) : Loc.Instance[GitStrings.Discard],
             () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : trash is null ? Loc.Instance[GitStrings.ShipNoDialog] : string.Empty));
     }
 }

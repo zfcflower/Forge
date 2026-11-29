@@ -5,6 +5,8 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using Forge.App.Git;
+using Forge.App.Localization;
+using Forge.App.Notifications;
 using Forge.App.ViewModels;
 using Forge.App.Views;
 using Forge.Workspace;
@@ -75,15 +77,28 @@ public sealed class GitDockTests : IDisposable
         }
     }
 
-    private GitSyncViewModel NewSync(List<string> trashed) => new(
+    private sealed class RecordingNotifications : INotifications
+    {
+        public List<(NotificationLevel Level, string Body)> Shown { get; } = [];
+
+        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, CancellationToken ct = default)
+        {
+            Shown.Add((level, body.Resolve()));
+            return Task.CompletedTask;
+        }
+    }
+
+    private GitSyncViewModel NewSync(List<string> trashed, string? suggestion = null, INotifications? notifications = null) => new(
         git,
         new GitPanelSettings(() => GitPullStrategy.FastForwardOnly, () => TimeSpan.FromSeconds(30)),
+        notifications: notifications,
         trash: (path, _) =>
         {
             trashed.Add(path);
             File.Delete(path);
             return Task.CompletedTask;
-        });
+        },
+        suggestCommitMessage: _ => Task.FromResult(suggestion));
 
     private static T Find<T>(Window window, string automationId)
         where T : Control =>
@@ -94,7 +109,8 @@ public sealed class GitDockTests : IDisposable
     {
         File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
         var context = new PanelContext("session", repo, null);
-        using var sync = NewSync([]);
+        var toasts = new RecordingNotifications();
+        using var sync = NewSync([], notifications: toasts);
         using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, gitSync: sync);
         panel.Attach(context);
         sync.Attach(context);
@@ -106,7 +122,7 @@ public sealed class GitDockTests : IDisposable
 
         Assert.Equal(GitPrimary.Commit, sync.PrimaryKind);
         var primary = Find<Button>(window, "git-primary");
-        Assert.Equal(sync.PrimaryLabel, primary.Content);
+        Assert.Equal(sync.PrimaryLabel, AutomationProperties.GetName(primary));
         Assert.False(Find<StackPanel>(window, "git-commit-form").IsVisible);
 
         primary.Command!.Execute(null);
@@ -124,6 +140,7 @@ public sealed class GitDockTests : IDisposable
 
         var log = await git.RunAsync(repo, ["log", "-1", "--format=%s"], TestContext.Current.CancellationToken);
         Assert.Equal("feat: change a", log.StandardOutput.Trim());
+        Assert.Equal([(NotificationLevel.Success, "feat: change a")], toasts.Shown);
         Assert.Equal(string.Empty, (await git.RunAsync(repo, ["status", "--porcelain"], TestContext.Current.CancellationToken)).StandardOutput.Trim());
         window.Close();
     });
@@ -226,5 +243,184 @@ public sealed class GitDockTests : IDisposable
         {
             TempDirectories.Delete(fresh);
         }
+    });
+
+    [Fact]
+    public Task The_commit_form_starts_with_the_suggested_subject_but_never_over_what_was_typed() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        using var sync = NewSync([], suggestion: "feat: audit log view");
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.HasChanges && !sync.IsBusy);
+
+        sync.BeginCommitCommand.Execute(null);
+        await UntilAsync(sync, () => sync.CommitMessage.Length > 0);
+        Assert.Equal("feat: audit log view", sync.CommitMessage);
+
+        sync.CancelDockCommand.Execute(null);
+        sync.CommitMessage = "typed by hand";
+        sync.BeginCommitCommand.Execute(null);
+        Assert.Equal("typed by hand", sync.CommitMessage);
+    });
+
+    [Fact]
+    public Task Committing_picked_files_leaves_the_others_dirty() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+
+        sync.SetPicked(["b.txt"]);
+        Assert.True(sync.IsPartial);
+        sync.BeginCommitCommand.Execute(null);
+        sync.CommitMessage = "feat: only b";
+        sync.CommitCommand.Execute(null);
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && sync.IsIdle && !sync.IsBusy);
+
+        var show = await git.RunAsync(repo, ["show", "--name-only", "--format=", "HEAD"], TestContext.Current.CancellationToken);
+        Assert.Equal("b.txt", show.StandardOutput.Trim());
+        Assert.Equal(" M a.txt", (await git.RunAsync(repo, ["status", "--porcelain"], TestContext.Current.CancellationToken)).StandardOutput.TrimEnd());
+    });
+
+    [Fact]
+    public Task Discarding_picked_files_leaves_the_others_alone() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        var trashed = new List<string>();
+        using var sync = NewSync(trashed);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+
+        sync.SetPicked(["a.txt"]);
+        sync.BeginDiscardCommand.Execute(null);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && sync.IsIdle && !sync.IsBusy);
+
+        Assert.Equal("one", File.ReadAllText(Path.Combine(repo, "a.txt")));
+        Assert.Equal("new", File.ReadAllText(Path.Combine(repo, "b.txt")));
+        Assert.Empty(trashed);
+    });
+
+    [Fact]
+    public Task A_pick_that_is_no_longer_dirty_offers_nothing_instead_of_widening_to_everything() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+        sync.SetPicked(["a.txt"]);
+
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "one");
+        sync.NotifyWorkingTreeChanged();
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && !sync.IsBusy);
+
+        Assert.Equal(0, sync.ScopeCount);
+        Assert.False(sync.BeginCommitCommand.CanExecute(null));
+        Assert.False(sync.BeginDiscardCommand.CanExecute(null));
+        Assert.False(sync.StashCommand.CanExecute(null));
+    });
+
+    [Fact]
+    public Task An_open_discard_confirmation_keeps_the_scope_it_was_opened_with() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        var trashed = new List<string>();
+        using var sync = NewSync(trashed);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+        sync.SetPicked(["a.txt"]);
+        sync.BeginDiscardCommand.Execute(null);
+
+        // The picked file is reverted behind the confirmation's back: confirming must not turn into "discard everything".
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "one");
+        sync.NotifyWorkingTreeChanged();
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && !sync.IsBusy);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => sync.IsIdle && !sync.IsBusy);
+
+        Assert.Equal("new", File.ReadAllText(Path.Combine(repo, "b.txt")));
+        Assert.Empty(trashed);
+    });
+
+    [Fact]
+    public Task Picking_in_the_tree_of_a_subdirectory_session_scopes_the_dock_to_that_file() => SharedUi.RunAsync(async () =>
+    {
+        // The repository root has a modified README.md of its own; the session lives in docs/ and picks its new README.md.
+        File.WriteAllText(Path.Combine(repo, "README.md"), "root");
+        Run("add", "README.md");
+        Run("commit", "-q", "-m", "readme");
+        File.WriteAllText(Path.Combine(repo, "README.md"), "root edited");
+        var docs = Path.Combine(repo, "docs");
+        Directory.CreateDirectory(docs);
+        File.WriteAllText(Path.Combine(docs, "README.md"), "docs new");
+        var context = new PanelContext("session", docs, null);
+        var trashed = new List<string>();
+        using var sync = NewSync(trashed);
+        var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        sync.Attach(context);
+        review.Attach(context);
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+
+        var row = panel.ChangedRows.Single(candidate => candidate.Name == "README.md");
+        Assert.Equal("U", row.StatusLetter);
+        panel.ChangedTreeForPicking.Toggle(row);
+        Assert.True(sync.IsPartial);
+        Assert.Equal(1, sync.ScopeCount);
+
+        sync.BeginDiscardCommand.Execute(null);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => sync.IsIdle && !sync.IsBusy);
+
+        Assert.Equal([Path.Combine(repo, "docs", "README.md")], trashed);
+        Assert.Equal("root edited", File.ReadAllText(Path.Combine(repo, "README.md")));
+    });
+
+    [Fact]
+    public Task Committing_a_picked_rename_takes_both_sides_and_leaves_the_other_file_dirty() => SharedUi.RunAsync(async () =>
+    {
+        Run("mv", "a.txt", "c.txt");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+
+        sync.SetPicked(["c.txt"]);
+        Assert.False(sync.StashCommand.CanExecute(null));
+        sync.BeginCommitCommand.Execute(null);
+        sync.CommitMessage = "rename a to c";
+        sync.CommitCommand.Execute(null);
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && sync.IsIdle && !sync.IsBusy);
+
+        var show = await git.RunAsync(repo, ["show", "--name-status", "--format=", "-M", "HEAD"], TestContext.Current.CancellationToken);
+        Assert.Single(show.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.StartsWith("R", show.StandardOutput.Trim(), StringComparison.Ordinal);
+        Assert.Equal("?? b.txt", (await git.RunAsync(repo, ["status", "--porcelain"], TestContext.Current.CancellationToken)).StandardOutput.Trim());
+    });
+
+    [Fact]
+    public Task Discarding_a_picked_rename_brings_the_old_file_back_and_trashes_the_new_name() => SharedUi.RunAsync(async () =>
+    {
+        Run("mv", "a.txt", "c.txt");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        var trashed = new List<string>();
+        using var sync = NewSync(trashed);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+
+        sync.SetPicked(["c.txt"]);
+        sync.BeginDiscardCommand.Execute(null);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && sync.IsIdle && !sync.IsBusy);
+
+        Assert.Equal("one", File.ReadAllText(Path.Combine(repo, "a.txt")));
+        Assert.Equal([Path.Combine(repo, "c.txt")], trashed);
+        Assert.Equal("new", File.ReadAllText(Path.Combine(repo, "b.txt")));
     });
 }

@@ -375,9 +375,16 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         {
             changeReview.Files.CollectionChanged += OnChangeReviewFilesChanged;
             changeReview.PropertyChanged += OnChangeReviewPropertyChanged;
-            changedTree.Replace(changeReview.Files);
+            RebuildChangedTree();
             changedTree.SetSelected(changeReview.SelectedFile);
         }
+
+        if (gitSync is not null)
+        {
+            changedTree.PicksChanged += OnPicksChanged;
+            gitSync.WorkingTreeChanged += OnWorkingTreeChanged;
+        }
+
         ChangedCommand = new AsyncRelayCommand(ct => RefreshAsync(ct), () => true, OnFailed);
         AllTabCommand = new RelayCommand(() => SelectedTab = 0);
         ChangedTabCommand = new RelayCommand(() => SelectedTab = 1);
@@ -503,9 +510,39 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         RaiseCounts();
         if (changeReview is not null)
         {
-            changedTree.Replace(changeReview.Files);
+            RebuildChangedTree();
         }
     }
+
+    /// <summary>
+    /// Whether the 已改动 rows can be picked for the dock: only the uncommitted scope lists what a commit would take, and only
+    /// the root session writes git.
+    /// </summary>
+    public bool CanPick => gitSync is { ShowsDock: true } && changeReview?.SelectedScope == ChangeScope.Uncommitted;
+
+    internal ChangedFileTree ChangedTreeForPicking => changedTree;
+
+    private void RebuildChangedTree()
+    {
+        changedTree.Replace(changeReview!.Files);
+        changedTree.Prune(CanPick);
+        if (gitSync is not null)
+        {
+            OnWorkingTreeChanged();
+
+            // Every rebuild states the pick to the dock again: the dock forgets it on a worktree switch, the tree may not.
+            OnPicksChanged();
+        }
+    }
+
+    private void OnPicksChanged() => gitSync?.SetPicked([.. changedTree.Picked]);
+
+    /// <summary>The dock re-read git status: the files it lists as untracked read U in the tree.</summary>
+    private void OnWorkingTreeChanged() =>
+        changedTree.SetUntracked(gitSync!.WorkingTree
+            .Where(static entry => entry.Kind == GitStatusKind.Untracked)
+            .Select(static entry => entry.Path.Replace('\\', '/'))
+            .ToHashSet(StringComparer.Ordinal));
 
     private void OnChangeReviewPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -1003,6 +1040,12 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         }
 
         changedTree.FoldingChanged -= OnChangedFoldingChanged;
+        changedTree.PicksChanged -= OnPicksChanged;
+        if (gitSync is not null)
+        {
+            gitSync.WorkingTreeChanged -= OnWorkingTreeChanged;
+        }
+
         watcher?.Dispose();
         watcher = null;
         if (watcherTimer is not null)

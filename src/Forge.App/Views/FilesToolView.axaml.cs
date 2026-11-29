@@ -1,11 +1,13 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 
@@ -18,6 +20,119 @@ public partial class FilesToolView : UserControl
         InitializeComponent();
         // A row is the whole hit target for the two changed lists (the file tree does this for itself).
         ChangedDiffList.AddHandler(InputElement.TappedEvent, OnRowTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+        // Ctrl/Shift+click picks files for the dock instead of opening them, so it has to be decided before the row's button
+        // sees the press; a plain click is still the button's (it opens the file) and only moves the Shift+click anchor.
+        ChangedDiffList.AddHandler(InputElement.PointerPressedEvent, OnRowPressed, RoutingStrategies.Tunnel);
+        ChangedDiffList.AddHandler(InputElement.KeyDownEvent, OnRowKeyDown, RoutingStrategies.Tunnel);
+        ChangedDiffList.AddHandler(ContextRequestedEvent, OnChangedContext, RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    private static ChangedTreeNodeViewModel? NodeOf(object? source)
+    {
+        for (var node = source as Visual; node is not null; node = node.GetVisualParent())
+        {
+            if (node is ListBoxItem { DataContext: ChangedTreeNodeViewModel row })
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private void OnRowPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is not FilesPanelViewModel panel
+            || NodeOf(e.Source) is not { } node
+            || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (panel.CanPick && Pick(panel.ChangedTreeForPicking, node, e.KeyModifiers))
+        {
+            e.Handled = true;
+        }
+        else
+        {
+            panel.ChangedTreeForPicking.Click(node);
+        }
+    }
+
+    /// <summary>
+    /// Shift extends the pick, the platform's command key (Ctrl, Cmd on a Mac - Ctrl+click is a right click there) toggles
+    /// one row. False when no modifier asked for a pick.
+    /// </summary>
+    private static bool Pick(ChangedFileTree tree, ChangedTreeNodeViewModel node, KeyModifiers modifiers)
+    {
+        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        if (modifiers.HasFlag(KeyModifiers.Shift))
+        {
+            tree.Extend(node);
+            return true;
+        }
+
+        if (modifiers.HasFlag(command))
+        {
+            tree.Toggle(node);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The keyboard's way to pick: Ctrl/Cmd+Space toggles the focused row, Shift+Space extends to it.</summary>
+    private void OnRowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space
+            || DataContext is not FilesPanelViewModel { CanPick: true } panel
+            || NodeOf(e.Source) is not { } node)
+        {
+            return;
+        }
+
+        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) || e.KeyModifiers.HasFlag(command))
+        {
+            e.Handled = Pick(panel.ChangedTreeForPicking, node, e.KeyModifiers);
+        }
+    }
+
+    /// <summary>
+    /// The right-click menu of a changed row: the dock's three writes on the picked files. A row outside the pick becomes the
+    /// pick first, so the menu always acts on what was clicked.
+    /// </summary>
+    private void OnChangedContext(object? sender, ContextRequestedEventArgs e)
+    {
+        if (DataContext is not FilesPanelViewModel { Git: { } git } panel || !panel.CanPick || NodeOf(e.Source) is not { } node)
+        {
+            return;
+        }
+
+        panel.ChangedTreeForPicking.EnsurePicked(node);
+        var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
+        var partial = git.IsPartial;
+        menu.Items.Add(MenuEntry(
+            "changed-menu-commit",
+            partial ? Loc.Instance.Format(GitStrings.CommitPrimarySelected, git.ScopeCount) : Loc.Instance[GitStrings.CommitPrimary],
+            git.BeginCommitCommand));
+        menu.Items.Add(MenuEntry(
+            "changed-menu-stash",
+            partial ? Loc.Instance.Format(GitStrings.StashSelected, git.ScopeCount) : Loc.Instance[GitStrings.Stash],
+            git.StashCommand));
+        menu.Items.Add(MenuEntry(
+            "changed-menu-discard",
+            partial ? Loc.Instance.Format(GitStrings.DiscardSelected, git.ScopeCount) : Loc.Instance[GitStrings.Discard],
+            git.BeginDiscardCommand));
+        menu.ShowAt(ChangedDiffList, true);
+        e.Handled = true;
+    }
+
+    private static MenuItem MenuEntry(string id, string header, System.Windows.Input.ICommand command)
+    {
+        var item = new MenuItem { Header = header, Command = command };
+        AutomationProperties.SetAutomationId(item, id);
+        return item;
     }
 
     /// <summary>
@@ -27,6 +142,13 @@ public partial class FilesToolView : UserControl
     private void OnRowTapped(object? sender, TappedEventArgs e)
     {
         if (e.Source is not Visual source || IsInsideButton(source))
+        {
+            return;
+        }
+
+        // A Ctrl(Cmd)/Shift+click already picked the row; it must not also open it.
+        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        if (e.KeyModifiers.HasFlag(command) || e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
             return;
         }

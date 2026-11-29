@@ -49,6 +49,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly Func<Task<string?>>? describePullRequest;
     private readonly Action<int>? openChecks;
     private readonly Func<string, CancellationToken, Task>? trash;
+    private readonly Func<string, Task<string?>>? suggestCommitMessage;
     private readonly RelayCommand[] commands;
 
     /// <summary>The thread the row was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -108,6 +109,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <param name="trash">
     /// Moves a path to the trash. Null leaves 丢弃全部改动 disabled: a new file cannot be thrown away without a way back.
     /// </param>
+    /// <param name="suggestCommitMessage">The subject the commit form starts with for a session; null or an empty answer starts it blank.</param>
     public GitSyncViewModel(
         GitCli git,
         GitPanelSettings settings,
@@ -119,7 +121,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         Func<string, string, Task<bool>>? confirm = null,
         Func<Task<string?>>? describePullRequest = null,
         Action<int>? openChecks = null,
-        Func<string, CancellationToken, Task>? trash = null)
+        Func<string, CancellationToken, Task>? trash = null,
+        Func<string, Task<string?>>? suggestCommitMessage = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -135,6 +138,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.describePullRequest = describePullRequest;
         this.openChecks = openChecks;
         this.trash = trash;
+        this.suggestCommitMessage = suggestCommitMessage;
         current = emptyState;
 
         RefreshCommand = new RelayCommand(() => Launch(ReadOnlyAsync), CanRead);
@@ -237,6 +241,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     public int Behind => Counts is { } counts ? counts.Behind : 0;
 
     /// <summary>Non-zero for the legend text: "↓2" is drawn by the view from the number, not from a formatted string.</summary>
+    public string AheadText => Ahead > 99 ? "99+" : Ahead.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public bool HasAhead => Ahead > 0;
+
     public string BehindText => Behind > 99 ? "99+" : Behind.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public bool HasBehind => Behind > 0;
@@ -312,6 +320,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     public bool IsFetchRunning => Running == GitAction.Fetch;
 
     public bool IsPullRunning => Running == GitAction.Pull;
+
+    public bool IsPushRunning => Running == GitAction.Push;
 
     /// <summary>
     /// Message of the last operation of the attached worktree, or the last re-read's failure; one line only. A failed
@@ -1325,6 +1335,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             // Root and agent-session tabs of one worktree share every read; only the write policy differs.
             dockMode = DockMode.Idle;
+            frozenScope = null;
             RaiseTexts();
             NotifyCommands();
         }
@@ -1438,6 +1449,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Running));
         OnPropertyChanged(nameof(IsFetchRunning));
         OnPropertyChanged(nameof(IsPullRunning));
+        OnPropertyChanged(nameof(IsPushRunning));
+        OnPropertyChanged(nameof(IsPrimaryRunning));
     }
 
     /// <summary>Starts a read of the current context, or remembers that one is wanted once the work item that is running ends.</summary>
@@ -1854,9 +1867,11 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         defaultBranch = read.DefaultBranch;
         changesGeneration++;
         changes = read.Changes;
+        WorkingTreeChanged?.Invoke();
         if (changes.Count == 0)
         {
             dockMode = DockMode.Idle;
+            frozenScope = null;
         }
 
         ConflictedFiles.Clear();
@@ -1908,6 +1923,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     {
         snapshot = GitSnapshot.Empty;
         changes = [];
+        picked = [];
+        frozenScope = null;
+        WorkingTreeChanged?.Invoke();
         dockMode = DockMode.Idle;
         commitMessage = string.Empty;
         OnPropertyChanged(nameof(CommitMessage));
@@ -1932,7 +1950,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasBranch));
         OnPropertyChanged(nameof(Ahead));
         OnPropertyChanged(nameof(Behind));
+        OnPropertyChanged(nameof(AheadText));
         OnPropertyChanged(nameof(BehindText));
+        OnPropertyChanged(nameof(HasAhead));
         OnPropertyChanged(nameof(HasBehind));
         OnPropertyChanged(nameof(AheadBehindText));
         OnPropertyChanged(nameof(UpstreamText));
@@ -2099,6 +2119,7 @@ internal enum GitAction
     Fetch,
     Pull,
     Push,
+    Commit,
     Continue,
     Abort,
 }

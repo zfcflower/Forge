@@ -304,7 +304,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ConfirmGitRowActionAsync,
             DescribePullRequestAsync,
             OpenChecksForPullRequest,
-            (path, ct) => composition.Trash.MoveToTrashAsync(path, ct));
+            (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
+            SuggestCommitMessageAsync);
         // One clipboard for both inspector trees: a report copied in the artifacts page pastes beside a source file.
         fileClipboard = new FileClipboard();
         Files = new FilesPanelViewModel(
@@ -3198,6 +3199,24 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private Task<bool> ConfirmGitRowActionAsync(string title, string message) =>
         dialogs is null ? Task.FromResult(false) : dialogs.ConfirmAsync(title, message, ShellStrings.Ok, ShellStrings.Cancel);
+
+    /// <summary>
+    /// What the commit form starts with: the subject the step being worked on would commit under (its own commit subject, else
+    /// its title). A loose queue item is not a step, and a failed read means no suggestion rather than an error.
+    /// </summary>
+    private async Task<string?> SuggestCommitMessageAsync(string sessionId)
+    {
+        try
+        {
+            var items = await composition.Todos.ListAsync(sessionId, CancellationToken.None).ConfigureAwait(true);
+            var step = items.FirstOrDefault(static item => item.Status == TodoStatus.InProgress && item.GroupId is not null);
+            return step is null ? null : step.CommitSubject ?? step.Title;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The dock's "打开 PR…": the dialog lives in the view, the row only gets the answer.</summary>
     private Task<Git.PullRequestDraft?> ComposePullRequestAsync(Git.PullRequestDraft draft) =>

@@ -177,14 +177,19 @@ internal static class GitStrings
 
     // ---------------------------------------------------------------- the dock under the file list
 
-    /// <summary>Format: <c>{0}</c> is the number of changed files.</summary>
-    public const string ChangesSummary = "git.dock.changes";
-
     public const string DockMore = "git.dock.more";
     public const string CommitPrimary = "git.dock.commit";
 
-    /// <summary>Format: <c>{0}</c> is the number of files the commit takes.</summary>
-    public const string CommitFiles = "git.dock.commitFiles";
+    public const string CommitSubmit = "git.dock.commitSubmit";
+
+    /// <summary>Format: <c>{0}</c> is the number of picked files the dock acts on.</summary>
+    public const string CommitPrimarySelected = "git.dock.commitSelected";
+
+    public const string CommitSubmitSelected = "git.dock.commitSubmitSelected";
+    public const string RowPicked = "git.dock.rowPicked";
+    public const string StashRename = "git.dock.stashRename";
+    public const string StashSelected = "git.dock.stashSelected";
+    public const string DiscardSelected = "git.dock.discardSelected";
 
     public const string CommitPlaceholder = "git.dock.commitPlaceholder";
     public const string CommitAndPush = "git.dock.commitAndPush";
@@ -465,10 +470,15 @@ internal static class GitStrings
         Loc.Register(TodoCommitFailed, "提交失败", "Commit failed");
         Loc.Register(TodoCommitRetry, "重试提交", "Retry commit");
 
-        Loc.Register(ChangesSummary, "{0} 个文件已改动", "{0} files changed");
         Loc.Register(DockMore, "更多动作", "More actions");
         Loc.Register(CommitPrimary, "提交…", "Commit…");
-        Loc.Register(CommitFiles, "提交 {0} 个文件", "Commit {0} files");
+        Loc.Register(CommitSubmit, "提交", "Commit");
+        Loc.Register(CommitPrimarySelected, "提交所选 {0} 个…", "Commit {0} selected…");
+        Loc.Register(RowPicked, "已选中", "Selected");
+        Loc.Register(StashRename, "改名的文件不能单独储藏，请取消选择或储藏全部", "A renamed file cannot be stashed alone; clear the selection to stash everything");
+        Loc.Register(CommitSubmitSelected, "提交所选 {0} 个", "Commit {0} selected");
+        Loc.Register(StashSelected, "储藏所选 {0} 个", "Stash {0} selected");
+        Loc.Register(DiscardSelected, "丢弃所选 {0} 个…", "Discard {0} selected…");
         Loc.Register(CommitPlaceholder, "提交信息", "Commit message");
         Loc.Register(CommitAndPush, "提交并推送", "Commit and push");
         Loc.Register(DockCancel, "取消", "Cancel");
