@@ -58,15 +58,15 @@ parallel paths, its doc comment, the arguments its real callers pass, its `git l
 test helper or a ported module. Read the member's own tests in the same pass: what they pin down, and which argument
 every production caller passes that no test does.
 
-Keep the gaps in a scratch list under `.forge/context/`, one line each: the member, the input or the check it lacks,
+Keep the gaps in a scratch list under `.forge/context/_work/`, one line each: the member, the input or the check it lacks,
 and the evidence. Nothing else yet: no score, no ranking.
 
 ## 3. Confirm a gap in isolation
 
-A gap is confirmed when a small edit that compiles makes the tests pass when they should not. Make it in a worktree,
-never in the session's workspace:
+A gap is confirmed when a small edit that compiles makes the tests pass when they should not. Make it in a worktree
+next to the session's workspace, never inside it (the call asks the user once, because the path is outside):
 
-    git worktree add <scratch>/probe HEAD
+    git worktree add ../<workspace-name>-probe HEAD
 
 Inside that worktree make one semantic edit at a time: flip a condition, drop a validation, change a default, remove an
 early return, move a boundary. Keep it compiling, run only the affected tests, record killed or survived, and revert

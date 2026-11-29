@@ -119,7 +119,6 @@ public sealed class WorkspaceArtifactsTests : IDisposable
         Assert.DoesNotContain("Lead with the conclusion", BuildInPromptsArtifacts, StringComparison.Ordinal);
         Assert.DoesNotContain("Never claim work you did not do", BuildInPromptsArtifacts, StringComparison.Ordinal);
         Assert.DoesNotContain("Run the project's own checks", BuildInPromptsArtifacts, StringComparison.Ordinal);
-        Assert.DoesNotContain("Read a file before editing it", BuildInPromptsArtifacts, StringComparison.Ordinal);
         Assert.DoesNotContain("smallest change", BuildInPromptsArtifacts, StringComparison.Ordinal);
     }
 

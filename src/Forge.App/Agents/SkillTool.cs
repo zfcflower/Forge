@@ -6,8 +6,8 @@ namespace Forge.App.Agents;
 
 /// <summary>
 /// <c>skill</c>: the whole <c>SKILL.md</c> of one discovered skill, by name. The composer's <c>/</c> picker only inserts
-/// <c>/name</c> into the draft, and the product's own skills are materialized outside the workspace where <c>read</c>
-/// refuses to go (<c>WorkspacePath.Resolve</c>), so this tool is the one path by which a skill's text reaches the model.
+/// <c>/name</c> into the draft, and the product's own skills are materialized outside the workspace, so this tool is the
+/// designed path by which a skill's text reaches the model (<c>read</c> would also open the file, but is not what the prompt points at).
 /// <para>
 /// The name is resolved against the catalog the session discovered, never against a path the model supplies: a skill file
 /// outside those roots is unreachable, and no argument can walk out of them. Read-only, so it needs no approval.

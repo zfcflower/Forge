@@ -28,25 +28,12 @@ The written guidance for each phase is served by `pr_workflow`. Read the phase, 
 
 The phase text carries the details and the tool names. This skill carries the order and the non-negotiables.
 
-## Before creating: five gates
+## Before creating
 
-`pr_create` opens the pull request only when all five hold; a gate that does not hold refuses the call, names itself
-and says what to do next.
-
-1. The working tree is clean, untracked files included. Every change belongs to a finished todo step; a stray file
-   means a step is not done.
-2. After a fresh fetch, `origin/<base>` is an ancestor of HEAD. A branch that is behind is refused: bring it up with
-   `pr_sync` (phase `syncing`), then re-run the tests and read `git_diff` again, because HEAD moved.
-3. The full diff was read at this exact HEAD: `git_diff` with no `paths` and `stat_only` false, and every file it
-   lists was shown (a large diff is capped; read the files it names as not shown with `paths`). Clean up what it
-   shows - debug output, commented-out code, scratch files, unrelated edits, local paths, secrets - and commit the
-   cleanup. That moves HEAD, so read the diff again afterwards.
-4. The body's `## Testing` section is non-empty and not a platitude. Write what you ran and what it showed.
-5. Every grouped step of this session is `done`. Items still in the loose queue do not count and do not block: they
-   are not part of this delivery. `todo {"operation": "list"}` one last time before calling `pr_create`.
-
-A refusal is an instruction, not a race to win: fix the cause and call again. Never retry a gate into passing and
-never work around it with raw git commands.
+Read phase `creating`. `pr_create` enforces five gates in code (clean tree, base is an ancestor of HEAD, the full diff
+read at this exact HEAD, a real `## Testing` section, every grouped step done); a refusal names the gate and the next
+step. `todo {"operation": "list"}` one last time before calling it. A refusal is an instruction, not a race to win:
+fix the cause and call again. Never retry a gate into passing and never work around it with raw git commands.
 
 ## The body
 
@@ -71,15 +58,11 @@ never work around it with raw git commands.
 
 ## Publish, and the base moved
 
-- `pr_sync` brings the branch up to date with the pull request's base and pushes the audited HEAD. It merges when
-  the branch already has merge commits, rebases otherwise, and forces only with a fresh lease.
-- It stops on conflicts and lists the files: read both sides of each (`git log -p` on each side) before editing,
-  never take one side wholesale, stage the resolutions, then `git_sync {"operation": "continue"}` and call
-  `pr_sync` again.
-- A push that the tool refuses because the remote holds commits this checkout never had is not a retry: read those
-  commits first.
-- Whenever HEAD changed, everything downstream is stale: re-run the tests, read `git_diff` again (gate 3 is bound
-  to HEAD), and check whether the description still matches.
+`pr_sync` brings the branch up to date with the pull request's base and pushes the audited HEAD; read phase `syncing`
+before it and before resolving a conflict. Never take one side of a conflict wholesale, and never retry a push the
+tool refused because the remote holds commits this checkout never had: read those commits first. Whenever HEAD
+changed, everything downstream is stale: re-run the tests, read `git_diff` again, and check whether the description
+still matches.
 
 ## Fixes go back into the implementation
 
@@ -87,11 +70,10 @@ A CI failure or a review comment is not answered on the pull request. It goes ba
 
 1. Judge the review comment (phase `review-comments`): apply, push back with a reason, or clarify with a question.
    Never change code to make a comment go away.
-2. Reopen the step it belongs to (the same step id - read the `todos` skill) and fix it there.
-3. Review the step again with `request_review {"step_id": "<id>"}`. A `request changes` verdict means fix and
-   review again; an approval is required before the step goes back to `done`.
-4. Publish with `pr_sync` (it pushes even when there was nothing to integrate), then watch the checks again.
-5. Keep the description true: update `## Testing` and `## Changes` when the fix changed what was run or what
+2. Reopen the step it belongs to (the same step id) and fix it there; the `todos` skill covers the review and the
+   approval the step needs before it goes back to `done`.
+3. Publish with `pr_sync` (it pushes even when there was nothing to integrate), then watch the checks again.
+4. Keep the description true: update `## Testing` and `## Changes` when the fix changed what was run or what
    changed. Reply to the review thread only after the fix is published, then resolve it.
 
 ## Never

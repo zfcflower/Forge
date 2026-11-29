@@ -36,6 +36,7 @@ public static class PrWorkflowText
         2. After a fresh fetch, origin/<base> is an ancestor of HEAD. If not, run pr_sync (phase "syncing"), re-run the tests, and read git_diff again.
         3. The full git_diff was read at this exact HEAD and every changed file of it was shown (a large diff is capped; read the files it names with paths). Code only enforces that the diff was read; whether the cleanup is actually good is your judgement, and nothing checks it.
         4. The body has a non-empty "## Testing" section that is not a platitude ("tests pass", "tested", "n/a" and the like are refused). Code cannot tell whether you really ran anything; be honest.
+        5. Every grouped step of this session is done. Items in the loose queue do not count and do not block.
 
         After the gates it reads the state once more (HEAD unchanged, still clean), refuses if a pull request for the branch already exists (and returns its URL), pushes with -u and a lease taken from a fresh ls-remote, then creates the pull request. The push names the reviewed HEAD itself: a commit that lands after the gates is refused as a gate-to-push race instead of being published, and you read git_diff again. It never merges.
 
@@ -107,12 +108,12 @@ public static class PrWorkflowText
 
         ## Judge before changing
         A review comment is a claim, not an order. For each one, read the code it points at and its context (the pull request diff helps), then give it a verdict before touching anything:
-        - apply: the comment is right. Change the code, commit, push, then reply with verdict apply and cite the pushed commit sha. The reply is refused unless that commit is the head of the pull request or is contained in it (the platform reports the head with the pull request; a commit that only exists locally is refused).
+        - apply: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (request_review) and mark it done, which commits it. Once it is published with pr_sync, reply with verdict apply and cite the pushed commit sha. The reply is refused unless that commit is the head of the pull request or is contained in it (the platform reports the head with the pull request; a commit that only exists locally is refused).
         - push_back: the comment is wrong, out of scope, or conflicts with a requirement. Reply with verdict push_back and the concrete reason (the code, the requirement, the test that shows it).
         - clarify: you cannot judge without more information. Reply with verdict clarify and a precise question. Change nothing; the thread stays open.
 
         ## Order
-        List all threads first, group them by file, judge all of them, then make the changes in as few sensible commits as possible and push once. After that reply to each thread, then resolve.
+        List all threads first, group them by file, judge all of them, then make the changes through the steps they belong to and publish once with pr_sync. After that reply to each thread, then resolve.
 
         ## Resolving
         Resolve a thread only after you replied to it with apply or push_back. A clarify thread cannot be resolved; the reviewer answers first. Any comment that arrives after your verdict reply blocks resolving, even one written by the same account (the reviewer and you may share one gh login): read it and answer again. Outdated threads still deserve a verdict.

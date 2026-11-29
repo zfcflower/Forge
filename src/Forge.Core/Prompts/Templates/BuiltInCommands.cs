@@ -17,7 +17,7 @@ public static class BuiltInCommands
         """
         Review the current uncommitted changes in this worktree. $ARGUMENTS
 
-        Read the diff and the code around it, and check it against the repository's specs. Report correctness bugs, broken contracts, missed call sites, unhandled failure or cancellation, and missing tests. Most severe first, each with file, line and the concrete fix. Do not edit any file.
+        Read the diff and the code around it, and check it against the repository's specs. Report correctness bugs, broken contracts, missed call sites, unhandled failure or cancellation, and missing tests. Most severe first, each with file, line and the concrete fix. Do not edit any source file.
         """,
         [],
         ArgumentHint: "[paths or focus]");
@@ -30,7 +30,7 @@ public static class BuiltInCommands
         """
         Explain how this works in this repository: $ARGUMENTS
 
-        Read the relevant code first. Cover the entry points, the data flow and the important invariants, citing files and lines. Do not change anything.
+        Read the relevant code first. Cover the entry points, the data flow and the important invariants, citing files and lines. Do not change any source file.
         """,
         [],
         ArgumentHint: "<file, symbol or feature>");
@@ -42,6 +42,8 @@ public static class BuiltInCommands
         "Write or extend tests for the given code.",
         """
         Write tests for: $ARGUMENTS
+
+        If a workflow applies to this work, it decides the steps; the rest is the default when none does.
 
         Follow the test conventions already in the repository. Cover the main path, the edge cases, and the failure and cancellation paths that matter. Run the new tests and report what they showed.
         """,
@@ -56,7 +58,9 @@ public static class BuiltInCommands
         """
         Diagnose and fix: $ARGUMENTS
 
-        Reproduce or locate the problem first, find the root cause rather than the symptom, make the smallest fix, and verify it with the project's own build and tests.
+        If a workflow applies to this work, it decides the steps; the rest is the default when none does.
+
+        Reproduce or locate the problem first, find the root cause rather than the symptom, make the smallest fix, and verify it.
         """,
         [],
         ArgumentHint: "<error, failing test or symptom>");
