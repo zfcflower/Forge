@@ -547,6 +547,16 @@ public sealed class GitDockTests : IDisposable
         Assert.True(caret.IsEnabled);
         Assert.Equal(0.45d, caret.Opacity);
         Assert.Equal(Color(Resource("BrandActionBrush")), Color(caret.GetVisualDescendants().OfType<FluentIcon>().Single().Foreground));
+
+        // The row's verbs above the dock have no fill of their own, so a disabled one stays bare instead of turning into
+        // the disabled-grey box Fluent would paint over the presenter.
+        var push = Find<Button>(window, "git-push");
+        push.IsEnabled = false;
+        SharedUi.Settle(window);
+        Assert.False(push.IsEnabled);
+        Assert.Equal(0.45d, push.Opacity);
+        var pushFace = push.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
+        Assert.Equal(Color(Brushes.Transparent), Color(pushFace.Background));
         window.Close();
     });
 

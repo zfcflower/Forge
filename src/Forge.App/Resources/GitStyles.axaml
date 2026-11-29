@@ -87,6 +87,12 @@
     <Setter Property="Cursor" Value="Arrow" />
   </Style>
 
+  <!-- The row's verbs have no fill of their own, so their disabled face stays bare: Fluent's own `:disabled` rule would
+       otherwise paint the disabled-grey box the SPEC rules out (the dock below it is the same 45 % fade). -->
+  <Style Selector="Button.git-row-action:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
   <!-- A count is the information, so it keeps its colour only while its verb is usable. -->
   <Style Selector="TextBlock.git-row-count">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
@@ -129,10 +135,6 @@
     <Setter Property="CornerRadius" Value="0,6,6,0" />
   </Style>
 
-  <!-- Nothing to do is the tinted tier's own disabled look: 45 % over the same tint, border and label. The dock used to go
-       white with a grey label under a kept brand border, which invented a disabled-grey tier for one button and read as a
-       different control beside an enabled one. -->
-
   <!-- The label is a TextBlock, and a TextBlock takes the app's body colour from its own style rather than from the button it
        sits in: the tinted label ink comes from `Button.tinted TextBlock` in ChromeStyles, and the danger state names its own. -->
   <Style Selector="Button.tinted.git-split-main.danger TextBlock">
@@ -143,8 +145,9 @@
     <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
   </Style>
 
-  <!-- With nothing to do the caret keeps working (the menu still holds actions) but wears the faded look of the verb beside
-       it, so one split button never reads as half disabled. -->
+  <!-- With nothing to do the verb wears the tinted tier's own disabled look (45 % over the same tint, border and label)
+       rather than a white face with grey type, which invented a disabled-grey tier for this one button. The caret keeps
+       working - its menu still holds actions - but wears the same fade, so one split button never reads as half disabled. -->
   <Style Selector="Button.tinted.git-split-caret.idle">
     <Setter Property="Opacity" Value="0.45" />
   </Style>
