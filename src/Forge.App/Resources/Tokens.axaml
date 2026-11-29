@@ -130,7 +130,7 @@
       <Color x:Key="SystemBaseMediumLowColor">#8A949E</Color>
       <Color x:Key="SystemBaseLowColor">#D8DEE1</Color>
       <Color x:Key="SystemChromeMediumColor">#FFFFFF</Color>
-      <Color x:Key="SystemChromeMediumLowColor">#F4F7F8</Color>
+      <Color x:Key="SystemChromeMediumLowColor">#FCFDFD</Color>
       <Color x:Key="SystemChromeLowColor">#FAFAFA</Color>
       <Color x:Key="SystemChromeHighColor">#E4EBEC</Color>
       <Color x:Key="SystemAltHighColor">#FFFFFF</Color>
@@ -162,8 +162,18 @@
       <!-- The tinted button's hover / pressed fill. It used to borrow SelectionBackgroundBrush; the text selection turned
            translucent so the ink under it shows through, so the button keeps this opaque step of its own. -->
       <SolidColorBrush x:Key="BrandTintHoverBrush" Color="#D7F2EF" />
+      <!-- The outline of a tinted card (the home page's mint cards): one step deeper than the tint so the card keeps an edge
+           without the neutral grey line reading as a second colour on the mint. -->
+      <SolidColorBrush x:Key="BrandTintBorderBrush" Color="#A9DCD7" />
+      <!-- Display-size brand type (the home page's wordmark): one step deeper than BrandActionBrush, because at 44px the
+           action tier reads lighter than the logo mark beside it. -->
+      <SolidColorBrush x:Key="BrandDisplayBrush" Color="#056461" />
+      <!-- A neutral action card on the panel body (the home page's grey cards): the same light step as the static
+           insets of SurfaceSubtleBrush (the light step is one value across the app). -->
+      <SolidColorBrush x:Key="CardMutedBrush" Color="#FCFDFD" />
 
-      <!-- The requested Tiffany accent (the round marker's #1B9EAA in `App.axaml`), as surfaces: the pale tint marks the
+      <!-- The requested Tiffany accent: the ink is the side-note colour (round marker, running sub-agent tab, live history dot),
+           the same in both themes; the rest are its surfaces: the pale tint marks the
            editable cells of a table, the two deeper stops are its row states. A second family rather than another step of
            the brand teal, because it is a different hue: the brand's mint reads "ours", this blue reads "this is a cell you
            can act on / the row you are acting on". -->
@@ -172,6 +182,7 @@
       <SolidColorBrush x:Key="TiffanyTintBrush" Color="#BFE7F6F8" />
       <SolidColorBrush x:Key="TiffanySelectionBrush" Color="#CFECF1" />
       <SolidColorBrush x:Key="TiffanySelectionStrongBrush" Color="#BFE5EC" />
+      <SolidColorBrush x:Key="TiffanyInkBrush" Color="#1B9EAA" />
 
       <!-- Surfaces. Window is the canvas behind everything, Card is a panel body, Sidebar is the two side panels,
            Subtle is a static inset (gutter, inline code, code block), Hover and Selected are the two row states,
@@ -183,7 +194,7 @@
            Fluent's grey and reads as a different surface from the menu it grew out of. -->
       <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#FFFFFF" />
       <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#CFD7DA" />
-      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#F4F7F8" />
+      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#FCFDFD" />
       <!-- A band inside a panel (the file panel's git rows and its scope row): one step lighter than the chrome above them,
            one step deeper than the panel body, so the band reads as part of the panel without disappearing into it. -->
       <SolidColorBrush x:Key="PanelBandBrush" Color="#F3F7F8" />
@@ -220,6 +231,9 @@
            divider and its pressed state equals the stronger outline is preserved by using the two same values. -->
       <SolidColorBrush x:Key="BorderBrush" Color="#CFD7DA" />
       <SolidColorBrush x:Key="BorderStrongBrush" Color="#C3CDD0" />
+      <!-- A divider that separates two parts of one surface rather than two surfaces (the home page's rule under the
+           wordmark): one step lighter than BorderBrush, which stays the line between panels and regions. -->
+      <SolidColorBrush x:Key="DividerSubtleBrush" Color="#E3E8EA" />
 
       <!-- Form controls take Forge's own line colours instead of Fluent's greys: the same hairline as every divider, one
            step deeper under the pointer, and the brand tier for the focused frame (whose thickness token below makes the
@@ -346,12 +360,16 @@
            cell reads apart from the inherited/empty ones the same way it does in light. -->
       <SolidColorBrush x:Key="BrandTintStrongBrush" Color="#14514D" />
       <SolidColorBrush x:Key="BrandTintHoverBrush" Color="#17413F" />
+      <SolidColorBrush x:Key="BrandTintBorderBrush" Color="#1F5F5B" />
+      <SolidColorBrush x:Key="BrandDisplayBrush" Color="#26C6C1" />
+      <SolidColorBrush x:Key="CardMutedBrush" Color="#242C2E" />
 
       <!-- The Tiffany surfaces on dark: the same three steps, kept in the bluish range above the panel body so the editable
            cells still read as a band without glowing against the window. -->
       <SolidColorBrush x:Key="TiffanyTintBrush" Color="#B3103036" />
       <SolidColorBrush x:Key="TiffanySelectionBrush" Color="#14424A" />
       <SolidColorBrush x:Key="TiffanySelectionStrongBrush" Color="#1A5158" />
+      <SolidColorBrush x:Key="TiffanyInkBrush" Color="#1B9EAA" />
 
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#121617" />
       <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#181E20" />
@@ -386,6 +404,7 @@
 
       <SolidColorBrush x:Key="BorderBrush" Color="#3A4447" />
       <SolidColorBrush x:Key="BorderStrongBrush" Color="#465256" />
+      <SolidColorBrush x:Key="DividerSubtleBrush" Color="#2C3437" />
 
       <!-- The table's own states: pressed and selected rows are the Tiffany accent, not the brand mint - the requested blue
            is what marks the row the pointer is acting on. Hover stays neutral (a row under the pointer is not a choice yet),

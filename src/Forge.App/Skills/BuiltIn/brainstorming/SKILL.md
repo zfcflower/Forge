@@ -40,12 +40,9 @@ a preference between valid designs, a requirement that is missing, a cost they s
 
 ## Phase 2: the design
 
-- Which module and which spec owns this? The specs are plain Markdown in the repository: `architecture.md` and
-  `goal-and-requirements.md` at the root, `src/<Module>/SPEC.md` per module. The read-only `spec_get`/`spec_graph`/`spec_validate` tools exist only when the orchestration is on or the
-  workspace already has specs with an `id`; otherwise `grep` and `read` find and read them, `edit` and `write` to
-  change them. New spec files start with a frontmatter block: `id` (stable, unique), `type`, `title`, `status`, and, when they
-  apply, `parent`, `depends-on`, `references`, `implements`, `covers`, `tags`. Give every spec you create an `id` so the spec
-  tools can see it.
+- Which module and which spec owns this? Specs are Markdown files with an `id` in their frontmatter, laid out the way
+  this repository's AGENTS.md says; `spec_get`/`spec_graph` read them when those tools are in your tool list, `grep`
+  and `read` otherwise. The `writing-specs` skill says how to find the owner and how to write one.
 - What is the smallest design that satisfies the product answers? Prefer extending what exists over adding a
   parallel implementation; name the code you will reuse.
 - What did you reject, and why, in one line each? A design without a rejected alternative is usually a guess.
@@ -85,7 +82,8 @@ round. Five sections, nothing else:
 - `## Unconfirmed assumptions`: each assumption with what would settle it, and who owns it.
 - `## Out of scope`: what this change deliberately does not do, so it is not smuggled in later.
 
-It is scratch, not a deliverable, and git ignores it. Move its durable content into the owning spec (step 6), then
+It is scratch, not a deliverable, and git ignores it. In step 6, load `skill {"name": "writing-specs"}` and move only its
+durable content into the owning spec - the contracts, boundaries and decisions, not the interview or the plan - then
 delete it.
 
 The design is accepted when the user approved it in an answer, or when the request itself already stated it. It is

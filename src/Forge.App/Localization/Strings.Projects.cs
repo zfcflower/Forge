@@ -31,6 +31,9 @@ internal static class ProjectStrings
     public const string NewBranchNamePlaceholderKey = "project.newBranch.namePlaceholder";
     public const string NewBranchCreateKey = "project.newBranch.create";
     public const string NewBranchCancelKey = "project.newBranch.cancel";
+    public const string NewBranchNewWorkspaceKey = "project.newBranch.newWorkspace";
+    public const string NewBranchYesKey = "project.newBranch.yes";
+    public const string NewBranchNoKey = "project.newBranch.no";
     public const string NewBranchNameRequiredKey = "project.newBranch.nameRequired";
     public const string NewBranchNameInvalidKey = "project.newBranch.nameInvalid";
     public const string NewBranchNameTakenKey = "project.newBranch.nameTaken";
@@ -126,6 +129,9 @@ internal static class ProjectStrings
         Loc.Register(NewBranchNamePlaceholderKey, "分支名称", "Branch name");
         Loc.Register(NewBranchCreateKey, "创建", "Create");
         Loc.Register(NewBranchCancelKey, "取消", "Cancel");
+        Loc.Register(NewBranchNewWorkspaceKey, "是否新建工作区开始工作", "Start in a new workspace");
+        Loc.Register(NewBranchYesKey, "是", "Yes");
+        Loc.Register(NewBranchNoKey, "否", "No");
         Loc.Register(NewBranchNameRequiredKey, "请输入分支名称", "Enter a branch name");
         Loc.Register(NewBranchNameInvalidKey, "不是合法的分支名", "Not a valid branch name");
         Loc.Register(NewBranchNameTakenKey, "已有同名分支", "A branch with that name already exists");

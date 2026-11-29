@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 using Forge.App.Logging;
 using Forge.App.Services;
 using Forge.App.Views;
@@ -22,6 +23,9 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 
     /// <summary>Links that come from inline code that merely looks like a path: they only count once the file exists.</summary>
     private readonly HashSet<string> probed = [];
+
+    /// <summary>The runs of those paths, styled as links once the file is found (see <see cref="StyleLivePathsAsync"/>).</summary>
+    private readonly List<(Run Run, string Path)> pathRuns = [];
 
     protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
 
@@ -40,10 +44,44 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     {
         links.Clear();
         probed.Clear();
+        pathRuns.Clear();
         var collection = new InlineCollection();
         var position = 0;
         AddInlines(collection, source, ref position, bold: false);
         Inlines = collection;
+        if (this.IsAttachedToVisualTree())
+        {
+            _ = StyleLivePathsAsync();
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _ = StyleLivePathsAsync();
+    }
+
+    /// <summary>
+    /// An inline code path that opens on a click reads as a link: the link colour and an underline, the same as a Markdown link.
+    /// Only a path whose file exists gets it - existence needs the session's workspace, so this runs once the block is in the
+    /// tree, and a block rebuilt in the meantime keeps its own runs.
+    /// </summary>
+    private async Task StyleLivePathsAsync()
+    {
+        var inlines = Inlines;
+        foreach (var (run, path) in pathRuns.ToArray())
+        {
+            if (await LinkLauncher.ExistsAsync(this, path).ConfigureAwait(true) && ReferenceEquals(Inlines, inlines))
+            {
+                StyleAsLink(run);
+            }
+        }
+    }
+
+    private void StyleAsLink(Inline inline)
+    {
+        inline.TextDecorations = Decorations(Avalonia.Media.TextDecorationLocation.Underline);
+        inline.Bind(TextElement.ForegroundProperty, this.GetResourceObservable("BrandActionBrush"));
     }
 
     private void AddInlines(InlineCollection target, IReadOnlyList<MdInline> source, ref int position, bool bold)
@@ -66,6 +104,7 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                     {
                         links.Add((position, position + inline.Text.Length, inline.Text));
                         probed.Add(inline.Text);
+                        pathRuns.Add((run, inline.Text));
                     }
 
                     position += inline.Text.Length;
@@ -124,8 +163,8 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                 case MdInlineKind.Link:
                 case MdInlineKind.Image:
                 {
-                    var span = new Span { TextDecorations = Decorations(Avalonia.Media.TextDecorationLocation.Underline) };
-                    span.Bind(TextElement.ForegroundProperty, this.GetResourceObservable("BrandActionBrush"));
+                    var span = new Span();
+                    StyleAsLink(span);
                     var start = position;
                     AddInlines(span.Inlines, inline.Children ?? [], ref position, bold);
                     if (inline.Url is { Length: > 0 } url)

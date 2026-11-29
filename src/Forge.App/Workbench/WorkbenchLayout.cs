@@ -87,6 +87,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     /// <param name="specs">View model of the spec tree tab.</param>
     /// <param name="generalContent">View model of the general-chats panel, stacked above the projects panel; null leaves the panel out.</param>
     /// <param name="problems">View model of the problems tab, after the spec tree; null leaves the tab out (hosts without an editor layer).</param>
+    /// <param name="home">What the main group shows while it has no tab (the home page); null leaves it blank.</param>
     public WorkbenchLayout(
         object projectContent,
         object filesContent,
@@ -95,7 +96,8 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         object review,
         object specs,
         object? generalContent = null,
-        object? problems = null)
+        object? problems = null,
+        object? home = null)
     {
         // Before any tab exists: the inspector group's heading names the tabs it holds, and it is built a few lines down.
         hasProblemsTab = problems is not null;
@@ -109,7 +111,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
             CanPin = true,
         };
 
-        mainTabs = new TabGroupModel(WorkbenchIds.MainTabs, RegionRole.Main, ShellStrings.DocumentsTitle);
+        mainTabs = new TabGroupModel(WorkbenchIds.MainTabs, RegionRole.Main, ShellStrings.DocumentsTitle) { Content = home };
 
         bottomTabs = new TabGroupModel(WorkbenchIds.BottomTabs, RegionRole.Main, ShellStrings.SubAgentsTitle);
 

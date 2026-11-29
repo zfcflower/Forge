@@ -37,7 +37,7 @@
          white behind them, while the straight part of its top border is the seam between the zones. Its left, right and
          bottom borders land on the same pixels as the white panel's, so the outline stays one straight line per side. -->
     <Style Selector="Border.composer-body">
-      <Setter Property="Background" Value="{DynamicResource SurfaceInputBrush}" />
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
       <Setter Property="CornerRadius" Value="10" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
