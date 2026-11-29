@@ -45,7 +45,7 @@ internal sealed record AgentRuntimeServices(
 
     /// <summary>
     /// The prompt template store. A session resolves a snapshot from it (for its worktree) when its agent host is built:
-    /// the system slot, the agent kinds and the compaction prompt then stay fixed for that host. Null without the composition root: the
+    /// the system slot and the agent kinds then stay fixed for that host. Null without the composition root: the
     /// compiled-in texts are used.
     /// </summary>
     public Prompts.PromptTemplateService? PromptTemplates { get; set; }
@@ -1331,17 +1331,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     // --- compaction (feature B) ---
     /// <summary>
-    /// Manual compaction of the root context (<c>/compact [focus]</c>, the context gauge): ignores the threshold and the
-    /// automatic-compaction switch, keeps the newest few turns verbatim, passes <paramref name="instructions"/> to
-    /// deterministic folding and re-enables automatic compaction. Returns null when nothing could be folded.
+    /// Manual folding of the root context (<c>/compact</c>, the context gauge): ignores the threshold and the
+    /// automatic-folding switch and keeps the newest few turns verbatim. Returns null when nothing could be folded.
     /// Throws <see cref="InvalidOperationException"/> while a turn runs (the caller offers it only when the session is
     /// idle).
     /// </summary>
-    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, CancellationToken ct) =>
-        await CompactNowAsync(sink, null, ct).ConfigureAwait(false);
-
-    /// <inheritdoc cref="CompactNowAsync(Action{AgentEvent}, CancellationToken)"/>
-    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, string? instructions, CancellationToken ct)
+    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
@@ -1357,7 +1352,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         try
         {
-            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), instructions, ct), CancellationToken.None)
+            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), ct), CancellationToken.None)
                 .ConfigureAwait(false);
         }
         finally

@@ -60,19 +60,26 @@ public sealed record AgentOptions
     /// </summary>
     public CompactionPolicy Compaction { get; init; } = new();
 
-    /// <summary>Tool output longer than this many characters moves into the artifact store.</summary>
-    public int ArtifactThresholdChars { get; init; } = 32_000;
+    /// <summary>
+    /// Output of a tool that does not bound itself, longer than this many characters, moves into the artifact store. 16,000:
+    /// the lowest threshold whose extra read-back requests stay within a few percent of the best one across every read-back rate
+    /// a model plausibly has, replayed over 186 real tool results of this repository's agent sessions (see forge-core
+    /// "转存阈值"). Self-bounding tools (<see cref="IBoundedOutputTool"/>) are not governed by it: their rest costs a continuation
+    /// of the same tool, not a second tool, and a model that asked for a file wants the file.
+    /// </summary>
+    public int ArtifactThresholdChars { get; init; } = 16_000;
 
     public int ArtifactPreviewChars { get; init; } = 2_000;
 
     /// <summary>
-    /// How many characters of tool output one turn may add to its context before the loop starts shrinking each further call,
-    /// and zero or less for no budget. It exists because the finished turns are already out of the request (the managed view
+    /// How many tokens of tool output (the loop's own estimate: text by script, a flat cost per image) one turn may add to its
+    /// context before the loop starts shrinking each further call, and zero or less for no budget. Tokens, not characters: the
+    /// same 16,000 are four times as many Latin characters and only about 1.6 times as many Chinese ones. It exists because the finished turns are already out of the request (the managed view
     /// carries one entry per turn, never a raw tool result), so a long single turn is the only place tool output can pile up
     /// with nothing able to fold it away. A spent budget does not copy anything to an artifact and does not rewrite a result
     /// that is already in the turn: the next call simply gets less room and keeps saying where to continue.
     /// </summary>
-    public int TurnToolOutputChars { get; init; } = 64_000;
+    public int TurnToolOutputTokens { get; init; } = 16_000;
 
     /// <summary>
     /// Whether a tool result's images may be sent to the model, asked once per request so the settings switch applies from

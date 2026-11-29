@@ -71,7 +71,10 @@ public sealed class TurnLedgerLoopTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<TurnLedgerEntry>> ListAsync(string sessionId, CancellationToken ct) =>
+        public Task<IReadOnlyList<TurnLedgerEntry>> ListLiveAsync(string sessionId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TurnLedgerEntry>>([]);
+
+        public Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<TurnLedgerEntry>>([]);
 
         public Task<TurnLedgerEntry?> GetAsync(string sessionId, long turnSequence, CancellationToken ct) =>
@@ -245,7 +248,8 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Func<int, ChatMessage> script,
         RecordingLedger? ledger = null,
         ISessionStore? store = null,
-        IEnumerable<ITool>? tools = null)
+        IEnumerable<ITool>? tools = null,
+        AgentOptions? options = null)
     {
         var provider = new ScriptedProvider(script);
         var actualLedger = ledger ?? new RecordingLedger();
@@ -256,6 +260,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
             Layers = new PromptLayers("sys", null, null),
             Store = store,
             TurnLedger = actualLedger,
+            Options = options ?? new AgentOptions(),
         });
         return (host, host.CreateRoot("session-ledger", workspace), provider, actualLedger);
     }
@@ -282,23 +287,16 @@ public sealed class TurnLedgerLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_label_or_receipt_marker_the_model_copied_from_its_history_is_not_stored_with_the_reply()
+    public async Task A_reply_is_stored_whole_even_when_it_contains_a_conclusion_line_or_an_evidence_tag()
     {
-        // Measured on a real session: the model read the harness's shapes under its own earlier answers and wrote them
-        // again, with invented numbers. The row keeps the words alone, so the entry never shows a second label or receipt.
-        var replies = new[]
-        {
-            "**Conclusion**:\nGreeted you, nothing changed.",
-            "Hi again! 👋  <evidence turn=2 seq=5-8>\n\n<evidence turn=2 seq=5-6>",
-        };
-        var (host, root, provider, ledger) = Host(index => Says(replies[index - 1]));
+        // The harness writes neither shape into history any more, so a reply that happens to contain them is the model's own
+        // words: nothing before a "**Conclusion**:" line and nothing around an <evidence> tag may be dropped.
+        var reply = "Found two causes.\n\n**Conclusion**:\nThe guard was missing; see <evidence> in the report.";
+        var (host, root, provider, ledger) = Host(_ => Says(reply));
 
-        await RunTurnAsync(host, root, provider, "turn one", TestContext.Current.CancellationToken);
-        await RunTurnAsync(host, root, provider, "turn two", TestContext.Current.CancellationToken);
+        await RunTurnAsync(host, root, provider, "why", TestContext.Current.CancellationToken);
 
-        Assert.Equal(
-            ["Greeted you, nothing changed.", "Hi again! 👋"],
-            ledger.Completions.Select(static completion => completion.ConclusionText));
+        Assert.Equal(reply, Assert.Single(ledger.Completions).ConclusionText);
     }
 
     [Fact]
@@ -335,9 +333,8 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Single(events.OfType<AgentFailed>());
         var completion = Assert.Single(ledger.Completions);
         // The turn failed before its first delta, so the text it produced is empty - a harness-terminated turn is never
-        // recorded from whatever text the instance happened to hold.
-        Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
-        Assert.Equal(string.Empty, completion.ConclusionText);
+        // recorded from whatever text the instance happened to hold - and the row says the turn did not finish on its own.
+        Assert.Equal(TurnLedgerStatus.Failed, completion.Status);
         Assert.Equal(string.Empty, completion.ConclusionText);
     }
 
@@ -361,12 +358,32 @@ public sealed class TurnLedgerLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_run_that_streamed_one_request_and_died_in_the_next_settles_with_the_whole_runs_text()
+    public async Task A_run_that_dies_in_a_request_that_said_nothing_keeps_what_the_request_before_it_said()
     {
-        // Request one streams words and calls a tool; request two streams its own words and then dies, and its BeginText
-        // has already wiped the display buffer a settle could read. The row carries both requests' words, in order: a
-        // settle reading the current request's buffer, or the instance's committed answer (the display fallback, which
-        // still holds request one's), would come back with one half of them only.
+        // Request one speaks and calls a tool; request two only calls a tool again and then dies. The display buffer a settle
+        // could read was wiped by request two's start, and the instance's committed answer (the display fallback) is not this
+        // run's own: the row must carry request one's words, as the last this run said.
+        var read = new ScriptedReadTool();
+        var first = new ChatMessage(
+            MessageRole.Assistant,
+            [new TextBlock("Reading the spec first."), new ToolCallBlock("c1", "read", "{\"path\":\"missing/spec.md\"}")]);
+        var second = new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "read", "{\"path\":\"missing/other.md\"}")]);
+        var (host, root, provider, ledger) = Host(index => index == 1 ? first : second, tools: [read]);
+        provider.FailAfterStreamingCall = 2;
+
+        var events = await RunTurnAsync(host, root, provider, "read then fail", TestContext.Current.CancellationToken);
+
+        Assert.Single(events.OfType<AgentFailed>());
+        var completion = Assert.Single(ledger.Completions);
+        Assert.Equal(TurnLedgerStatus.Failed, completion.Status);
+        Assert.Equal("Reading the spec first.", completion.ConclusionText);
+    }
+
+    [Fact]
+    public async Task A_run_that_dies_while_speaking_settles_with_that_request_alone_not_glued_to_the_earlier_ones()
+    {
+        // The earlier request's words and the dying request's words are two statements; gluing them ("…first.Still going.")
+        // would hand the next turn a sentence nobody wrote.
         var read = new ScriptedReadTool();
         var first = new ChatMessage(
             MessageRole.Assistant,
@@ -374,13 +391,52 @@ public sealed class TurnLedgerLoopTests : IDisposable
         var (host, root, provider, ledger) = Host(index => index == 1 ? first : Says("Still going."), tools: [read]);
         provider.FailAfterStreamingCall = 2;
 
-        var events = await RunTurnAsync(host, root, provider, "read then fail", TestContext.Current.CancellationToken);
+        await RunTurnAsync(host, root, provider, "read then fail", TestContext.Current.CancellationToken);
+
+        var completion = Assert.Single(ledger.Completions);
+        Assert.Equal(TurnLedgerStatus.Failed, completion.Status);
+        Assert.Equal("Still going.", completion.ConclusionText);
+    }
+
+    [Fact]
+    public async Task A_turn_that_runs_out_of_requests_is_settled_as_limit_with_what_it_last_said()
+    {
+        var read = new ScriptedReadTool();
+        var (host, root, provider, ledger) = Host(
+            index => new ChatMessage(
+                MessageRole.Assistant,
+                [new TextBlock($"Step {index}."), new ToolCallBlock($"c{index}", "read", $"{{\"path\":\"f{index}.md\"}}")]),
+            tools: [read],
+            options: new AgentOptions { MaxTurns = 2 });
+
+        var events = await RunTurnAsync(host, root, provider, "keep going", TestContext.Current.CancellationToken);
 
         Assert.Single(events.OfType<AgentFailed>());
         var completion = Assert.Single(ledger.Completions);
-        Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
-        Assert.Equal("Reading the spec first.Still going.", completion.ConclusionText);
-        Assert.Equal("Reading the spec first.Still going.", completion.ConclusionText);
+        Assert.Equal(TurnLedgerStatus.Limit, completion.Status);
+        Assert.Equal("Step 2.", completion.ConclusionText);
+    }
+
+    [Fact]
+    public async Task A_turn_the_harness_stops_for_asking_the_same_thing_is_settled_as_stalled_with_the_stop_note_once()
+    {
+        // The same batch again and again is "no new evidence": the loop ends the turn with a note that already quotes what the
+        // run last said, so the row must hold that note and not the model's words a second time.
+        var read = new ScriptedReadTool();
+        var (host, root, provider, ledger) = Host(
+            _ => new ChatMessage(
+                MessageRole.Assistant,
+                [new TextBlock("Looking again."), new ToolCallBlock("c", "read", "{\"path\":\"same.md\"}")]),
+            tools: [read],
+            options: new AgentOptions { NoEvidenceTurnLimit = 2 });
+
+        await RunTurnAsync(host, root, provider, "loop", TestContext.Current.CancellationToken);
+
+        var completion = Assert.Single(ledger.Completions);
+        Assert.Equal(TurnLedgerStatus.Stalled, completion.Status);
+        Assert.Equal(
+            "Looking again.\n\n[stopped: 2 consecutive turns returned no new evidence (every search matched nothing). Partial result above.]",
+            completion.ConclusionText);
     }
 
     [Fact]
@@ -501,7 +557,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Equal(TurnLedgerStatus.Settled, ledger.Completions[0].Status);
         var cancelled = ledger.Completions[1];
         Assert.Equal(2, cancelled.TurnSequence);
-        Assert.Equal(TurnLedgerStatus.Settled, cancelled.Status);
+        Assert.Equal(TurnLedgerStatus.Cancelled, cancelled.Status);
         Assert.Equal(string.Empty, cancelled.ConclusionText);
         // No row carries turn one's text twice: only the row of the turn that wrote it.
         Assert.Equal(1, ledger.Completions.Count(row => row.ConclusionText == ReceivedAnswer));
@@ -532,7 +588,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Equal("the task", Assert.IsType<TextBlock>(Assert.Single(opening.Message.Content)).Text);
         var completion = Assert.Single(ledger.Completions);
         Assert.Equal(1, completion.TurnSequence);
-        Assert.Equal(TurnLedgerStatus.Settled, completion.Status);
+        Assert.Equal(TurnLedgerStatus.Cancelled, completion.Status);
         Assert.Equal(string.Empty, completion.ConclusionText);
     }
 }

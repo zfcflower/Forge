@@ -1,16 +1,30 @@
-using System.Text;
-
 namespace Forge.Abstractions;
 
 /// <summary>
-/// How far a turn's ledger row has got. A turn always has exactly one row: <see cref="Pending"/> is what the loop writes
-/// before the turn runs, <see cref="Settled"/> is what it becomes when the turn ends. The row records what a turn came from
-/// and what it produced - it makes no claim about the reply's shape, because the harness asks the model for none.
+/// How a turn's ledger row ended. A turn always has exactly one row: <see cref="Pending"/> is what the loop writes before the
+/// turn runs, and the row leaves it exactly once, for the state the turn ended in. The row records what a turn came from and
+/// what it produced - it makes no claim about the reply's shape, because the harness asks the model for none; the only thing
+/// it says about the end is whether the turn finished on its own, because a reply the run was cut off in reads as a finished
+/// one to a model that was not told.
 /// </summary>
 public enum TurnLedgerStatus
 {
     Pending,
+
+    /// <summary>The model answered without asking for another tool: the reply is its own ending.</summary>
     Settled,
+
+    /// <summary>The user stopped the turn; the reply is what it had said so far.</summary>
+    Cancelled,
+
+    /// <summary>The turn ended on an error (a provider failure, a throw); the reply is what it had said so far.</summary>
+    Failed,
+
+    /// <summary>The turn used up its request budget; the reply is what it had said so far.</summary>
+    Limit,
+
+    /// <summary>The harness stopped a run that kept asking the same question; the reply carries the stop note.</summary>
+    Stalled,
 }
 
 /// <summary>
@@ -41,8 +55,8 @@ public sealed record TurnEvidence(
 
 /// <summary>One stored ledger row: the whole of what a single task turn is reduced to.</summary>
 /// <param name="TaskText">The turn's opening user message, verbatim.</param>
-/// <param name="ConclusionText">The model's reply as the entry renders it: what the turn streamed, with a conclusion label
-/// the reply echoed removed. Empty only when the reply was. The messages themselves stay in the session store.</param>
+/// <param name="ConclusionText">The model's reply as the entry renders it: the reply as the turn ended it, trimmed. Empty only when
+/// the reply was. The messages themselves stay in the session store.</param>
 public sealed record TurnLedgerEntry(
     string SessionId,
     long TurnSequence,
@@ -127,8 +141,18 @@ public interface ITurnLedgerStore
     /// </summary>
     Task CompleteAsync(TurnLedgerCompletion completion, CancellationToken ct);
 
-    /// <summary>Every row of one session, oldest turn first.</summary>
-    Task<IReadOnlyList<TurnLedgerEntry>> ListAsync(string sessionId, CancellationToken ct);
+    /// <summary>
+    /// Every row of one session, oldest turn first, in the form the managed view needs: a folded row comes back with its
+    /// numbers (turn, seq range, status) but none of its text, because the fold block names a range and renders no content.
+    /// The text of folded turns is one <see cref="ListRangeAsync"/> away.
+    /// </summary>
+    Task<IReadOnlyList<TurnLedgerEntry>> ListLiveAsync(string sessionId, CancellationToken ct);
+
+    /// <summary>
+    /// The rows of turns <paramref name="fromTurn"/> through <paramref name="toTurn"/> (open-ended when null), whole and oldest
+    /// first, at most <paramref name="maxTurns"/> of them: what <c>read_context</c> reads back, folded turns included.
+    /// </summary>
+    Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct);
 
     /// <summary>
     /// One page of a session's rows, for a window that opens on the newest turns and reads older ones as the reader scrolls:
@@ -151,110 +175,9 @@ public interface ITurnLedgerStore
     Task MarkFoldedAsync(string sessionId, long throughTurn, CancellationToken ct);
 }
 
-/// <summary>
-/// The entry's own vocabulary: the two labels the harness writes around a finished turn, and the tolerant read-back of an
-/// answer that still carries one of its own. Nothing here is asked of the model - a reply is free-form - so these strings are
-/// the contract between the entry renderer (Core) and the two observation windows (App), in one place rather than restated
-/// at each end.
-/// </summary>
+/// <summary>The entry's one fixed word: what an empty task or reply renders as, so no request carries an empty message.</summary>
 public static class TurnReportTemplate
 {
-    /// <summary>The bold label that opens the human-readable answer in what the model reads (and in what the harness appends
-    /// to history): markdown emphasis rather than a heading, so it renders inline and cannot be mistaken for a section a
-    /// reply has to write itself.</summary>
-    public const string ConclusionLabel = "**Conclusion**:";
-
-    /// <summary>
-    /// The answer with its own vestiges of the harness's shape removed: a conclusion label or heading it echoed, and any
-    /// stand-alone receipt line it copied. The reply is free-form, but a model that reads finished turns in its own history
-    /// reproduces what it reads - measured: an <c>&lt;evidence …&gt;</c> line copied back with an invented <c>seq=</c>, which
-    /// would then be rendered again next to the real one. Only a line of exactly such a label, or a line that is nothing but a
-    /// receipt marker, counts.
-    /// </summary>
-    public static string UnwrapConclusion(string answer)
-    {
-        ArgumentNullException.ThrowIfNull(answer);
-        var at = LastOwnLine(answer, ConclusionLabel);
-        var body = at < 0 ? answer : answer[(at + ConclusionLabel.Length)..];
-        return StripReceipts(body).Trim();
-    }
-
-    /// <summary>
-    /// Every receipt marker removed, wherever it sits: the model sometimes copies one into the middle of its own sentence
-    /// ("Hi again! 👋  <evidence …>"), so this cuts the marker out and leaves the words around it alone.
-    /// </summary>
-    private static string StripReceipts(string text)
-    {
-        if (text.IndexOf("evidence", StringComparison.Ordinal) < 0)
-        {
-            return text;
-        }
-
-        var builder = new StringBuilder(text.Length);
-        var index = 0;
-        while (index < text.Length)
-        {
-            var comment = text.IndexOf("<!-- evidence", index, StringComparison.Ordinal);
-            var tag = text.IndexOf("<evidence", index, StringComparison.Ordinal);
-            var at = comment < 0 ? tag : tag < 0 ? comment : Math.Min(comment, tag);
-            if (at < 0)
-            {
-                builder.Append(text, index, text.Length - index);
-                break;
-            }
-
-            builder.Append(text, index, at - index);
-            var isComment = comment >= 0 && comment == at;
-            var close = isComment
-                ? text.IndexOf("-->", at, StringComparison.Ordinal)
-                : text.IndexOf('>', at);
-            if (close < 0)
-            {
-                builder.Append(text, at, text.Length - at);
-                break;
-            }
-
-            index = close + (isComment ? 3 : 1);
-            // The marker usually ends a line: the spaces in front of it go with it.
-            while (builder.Length > 0 && (builder[^1] == ' ' || builder[^1] == '	'))
-            {
-                builder.Length--;
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>The last index of <paramref name="token"/> standing alone on its own line, or -1.</summary>
-    private static int LastOwnLine(string text, string token)
-    {
-        var at = text.LastIndexOf(token, StringComparison.Ordinal);
-        while (at >= 0)
-        {
-            if (IsOwnLine(text, at, token.Length))
-            {
-                return at;
-            }
-
-            at = at == 0 ? -1 : text.LastIndexOf(token, at - 1, StringComparison.Ordinal);
-        }
-
-        return -1;
-    }
-
-    /// <summary>True when the text at <paramref name="at"/> starts its own line and ends it (ignoring trailing blanks).</summary>
-    private static bool IsOwnLine(string text, int at, int length)
-    {
-        var lineStart = at == 0 || text[at - 1] == '\n';
-        var end = at + length;
-        while (end < text.Length && (text[end] == ' ' || text[end] == '\t'))
-        {
-            end++;
-        }
-
-        return lineStart && (end == text.Length || text[end] == '\r' || text[end] == '\n');
-    }
-
-    /// <summary>What an empty value reads as; the parser treats it the same as an omitted key.</summary>
+    /// <summary>What an empty value reads as.</summary>
     public const string EmptyValue = "—";
 }

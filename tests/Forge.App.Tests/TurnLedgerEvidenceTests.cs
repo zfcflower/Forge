@@ -68,6 +68,17 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
     }
 
     [Fact]
+    public void A_moved_file_is_changed_at_both_ends()
+    {
+        var evidence = new TurnLedgerEvidence();
+        evidence.Collect(
+            [new ToolCallBlock("c1", "move", """{"from":"old/a.cs","to":"new/a.cs"}""")],
+            [new ToolResultBlock("c1", "moved", IsError: false)]);
+
+        Assert.Equal(["new/a.cs", "old/a.cs"], evidence.ChangedFiles);
+    }
+
+    [Fact]
     public void A_message_preview_is_one_line_cut_at_eighty_characters_and_the_opening_message_is_left_out()
     {
         var steer = "use the\n  other parser " + new string('x', 200);

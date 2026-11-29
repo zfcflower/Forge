@@ -98,7 +98,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         // One turn keeps exactly one row: the second begin neither reset the first nor added a second, and it answers
         // the number the row already has - a retried begin never leaves the caller guessing at a new one.
         Assert.Equal(1, answered);
-        var rows = await store.ListAsync(Session, CancellationToken.None);
+        var rows = await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None);
         var rowAgain = Assert.Single(rows);
         Assert.Equal(1, rowAgain.TurnSequence);
     }
@@ -134,7 +134,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
             },
             CancellationToken.None);
 
-        var row = Assert.Single(await store.ListAsync(Session, CancellationToken.None));
+        var row = Assert.Single(await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None));
         Assert.Equal(1, row.TurnSequence);
         Assert.Equal(TurnLedgerStatus.Settled, row.Status);
         Assert.Equal("the task text of a turn whose begins both failed", row.TaskText);
@@ -158,8 +158,48 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         // Another session's rows are not this session's timeline.
         await store.BeginAsync(Begin(9) with { SessionId = "s2" }, CancellationToken.None);
 
-        var rows = await store.ListAsync(Session, CancellationToken.None);
+        var rows = await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None);
         Assert.Equal([1L, 2L, 3L], rows.Select(static row => row.TurnSequence));
+    }
+
+    [Fact]
+    public async Task The_live_list_keeps_a_folded_turns_numbers_but_not_its_text_and_a_range_reads_it_whole()
+    {
+        await using var store = new SqliteTurnLedgerStore(dir);
+        foreach (var turn in new long[] { 1, 2, 3 })
+        {
+            await store.BeginAsync(Begin(turn, task: $"task {turn}"), CancellationToken.None);
+            await store.CompleteAsync(Completion(turn, conclusion: $"answer {turn}", answerSeq: turn * 10, toSeq: turn * 10), CancellationToken.None);
+        }
+
+        await store.MarkFoldedAsync(Session, 2, CancellationToken.None);
+
+        var live = await store.ListLiveAsync(Session, CancellationToken.None);
+        Assert.Equal(
+            [(1L, true, "", "", 10L), (2L, true, "", "", 20L), (3L, false, "task 3", "answer 3", 30L)],
+            live.Select(static row => (row.TurnSequence, row.Folded, row.TaskText, row.ConclusionText, row.ToSeq)));
+        Assert.All(live.Take(2), static row => Assert.Empty(row.ReadFiles));
+
+        // The text of a folded turn is still stored: a range reads it back, whole, and stops at the cap it was given.
+        var range = await store.ListRangeAsync(Session, 1, 2, int.MaxValue, CancellationToken.None);
+        Assert.Equal(
+            [("task 1", "answer 1"), ("task 2", "answer 2")],
+            range.Select(static row => (row.TaskText, row.ConclusionText)));
+        Assert.Equal([2L], (await store.ListRangeAsync(Session, 2, null, 1, CancellationToken.None)).Select(static row => row.TurnSequence));
+    }
+
+    [Theory]
+    [InlineData(TurnLedgerStatus.Cancelled)]
+    [InlineData(TurnLedgerStatus.Failed)]
+    [InlineData(TurnLedgerStatus.Limit)]
+    [InlineData(TurnLedgerStatus.Stalled)]
+    public async Task A_turn_that_did_not_finish_on_its_own_keeps_how_it_ended(TurnLedgerStatus status)
+    {
+        await using var store = new SqliteTurnLedgerStore(dir);
+        await store.BeginAsync(Begin(1), CancellationToken.None);
+        await store.CompleteAsync(Completion(1) with { Status = status }, CancellationToken.None);
+
+        Assert.Equal(status, Assert.Single(await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None)).Status);
     }
 
     [Fact]
@@ -179,7 +219,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         // its insert share one transaction is a property of the write the code makes, not something this test observes.
         Assert.Equal(
             [1L, 2L, 9L, 10L],
-            (await store.ListAsync(Session, CancellationToken.None)).Select(static row => row.TurnSequence));
+            (await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None)).Select(static row => row.TurnSequence));
     }
 
     [Fact]
@@ -188,7 +228,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         await using var store = new SqliteTurnLedgerStore(dir);
         await store.CompleteAsync(Completion(0) with { TurnSequence = null }, CancellationToken.None);
 
-        var row = Assert.Single(await store.ListAsync(Session, CancellationToken.None));
+        var row = Assert.Single(await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None));
         Assert.Equal(1, row.TurnSequence);
         Assert.Equal(TurnLedgerStatus.Settled, row.Status);
         // Born settled: only the opener knows the task text, and the begin never landed.

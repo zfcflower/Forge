@@ -78,8 +78,8 @@ internal static class ToolsLimitsStrings
             "Artifact spill threshold (characters)");
         Loc.Register(
             SpillHintKey,
-            "工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回。默认 32000。改动在下一个会话宿主生效。",
-            "A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. Default 32000. A change applies to the next session host.");
+            "工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回。只管不自限长度的工具（bash、web、MCP 等）；read/grep/ls/find 自己分页。默认 16000。改动在下一个会话宿主生效。",
+            "A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. Applies to tools that do not bound themselves (bash, web, MCP…); read/grep/ls/find page on their own. Default 16000. A change applies to the next session host.");
         Loc.Register(
             PreviewKey,
             "artifact 预览（字符）",

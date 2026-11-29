@@ -162,9 +162,9 @@ public interface ITool
 }
 
 /// <summary>
-/// A tool that bounds its own result well below the loop's spill threshold and tells the model how to continue (<c>read</c>
-/// does: a character cap plus the offset to resume from). The loop never moves such a result into an artifact, so the model
-/// is not sent to a second tool just to read what the first one already cut to size.
+/// A tool that bounds its own result and tells the model how to continue (<c>read</c> does: a character cap plus the offset to
+/// resume from). The loop never moves such a result into an artifact, so the model is not sent to a second tool just to read
+/// what the first one already cut to size; the spill threshold does not govern it.
 /// </summary>
 public interface IBoundedOutputTool : ITool
 {

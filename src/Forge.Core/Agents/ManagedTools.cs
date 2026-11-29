@@ -71,16 +71,12 @@ public sealed class ReadContextTool : ITool
             return new ToolResult("This agent has no session to read.", IsError: true);
         }
 
-        var rows = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
+        // One past the cap, so "more turns in this range" is known without reading the rest.
+        var rows = await store.ListRangeAsync(context.SessionId, fromTurn, toTurn, MaxTurns + 1, ct).ConfigureAwait(false);
         var builder = new StringBuilder(4096);
         var count = 0;
         foreach (var row in rows)
         {
-            if (row.TurnSequence < fromTurn || (toTurn is { } limit && row.TurnSequence > limit))
-            {
-                continue;
-            }
-
             if (count == MaxTurns || builder.Length >= MaxOutputChars)
             {
                 builder.Append("\n[more turns in this range; narrow it]");
@@ -162,7 +158,8 @@ public sealed class EvidenceReceiptTool : ITool
                 : new ToolResult(ManagedContext.RenderReceipt(one));
         }
 
-        var rows = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
+        // Only the turn in flight can be unsettled, so the newest two rows hold the newest finished one.
+        var rows = (await store.ListPageAsync(context.SessionId, long.MaxValue, 2, ct).ConfigureAwait(false)).Rows;
         for (var index = rows.Count - 1; index >= 0; index--)
         {
             if (rows[index].Status != TurnLedgerStatus.Pending)
