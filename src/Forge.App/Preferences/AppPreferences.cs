@@ -45,10 +45,9 @@ internal sealed class AppPreferences : ObservableObject
     public const double MinFontSize = 9;
     public const double MaxFontSize = 28;
     /// <summary>
-    /// The interface starts on the system <c>Segoe UI</c> chain rather than the embedded Inter: Inter reads visibly
-    /// larger at the same pixel size because of its bigger x-height. Inter still ships with the app
-    /// (<c>WithInterFont()</c> registers its collection as <c>fonts:Inter</c>), so <c>fonts:Inter#Inter</c> stays a valid
-    /// choice — a bare <c>Inter</c> only matches an OS-installed font and would silently fall through to the next family.
+    /// Both chains name fonts that ship with the OS: the app embeds no font of its own, so a family typed into the
+    /// appearance settings has to come from the system catalog (<c>SystemFontCatalog</c>) or from the OS defaults these
+    /// chains end in.
     /// </summary>
     public const string DefaultUiFontFamily = "Segoe UI, PingFang SC, Microsoft YaHei, sans-serif";
     public const string DefaultCodeFontFamily = "Consolas, Cascadia Mono, Menlo, monospace";

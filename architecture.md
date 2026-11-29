@@ -104,7 +104,7 @@ agent-framework、MCP、编辑器/Git 及其他成熟三方包,均只取有用�
 
 | 库 | 版本 | 用在 | 约束 |
 |---|---|---|---|
-| Avalonia、Avalonia.Desktop、Avalonia.Themes.Fluent、Avalonia.Fonts.Inter | 12.2.0 | `Forge.App` | UI;12.2 是功能版(Fluent2 主题为独立包、未引入),本仓仍用 `FluentTheme` |
+| Avalonia、Avalonia.Desktop、Avalonia.Themes.Fluent | 12.2.0 | `Forge.App` | UI;12.2 是功能版(Fluent2 主题为独立包、未引入),本仓仍用 `FluentTheme`;字体一律取自系统(不引 `Avalonia.Fonts.Inter`) |
 | Avalonia.AvaloniaEdit、AvaloniaEdit.TextMate(含其传递的 TextMateSharp 语法包) | 12.0.0 | `Forge.App` | 编辑器与 diff |
 | Microsoft.Data.Sqlite | 11.* | 会话存储 | 含原生二进制,AOT 靠实测背书 |
 | Microsoft.CodeAnalysis.CSharp(.Scripting) | 5.* | `ExtensionHost`、`PluginWorker` 等 JIT 侧 | 不进入主程序 |

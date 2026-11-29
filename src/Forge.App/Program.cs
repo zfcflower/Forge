@@ -46,7 +46,6 @@ internal static class Program
             .With(new Win32PlatformOptions { OverlayPopups = true, RenderingMode = Environment.GetEnvironmentVariable("FORGE_RENDER") == "soft" ? [Win32RenderingMode.Software] : [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software] })
             .With(new X11PlatformOptions { OverlayPopups = true })
             .With(new AvaloniaNativePlatformOptions { OverlayPopups = true })
-            .WithInterFont()
             .LogToForge();
 
     /// <summary>Like <c>LogToTrace</c>, set while the builder is configured so setup-time warnings are kept too.</summary>
