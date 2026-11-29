@@ -15,6 +15,8 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     private int guideMask;
     private bool isExpanded;
     private bool isSelectedFile;
+    private bool isPicked;
+    private bool untracked;
 
     public ChangedTreeNodeViewModel(
         string name,
@@ -69,15 +71,86 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public Geometry Icon => IsDirectory ? (isExpanded ? TreeIcons.FolderOpen : TreeIcons.Folder) : TreeIcons.File;
 
-    public string Badge => File?.Badge ?? string.Empty;
+    /// <summary>The file's repository-relative path (what git status and the dock call it), or null for a folder.</summary>
+    public string? Key => File?.Diff.Path.Replace('\\', '/');
 
-    /// <summary>A file added by the change set: its name is drawn in the "added" green.</summary>
-    public bool IsAdded => File is { Badge: "A" };
+    /// <summary>
+    /// The status letter at the row's right edge: U for a file git does not track yet, else the diff's own letter
+    /// (A added, M modified, D deleted, R renamed, C copied). A folder has none.
+    /// </summary>
+    public string StatusLetter => File is null ? string.Empty : untracked ? "U" : File.Badge;
+
+    public bool IsStatusAdded => StatusLetter == "A";
+
+    public bool IsStatusModified => StatusLetter == "M";
+
+    public bool IsStatusDeleted => StatusLetter == "D";
+
+    public bool IsStatusRenamed => StatusLetter is "R" or "C";
+
+    public bool IsStatusUntracked => StatusLetter == "U";
+
+    /// <summary>A file that is new to the repository: its name is drawn in the "added" green.</summary>
+    public bool IsAdded => StatusLetter is "A" or "U";
 
     /// <summary>"+3" / "−2" are shown for text files; a binary file shows only its status letter.</summary>
     public bool ShowCounts => File is { IsBinary: false };
 
-    public bool ShowBadgeOnly => File is { IsBinary: true };
+    /// <summary>How many changed files a folder holds, at any depth; empty for a file.</summary>
+    public string FileCountText => IsDirectory
+        ? Files().Count().ToString(System.Globalization.CultureInfo.InvariantCulture)
+        : string.Empty;
+
+    /// <summary>The files of this row: itself for a file, every file below it for a folder.</summary>
+    public IEnumerable<ChangedTreeNodeViewModel> Files()
+    {
+        if (File is not null)
+        {
+            yield return this;
+            yield break;
+        }
+
+        foreach (var child in children)
+        {
+            foreach (var file in child.Files())
+            {
+                yield return file;
+            }
+        }
+    }
+
+    /// <summary>In the commit scope: a file the user picked, or a folder whose files are all picked.</summary>
+    public bool IsPicked
+    {
+        get => isPicked;
+        internal set
+        {
+            if (Set(ref isPicked, value))
+            {
+                OnPropertyChanged(nameof(PickedStatus));
+            }
+        }
+    }
+
+    /// <summary>What assistive technology hears about the pick: the colour of a picked row is not read out.</summary>
+    public string PickedStatus => isPicked ? Forge.App.Localization.Loc.Instance[Forge.App.Localization.GitStrings.RowPicked] : string.Empty;
+
+    internal void SetUntracked(bool value)
+    {
+        if (untracked == value)
+        {
+            return;
+        }
+
+        untracked = value;
+        OnPropertyChanged(nameof(StatusLetter));
+        OnPropertyChanged(nameof(IsStatusAdded));
+        OnPropertyChanged(nameof(IsStatusModified));
+        OnPropertyChanged(nameof(IsStatusDeleted));
+        OnPropertyChanged(nameof(IsStatusRenamed));
+        OnPropertyChanged(nameof(IsStatusUntracked));
+        OnPropertyChanged(nameof(IsAdded));
+    }
 
     public string AddedText => File is null ? string.Empty : "+" + File.Added.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -145,6 +218,8 @@ internal sealed class ChangedFileTree
     private IReadOnlyList<FileDiffViewModel> files = [];
     private List<ChangedTreeNodeViewModel> roots = [];
     private FileDiffViewModel? selected;
+    private readonly HashSet<string> picked = new(StringComparer.Ordinal);
+    private ChangedTreeNodeViewModel? anchor;
 
     public ChangedFileTree(Action<FileDiffViewModel> open)
     {
@@ -212,6 +287,123 @@ internal sealed class ChangedFileTree
         }
     }
 
+    /// <summary>The repository paths of the picked files: the scope of the dock's commit, stash and discard.</summary>
+    public IReadOnlyCollection<string> Picked => picked;
+
+    /// <summary>Raised when the picked set changed.</summary>
+    public event Action? PicksChanged;
+
+    /// <summary>
+    /// A plain click: the row becomes the anchor of a later Shift+click, and a clicked file ends any pick - clicking is how
+    /// a file is opened, and what the dock acts on must never be a leftover of an earlier gesture.
+    /// </summary>
+    public void Click(ChangedTreeNodeViewModel node)
+    {
+        anchor = node;
+        if (!node.IsDirectory)
+        {
+            SetPicked([]);
+        }
+    }
+
+    /// <summary>Ctrl+click: puts the row's files in the pick, or takes them out when they are all in already.</summary>
+    public void Toggle(ChangedTreeNodeViewModel node)
+    {
+        var files = node.Files().Select(static file => file.Key!).ToList();
+        var next = new HashSet<string>(picked, StringComparer.Ordinal);
+        if (files.Count > 0 && files.All(next.Contains))
+        {
+            next.ExceptWith(files);
+        }
+        else
+        {
+            next.UnionWith(files);
+        }
+
+        anchor = node;
+        SetPicked(next);
+    }
+
+    /// <summary>Shift+click: picks every file from the anchor to the row, along the rows as they are listed.</summary>
+    public void Extend(ChangedTreeNodeViewModel node)
+    {
+        var rows = tree.Rows;
+        var from = anchor is null ? -1 : rows.IndexOf(anchor);
+        var to = rows.IndexOf(node);
+        if (to < 0)
+        {
+            return;
+        }
+
+        if (from < 0)
+        {
+            from = to;
+        }
+
+        var next = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = Math.Min(from, to); index <= Math.Max(from, to); index++)
+        {
+            next.UnionWith(rows[index].Files().Select(static file => file.Key!));
+        }
+
+        SetPicked(next);
+    }
+
+    /// <summary>Right-click on a row outside the pick: the pick becomes that row, so the menu acts on what was clicked.</summary>
+    public void EnsurePicked(ChangedTreeNodeViewModel node)
+    {
+        if (node.Files().Any(file => !picked.Contains(file.Key!)) || !node.Files().Any())
+        {
+            anchor = node;
+            SetPicked(node.Files().Select(static file => file.Key!).ToHashSet(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>Drops picks of files that left the change set; with <paramref name="allowed"/> false drops them all.</summary>
+    public void Prune(bool allowed)
+    {
+        var present = allowed
+            ? files.Select(static file => file.Diff.Path.Replace('\\', '/')).ToHashSet(StringComparer.Ordinal)
+            : [];
+        SetPicked(picked.Where(present.Contains).ToHashSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>Marks which files git does not track yet, so their letter reads U rather than A.</summary>
+    public void SetUntracked(ISet<string> paths)
+    {
+        foreach (var node in All().Where(static node => !node.IsDirectory))
+        {
+            node.SetUntracked(paths.Contains(node.Key!));
+        }
+    }
+
+    private void SetPicked(IEnumerable<string> source)
+    {
+        var next = source.ToHashSet(StringComparer.Ordinal);
+        var changed = !picked.SetEquals(next);
+        if (changed)
+        {
+            picked.Clear();
+            picked.UnionWith(next);
+        }
+
+        RefreshPicked();
+        if (changed)
+        {
+            PicksChanged?.Invoke();
+        }
+    }
+
+    private void RefreshPicked()
+    {
+        foreach (var node in All())
+        {
+            node.IsPicked = node.IsDirectory
+                ? node.Files().Any() && node.Files().All(file => picked.Contains(file.Key!))
+                : picked.Contains(node.Key!);
+        }
+    }
+
     /// <summary>Raised after a folder is folded or unfolded, so the owner can re-read <see cref="IsAllCollapsed"/>.</summary>
     public event Action? FoldingChanged;
 
@@ -221,6 +413,8 @@ internal sealed class ChangedFileTree
         // Folders that vanished from the change set must not stay in the folded set forever.
         collapsed.IntersectWith(Folders().Select(static folder => folder.Path));
         tree.Replace(FlatTree<ChangedTreeNodeViewModel>.Flatten(roots));
+        anchor = anchor is null ? null : All().FirstOrDefault(node => node.IsDirectory == anchor.IsDirectory && node.Path == anchor.Path);
+        RefreshPicked();
         SetSelected(selected);
         FoldingChanged?.Invoke();
     }

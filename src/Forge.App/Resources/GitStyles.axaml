@@ -107,11 +107,11 @@
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
 
-  <!-- The dock under the branch row: a status line and one primary button, or the in-place commit and discard forms. It
-       carries the divider on its own top edge, between the branch row and itself. The button is the standard brand button
-       (Button.primary) split in two: the verb on the left, the caret that opens every other action on the right. -->
+  <!-- The dock: the first of the two git rows, directly under the list it acts on. One 28 px line with a muted readout, the
+       primary verb in the light no-fill tier (Button.flat) and a caret (Button.icon); the commit form and the discard
+       confirmation grow it in place. It carries the divider on its own top edge. -->
   <Style Selector="Border.git-dock">
-    <Setter Property="Padding" Value="8,6,8,8" />
+    <Setter Property="Padding" Value="8,1,4,1" />
     <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
@@ -124,36 +124,9 @@
     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
   </Style>
 
-  <Style Selector="Button.primary.git-split-main">
-    <Setter Property="MinHeight" Value="30" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="CornerRadius" Value="6,0,0,6" />
-  </Style>
-
-  <Style Selector="Button.primary.git-split-caret">
-    <Setter Property="MinHeight" Value="30" />
-    <Setter Property="MinWidth" Value="30" />
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="CornerRadius" Value="0,6,6,0" />
-    <Setter Property="BorderThickness" Value="1,0,0,0" />
-    <Setter Property="BorderBrush" Value="#59FFFFFF" />
-  </Style>
-
-  <!-- With no verb to offer the caret stands alone as a neutral button, so the other actions stay reachable. -->
-  <Style Selector="Button.primary.git-split-caret.alone">
-    <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-  </Style>
-
-  <Style Selector="Button.primary.git-split-caret.alone:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-  </Style>
-
-  <!-- The discard confirmation: the only danger-tinted surface of the dock, shown in place of the button. -->
+  <!-- The discard confirmation: the only danger-tinted surface of the dock, shown in place of the row. -->
   <Style Selector="Border.git-warn">
+    <Setter Property="Margin" Value="0,6,4,6" />
     <Setter Property="Padding" Value="10,8" />
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="BorderThickness" Value="1" />
@@ -167,14 +140,45 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
-  <Style Selector="Button.git-danger">
-    <Setter Property="MinHeight" Value="28" />
-    <Setter Property="Padding" Value="12,2" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+  <!-- The dock's buttons are the SPEC's light borderless chip (the composer's model chip): 24 px high, 7,2 padding, no
+       outline, the small radius, hover and press on the two grey tints. The composer's chip fill (SurfaceSubtleBrush) is the
+       same colour as this band, so on the band the chip takes the card white - the one lighter surface the band sits on. -->
+  <Style Selector="Button.git-chip">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="7,2" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.git-chip.caret">
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="Padding" Value="4,2" />
+  </Style>
+
+  <Style Selector="Button.git-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.git-chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.git-chip:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+
+  <!-- A destructive action keeps the chip and takes the error colour; it is never a filled button. -->
+  <Style Selector="Button.git-chip.git-danger">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
   <Style Selector="Button.git-ship-item">
@@ -230,6 +234,34 @@
   </Style>
   <Style Selector="TextBlock.change-removed">
     <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <!-- The status letter at the row's right edge: one colour per letter, so a column of letters reads at a glance. -->
+  <Style Selector="TextBlock.change-status">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="TextAlignment" Value="Center" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.change-status.st-added">
+    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+  </Style>
+  <Style Selector="TextBlock.change-status.st-modified">
+    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+  </Style>
+  <Style Selector="TextBlock.change-status.st-deleted">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+  <Style Selector="TextBlock.change-status.st-renamed">
+    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+  </Style>
+  <Style Selector="TextBlock.change-status.st-untracked">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <!-- A folder's right edge: how many changed files it holds. -->
+  <Style Selector="TextBlock.change-count">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
 
 </Styles>

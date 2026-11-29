@@ -228,11 +228,16 @@ public sealed partial class GitCli
     /// else that is staged stays staged and out of the commit. Cancellation after git created the commit still returns it,
     /// like <see cref="CommitAsync"/>.
     /// </summary>
+    /// <param name="alsoCommitted">
+    /// Paths that are already staged and no longer exist in the tree or the index (the old side of a staged rename): they
+    /// cannot be given to <c>add</c> - git says no path matches - but the commit must take them or it would split the rename.
+    /// </param>
     public async Task<GitCommit> CommitPathsAsync(
         string workingDirectory,
         IReadOnlyList<string> paths,
         string message,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<string>? alsoCommitted = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
@@ -247,6 +252,10 @@ public sealed partial class GitCli
 
         var commit = Args("--literal-pathspecs", "commit", "-F", "-", "--only", "--");
         commit.AddRange(paths);
+        if (alsoCommitted is not null)
+        {
+            commit.AddRange(alsoCommitted);
+        }
         var result = await RunCoreAsync(
                 workingDirectory,
                 commit,

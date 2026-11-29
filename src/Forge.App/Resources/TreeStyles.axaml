@@ -44,6 +44,12 @@
     <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>
 
+  <!-- A row picked with Ctrl/Shift+click as the scope of the dock's commit, stash and discard: the selection background,
+       one step stronger than the open file's, so a picked file that is also the open one still reads as picked. -->
+  <Style Selector="Border.tree-row-content.picked">
+    <Setter Property="Background" Value="{DynamicResource TiffanySelectionBrush}" />
+  </Style>
+
   <!-- A project or workspace row heads a subtree, it is not something you are "on": clicking it expands, and the row you
        are on is the session below it, so the selection colour would lie about which row is current. The selection itself
        stays — the tree's keyboard navigation and its refresh restore both read it — only the background is withheld. -->

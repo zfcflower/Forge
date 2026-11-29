@@ -43,6 +43,7 @@ internal static class NotificationsStrings
     public const string SubAgentFinishedTitleKey = "notifications.title.subAgentFinished";
     public const string StepCommitFailedTitleKey = "notifications.title.stepCommitFailed";
     public const string GitOperationFailedTitleKey = "notifications.title.gitOperationFailed";
+    public const string GitCommittedTitleKey = "notifications.title.gitCommitted";
     public const string HostUnavailableTitleKey = "notifications.title.hostUnavailable";
     public const string McpFailedTitleKey = "notifications.title.mcpFailed";
     public const string PreferencesProblemTitleKey = "notifications.title.preferencesProblem";
@@ -81,6 +82,9 @@ internal static class NotificationsStrings
 
     /// <summary>Headline of the "step commit failed" notification.</summary>
     public static LocText StepCommitFailedTitle => new(StepCommitFailedTitleKey);
+
+    /// <summary>Headline of the "committed" notification; its body is the commit subject.</summary>
+    public static LocText GitCommittedTitle => new(GitCommittedTitleKey);
 
     /// <summary>Headline of the "git operation failed" notification.</summary>
     public static LocText GitOperationFailedTitle => new(GitOperationFailedTitleKey);
@@ -194,6 +198,7 @@ internal static class NotificationsStrings
         Loc.Register(WithdrawRefusedTitleKey, "无法撤回", "Cannot withdraw");
         Loc.Register(StepCommitFailedTitleKey, "步骤提交失败", "Step commit failed");
         Loc.Register(GitOperationFailedTitleKey, "Git 操作失败", "Git operation failed");
+        Loc.Register(GitCommittedTitleKey, "已提交", "Committed");
         Loc.Register(HostUnavailableTitleKey, "扩展宿主不可用", "Extension host unavailable");
         Loc.Register(PluginProblemTitleKey, "插件问题", "A plugin problem");
         Loc.Register(McpFailedTitleKey, "MCP 服务器异常", "MCP server failed");

@@ -856,7 +856,10 @@ public sealed partial class GitCli
 
     private async Task AppendUntrackedAsync(string workingDirectory, GitDiffOptions options, List<FileDiff> files, CancellationToken ct)
     {
-        var arguments = Args("ls-files", "--others", "--exclude-standard", "-z");
+        // Root-relative, like every tracked path in the same diff (and like git status): without --full-name a session in a
+        // subdirectory got cwd-relative names for its new files only, and two files could share one name.
+        var root = await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
+        var arguments = Args("ls-files", "--others", "--exclude-standard", "--full-name", "-z");
         if (options.Paths.Count > 0)
         {
             arguments.Add("--");
@@ -867,7 +870,7 @@ public sealed partial class GitCli
         foreach (var record in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             ct.ThrowIfCancellationRequested();
-            var diff = await FileDiffFactory.FromUntrackedFileAsync(workingDirectory, record, options.MaxUntrackedBytes, ct).ConfigureAwait(false);
+            var diff = await FileDiffFactory.FromUntrackedFileAsync(root, record, options.MaxUntrackedBytes, ct).ConfigureAwait(false);
             if (diff is not null)
             {
                 files.Add(diff);

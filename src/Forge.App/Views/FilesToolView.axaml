@@ -15,7 +15,8 @@
   </UserControl.Styles>
   <UserControl.Resources>
     <!-- The 已改动 tree: the same row anatomy as the 全部 tree (chevron, indent guides, icon, name) plus the diff counts
-         at the right edge. An added file's name is drawn in the success green; a binary file shows only its status letter. -->
+         at the right edge, then its status letter (A added, M modified, D deleted, R renamed, U untracked - one colour each); a
+         folder shows how many changed files it holds instead. A picked row (Ctrl/Shift+click) wears the selection background. -->
     <DataTemplate x:Key="ChangedNodeTemplate" x:DataType="vm:ChangedTreeNodeViewModel">
       <Border Classes="tree-row">
         <Grid ColumnDefinitions="Auto,*">
@@ -31,11 +32,13 @@
           </ItemsControl>
           <Border Grid.Column="1"
                   Classes="tree-row-content"
-                  Classes.active-row="{Binding IsSelectedFile}">
+                  Classes.active-row="{Binding IsSelectedFile}"
+                  Classes.picked="{Binding IsPicked}">
             <Button Classes="tree-row-hit"
                     Command="{Binding ToggleCommand}"
                     ToolTip.Tip="{Binding ToolTip}"
                     AutomationProperties.AutomationId="changed-row"
+                    AutomationProperties.ItemStatus="{Binding PickedStatus}"
                     AutomationProperties.Name="{Binding Path}">
               <Grid ColumnDefinitions="Auto,Auto,*,Auto">
                 <Border Grid.Column="0" Width="10" Margin="6,0,0,0">
@@ -61,8 +64,7 @@
                             Orientation="Horizontal"
                             Spacing="6"
                             Margin="8,0,6,0"
-                            VerticalAlignment="Center"
-                            IsVisible="{Binding !IsDirectory}">
+                            VerticalAlignment="Center">
                   <TextBlock Classes="mono change-added"
                              Text="{Binding AddedText}"
                              IsVisible="{Binding ShowCounts}"
@@ -71,11 +73,19 @@
                              Text="{Binding RemovedText}"
                              IsVisible="{Binding ShowCounts}"
                              AutomationProperties.AutomationId="changed-removed" />
-                  <TextBlock Classes="mono"
-                             Text="{Binding Badge}"
-                             Foreground="{DynamicResource BrandActionBrush}"
-                             IsVisible="{Binding ShowBadgeOnly}"
-                             AutomationProperties.AutomationId="changed-meta" />
+                  <TextBlock Classes="mono change-count"
+                             Text="{Binding FileCountText}"
+                             IsVisible="{Binding IsDirectory}"
+                             AutomationProperties.AutomationId="changed-folder-count" />
+                  <TextBlock Classes="mono change-status"
+                             Classes.st-added="{Binding IsStatusAdded}"
+                             Classes.st-modified="{Binding IsStatusModified}"
+                             Classes.st-deleted="{Binding IsStatusDeleted}"
+                             Classes.st-renamed="{Binding IsStatusRenamed}"
+                             Classes.st-untracked="{Binding IsStatusUntracked}"
+                             Text="{Binding StatusLetter}"
+                             IsVisible="{Binding !IsDirectory}"
+                             AutomationProperties.AutomationId="changed-status" />
                 </StackPanel>
               </Grid>
             </Button>
@@ -451,68 +461,77 @@
     </ListBox>
 
 
-    <!-- The dock under the branch row: one status line and one primary button whose verb follows the branch (commit, push,
-         open the pull request, merge it); the caret opens every other action. Committing and discarding replace the button
-         in place - no dialog - and the cancel button is always in the same spot. -->
-    <Border Grid.Row="5"
+    <!-- The first of the two git rows, directly under the list it acts on: the primary verb of the branch (commit, push, open
+         the pull request, merge it) in the light, no-fill button tier, and a caret that opens every other action. Committing
+         and discarding replace the row in place - no dialog - and the cancel button is always in the same spot. -->
+    <Border Grid.Row="4"
             Classes="git-dock"
             IsVisible="{Binding Git.ShowsDock}"
             AutomationProperties.AutomationId="git-dock">
-      <StackPanel Spacing="8">
-        <StackPanel Spacing="8" IsVisible="{Binding Git.IsIdle}">
-          <TextBlock Classes="git-ship-hint"
-                     IsVisible="{Binding Git.IdleReadout, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+      <StackPanel Spacing="6">
+        <Grid ColumnDefinitions="*,Auto,Auto"
+              IsVisible="{Binding Git.IsIdle}"
+              MinHeight="28">
+          <TextBlock Grid.Column="0"
+                     Classes="git-ship-hint"
+                     VerticalAlignment="Center"
                      Text="{Binding Git.IdleReadout}"
                      AutomationProperties.AutomationId="git-dock-readout"
                      AutomationProperties.Name="{Binding Git.IdleReadout}" />
-          <Grid ColumnDefinitions="*,Auto">
-            <Button Grid.Column="0"
-                    Classes="primary git-split-main"
-                    IsVisible="{Binding Git.HasPrimary}"
-                    Command="{Binding Git.PrimaryCommand}"
-                    Content="{Binding Git.PrimaryLabel}"
-                    ToolTip.Tip="{Binding Git.PrimaryTooltip}"
-                    AutomationProperties.AutomationId="git-primary"
-                    AutomationProperties.Name="{Binding Git.PrimaryLabel}" />
-            <Button Grid.Column="1"
-                    Classes="primary git-split-caret"
-                    Classes.alone="{Binding !Git.HasPrimary}"
-                    HorizontalAlignment="Right"
-                    ToolTip.Tip="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="git-ship-target"
-                    AutomationProperties.Name="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}">
-              <wc:FluentIcon Data="{StaticResource IconChevronUp}" Width="14" Height="14" />
-              <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedRight">
-                  <StackPanel MinWidth="230" Spacing="0">
-                    <ItemsControl ItemsSource="{Binding Git.ShipActions}" AutomationProperties.AutomationId="git-ship-menu">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="git:ShipActionViewModel">
-                          <Button Classes="git-ship-item"
-                                  Classes.disabled="{Binding !IsEnabled}"
-                                  Command="{Binding Command}"
-                                  ToolTip.Tip="{Binding DisabledReason}"
-                                  AutomationProperties.AutomationId="{Binding Key}"
-                                  AutomationProperties.Name="{Binding Label}">
-                            <StackPanel Spacing="1">
-                              <TextBlock Text="{Binding Label}" />
-                              <TextBlock Classes="caption"
-                                         IsVisible="{Binding !IsEnabled}"
-                                         Text="{Binding DisabledReason}"
-                                         TextWrapping="Wrap" />
-                            </StackPanel>
-                          </Button>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </Flyout>
-              </Button.Flyout>
-            </Button>
-          </Grid>
-        </StackPanel>
+          <Button Grid.Column="1"
+                  Classes="git-chip"
+                  IsVisible="{Binding Git.HasPrimary}"
+                  Command="{Binding Git.PrimaryCommand}"
+                  ToolTip.Tip="{Binding Git.PrimaryTooltip}"
+                  AutomationProperties.AutomationId="git-primary"
+                  AutomationProperties.Name="{Binding Git.PrimaryLabel}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <Ellipse Width="6"
+                       Height="6"
+                       Fill="{DynamicResource BrandActionBrush}"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding Git.IsPrimaryRunning}"
+                       AutomationProperties.AccessibilityView="Raw" />
+              <TextBlock Text="{Binding Git.PrimaryLabel}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="2"
+                  Classes="git-chip caret"
+                  Margin="4,0,0,0"
+                  ToolTip.Tip="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="git-ship-target"
+                  AutomationProperties.Name="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}">
+            <wc:FluentIcon Data="{StaticResource IconChevronUp}" Width="14" Height="14" />
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedRight">
+                <StackPanel MinWidth="230" Spacing="0">
+                  <ItemsControl ItemsSource="{Binding Git.ShipActions}" AutomationProperties.AutomationId="git-ship-menu">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="git:ShipActionViewModel">
+                        <Button Classes="git-ship-item"
+                                Classes.disabled="{Binding !IsEnabled}"
+                                Command="{Binding Command}"
+                                ToolTip.Tip="{Binding DisabledReason}"
+                                AutomationProperties.AutomationId="{Binding Key}"
+                                AutomationProperties.Name="{Binding Label}">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding Label}" />
+                            <TextBlock Classes="caption"
+                                       IsVisible="{Binding !IsEnabled}"
+                                       Text="{Binding DisabledReason}"
+                                       TextWrapping="Wrap" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
 
-        <StackPanel Spacing="8" IsVisible="{Binding Git.IsComposing}" AutomationProperties.AutomationId="git-commit-form">
+        <StackPanel Spacing="6" IsVisible="{Binding Git.IsComposing}" AutomationProperties.AutomationId="git-commit-form">
           <TextBox Classes="multiline"
                    MinHeight="64"
                    MaxHeight="120"
@@ -526,35 +545,34 @@
               <KeyBinding Gesture="Ctrl+Enter" Command="{Binding Git.CommitCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto">
             <Button Grid.Column="0"
-                    Classes="ghost"
+                    Classes="git-chip"
                     Content="{Binding [git.dock.cancel], Source={x:Static loc:Loc.Instance}}"
                     Command="{Binding Git.CancelDockCommand}"
                     AutomationProperties.AutomationId="git-commit-cancel" />
-            <Grid Grid.Column="1" ColumnDefinitions="*,Auto">
-              <Button Grid.Column="0"
-                      Classes="primary git-split-main"
-                      Command="{Binding Git.CommitCommand}"
-                      Content="{Binding Git.CommitButtonText}"
-                      AutomationProperties.AutomationId="git-commit-submit" />
-              <Button Grid.Column="1"
-                      Classes="primary git-split-caret"
-                      ToolTip.Tip="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}"
-                      AutomationProperties.AutomationId="git-commit-more"
-                      AutomationProperties.Name="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}">
-                <wc:FluentIcon Data="{StaticResource IconChevronUp}" Width="14" Height="14" />
-                <Button.Flyout>
-                  <Flyout Placement="TopEdgeAlignedRight">
-                    <Button Classes="git-ship-item"
-                            MinWidth="200"
-                            Command="{Binding Git.CommitAndPushCommand}"
-                            Content="{Binding [git.dock.commitAndPush], Source={x:Static loc:Loc.Instance}}"
-                            AutomationProperties.AutomationId="git-commit-push" />
-                  </Flyout>
-                </Button.Flyout>
-              </Button>
-            </Grid>
+            <Button Grid.Column="2"
+                    Classes="git-chip"
+                    Command="{Binding Git.CommitCommand}"
+                    Content="{Binding Git.CommitButtonText}"
+                    AutomationProperties.AutomationId="git-commit-submit" />
+            <Button Grid.Column="3"
+                    Classes="git-chip caret"
+                    Margin="4,0,0,0"
+                    ToolTip.Tip="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="git-commit-more"
+                    AutomationProperties.Name="{Binding [git.dock.more], Source={x:Static loc:Loc.Instance}}">
+              <wc:FluentIcon Data="{StaticResource IconChevronUp}" Width="14" Height="14" />
+              <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight">
+                  <Button Classes="git-ship-item"
+                          MinWidth="200"
+                          Command="{Binding Git.CommitAndPushCommand}"
+                          Content="{Binding [git.dock.commitAndPush], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="git-commit-push" />
+                </Flyout>
+              </Button.Flyout>
+            </Button>
           </Grid>
         </StackPanel>
 
@@ -564,30 +582,33 @@
           <StackPanel Spacing="6">
             <TextBlock Classes="git-warn-title" Text="{Binding Git.DiscardTitle}" />
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Git.DiscardBody}" />
-            <Button Classes="link"
-                    HorizontalAlignment="Left"
-                    Content="{Binding [git.dock.discardStash], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding Git.StashCommand}"
-                    AutomationProperties.AutomationId="git-discard-stash" />
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-              <Button Classes="ghost"
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+              <Button Grid.Column="0"
+                      Classes="git-chip"
+                      Content="{Binding [git.dock.discardStash], Source={x:Static loc:Loc.Instance}}"
+                      Command="{Binding Git.StashCommand}"
+                      AutomationProperties.AutomationId="git-discard-stash" />
+              <Button Grid.Column="2"
+                      Classes="git-chip"
+                      Margin="0,0,4,0"
                       Content="{Binding [git.dock.cancel], Source={x:Static loc:Loc.Instance}}"
                       Command="{Binding Git.CancelDockCommand}"
                       AutomationProperties.AutomationId="git-discard-cancel" />
-              <Button Classes="git-danger"
+              <Button Grid.Column="3"
+                      Classes="git-chip git-danger"
                       Content="{Binding [git.dock.discardConfirm], Source={x:Static loc:Loc.Instance}}"
                       Command="{Binding Git.DiscardCommand}"
                       AutomationProperties.AutomationId="git-discard-confirm-button" />
-            </StackPanel>
+            </Grid>
           </StackPanel>
         </Border>
       </StackPanel>
     </Border>
-    <!-- The bottom git block (branch row over the dock): readouts and sync verbs sit under the file list, not on top of it -
+    <!-- The bottom git block (the dock over the branch row): readouts and sync verbs sit under the file list, not on top of it -
          the list is what the panel is for, and a header of two git rows pushed it down on every session with a repository.
          This row carries the branch of the active session at the left, the three sync verbs at the right, and the numbers on
          the two verbs that change something. Fetch carries no number because it only makes the others current. -->
-    <Border Grid.Row="4"
+    <Border Grid.Row="5"
             Classes="git-row"
             Classes.bad="{Binding Git.MessageIsError}"
             IsVisible="{Binding Git.HasRepository}"
@@ -639,6 +660,31 @@
               <TextBlock Classes="git-row-count down"
                          IsVisible="{Binding Git.HasBehind}"
                          Text="{Binding Git.BehindText}"
+                         AutomationProperties.AccessibilityView="Raw" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="git-row-action"
+                  Command="{Binding Git.PushCommand}"
+                  IsVisible="{Binding Git.ShowsWriteActions}"
+                  ToolTip.Tip="{Binding Git.PushTooltip}"
+                  AutomationProperties.AutomationId="git-push"
+                  AutomationProperties.Name="{Binding Git.PushTooltip}">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Panel Width="14" Height="14">
+                <wc:FluentIcon Data="{StaticResource IconGitPush}"
+                               Width="14"
+                               Height="14"
+                               IsVisible="{Binding !Git.IsPushRunning}" />
+                <Ellipse Width="6"
+                         Height="6"
+                         Fill="{DynamicResource BrandActionBrush}"
+                         IsVisible="{Binding Git.IsPushRunning}"
+                         AutomationProperties.AccessibilityView="Raw" />
+              </Panel>
+              <TextBlock Classes="git-row-count up"
+                         IsVisible="{Binding Git.HasAhead}"
+                         Text="{Binding Git.AheadText}"
                          AutomationProperties.AccessibilityView="Raw" />
             </StackPanel>
           </Button>
