@@ -347,7 +347,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     public async Task NotifyAsync(string title, string message)
     {
         var content = NoticeContent(message, out var ok);
-        var dialog = CreateDialogWindow(title, 460, content);
+        var dialog = DialogFrame.Create(title, 460, content);
         ok.Click += (_, _) => dialog.Close(true);
         await dialog.ShowDialog<bool?>(owner).ConfigureAwait(true);
     }
@@ -355,7 +355,10 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     /// <summary>The body of an information dialog: the message and its single acknowledge button.</summary>
     internal static StackPanel NoticeContent(string message, out Button ok)
     {
-        ok = new Button { Content = ShellStrings.Ok, IsDefault = true, IsCancel = true };
+        ok = DialogFrame.Action(ShellStrings.Ok);
+
+        // A notice is a statement, not a question: there is no cancel button, so Esc and the close box answer it too.
+        ok.IsCancel = true;
         return new StackPanel
         {
             Margin = new Avalonia.Thickness(16),
@@ -363,23 +366,23 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             Children =
             {
                 new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                ButtonRow(ok),
+                DialogFrame.Row(ok),
             },
         };
     }
 
     public async Task<bool> ConfirmAsync(string title, string message, string confirmText, string cancelText)
     {
-        var confirm = new Button { Content = confirmText, IsDefault = true };
-        var cancel = new Button { Content = cancelText, IsCancel = true };
-        var dialog = CreateDialogWindow(title, 460, new StackPanel
+        var confirm = DialogFrame.Action(confirmText);
+        var cancel = DialogFrame.Cancel(cancelText);
+        var dialog = DialogFrame.Create(title, 460, new StackPanel
         {
             Margin = new Avalonia.Thickness(16),
             Spacing = 14,
             Children =
             {
                 new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                ButtonRow(cancel, confirm),
+                DialogFrame.Row(cancel, confirm),
             },
         });
 
@@ -396,16 +399,16 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     public async Task<string?> PromptTextAsync(string title, string initial)
     {
         var input = new TextBox { Text = initial, AcceptsReturn = false };
-        var confirm = new Button { Content = ShellStrings.Ok, IsDefault = true };
-        var cancel = new Button { Content = ShellStrings.Cancel, IsCancel = true };
-        var dialog = CreateDialogWindow(title, 460, new StackPanel
+        var confirm = DialogFrame.Action(ShellStrings.Ok);
+        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
+        var dialog = DialogFrame.Create(title, 460, new StackPanel
         {
             Margin = new Avalonia.Thickness(16),
             Spacing = 14,
             Children =
             {
                 input,
-                ButtonRow(cancel, confirm),
+                DialogFrame.Row(cancel, confirm),
             },
         });
 
@@ -423,13 +426,8 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
 
     public async Task<int> ChooseAsync(string title, string message, IReadOnlyList<string> options)
     {
-        var buttons = new StackPanel
-        {
-            Orientation = Avalonia.Layout.Orientation.Horizontal,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        var dialog = CreateDialogWindow(title, 480, new StackPanel
+        var buttons = DialogFrame.Row();
+        var dialog = DialogFrame.Create(title, 480, new StackPanel
         {
             Margin = new Avalonia.Thickness(16),
             Spacing = 14,
@@ -440,11 +438,17 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             },
         });
 
-        // The last option is the cancel button; the first is the default.
+        // The last option is the cancel button; the first is the default. A middle option is neither, so it keeps the
+        // light tier without cancel's Esc role - one prompt never shows two brand-filled buttons.
         for (var i = options.Count - 1; i >= 0; i--)
         {
             var index = i;
-            var button = new Button { Content = options[i], IsDefault = i == 0, IsCancel = i == options.Count - 1 };
+            var button = i == options.Count - 1
+                ? DialogFrame.Cancel(options[i])
+                : i == 0
+                    ? DialogFrame.Action(options[i])
+                    : new Button { Content = options[i], Classes = { "ghost" } };
+            button.IsDefault = i == 0;
             button.Click += (_, _) => dialog.Close(index == options.Count - 1 ? -1 : index);
             buttons.Children.Add(button);
         }
@@ -456,8 +460,9 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     /// <summary>A list with one choice (7.10): disabled entries stay visible, greyed out, with their reason as a second line.</summary>
     public async Task<int> PickAsync(string title, string message, IReadOnlyList<PickEntry> entries)
     {
-        var confirm = new Button { Content = ShellStrings.Ok, IsDefault = true, IsEnabled = false };
-        var cancel = new Button { Content = ShellStrings.Cancel, IsCancel = true };
+        var confirm = DialogFrame.Action(ShellStrings.Ok);
+        confirm.IsEnabled = false;
+        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
         var list = new StackPanel { Spacing = 6 };
         var chosen = -1;
         for (var i = 0; i < entries.Count; i++)
@@ -484,7 +489,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             list.Children.Add(radio);
         }
 
-        var dialog = CreateDialogWindow(title, 560, new StackPanel
+        var dialog = DialogFrame.Create(title, 560, new StackPanel
         {
             Margin = new Avalonia.Thickness(16),
             Spacing = 14,
@@ -492,7 +497,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             {
                 new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 new ScrollViewer { MaxHeight = 360, Content = list },
-                ButtonRow(cancel, confirm),
+                DialogFrame.Row(cancel, confirm),
             },
         });
 
@@ -585,12 +590,12 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         var progress = new TextBlock { Text = HandoverStrings.Running, IsVisible = false };
         var root = model.Style == Lifecycle.HandoverDialogStyle.NewRootSession;
         var title = root ? HandoverStrings.RootTitle : HandoverStrings.Title;
-        var confirm = new Button { Content = root ? HandoverStrings.RootCreate : title, IsDefault = true };
-        var cancel = new Button { Content = ShellStrings.Cancel, IsCancel = true };
+        var confirm = DialogFrame.Action(root ? HandoverStrings.RootCreate : title);
+        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
         body.Children.Add(error);
         body.Children.Add(progress);
-        body.Children.Add(ButtonRow(cancel, confirm));
-        var dialog = CreateDialogWindow(title, 520, body);
+        body.Children.Add(DialogFrame.Row(cancel, confirm));
+        var dialog = DialogFrame.Create(title, 520, body);
 
         void Sync()
         {
@@ -686,12 +691,12 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         body.Children.Add(new TextBlock { Text = ForkStrings.ColdBuild, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false, Foreground = Avalonia.Media.Brushes.IndianRed };
         var progress = new TextBlock { Text = ForkStrings.Running, IsVisible = false };
-        var confirm = new Button { Content = ForkStrings.Confirm, IsDefault = true };
-        var cancel = new Button { Content = ShellStrings.Cancel, IsCancel = true };
+        var confirm = DialogFrame.Action(ForkStrings.Confirm);
+        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
         body.Children.Add(error);
         body.Children.Add(progress);
-        body.Children.Add(ButtonRow(cancel, confirm));
-        var dialog = CreateDialogWindow(ForkStrings.Title, 560, body);
+        body.Children.Add(DialogFrame.Row(cancel, confirm));
+        var dialog = DialogFrame.Create(ForkStrings.Title, 560, body);
 
         void Sync()
         {
@@ -728,29 +733,5 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         dialog.Closed += (_, _) => model.CancelRunning();
         Sync();
         return await dialog.ShowDialog<bool?>(owner).ConfigureAwait(true);
-    }
-
-    /// <summary>The modal dialog frame every prompt in this window uses: a title, a fixed width, and content-sized height.</summary>
-    private static Window CreateDialogWindow(string title, double width, Control content) => new()
-    {
-        Title = title,
-        Width = width,
-        SizeToContent = SizeToContent.Height,
-        CanResize = false,
-        WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        Content = content,
-    };
-
-    /// <summary>The footer row of a dialog: the buttons in the order given, right-aligned (a question: cancel, then confirm).</summary>
-    private static StackPanel ButtonRow(params Control[] buttons)
-    {
-        var row = new StackPanel
-        {
-            Orientation = Avalonia.Layout.Orientation.Horizontal,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        row.Children.AddRange(buttons);
-        return row;
     }
 }

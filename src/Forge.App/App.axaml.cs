@@ -127,21 +127,15 @@ public partial class App : Application
     /// <summary>The whole UI of a second instance: one line and an OK button; closing it ends the process.</summary>
     private static Window AlreadyRunningWindow()
     {
-        var ok = new Button
-        {
-            Content = ShellStrings.Ok,
-            IsDefault = true,
-            IsCancel = true,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-        };
-        var window = new Window
-        {
-            Title = LifecycleStrings.AlreadyRunningTitle,
-            Width = 360,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Content = new StackPanel
+        var ok = DialogFrame.Action(ShellStrings.Ok);
+        ok.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+
+        // There is nothing to cancel: the close box ends the notice exactly like the button does.
+        ok.IsCancel = true;
+        var window = DialogFrame.Create(
+            LifecycleStrings.AlreadyRunningTitle,
+            360,
+            new StackPanel
             {
                 Margin = new Thickness(16),
                 Spacing = 14,
@@ -151,7 +145,7 @@ public partial class App : Application
                     ok,
                 },
             },
-        };
+            WindowStartupLocation.CenterScreen);
         ok.Click += (_, _) => window.Close();
         return window;
     }

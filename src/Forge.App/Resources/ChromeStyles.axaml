@@ -85,6 +85,14 @@
     <Setter Property="Background" Value="{DynamicResource BrandPressedBrush}" />
   </Style>
 
+  <!-- A label that is a TextBlock (an icon beside the word) is painted by the app's TextBlock style in the body colour,
+       not by the button's own Foreground: on the brand fill that meant near-black type in the light theme (#1D2129 on
+       #067A76). The two filled tiers therefore name their label ink, so the label follows the tier like a string label
+       does. One grey ink covers both outlines; these two are the only tiers whose ink differs from it. -->
+  <Style Selector="Button.primary TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+  </Style>
+
   <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
   </Style>
@@ -175,6 +183,10 @@
   <Style Selector="Button.tinted:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Button.tinted TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
   <!-- The same neutral palette as `Button.ghost` in the small geometry: white fill, the divider's 1 px border, primary
