@@ -107,14 +107,78 @@
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
 
-  <!-- The dock: the first of the two git rows, directly under the list it acts on. One 28 px line with a muted readout, the
-       primary verb in the light no-fill tier (Button.flat) and a caret (Button.icon); the commit form and the discard
-       confirmation grow it in place. It carries the divider on its own top edge. -->
+  <!-- The dock under the list it acts on: no band and no divider of its own, only the button, as wide as the list's content
+       (the list pads 8 px on both sides, so does the dock). The button is the SPEC's tinted tier (a theme-colour fill and
+       border) cut into a verb and a caret; the commit form and the discard question grow above it in place. -->
   <Style Selector="Border.git-dock">
-    <Setter Property="Padding" Value="8,1,4,1" />
-    <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Padding" Value="8,6,8,8" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <Style Selector="Button.tinted.git-split-main">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="CornerRadius" Value="6,0,0,6" />
+    <Setter Property="BorderThickness" Value="1,1,0,1" />
+  </Style>
+
+  <!-- The caret's own left edge is the divider between the two halves. -->
+  <Style Selector="Button.tinted.git-split-caret">
+    <Setter Property="MinWidth" Value="28" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="0,6,6,0" />
+  </Style>
+
+  <!-- Nothing to do: the border stays, the fill goes white and the label grey. This is the dock button's own look, not the 45 %
+       fade the other tiers use, so it reads as "present but idle" instead of as a washed-out brand button. -->
+  <!-- The text colour is the button's own Foreground, not the presenter's: content inherits it through the logical tree, so a
+       grey set on the presenter alone left the label (and the caret glyph) in the theme colour. -->
+  <Style Selector="Button.tinted.git-split-main:disabled">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+  </Style>
+
+  <Style Selector="Button.tinted.git-split-main:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+  </Style>
+
+  <!-- The label is a TextBlock, and a TextBlock takes the app's body colour from its own style rather than from the button it
+       sits in: every state of the button therefore names the label colour itself. -->
+  <Style Selector="Button.tinted.git-split-main TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Button.tinted.git-split-main.danger TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="Button.tinted.git-split-main.danger:pointerover TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+  </Style>
+
+  <Style Selector="Button.tinted.git-split-main:disabled TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+  </Style>
+
+  <!-- With nothing to do the caret keeps working (the menu still holds actions) but sits in the same idle look as the verb. -->
+  <Style Selector="Button.tinted.git-split-caret.idle">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+  </Style>
+
+  <!-- While the button asks to confirm a discard both halves turn to the error colours; hovering fills them solid. -->
+  <Style Selector="Button.tinted.git-split-main.danger, Button.tinted.git-split-caret.danger">
+    <Setter Property="Background" Value="{DynamicResource ErrorBubbleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="Button.tinted.git-split-main.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.tinted.git-split-caret.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
   </Style>
 
   <Style Selector="TextBlock.git-ship-hint">
@@ -126,7 +190,6 @@
 
   <!-- The discard confirmation: the only danger-tinted surface of the dock, shown in place of the row. -->
   <Style Selector="Border.git-warn">
-    <Setter Property="Margin" Value="0,6,4,6" />
     <Setter Property="Padding" Value="10,8" />
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="BorderThickness" Value="1" />
@@ -138,47 +201,6 @@
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
     <Setter Property="TextWrapping" Value="Wrap" />
-  </Style>
-
-  <!-- The dock's buttons are the SPEC's light borderless chip (the composer's model chip): 24 px high, 7,2 padding, no
-       outline, the small radius, hover and press on the two grey tints. The composer's chip fill (SurfaceSubtleBrush) is the
-       same colour as this band, so on the band the chip takes the card white - the one lighter surface the band sits on. -->
-  <Style Selector="Button.git-chip">
-    <Setter Property="MinHeight" Value="24" />
-    <Setter Property="Padding" Value="7,2" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="FontWeight" Value="Normal" />
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
-
-  <Style Selector="Button.git-chip.caret">
-    <Setter Property="MinWidth" Value="24" />
-    <Setter Property="Padding" Value="4,2" />
-  </Style>
-
-  <Style Selector="Button.git-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-  </Style>
-
-  <Style Selector="Button.git-chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-
-  <Style Selector="Button.git-chip:disabled">
-    <Setter Property="Opacity" Value="0.45" />
-    <Setter Property="Cursor" Value="Arrow" />
-  </Style>
-
-  <!-- A destructive action keeps the chip and takes the error colour; it is never a filled button. -->
-  <Style Selector="Button.git-chip.git-danger">
-    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
   <Style Selector="Button.git-ship-item">

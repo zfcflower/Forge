@@ -109,6 +109,7 @@
   <!-- A transparent whole-row hit target for the file tree: the name is plain body text, not a link button. Its height
        follows the 24 px name surface so the row keeps its 26 px pitch. -->
   <Style Selector="Button.tree-row-hit">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="Background" Value="Transparent" />

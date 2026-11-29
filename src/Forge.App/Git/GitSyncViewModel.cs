@@ -1451,6 +1451,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsPullRunning));
         OnPropertyChanged(nameof(IsPushRunning));
         OnPropertyChanged(nameof(IsPrimaryRunning));
+        OnPropertyChanged(nameof(PrimaryText));
     }
 
     /// <summary>Starts a read of the current context, or remembers that one is wanted once the work item that is running ends.</summary>

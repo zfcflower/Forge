@@ -188,6 +188,13 @@ internal static class GitStrings
     public const string CommitSubmitSelected = "git.dock.commitSubmitSelected";
     public const string RowPicked = "git.dock.rowPicked";
     public const string StashRename = "git.dock.stashRename";
+    public const string CommitRunning = "git.dock.commitRunning";
+    public const string PushRunning = "git.dock.pushRunning";
+
+    /// <summary>Format: <c>{0}</c> is the number of files the confirmed discard throws away.</summary>
+    public const string DiscardConfirmButton = "git.dock.discardConfirmButton";
+
+    public const string NothingToDo = "git.dock.nothingToDo";
     public const string Viewed = "git.dock.viewed";
     public const string PickViewed = "git.dock.pickViewed";
     public const string PickUnviewed = "git.dock.pickUnviewed";
@@ -478,6 +485,10 @@ internal static class GitStrings
         Loc.Register(CommitSubmit, "提交", "Commit");
         Loc.Register(CommitPrimarySelected, "提交所选 {0} 个…", "Commit {0} selected…");
         Loc.Register(RowPicked, "已选中", "Selected");
+        Loc.Register(CommitRunning, "提交中…", "Committing…");
+        Loc.Register(PushRunning, "推送中…", "Pushing…");
+        Loc.Register(DiscardConfirmButton, "确认丢弃 {0} 个", "Discard {0} now");
+        Loc.Register(NothingToDo, "没有待办", "Nothing to do");
         Loc.Register(Viewed, "已查看", "Viewed");
         Loc.Register(PickViewed, "选择已查看的文件", "Select viewed files");
         Loc.Register(PickUnviewed, "选择未查看的文件", "Select unviewed files");
