@@ -198,6 +198,18 @@ public partial class FilesToolView : UserControl
         }
     }
 
+    /// <summary>The caret menu opens for the dock's state right now and keeps that content until it closes (see the view model).</summary>
+    private void OnDockMenuOpening(object? sender, EventArgs e)
+    {
+        if (DataContext is FilesPanelViewModel { Git: { } git })
+        {
+            git.FreezeMenu();
+        }
+    }
+
+    /// <summary>An item of the dock's caret menu ran: the menu closes once its command has.</summary>
+    private void OnDockMenuItemClick(object? sender, RoutedEventArgs e) => HideAfterCommand(DockCaret);
+
     private void OnBranchPicked(object? sender, EventArgs e) => HideAfterCommand(CompareBranchPicker);
 
     private static void HideAfterCommand(Button picker) =>

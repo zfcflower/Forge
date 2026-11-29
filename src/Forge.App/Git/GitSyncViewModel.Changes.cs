@@ -234,6 +234,39 @@ internal sealed partial class GitSyncViewModel
     /// <summary>A commit or a push is running: the button shows a dot instead of going quiet.</summary>
     public bool IsPrimaryRunning => Running is GitAction.Push or GitAction.Commit;
 
+    /// <summary>
+    /// What the one dock button says right now. It is the same button throughout: the verb of the branch while idle, the
+    /// submit of the open form while composing, the confirmation while a discard waits for its answer, and the running verb
+    /// while a write is in flight.
+    /// </summary>
+    public string PrimaryText => dockMode switch
+    {
+        DockMode.Composing => CommitButtonText,
+        DockMode.ConfirmingDiscard => Loc.Instance.Format(GitStrings.DiscardConfirmButton, ScopeCount),
+        _ => Running switch
+        {
+            GitAction.Commit => Loc.Instance[GitStrings.CommitRunning],
+            GitAction.Push => Loc.Instance[GitStrings.PushRunning],
+            _ => HasPrimary ? PrimaryLabel : IdleReadout.Length > 0 ? IdleReadout : Loc.Instance[GitStrings.NothingToDo],
+        },
+    };
+
+    /// <summary>What a click on the dock button does in the current state; null when there is nothing to do.</summary>
+    public ICommand? ActionCommand => dockMode switch
+    {
+        DockMode.Composing => CommitCommand,
+        DockMode.ConfirmingDiscard => DiscardCommand,
+        _ => PrimaryCommand,
+    };
+
+    public bool HasAction => ActionCommand is not null;
+
+    /// <summary>The button is asking for a destructive yes: it wears the error colours.</summary>
+    public bool IsDangerState => dockMode == DockMode.ConfirmingDiscard;
+
+    /// <summary>The caption above the button: the pull request or why there is no remote, while the button offers a verb.</summary>
+    public bool ShowsReadout => dockMode == DockMode.Idle && HasPrimary && IdleReadout.Length > 0;
+
     public GitPrimary PrimaryKind
     {
         get
@@ -288,7 +321,7 @@ internal sealed partial class GitSyncViewModel
     };
 
     /// <summary>The push explains where it lands; the other verbs are their own explanation.</summary>
-    public string PrimaryTooltip => PrimaryKind == GitPrimary.Push ? PushTooltip : PrimaryLabel;
+    public string PrimaryTooltip => dockMode == DockMode.Idle && PrimaryKind == GitPrimary.Push ? PushTooltip : PrimaryText;
 
     public ICommand? PrimaryCommand => PrimaryKind switch
     {
@@ -300,6 +333,27 @@ internal sealed partial class GitSyncViewModel
         GitPrimary.Checks => OpenChecksCommand,
         _ => null,
     };
+
+    private DockMode menuMode;
+
+    /// <summary>
+    /// The caret menu shows what applied when it was opened and does not follow the dock while it is open: choosing "取消"
+    /// returns the dock to idle at once, and a menu that followed it would flash the idle list (and the rebuilt pull-request
+    /// rows) for the moment before it closes.
+    /// </summary>
+    public void FreezeMenu()
+    {
+        menuMode = dockMode;
+        OnPropertyChanged(nameof(MenuIsIdle));
+        OnPropertyChanged(nameof(MenuIsComposing));
+        OnPropertyChanged(nameof(MenuIsConfirming));
+    }
+
+    public bool MenuIsIdle => menuMode == DockMode.Idle;
+
+    public bool MenuIsComposing => menuMode == DockMode.Composing;
+
+    public bool MenuIsConfirming => menuMode == DockMode.ConfirmingDiscard;
 
     /// <summary>The dock exists only for a session that may write: an agent-session tab keeps the readouts, not the verbs.</summary>
     public bool ShowsDock => gitWrites && HasRepository;
@@ -322,6 +376,11 @@ internal sealed partial class GitSyncViewModel
         OnPropertyChanged(nameof(PrimaryLabel));
         OnPropertyChanged(nameof(PrimaryTooltip));
         OnPropertyChanged(nameof(PrimaryCommand));
+        OnPropertyChanged(nameof(PrimaryText));
+        OnPropertyChanged(nameof(ActionCommand));
+        OnPropertyChanged(nameof(HasAction));
+        OnPropertyChanged(nameof(IsDangerState));
+        OnPropertyChanged(nameof(ShowsReadout));
         OnPropertyChanged(nameof(ShowsDock));
     }
 

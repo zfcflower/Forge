@@ -1,6 +1,9 @@
+using Avalonia;
 using System.ComponentModel;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Media;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -123,13 +126,18 @@ public sealed class GitDockTests : IDisposable
 
         Assert.Equal(GitPrimary.Commit, sync.PrimaryKind);
         var primary = Find<Button>(window, "git-primary");
-        Assert.Equal(sync.PrimaryLabel, AutomationProperties.GetName(primary));
+        Assert.Equal(sync.PrimaryText, AutomationProperties.GetName(primary));
         Assert.False(Find<StackPanel>(window, "git-commit-form").IsVisible);
 
         primary.Command!.Execute(null);
         SharedUi.Settle(window);
         Assert.True(Find<StackPanel>(window, "git-commit-form").IsVisible);
         Assert.False(sync.CommitCommand.CanExecute(null));
+
+        // It is still the one button: now it is the form's submit, and it is the same button that confirms a discard.
+        Assert.Same(primary, Find<Button>(window, "git-primary"));
+        Assert.Equal(sync.CommitButtonText, AutomationProperties.GetName(primary));
+        Assert.Same(sync.CommitCommand, primary.Command);
 
         // Ctrl+Enter inside the multi-line box commits; plain Enter stays a new line.
         var box = Find<TextBox>(window, "git-commit-message");
@@ -480,5 +488,90 @@ public sealed class GitDockTests : IDisposable
 
         Assert.Equal("fresh", File.ReadAllText(Path.Combine(repo, "a.txt")));
         Assert.Equal([Path.Combine(repo, "c.txt")], trashed);
+    });
+
+    [Fact]
+    public Task The_counts_and_status_letter_sit_at_the_right_edge_of_the_row_not_after_the_name() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        var context = new PanelContext("session", repo, null);
+        using var sync = NewSync([]);
+        var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        sync.Attach(context);
+        review.Attach(context);
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && !sync.IsBusy);
+        panel.SelectedTab = 1;
+
+        var window = new Window { Width = 460, Height = 560, Content = new FilesToolView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var status = window.GetVisualDescendants().OfType<TextBlock>().Single(text => AutomationProperties.GetAutomationId(text) == "changed-status");
+        var right = status.TranslatePoint(new Point(status.Bounds.Width, 0), window)!.Value.X;
+        Assert.True(right > window.Width - 30, $"the status letter ends at {right}, far from the row's right edge ({window.Width})");
+        window.Close();
+    });
+
+    [Fact]
+    public Task The_idle_dock_button_keeps_its_border_on_a_white_fill_with_grey_text() => SharedUi.RunAsync(async () =>
+    {
+        // A clean tree with no remote: there is nothing to do, so the button is disabled.
+        var context = new PanelContext("session", repo, null);
+        using var sync = NewSync([]);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, gitSync: sync);
+        sync.Attach(context);
+        await UntilAsync(sync, () => sync.HasRepository && !sync.IsBusy);
+
+        var window = new Window { Width = 460, Height = 560, Content = new FilesToolView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var main = Find<Button>(window, "git-primary");
+        Assert.False(main.IsEnabled);
+        var face = main.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
+        Assert.Equal(1d, main.Opacity);
+        Assert.Equal(Color(Resource("CardBackgroundBrush")), Color(face.Background));
+        Assert.Equal(Color(Resource("BrandInteractiveBrush")), Color(face.BorderBrush));
+        Assert.Equal(Color(Resource("TextDisabledBrush")), Color(face.Foreground));
+
+        // What is actually drawn: the label text and the caret glyph, not just the presenter's own property.
+        var label = main.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == sync.PrimaryText);
+        Assert.Equal(Color(Resource("TextDisabledBrush")), Color(label.Foreground));
+        var caret = Find<Button>(window, "git-ship-target");
+        Assert.True(caret.IsEnabled);
+        Assert.Equal(Color(Resource("TextDisabledBrush")), Color(caret.GetVisualDescendants().OfType<FluentIcon>().Single().Foreground));
+        window.Close();
+    });
+
+    private static IBrush? Resource(string key)
+    {
+        var app = Application.Current!;
+        return app.TryFindResource(key, app.ActualThemeVariant, out var found) ? found as IBrush : null;
+    }
+
+    private static Avalonia.Media.Color? Color(IBrush? brush) => (brush as ISolidColorBrush)?.Color;
+
+    [Fact]
+    public Task The_caret_menu_keeps_the_content_it_opened_with_while_a_choice_changes_the_dock() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.HasChanges && !sync.IsBusy);
+        sync.BeginCommitCommand.Execute(null);
+
+        sync.FreezeMenu();
+        Assert.True(sync.MenuIsComposing);
+
+        // "取消" returns the dock to idle at once; the open menu must not turn into the idle list on its way out.
+        sync.CancelDockCommand.Execute(null);
+        Assert.True(sync.IsIdle);
+        Assert.True(sync.MenuIsComposing);
+        Assert.False(sync.MenuIsIdle);
+
+        sync.FreezeMenu();
+        Assert.True(sync.MenuIsIdle);
     });
 }
