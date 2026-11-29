@@ -10,7 +10,7 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// The window's pull request checks panel (wave W5 owns this file). <see cref="Checks"/> is the overlay the window shows:
 /// null hides it, an instance is drawn by the template registered for its type in <c>App.axaml</c>. The panel is opened from
-/// the git row's 提交目标 menu (<see cref="Git.GitSyncViewModel.OpenChecksCommand"/>), which passes the pull request number
+/// the dock's ▲ menu (<see cref="Git.GitSyncViewModel.OpenChecksCommand"/>), which passes the pull request number
 /// of the attached session's branch.
 /// <para>The panel belongs to one session: the worktree it reads comes from the active session when it opens, and closing the
 /// overlay disposes its poll. Handing failing checks to the agent goes through the same session — a turn when it is idle, its

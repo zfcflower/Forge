@@ -107,12 +107,11 @@
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
 
-  <!-- The 提交目标 row under the git row: two pills, no labels, so the branch name above keeps its width. Both rows sit at
-       the bottom of the file panel now, so this one carries the divider on its own top edge - between the two rows - instead
-       of one on the panel's bottom edge, where nothing is below to separate from. -->
-  <Style Selector="Border.git-ship">
-    <Setter Property="Height" Value="28" />
-    <Setter Property="Padding" Value="8,0" />
+  <!-- The dock under the branch row: a status line and one primary button, or the in-place commit and discard forms. It
+       carries the divider on its own top edge, between the branch row and itself. The button is the standard brand button
+       (Button.primary) split in two: the verb on the left, the caret that opens every other action on the right. -->
+  <Style Selector="Border.git-dock">
+    <Setter Property="Padding" Value="8,6,8,8" />
     <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
@@ -125,56 +124,57 @@
     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
   </Style>
 
-  <!-- A chip, not a bare link: the two controls of this row are buttons and read as buttons - a 24 px rounded box filled
-       with the card surface inside the divider's hairline, the same white-on-band pair the row itself sits on. Type is
-       body size, regular weight, so the row never turns into a heading. -->
-  <Style Selector="Button.git-pill">
-    <Setter Property="MinHeight" Value="24" />
-    <Setter Property="Padding" Value="7,2" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="FontWeight" Value="Normal" />
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+  <Style Selector="Button.primary.git-split-main">
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="CornerRadius" Value="6,0,0,6" />
+  </Style>
+
+  <Style Selector="Button.primary.git-split-caret">
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="MinWidth" Value="30" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="0,6,6,0" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+    <Setter Property="BorderBrush" Value="#59FFFFFF" />
+  </Style>
+
+  <!-- With no verb to offer the caret stands alone as a neutral button, so the other actions stay reachable. -->
+  <Style Selector="Button.primary.git-split-caret.alone">
+    <Setter Property="CornerRadius" Value="6" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
-
-  <Style Selector="Button.git-pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-  </Style>
-
-  <Style Selector="Button.git-pill:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-
-  <Style Selector="Button.git-pill.publish">
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
-
-  <!-- The pull-request pill takes the colour of what the platform last said; "no pull request yet" stays neutral. -->
-  <Style Selector="Button.git-pill.target">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
   </Style>
 
-  <Style Selector="Button.git-pill.target.open">
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  <Style Selector="Button.primary.git-split-caret.alone:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
   </Style>
 
-  <Style Selector="Button.git-pill.target.draft">
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  <!-- The discard confirmation: the only danger-tinted surface of the dock, shown in place of the button. -->
+  <Style Selector="Border.git-warn">
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
+    <Setter Property="Background" Value="{DynamicResource ErrorBubbleBrush}" />
   </Style>
 
-  <Style Selector="Button.git-pill.target.merged">
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
-
-  <Style Selector="Button.git-pill.target.closed">
+  <Style Selector="TextBlock.git-warn-title">
+    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="Button.git-danger">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="12,2" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.git-ship-item">

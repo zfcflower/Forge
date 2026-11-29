@@ -341,7 +341,7 @@ internal sealed class AppComposition : IAsyncDisposable
     internal PurgeCleanup PurgeCleanup { get; set; } = null!;
 
     /// <summary>
-    /// The pull-request platform as the files panel's 提交目标 row sees it: read the branch's pull request and open one.
+    /// The pull-request platform as the files panel's dock sees it: read the branch's pull request and open one.
     /// The same instance backs the agent's <c>pr_*</c> tools; gh is resolved from the live preferences on every call.
     /// </summary>
     public IPrPlatform PullRequests { get; private set; } = null!;

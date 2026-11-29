@@ -265,7 +265,9 @@ public sealed partial class GitCli
 
     public async Task<IReadOnlyList<GitStatusEntry>> GetStatusAsync(string workingDirectory, bool includeUntracked, CancellationToken ct = default)
     {
+        // Read-only by contract: no optional index refresh, so a poll never holds index.lock against a commit.
         var arguments = Args(
+            "--no-optional-locks",
             "status",
             "--porcelain=v2",
             "-z",
