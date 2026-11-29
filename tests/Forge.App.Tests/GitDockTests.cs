@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using Forge.App.Workbench.Controls;
 using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.Notifications;
@@ -422,5 +423,62 @@ public sealed class GitDockTests : IDisposable
         Assert.Equal("one", File.ReadAllText(Path.Combine(repo, "a.txt")));
         Assert.Equal([Path.Combine(repo, "c.txt")], trashed);
         Assert.Equal("new", File.ReadAllText(Path.Combine(repo, "b.txt")));
+    });
+
+    [Fact]
+    public Task A_viewed_file_shows_the_eye_at_the_start_of_its_row_and_the_menu_picks_by_it() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        Directory.CreateDirectory(Path.Combine(repo, "docs"));
+        File.WriteAllText(Path.Combine(repo, "docs", "x.md"), "doc");
+        var context = new PanelContext("session", repo, null);
+        using var sync = NewSync([]);
+        var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        sync.Attach(context);
+        review.Attach(context);
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        await UntilAsync(sync, () => sync.ChangedCount == 3 && !sync.IsBusy);
+        panel.SelectedTab = 1;
+
+        var window = new Window { Width = 460, Height = 560, Content = new FilesToolView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+        IEnumerable<FluentIcon> Eyes() => window.GetVisualDescendants().OfType<FluentIcon>()
+            .Where(icon => icon.Classes.Contains("viewed-eye") && icon.IsEffectivelyVisible);
+        Assert.Empty(Eyes());
+
+        review.Files.Single(file => file.Path == "a.txt").IsViewed = true;
+        SharedUi.Settle(window);
+
+        // Exactly one eye, on the file: the folder row has no file behind it and must not draw one in its chevron slot.
+        Assert.Contains(panel.ChangedRows, row => row.IsDirectory);
+        Assert.Single(Eyes());
+
+        panel.ChangedTreeForPicking.PickViewed(viewed: true);
+        Assert.Equal(["a.txt"], panel.ChangedTreeForPicking.Picked);
+        Assert.Equal(1, sync.ScopeCount);
+        window.Close();
+    });
+
+    [Fact]
+    public Task A_reused_old_name_is_not_swept_up_with_the_renamed_file() => SharedUi.RunAsync(async () =>
+    {
+        Run("mv", "a.txt", "c.txt");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "fresh");
+        var trashed = new List<string>();
+        using var sync = NewSync(trashed);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
+
+        // Only the rename is picked: the new file that took the old name is another file and keeps its content.
+        sync.SetPicked(["c.txt"]);
+        sync.BeginDiscardCommand.Execute(null);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => sync.IsIdle && !sync.IsBusy);
+
+        Assert.Equal("fresh", File.ReadAllText(Path.Combine(repo, "a.txt")));
+        Assert.Equal([Path.Combine(repo, "c.txt")], trashed);
     });
 }

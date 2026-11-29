@@ -188,6 +188,9 @@ internal static class GitStrings
     public const string CommitSubmitSelected = "git.dock.commitSubmitSelected";
     public const string RowPicked = "git.dock.rowPicked";
     public const string StashRename = "git.dock.stashRename";
+    public const string Viewed = "git.dock.viewed";
+    public const string PickViewed = "git.dock.pickViewed";
+    public const string PickUnviewed = "git.dock.pickUnviewed";
     public const string StashSelected = "git.dock.stashSelected";
     public const string DiscardSelected = "git.dock.discardSelected";
 
@@ -475,6 +478,9 @@ internal static class GitStrings
         Loc.Register(CommitSubmit, "提交", "Commit");
         Loc.Register(CommitPrimarySelected, "提交所选 {0} 个…", "Commit {0} selected…");
         Loc.Register(RowPicked, "已选中", "Selected");
+        Loc.Register(Viewed, "已查看", "Viewed");
+        Loc.Register(PickViewed, "选择已查看的文件", "Select viewed files");
+        Loc.Register(PickUnviewed, "选择未查看的文件", "Select unviewed files");
         Loc.Register(StashRename, "改名的文件不能单独储藏，请取消选择或储藏全部", "A renamed file cannot be stashed alone; clear the selection to stash everything");
         Loc.Register(CommitSubmitSelected, "提交所选 {0} 个", "Commit {0} selected");
         Loc.Register(StashSelected, "储藏所选 {0} 个", "Stash {0} selected");

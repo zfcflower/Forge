@@ -158,16 +158,30 @@ internal sealed partial class GitSyncViewModel
     /// The scope as pathspecs, or null when it is the whole tree: the files themselves, and apart from them the old side of
     /// every rename - already staged, so it can be committed but not added.
     /// </summary>
-    private (List<string> Paths, List<string> Renamed)? ScopePaths() =>
-        IsPartial
-            ? ([.. Scope.Select(static entry => entry.Path)], [.. Scope.Where(static entry => entry.OriginalPath is not null).Select(static entry => entry.OriginalPath!)])
-            : null;
+    private (List<string> Paths, List<string> Renamed)? ScopePaths()
+    {
+        if (!IsPartial)
+        {
+            return null;
+        }
+
+        var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
+        return ([.. Scope.Select(static entry => entry.Path)], [.. Scope.Select(entry => RenamedFrom(entry, dirty)).OfType<string>()]);
+    }
+
+    /// <summary>
+    /// The old path of a rename, when it is the rename's own leftover: gone from the tree and staged as deleted. A copy's
+    /// source still exists, and an old name that was reused for a new file is a file of its own - neither belongs to the
+    /// renamed file, so neither may be committed or restored with it.
+    /// </summary>
+    private static string? RenamedFrom(GitStatusEntry entry, ISet<string> dirtyPaths) =>
+        entry.Kind == GitStatusKind.Renamed && entry.OriginalPath is { } old && !dirtyPaths.Contains(old) ? old : null;
 
     /// <summary>
     /// A rename cannot be stashed on its own: git rejects the old path ("did not match") after it already started, and the
     /// new path alone would leave the other half behind. The whole tree can always be stashed.
     /// </summary>
-    private bool CanStash() => CanWriteChanges() && !(IsPartial && Scope.Any(static entry => entry.OriginalPath is not null));
+    private bool CanStash() => CanWriteChanges() && !(IsPartial && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed));
 
     /// <summary>Files a reset cannot bring back: untracked, staged as new, intent-to-add, or the target of a rename or copy.</summary>
     private int NewFileCount => Scope.Count(IsNewFile);
@@ -198,7 +212,14 @@ internal sealed partial class GitSyncViewModel
     public string DiscardTitle => Loc.Instance.Format(GitStrings.DiscardTitle, ScopeCount);
 
     /// <summary>Files that go back to HEAD: the tracked ones and the old side of every rename.</summary>
-    private int RestoredCount => Scope.Count(static entry => !IsNewFile(entry)) + Scope.Count(static entry => entry.OriginalPath is not null);
+    private int RestoredCount
+    {
+        get
+        {
+            var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
+            return Scope.Count(static entry => !IsNewFile(entry)) + Scope.Count(entry => RenamedFrom(entry, dirty) is not null);
+        }
+    }
 
     public string DiscardBody => Loc.Instance.Format(GitStrings.DiscardBody, RestoredCount, NewFileCount);
 
@@ -533,9 +554,9 @@ internal sealed partial class GitSyncViewModel
         await RunOperationAsync(async (directory, token) =>
             {
                 var root = await RootOfAsync(directory, token).ConfigureAwait(false);
-                var entries = (await git.GetStatusAsync(directory, token).ConfigureAwait(false))
-                    .Where(entry => chosen is null || chosen.Contains(entry.Path))
-                    .ToList();
+                var fresh = await git.GetStatusAsync(directory, token).ConfigureAwait(false);
+                var dirty = fresh.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
+                var entries = fresh.Where(entry => chosen is null || chosen.Contains(entry.Path)).ToList();
                 foreach (var entry in entries.Where(IsNewFile))
                 {
                     await move(Path.GetFullPath(Path.Combine(root, entry.Path)), token).ConfigureAwait(false);
@@ -549,7 +570,7 @@ internal sealed partial class GitSyncViewModel
                 {
                     var forget = entries.Where(IsNewFile).Select(static entry => entry.Path).ToList();
                     var restore = entries.Where(static entry => !IsNewFile(entry)).Select(static entry => entry.Path)
-                        .Concat(entries.Where(static entry => entry.OriginalPath is not null).Select(static entry => entry.OriginalPath!))
+                        .Concat(entries.Select(entry => RenamedFrom(entry, dirty)).OfType<string>())
                         .ToList();
                     await git.DiscardPathsAsync(root, restore, forget, token).ConfigureAwait(false);
                 }
@@ -595,7 +616,7 @@ internal sealed partial class GitSyncViewModel
             StashCommand,
             CanStash,
             () => IsPartial ? Loc.Instance.Format(GitStrings.StashSelected, ScopeCount) : Loc.Instance[GitStrings.Stash],
-            () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : IsPartial && Scope.Any(static entry => entry.OriginalPath is not null) ? Loc.Instance[GitStrings.StashRename] : string.Empty));
+            () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : IsPartial && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed) ? Loc.Instance[GitStrings.StashRename] : string.Empty));
         ShipActions.Add(new ShipActionViewModel(
             "discard",
             BeginDiscardCommand,

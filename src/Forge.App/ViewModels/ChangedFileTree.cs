@@ -349,6 +349,19 @@ internal sealed class ChangedFileTree
         SetPicked(next);
     }
 
+    /// <summary>
+    /// Picks every file already marked 已查看 (or every file not marked): the way to separate what the user has looked at from
+    /// what they have not. The mark follows the file's content, so a file changed after it was viewed is not in the viewed set.
+    /// </summary>
+    public void PickViewed(bool viewed)
+    {
+        anchor = null;
+        SetPicked(All().Where(static node => !node.IsDirectory).Where(node => node.File!.IsViewed == viewed).Select(static node => node.Key!));
+    }
+
+    /// <summary>How many files are (or are not) marked 已查看.</summary>
+    public int CountViewed(bool viewed) => All().Count(node => !node.IsDirectory && node.File!.IsViewed == viewed);
+
     /// <summary>Right-click on a row outside the pick: the pick becomes that row, so the menu acts on what was clicked.</summary>
     public void EnsurePicked(ChangedTreeNodeViewModel node)
     {
