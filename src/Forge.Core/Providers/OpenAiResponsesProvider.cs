@@ -39,6 +39,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         sendPromptCacheKey = knobs.SendPromptCacheKey;
         sendPromptCacheRetention = knobs.SendPromptCacheRetention;
         downgraded = ProviderDegradations.Contains(DegradationKey);
+        retentionDegraded = ProviderDegradations.Contains(RetentionDegradationKey);
         capDegraded = ProviderDegradations.Contains(CapDegradationKey);
     }
 
@@ -46,11 +47,17 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
     private readonly bool sendPromptCacheRetention;
     private bool downgraded;
 
+    /// <summary>This endpoint refused <c>prompt_cache_retention</c> alone (a model without the long lifetime); the key survives.</summary>
+    private bool retentionDegraded;
+
     /// <summary>This endpoint refused the output cap; remembered on its own key, so the cache fields survive that refusal.</summary>
     private bool capDegraded;
 
     /// <summary>Set by <see cref="CanDegrade"/> when the refusal named the output cap rather than a cache field.</summary>
     private bool refusedCap;
+
+    /// <summary>Set by <see cref="CanDegrade"/> when the refusal named the retention and nothing else of the cache fields.</summary>
+    private bool refusedRetention;
 
     /// <summary>Identity under which "this endpoint refused the cache fields" is remembered for the rest of the process.</summary>
     private string DegradationKey => Id + "|responses|" + Config.BaseUrl;
@@ -58,9 +65,13 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
     /// <summary>Identity under which "this endpoint refused the output cap" is remembered, apart from the cache key.</summary>
     private string CapDegradationKey => Id + "|responses|cap|" + Config.BaseUrl;
 
+    /// <summary>Identity under which "this endpoint refused the retention" is remembered, apart from the cache key.</summary>
+    private string RetentionDegradationKey => Id + "|responses|retention|" + Config.BaseUrl;
+
     /// <summary>
     /// A 400 naming a cache field means this model or gateway does not know it (a third-party Responses server that only
-    /// implements the core fields): the answer is to send less, not to fail the turn.
+    /// implements the core fields): the answer is to send less, not to fail the turn. A refusal that names only the retention
+    /// drops only it: the key is written ahead of it, so a validator that reported the first unknown field would have named the key; a gateway that then refuses the key gets the second resend.
     /// </summary>
     protected override bool CanDegrade(ProviderException failure)
     {
@@ -69,12 +80,14 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             return false;
         }
 
-        var text = failure.Message;
+        // Both halves count: a field named in `error.param` lives only in the body, one named in the sentence lives there.
+        var text = ProviderErrors.MatchText(failure);
         refusedCap = text.Contains("max_output_tokens", StringComparison.OrdinalIgnoreCase)
                      || text.Contains("max_tokens", StringComparison.OrdinalIgnoreCase);
-        return refusedCap
-               || text.Contains("prompt_cache_key", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("prompt_cache_retention", StringComparison.OrdinalIgnoreCase);
+        var namesKey = text.Contains("prompt_cache_key", StringComparison.OrdinalIgnoreCase);
+        var namesRetention = text.Contains("prompt_cache_retention", StringComparison.OrdinalIgnoreCase);
+        refusedRetention = !refusedCap && namesRetention && !namesKey;
+        return refusedCap || namesKey || namesRetention;
     }
 
     protected override void Degrade()
@@ -87,6 +100,13 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             return;
         }
 
+        if (refusedRetention)
+        {
+            retentionDegraded = true;
+            ProviderDegradations.Add(RetentionDegradationKey);
+            return;
+        }
+
         downgraded = true;
         ProviderDegradations.Add(DegradationKey);
     }
@@ -94,8 +114,11 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
     protected override string? DegradationNotice => refusedCap
         ? "This model or gateway refused the output cap, so the request was resent without it. The answer is unaffected; the "
           + "output reserve stays at the figure the cap implied until the setting changes or the refusal is forgotten."
-        : "This model or gateway refused the prompt-cache fields, so the request was resent without them. The answer is unaffected; "
-          + "caching is then whatever the provider does on its own.";
+        : refusedRetention
+            ? "This model or gateway refused the prompt-cache retention, so the request was resent without it. The answer is "
+              + "unaffected; the cache then lives as long as the provider's default."
+            : "This model or gateway refused the prompt-cache fields, so the request was resent without them. The answer is unaffected; "
+              + "caching is then whatever the provider does on its own.";
 
     protected override string Endpoint => "responses";
 
@@ -154,7 +177,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             writer.WriteString("prompt_cache_key", request.CacheRoutingKey);
         }
 
-        if (sendPromptCacheRetention && !downgraded)
+        if (sendPromptCacheRetention && !downgraded && !retentionDegraded)
         {
             // in_memory is the short lifetime, 24h the long one that bridges a pause of five to sixty minutes.
             writer.WriteString("prompt_cache_retention", string.Equals(request.Cache?.Ttl, "5m", StringComparison.OrdinalIgnoreCase) ? "in_memory" : "24h");

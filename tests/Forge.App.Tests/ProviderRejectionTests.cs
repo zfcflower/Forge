@@ -124,6 +124,34 @@ public sealed class ProviderRejectionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refusal_that_names_only_the_retention_keeps_the_cache_key()
+    {
+        var handler = new Handler(attempt => attempt == 1
+            ? Refused(HttpStatusCode.BadRequest, """{"error":{"param":"prompt_cache_retention","message":"Unsupported value"}}""")
+            : Completed());
+        var provider = Provider(handler, new ProviderOptions { SendPromptCacheKey = true, SendPromptCacheRetention = true });
+
+        await foreach (var _ in provider.StreamAsync(Request(), CancellationToken.None))
+        {
+        }
+
+        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Contains("\"prompt_cache_retention\":\"24h\"", handler.Bodies[0], StringComparison.Ordinal);
+        Assert.Contains("\"prompt_cache_key\":\"root-1\"", handler.Bodies[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("prompt_cache_retention", handler.Bodies[1], StringComparison.Ordinal);
+
+        // Remembered for the endpoint: the next provider never sends the retention, and still sends the key.
+        var next = new Handler(_ => Completed());
+        await foreach (var _ in Provider(next, new ProviderOptions { SendPromptCacheKey = true, SendPromptCacheRetention = true })
+                           .StreamAsync(Request(), CancellationToken.None))
+        {
+        }
+
+        Assert.Contains("\"prompt_cache_key\":\"root-1\"", next.Bodies[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("prompt_cache_retention", next.Bodies[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_body_that_is_not_json_still_arrives_on_one_line()
     {
         var provider = Provider(new Handler(_ => Refused(HttpStatusCode.BadGateway, "<html>\n  <body>bad gateway</body>\n</html>")));

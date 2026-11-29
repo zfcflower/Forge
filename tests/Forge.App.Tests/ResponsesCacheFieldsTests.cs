@@ -109,6 +109,51 @@ public sealed class ResponsesCacheFieldsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_gateway_that_names_one_cache_field_at_a_time_is_resent_twice_and_the_turn_survives()
+    {
+        var handler = new Handler((n, _) => n switch
+        {
+            1 => Refuse("prompt_cache_retention"),
+            2 => Refuse("prompt_cache_key"),
+            _ => Ok(),
+        });
+        var provider = Provider(handler, "https://gateway.example/v1", key: true, retention: true);
+
+        await Drain(provider, Request());
+
+        Assert.Equal(3, handler.Bodies.Count);
+        Assert.Contains("prompt_cache_key", handler.Bodies[1]);
+        Assert.DoesNotContain("prompt_cache", handler.Bodies[2]);
+    }
+
+    [Fact]
+    public async Task A_model_that_refuses_only_the_retention_keeps_the_cache_key()
+    {
+        // The field is named in `param` only: the refusal is read from the body as well as the sentence.
+        var handler = new Handler((n, _) => n == 1
+            ? new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":{"param":"prompt_cache_retention","message":"Unsupported value"}}""", Encoding.UTF8, "application/json"),
+            }
+            : Ok());
+        var provider = Provider(handler, "https://gateway.example/v1", key: true, retention: true);
+
+        var events = await Drain(provider, Request());
+
+        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Contains(events, e => e is MessageCompleted { Notice: { } notice } && notice.Contains("retention", StringComparison.Ordinal));
+        Assert.Contains("\"prompt_cache_retention\":\"24h\"", handler.Bodies[0]);
+        Assert.Contains("\"prompt_cache_key\":\"root-1\"", handler.Bodies[1]);
+        Assert.DoesNotContain("prompt_cache_retention", handler.Bodies[1]);
+
+        // Remembered for the endpoint: the next provider never sends the retention, and still sends the key.
+        var next = new Handler((_, _) => Ok());
+        await Drain(Provider(next, "https://gateway.example/v1", key: true, retention: true), Request());
+        Assert.Contains("\"prompt_cache_key\":\"root-1\"", next.Bodies[0]);
+        Assert.DoesNotContain("prompt_cache_retention", next.Bodies[0]);
+    }
+
+    [Fact]
     public async Task A_400_that_is_not_about_the_cache_fields_is_not_retried()
     {
         var handler = new Handler((_, _) => Refuse("temperature"));

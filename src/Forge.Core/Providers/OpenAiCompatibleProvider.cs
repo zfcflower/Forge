@@ -23,15 +23,23 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     private readonly bool sendInteractionId;
     private bool downgraded;
 
+    /// <summary>This endpoint refused <c>prompt_cache_retention</c> alone (a model without the long lifetime); the key survives.</summary>
+    private bool retentionDegraded;
+
     /// <summary>This endpoint refused the output cap; the process remembers it so later requests do not repeat the refusal.</summary>
     private bool capDegraded;
 
     /// <summary>Set by <see cref="CanDegrade"/> when the refusal named the output cap rather than a cache field.</summary>
     private bool refusedCap;
 
+    /// <summary>Set by <see cref="CanDegrade"/> when the refusal named the retention and nothing else of the cache fields.</summary>
+    private bool refusedRetention;
+
     /// <summary>Identity under which "this endpoint refused the output cap" is remembered, apart from the cache fields' key.</summary>
     private string CapDegradationKey => Id + "|cap|" + Config.BaseUrl;
-    private string? notice;
+
+    /// <summary>Identity under which "this endpoint refused the retention" is remembered, apart from the cache fields' key.</summary>
+    private string RetentionDegradationKey => Id + "|retention|" + Config.BaseUrl;
 
     /// <summary>
     /// The attachment kinds Chat Completions has a content part for: images (<c>image_url</c>), PDF (<c>file</c>) and audio
@@ -65,6 +73,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         sendConversationCacheHeader = knobs.SendConversationCacheHeader;
         sendInteractionId = knobs.SendInteractionId;
         downgraded = ProviderDegradations.Contains(DegradationKey);
+        retentionDegraded = ProviderDegradations.Contains(RetentionDegradationKey);
         capDegraded = ProviderDegradations.Contains(CapDegradationKey);
     }
 
@@ -73,7 +82,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     /// <summary>
     /// A 400 naming one of the cache knobs means this model or gateway does not know it: the answer is to send less, not to
-    /// fail the turn. Both families count — the body fields and the cache headers a strict gateway can refuse just the same.
+    /// fail the turn. Both families count — the body fields and the cache headers a strict gateway can refuse just the same. A
+    /// refusal that names only the retention drops only it: the key is written ahead of it, so a validator that reported the
+    /// first unknown field would have named the key; a gateway that then refuses the key gets the second resend.
     /// </summary>
     protected override bool CanDegrade(ProviderException failure)
     {
@@ -86,11 +97,12 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         var text = ProviderErrors.MatchText(failure);
         refusedCap = text.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
                      || text.Contains("max_tokens", StringComparison.OrdinalIgnoreCase);
-        return refusedCap
-               || text.Contains("prompt_cache_key", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("prompt_cache_retention", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("x-grok-conv-id", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("X-Interaction-Id", StringComparison.OrdinalIgnoreCase);
+        var namesRetention = text.Contains("prompt_cache_retention", StringComparison.OrdinalIgnoreCase);
+        var namesOther = text.Contains("prompt_cache_key", StringComparison.OrdinalIgnoreCase)
+                         || text.Contains("x-grok-conv-id", StringComparison.OrdinalIgnoreCase)
+                         || text.Contains("X-Interaction-Id", StringComparison.OrdinalIgnoreCase);
+        refusedRetention = !refusedCap && namesRetention && !namesOther;
+        return refusedCap || namesRetention || namesOther;
     }
 
     protected override void Degrade()
@@ -103,16 +115,25 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             return;
         }
 
+        if (refusedRetention)
+        {
+            retentionDegraded = true;
+            ProviderDegradations.Add(RetentionDegradationKey);
+            return;
+        }
+
         downgraded = true;
         ProviderDegradations.Add(DegradationKey);
     }
 
-    protected override string? DegradationNotice => notice ??=
-        (refusedCap
-            ? "This model or gateway refused the output cap, so the request was resent without it. The answer is unaffected; "
-              + "the output reserve falls back to 20% of the window until the pin is cleared."
+    protected override string? DegradationNotice => refusedCap
+        ? "This model or gateway refused the output cap, so the request was resent without it. The answer is unaffected; "
+          + "the output reserve falls back to 20% of the window until the pin is cleared."
+        : refusedRetention
+            ? "This model or gateway refused the prompt-cache retention, so the request was resent without it. The answer is "
+              + "unaffected; the cache then lives as long as the provider's default."
             : "This model or gateway refused the prompt-cache fields or headers, so the request was resent without them. The answer is unaffected; "
-              + "caching is then whatever the provider does on its own.");
+              + "caching is then whatever the provider does on its own.";
 
     /// <summary>
     /// The retention this request asks for, or null when it should not be sent: <c>in_memory</c> is the short lifetime (the default
@@ -120,7 +141,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     /// </summary>
     private string? CacheRetention(ChatRequest request)
     {
-        if (!sendPromptCacheRetention || downgraded)
+        if (!sendPromptCacheRetention || downgraded || retentionDegraded)
         {
             return null;
         }
@@ -155,14 +176,6 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             request.Headers.TryAddWithoutValidation("X-Interaction-Id", conversation);
         }
     }
-
-    /// <summary>
-    /// True when <paramref name="baseUrl"/> points at DeepSeek's own API (host contains "deepseek"). DeepSeek caches by
-    /// prefix on its own and is never sent <c>prompt_cache_key</c>.
-    /// </summary>
-    public static bool IsDeepSeek(string? baseUrl) =>
-        Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
-        && uri.Host.Contains("deepseek", StringComparison.OrdinalIgnoreCase);
 
     protected override string Endpoint => "chat/completions";
 

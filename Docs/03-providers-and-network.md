@@ -57,10 +57,10 @@
 
 - 缓存策略不可移植，每家各按它的文档：
   - Anthropic：显式断点 + 寿命。系统块与消息末块取同一个 `ttl`；`auto` 先 5 分钟，一旦本实例两次请求间隔 ≥ 5 分钟（`CacheTtlPromotionGap`）就在**下一次写入**时永久升到 1 小时；`5m`/`1h` 直用。
-  - OpenAI 兼容与 OpenAI Responses：`prompt_cache_key`（需 `provider.sendPromptCacheKey` 打开，默认关）与 `prompt_cache_retention`（`5m` → `in_memory`，其余 → `24h`）；DeepSeek 不发；网关 400 点名这两个字段时去掉它们重发一次并记住。
+  - OpenAI 兼容与 OpenAI Responses：`prompt_cache_key` 与 `prompt_cache_retention`（`5m` → `in_memory`，其余 → `24h`）默认都发（`provider.sendPromptCacheKey: false` 关掉；DeepSeek 实测接受但无效果）；网关 400 点名字段时重发一次并记住：只点名 retention 只去掉它，其余情况两者一起去掉。
   - xAI：`x-grok-conv-id`（自动缓存 + 命中率）。
   - GitHub Copilot：`X-Interaction-Id`（按它分桶，不填几乎拿不到 Claude 模型缓存命中）。
-  - DeepSeek/自定义：只有自动前缀缓存，不发任何请求级旋钮。
+  - DeepSeek/自定义：只有自动前缀缓存，请求级字段发了也没有收益。
 - 缓存路由键取 `CacheRoutingKey ?? SessionId`（`CacheRoutingKey` = 谱系根），交接/分叉后仍命中同一批条目。
 - 被 400 拒的旋钮走**一次性降级**：缩到必需 beta、不写 ttl，按 `Id|AuthStyle|入口` 记进进程级备忘，之后不再多付一个往返；降级必须可见——`MessageCompleted.Notice` 转成 `AgentNotice`，UI 以警告色 toast 呈现，并在当轮卡片留一行说明。是否算“点名了旋钮”按可读句**加原始错误体**判定（`ProviderErrors.MatchText`，见 §3.9）：字段名常常只出现在 `error.param` 里。
 - 同一前缀一小时内被整段重写 3 次时，以信息色 toast 提示一次（会话级去重，首轮全量写入排除）。

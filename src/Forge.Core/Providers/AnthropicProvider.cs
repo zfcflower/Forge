@@ -333,8 +333,8 @@ public sealed class AnthropicProvider : HttpChatProvider
         var messages = BuildMessages(request.Messages);
         var cacheIndex = request.Cache?.CacheThroughMessageIndex ?? -1;
         // The stable boundary is the end of the managed history: the same bytes in every request of the session, so its
-        // breakpoint is what a new turn reads back even though the turn in flight rewrites everything after it. Two
-        // message breakpoints plus the system one stay inside Anthropic's limit of four.
+        // breakpoint is what a new turn reads back even though the turn in flight rewrites everything after it. Two message
+        // breakpoints plus the system ones (two under a claimed identity) are exactly Anthropic's limit of four: a fifth is a 400.
         var stableIndex = request.Cache?.StableBoundaryIndex ?? -1;
         // The policy's own lifetime wins; the claimed-identity shape otherwise uses the hour the official client asks for, which is
         // also the only way the message breakpoint survives a pause between turns.

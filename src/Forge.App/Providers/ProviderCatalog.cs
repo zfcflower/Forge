@@ -461,12 +461,12 @@ internal sealed class ConnectedProvider
         IChatProvider Missing(LocText reason) => new MissingCredentialProvider(Id, reason);
     }
 
-    /// <summary>The per-provider wire switches that are not part of the credential or the URL.</summary>
     /// <summary>
-    /// The cache knobs this provider gets. The two body fields are sent for the protocols that define them (compatible and
-    /// Responses) unless the provider entry turns them off with <c>sendPromptCacheKey: false</c>; an endpoint that refuses a
-    /// field answers 400 and the adapter drops it for that endpoint for the rest of the process. The header-based wirings
-    /// (xAI, Copilot) stay vendor-specific, because they are not the same knob under another name.
+    /// The per-provider wire switches outside the credential and the URL, chiefly the cache knobs. The two body fields are sent
+    /// for the protocols that define them (compatible and Responses) unless the provider entry turns them off with
+    /// <c>sendPromptCacheKey: false</c>; an endpoint that refuses a field answers 400 and the adapter drops it for that endpoint
+    /// for the rest of the process. The header-based wirings (xAI, Copilot) stay vendor-specific, because they are not the same
+    /// knob under another name.
     /// </summary>
     internal ProviderOptions Options => new()
     {

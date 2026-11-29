@@ -342,6 +342,25 @@ public sealed class TurnLedgerLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task Each_request_puts_its_message_breakpoint_on_its_own_last_message()
+    {
+        // The newest message of a request is the tool result just returned: a breakpoint one message short would bill it as
+        // plain input now and again as a cache write in the next request.
+        var call = new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", "{\"path\":\"a.md\"}")]);
+        var (host, root, provider, _) = Host(index => index == 1 ? call : Says(ReceivedAnswer), tools: [new ScriptedReadTool()]);
+
+        await RunTurnAsync(host, root, provider, "read it", TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, provider.Requests.Count);
+        var opening = provider.Requests[0];
+        var openingBreakpoint = opening.Messages[opening.Cache!.CacheThroughMessageIndex!.Value];
+        Assert.Equal(MessageRole.User, openingBreakpoint.Role);
+        Assert.Equal("read it", Assert.IsType<TextBlock>(Assert.Single(openingBreakpoint.Content)).Text);
+        var followUp = provider.Requests[1];
+        Assert.Equal(MessageRole.Tool, followUp.Messages[followUp.Cache!.CacheThroughMessageIndex!.Value].Role);
+    }
+
+    [Fact]
     public async Task A_run_that_streamed_one_request_and_died_in_the_next_settles_with_the_whole_runs_text()
     {
         // Request one streams words and calls a tool; request two streams its own words and then dies, and its BeginText

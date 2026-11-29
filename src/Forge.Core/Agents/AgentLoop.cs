@@ -519,9 +519,11 @@ public sealed class AgentLoop(AgentLoopServices services)
             messages.Add(entry.Message);
         }
 
-        // Decided before the carrier and the dynamic text go on, so it names the same message the request used to end at: the
-        // short-lived tail (and the carrier in front of it) stays outside the breakpoint, exactly as before the carrier existed.
-        var cacheThrough = messages.Count >= 2 ? messages.Count - 2 : (int?)null;
+        // The request's own last message, decided before the carrier and the dynamic text go on: the short-lived tail (and the
+        // carrier in front of it) stays outside the breakpoint. It is the last one, not the one before it - the newest message
+        // (usually the tool result just returned) is the biggest thing a request adds, and a breakpoint one short bills it at the
+        // full price now and again as a cache write in the next request.
+        var cacheThrough = messages.Count >= 1 ? messages.Count - 1 : (int?)null;
         // The managed boundary: the last message that is identical in every request of this session. Null when the history
         // was not built from the ledger (a fresh instance, or a host without one).
         int? stable = instance.ManagedCount > 0 && instance.ManagedCount + lead <= messages.Count - 1
