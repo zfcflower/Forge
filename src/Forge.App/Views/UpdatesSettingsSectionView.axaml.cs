@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Layout;
 using Avalonia.Media;
 using Forge.App.Changes.Markdown;
 using Forge.App.Localization;
@@ -92,39 +91,23 @@ internal sealed partial class UpdatesSettingsSectionView : UserControl
             return false;
         }
 
-        var confirm = new Button { Content = UpdatesStrings.InstallConfirmAction, IsDefault = true };
-        var cancel = new Button { Content = ShellStrings.Cancel, IsCancel = true };
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(confirm);
+        var confirm = DialogFrame.Action(UpdatesStrings.InstallConfirmAction);
+        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
 
-        var dialog = new Window
+        var dialog = DialogFrame.Create(UpdatesStrings.InstallConfirmTitle, 460, new StackPanel
         {
-            Title = UpdatesStrings.InstallConfirmTitle,
-            Width = 460,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
+            Margin = new Thickness(16),
+            Spacing = 14,
+            Children =
             {
-                Margin = new Thickness(16),
-                Spacing = 14,
-                Children =
+                new TextBlock
                 {
-                    new TextBlock
-                    {
-                        Text = UpdatesStrings.InstallConfirmMessage(version).Resolve(),
-                        TextWrapping = TextWrapping.Wrap,
-                    },
-                    buttons,
+                    Text = UpdatesStrings.InstallConfirmMessage(version).Resolve(),
+                    TextWrapping = TextWrapping.Wrap,
                 },
+                DialogFrame.Row(cancel, confirm),
             },
-        };
+        });
 
         confirm.Click += (_, _) => dialog.Close(true);
         cancel.Click += (_, _) => dialog.Close(false);

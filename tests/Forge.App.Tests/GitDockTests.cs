@@ -515,7 +515,7 @@ public sealed class GitDockTests : IDisposable
     });
 
     [Fact]
-    public Task The_idle_dock_button_keeps_its_border_on_a_white_fill_with_grey_text() => SharedUi.RunAsync(async () =>
+    public Task The_idle_dock_button_wears_the_tinted_disabled_look() => SharedUi.RunAsync(async () =>
     {
         // A clean tree with no remote: there is nothing to do, so the button is disabled.
         var context = new PanelContext("session", repo, null);
@@ -528,20 +528,25 @@ public sealed class GitDockTests : IDisposable
         window.Show();
         SharedUi.Settle(window);
 
+        // The SPEC's one disabled form: 45 % over the tinted tier's own fill, border and ink - not a white face with grey
+        // type, which read as a second (disabled-grey) tier invented for this one button.
         var main = Find<Button>(window, "git-primary");
         Assert.False(main.IsEnabled);
+        Assert.Equal(0.45d, main.Opacity);
         var face = main.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
-        Assert.Equal(1d, main.Opacity);
-        Assert.Equal(Color(Resource("CardBackgroundBrush")), Color(face.Background));
+        Assert.Equal(Color(Resource("BrandTintBrush")), Color(face.Background));
         Assert.Equal(Color(Resource("BrandInteractiveBrush")), Color(face.BorderBrush));
-        Assert.Equal(Color(Resource("TextDisabledBrush")), Color(face.Foreground));
 
-        // What is actually drawn: the label text and the caret glyph, not just the presenter's own property.
+        // What is actually drawn: the label text keeps the tier's ink, at the same 45 % as the face.
         var label = main.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == sync.PrimaryText);
-        Assert.Equal(Color(Resource("TextDisabledBrush")), Color(label.Foreground));
+        Assert.Equal(Color(Resource("BrandActionBrush")), Color(label.Foreground));
+
+        // The caret still opens its menu, so it stays enabled; it wears the same faded look, so one split button never
+        // reads as half disabled.
         var caret = Find<Button>(window, "git-ship-target");
         Assert.True(caret.IsEnabled);
-        Assert.Equal(Color(Resource("TextDisabledBrush")), Color(caret.GetVisualDescendants().OfType<FluentIcon>().Single().Foreground));
+        Assert.Equal(0.45d, caret.Opacity);
+        Assert.Equal(Color(Resource("BrandActionBrush")), Color(caret.GetVisualDescendants().OfType<FluentIcon>().Single().Foreground));
         window.Close();
     });
 
