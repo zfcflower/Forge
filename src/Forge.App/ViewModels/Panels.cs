@@ -961,6 +961,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         }
 
         _ = RefreshAsync(CancellationToken.None, refreshChangeReview: false, fromWatcher: true);
+        gitSync?.NotifyWorkingTreeChanged();
     }
 
     private void OnFailed(Exception exception) => error = LocText.Literal(exception.Message);

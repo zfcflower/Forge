@@ -175,10 +175,44 @@ internal static class GitStrings
     public const string PushDetached = "git.push.detached";
 
 
-    // ---------------------------------------------------------------- the 提交目标 row
+    // ---------------------------------------------------------------- the dock under the file list
 
-    /// <summary>The split button's label before any pull request exists.</summary>
-    public const string ShipTarget = "git.ship.target";
+    /// <summary>Format: <c>{0}</c> is the number of changed files.</summary>
+    public const string ChangesSummary = "git.dock.changes";
+
+    public const string DockMore = "git.dock.more";
+    public const string CommitPrimary = "git.dock.commit";
+
+    /// <summary>Format: <c>{0}</c> is the number of files the commit takes.</summary>
+    public const string CommitFiles = "git.dock.commitFiles";
+
+    public const string CommitPlaceholder = "git.dock.commitPlaceholder";
+    public const string CommitAndPush = "git.dock.commitAndPush";
+    public const string DockCancel = "git.dock.cancel";
+
+    /// <summary>Format: <c>{0}</c> is the number of commits the push sends.</summary>
+    public const string PushPrimary = "git.dock.push";
+
+    public const string Amend = "git.dock.amend";
+    public const string AmendPublished = "git.dock.amendPublished";
+    public const string Stash = "git.dock.stash";
+    public const string Discard = "git.dock.discard";
+    public const string NoChanges = "git.dock.noChanges";
+
+    /// <summary>Format: <c>{0}</c> is the number of files whose changes would be thrown away.</summary>
+    public const string DiscardTitle = "git.dock.discardTitle";
+
+    /// <summary>Format: <c>{0}</c> files reset to HEAD, <c>{1}</c> new files moved to the trash.</summary>
+    public const string DiscardBody = "git.dock.discardBody";
+
+    public const string DiscardConfirm = "git.dock.discardConfirm";
+    public const string DiscardStashInstead = "git.dock.discardStash";
+    public const string ResultCommitted = "git.dock.resultCommitted";
+    public const string ResultAmended = "git.dock.resultAmended";
+    public const string ResultStashed = "git.dock.resultStashed";
+    public const string ResultDiscarded = "git.dock.resultDiscarded";
+
+    // ---------------------------------------------------------------- the pull-request menu
 
     public const string ShipCompose = "git.ship.compose";
     public const string ShipOpenInBrowser = "git.ship.browser";
@@ -198,7 +232,7 @@ internal static class GitStrings
     public const string PrStateMerged = "git.pr.state.merged";
     public const string PrStateClosed = "git.pr.state.closed";
 
-    /// <summary>The publish pill on the 提交目标 row (first push + upstream).</summary>
+    /// <summary>The publish label of the dock's push button (first push + upstream).</summary>
     public const string ShipPublish = "git.ship.publish";
 
     public const string ShipDialogTitle = "git.ship.dialog.title";
@@ -431,7 +465,30 @@ internal static class GitStrings
         Loc.Register(TodoCommitFailed, "提交失败", "Commit failed");
         Loc.Register(TodoCommitRetry, "重试提交", "Retry commit");
 
-        Loc.Register(ShipTarget, "提交目标", "Send to");
+        Loc.Register(ChangesSummary, "{0} 个文件已改动", "{0} files changed");
+        Loc.Register(DockMore, "更多动作", "More actions");
+        Loc.Register(CommitPrimary, "提交…", "Commit…");
+        Loc.Register(CommitFiles, "提交 {0} 个文件", "Commit {0} files");
+        Loc.Register(CommitPlaceholder, "提交信息", "Commit message");
+        Loc.Register(CommitAndPush, "提交并推送", "Commit and push");
+        Loc.Register(DockCancel, "取消", "Cancel");
+        Loc.Register(PushPrimary, "推送 {0} 个提交", "Push {0} commits");
+        Loc.Register(Amend, "追加到上次提交", "Amend the last commit");
+        Loc.Register(AmendPublished, "上次提交已推送，不能追加", "The last commit is already pushed");
+        Loc.Register(Stash, "储藏改动", "Stash changes");
+        Loc.Register(Discard, "丢弃全部改动…", "Discard all changes…");
+        Loc.Register(NoChanges, "没有未提交的改动", "No uncommitted changes");
+        Loc.Register(DiscardTitle, "丢弃 {0} 个文件的改动？", "Discard changes to {0} files?");
+        Loc.Register(
+            DiscardBody,
+            "{0} 个已跟踪文件恢复到 HEAD，无法撤销；{1} 个新文件移入回收站，可以找回。",
+            "{0} tracked files go back to HEAD and cannot be recovered; {1} new files move to the trash and can be restored.");
+        Loc.Register(DiscardConfirm, "丢弃", "Discard");
+        Loc.Register(DiscardStashInstead, "改为储藏，稍后再取回", "Stash instead, restore later");
+        Loc.Register(ResultCommitted, "已提交。", "Committed.");
+        Loc.Register(ResultAmended, "已追加到上次提交。", "Folded into the last commit.");
+        Loc.Register(ResultStashed, "已储藏。", "Stashed.");
+        Loc.Register(ResultDiscarded, "已丢弃改动。", "Changes discarded.");
         Loc.Register(ShipCompose, "打开 PR…", "Open a pull request…");
         Loc.Register(ShipOpenInBrowser, "在浏览器打开", "Open in browser");
         Loc.Register(ShipNoRemote, "没有配置远程", "No remote is configured");

@@ -28,7 +28,7 @@ internal sealed record GitPanelSettings(Func<GitPullStrategy> PullStrategy, Func
 /// <para>There is no automatic fetch: refresh happens on attach, after every operation, after each main-session turn and on
 /// demand. A write never forces and never leases; a rejected non-fast-forward is reported, not worked around.</para>
 /// </summary>
-internal sealed class GitSyncViewModel : ObservableObject, IDisposable
+internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 {
     /// <summary>How much of a commit hash the detached-head label keeps (git's own short form).</summary>
     private const int ShortCommitLength = 7;
@@ -48,6 +48,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     private readonly Func<string, string, Task<bool>>? confirm;
     private readonly Func<Task<string?>>? describePullRequest;
     private readonly Action<int>? openChecks;
+    private readonly Func<string, CancellationToken, Task>? trash;
     private readonly RelayCommand[] commands;
 
     /// <summary>The thread the row was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -78,7 +79,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     private bool busy;
     private bool refreshQueued;
 
-    // The 提交目标 row: what the platform last said about the branch's pull request.
+    // The dock: what the platform last said about the branch's pull request.
     private PullRequestPhase pullRequestPhase = PullRequestPhase.Unknown;
     private int? pullRequestNumber;
     private string? pullRequestUrl;
@@ -93,7 +94,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <param name="openFile">Opens a conflicted file in the editor; null leaves the banner's rows inert.</param>
     /// <param name="pullRequests">
-    /// The pull-request platform behind the 提交目标 row: reading the branch's pull request and opening one. Null (a build
+    /// The pull-request platform behind the dock: reading the branch's pull request and opening one. Null (a build
     /// without gh, or a row built on its own) keeps the row local — nothing is asked and the menu offers only local actions.
     /// </param>
     /// <param name="composePullRequest">
@@ -103,6 +104,9 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     /// <param name="openChecks">
     /// Opens the checks panel for a pull request's number. Null (a row built on its own, or a host without the panel) leaves
     /// that row disabled and says why.
+    /// </param>
+    /// <param name="trash">
+    /// Moves a path to the trash. Null leaves 丢弃全部改动 disabled: a new file cannot be thrown away without a way back.
     /// </param>
     public GitSyncViewModel(
         GitCli git,
@@ -114,7 +118,8 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         Func<PullRequestMergeRequest, Task<PullRequestMergeChoice?>>? composeMerge = null,
         Func<string, string, Task<bool>>? confirm = null,
         Func<Task<string?>>? describePullRequest = null,
-        Action<int>? openChecks = null)
+        Action<int>? openChecks = null,
+        Func<string, CancellationToken, Task>? trash = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -129,6 +134,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         this.confirm = confirm;
         this.describePullRequest = describePullRequest;
         this.openChecks = openChecks;
+        this.trash = trash;
         current = emptyState;
 
         RefreshCommand = new RelayCommand(() => Launch(ReadOnlyAsync), CanRead);
@@ -157,6 +163,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
             () => Launch(MarkPullRequestReadyAsync),
             () => !busy && CanMarkPullRequestReady);
         DeleteRemoteBranchCommand = new RelayCommand(() => Launch(DeleteRemoteBranchAsync), () => !busy && CanDeleteRemoteBranch);
+        CreateChangeCommands();
         commands =
         [
             RefreshCommand,
@@ -172,6 +179,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
             MergePullRequestCommand,
             MarkPullRequestReadyCommand,
             DeleteRemoteBranchCommand,
+            .. ChangeCommands,
         ];
         RebuildShipActions();
 
@@ -228,12 +236,8 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>How many commits the upstream is ahead of the branch; 0 when unknown.</summary>
     public int Behind => Counts is { } counts ? counts.Behind : 0;
 
-    /// <summary>Non-zero for the legend text: "↑2" / "↓2" are drawn by the view from the numbers, not from a formatted string.</summary>
-    public string AheadText => Ahead > 99 ? "99+" : Ahead.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
+    /// <summary>Non-zero for the legend text: "↓2" is drawn by the view from the number, not from a formatted string.</summary>
     public string BehindText => Behind > 99 ? "99+" : Behind.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    public bool HasAhead => Ahead > 0;
 
     public bool HasBehind => Behind > 0;
 
@@ -308,8 +312,6 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     public bool IsFetchRunning => Running == GitAction.Fetch;
 
     public bool IsPullRunning => Running == GitAction.Pull;
-
-    public bool IsPushRunning => Running == GitAction.Push;
 
     /// <summary>
     /// Message of the last operation of the attached worktree, or the last re-read's failure; one line only. A failed
@@ -413,7 +415,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         _ => Loc.Instance[GitStrings.SettingsPullStrategyFastForward],
     };
 
-    // ---------------------------------------------------------------- the 提交目标 row
+    // ---------------------------------------------------------------- the dock's pull-request state
 
     /// <summary>What the platform last said about this branch's pull request.</summary>
     public PullRequestPhase PullRequestPhase => pullRequestPhase;
@@ -426,9 +428,6 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         && HasUpstream
         && pullRequestPhase == PullRequestPhase.None
         && defaultBranch is { Length: > 0 };
-
-    /// <summary>The 发布 pill only exists before the first push: after it, the same verb lives on the git row above.</summary>
-    public bool ShowPublish => gitWrites && HasRepository && !HasUpstream;
 
     /// <summary>
     /// The 远程 readout: one line that always answers "am I on the remote?" — not published yet, N commits to push, in sync,
@@ -464,16 +463,14 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool HasRemoteState => RemoteStateText.Length > 0;
-
-    /// <summary>"提交目标" before a pull request exists, its state afterwards.</summary>
+    /// <summary>The state of the branch's pull request; empty before one was read.</summary>
     public string PullRequestLabel => pullRequestPhase switch
     {
         PullRequestPhase.Open => Loc.Instance[GitStrings.PrStateOpen],
         PullRequestPhase.Draft => Loc.Instance[GitStrings.PrStateDraft],
         PullRequestPhase.Merged => Loc.Instance[GitStrings.PrStateMerged],
         PullRequestPhase.Closed => Loc.Instance[GitStrings.PrStateClosed],
-        _ => Loc.Instance[GitStrings.ShipTarget],
+        _ => string.Empty,
     };
 
     /// <summary>"#2", or empty while no pull request was read.</summary>
@@ -481,20 +478,9 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         ? "#" + number.ToString(System.Globalization.CultureInfo.InvariantCulture)
         : string.Empty;
 
-    /// <summary>The number the platform reported for this branch's pull request, or null while there is none to act on.</summary>
-    public int? PullRequestNumber => pullRequestNumber;
-
     /// <summary>True once the platform has reported a pull request in any state.</summary>
     public bool HasPullRequestState => pullRequestPhase is PullRequestPhase.Open or PullRequestPhase.Draft
         or PullRequestPhase.Merged or PullRequestPhase.Closed;
-
-    public bool PullRequestIsOpen => pullRequestPhase == PullRequestPhase.Open;
-
-    public bool PullRequestIsDraft => pullRequestPhase == PullRequestPhase.Draft;
-
-    public bool PullRequestIsMerged => pullRequestPhase == PullRequestPhase.Merged;
-
-    public bool PullRequestIsClosed => pullRequestPhase == PullRequestPhase.Closed;
 
     /// <summary>
     /// The compare page of this branch on its remote host (GitHub only), or empty. It is what a user can always fall back to
@@ -578,9 +564,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>Why there is no pull-request state to show (gh missing, not signed in, read failed); empty when read fine.</summary>
     public string PullRequestProblemText => pullRequestProblem ?? string.Empty;
 
-    public bool HasPullRequestProblem => pullRequestProblem is { Length: > 0 };
-
-    /// <summary>The 提交目标 menu: rows keep their place; an action that does not apply is disabled and says why.</summary>
+    /// <summary>The dock's ▲ menu: rows keep their place; an action that does not apply is disabled and says why.</summary>
     public ObservableCollection<ShipActionViewModel> ShipActions { get; } = [];
 
     /// <summary>Opens the branch's pull request in the browser (the pill's own click).</summary>
@@ -636,7 +620,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
 
     public RelayCommand RefreshCommand { get; }
 
-    // ---------------------------------------------------------------- the 提交目标 menu
+    // ---------------------------------------------------------------- the dock's ▲ menu
 
     /// <summary>
     /// Rebuilds the menu rows on every state change. Rows are fixed while they still have a way to become true; only the
@@ -645,6 +629,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     private void RebuildShipActions()
     {
         ShipActions.Clear();
+        AddChangeActions();
         ShipActions.Add(new ShipActionViewModel(
             "compose",
             ComposePullRequestCommand,
@@ -1336,6 +1321,13 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         var previous = this.context;
         this.context = context;
         gitWrites = context.GitWrites;
+        if (previous.GitWrites != context.GitWrites)
+        {
+            // Root and agent-session tabs of one worktree share every read; only the write policy differs.
+            dockMode = DockMode.Idle;
+            RaiseTexts();
+            NotifyCommands();
+        }
 
         // The row reads the workspace's git state, not the session's: switching to another session of the same worktree (a
         // restore, a promoted session, the root and its agent session) keeps the reads and only the write policy changes.
@@ -1446,7 +1438,6 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Running));
         OnPropertyChanged(nameof(IsFetchRunning));
         OnPropertyChanged(nameof(IsPullRunning));
-        OnPropertyChanged(nameof(IsPushRunning));
     }
 
     /// <summary>Starts a read of the current context, or remembers that one is wanted once the work item that is running ends.</summary>
@@ -1539,7 +1530,8 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         var conflicts = await git.GetConflictStateAsync(workingDirectory, ct).ConfigureAwait(false);
         var pullRequest = await ReadPullRequestAsync(workingDirectory, status, ct).ConfigureAwait(false);
         var defaultBranch = StripRemotePrefix(await git.GetDefaultBranchAsync(workingDirectory, ct).ConfigureAwait(false));
-        return new GitSnapshot(status, remotes, conflicts, pullRequest, defaultBranch);
+        var dirty = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
+        return new GitSnapshot(status, remotes, conflicts, pullRequest, defaultBranch, dirty);
     }
 
     /// <summary>
@@ -1616,6 +1608,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
 
         var state = current;
         var workingDirectory = context.WorkingDirectory;
+        changesGeneration++;
         state.Writing = true;
         RefreshBusy();
         try
@@ -1859,6 +1852,12 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         pullRequestMergeState = read.PullRequest.MergeState;
         pullRequestBaseBranch = read.PullRequest.BaseBranch;
         defaultBranch = read.DefaultBranch;
+        changesGeneration++;
+        changes = read.Changes;
+        if (changes.Count == 0)
+        {
+            dockMode = DockMode.Idle;
+        }
 
         ConflictedFiles.Clear();
         var workingDirectory = context.WorkingDirectory;
@@ -1908,6 +1907,10 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
     private void Clear()
     {
         snapshot = GitSnapshot.Empty;
+        changes = [];
+        dockMode = DockMode.Idle;
+        commitMessage = string.Empty;
+        OnPropertyChanged(nameof(CommitMessage));
         refreshProblem = null;
         pullRequestPhase = PullRequestPhase.Unknown;
         pullRequestNumber = null;
@@ -1929,9 +1932,7 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasBranch));
         OnPropertyChanged(nameof(Ahead));
         OnPropertyChanged(nameof(Behind));
-        OnPropertyChanged(nameof(AheadText));
         OnPropertyChanged(nameof(BehindText));
-        OnPropertyChanged(nameof(HasAhead));
         OnPropertyChanged(nameof(HasBehind));
         OnPropertyChanged(nameof(AheadBehindText));
         OnPropertyChanged(nameof(UpstreamText));
@@ -1961,28 +1962,21 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PullRequestPhase));
         OnPropertyChanged(nameof(ShowsWriteActions));
         OnPropertyChanged(nameof(CanComposePullRequest));
-        OnPropertyChanged(nameof(ShowPublish));
         OnPropertyChanged(nameof(RemoteStateText));
-        OnPropertyChanged(nameof(HasRemoteState));
         OnPropertyChanged(nameof(CompareUrl));
         OnPropertyChanged(nameof(HasCompareUrl));
         OnPropertyChanged(nameof(PullRequestLabel));
-        OnPropertyChanged(nameof(PullRequestNumber));
         OnPropertyChanged(nameof(PullRequestNumberText));
         OnPropertyChanged(nameof(HasPullRequestState));
-        OnPropertyChanged(nameof(PullRequestIsOpen));
-        OnPropertyChanged(nameof(PullRequestIsDraft));
-        OnPropertyChanged(nameof(PullRequestIsMerged));
-        OnPropertyChanged(nameof(PullRequestIsClosed));
         OnPropertyChanged(nameof(PullRequestUrl));
         OnPropertyChanged(nameof(PullRequestProblemText));
-        OnPropertyChanged(nameof(HasPullRequestProblem));
         OnPropertyChanged(nameof(DefaultBranchLabel));
         OnPropertyChanged(nameof(CanMergePullRequest));
         OnPropertyChanged(nameof(CanMarkPullRequestReady));
         OnPropertyChanged(nameof(CanDeleteRemoteBranch));
         OnPropertyChanged(nameof(ShipActions));
         RebuildShipActions();
+        RaiseDockTexts();
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -2044,7 +2038,8 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
         IReadOnlyList<GitRemote> Remotes,
         GitConflictState Conflicts,
         PrRead PullRequest,
-        string? DefaultBranch)
+        string? DefaultBranch,
+        IReadOnlyList<GitStatusEntry> Changes)
     {
         /// <summary>No repository, no branch: everything the row shows is empty.</summary>
         public static GitSnapshot Empty { get; } = new(
@@ -2052,7 +2047,8 @@ internal sealed class GitSyncViewModel : ObservableObject, IDisposable
             Array.Empty<GitRemote>(),
             new GitConflictState(GitOperationKind.None, Array.Empty<string>()),
             PrRead.None,
-            null);
+            null,
+            Array.Empty<GitStatusEntry>());
 
         public bool HasRepository => Status is not null;
     }

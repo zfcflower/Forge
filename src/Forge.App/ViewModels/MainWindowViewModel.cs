@@ -303,7 +303,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ComposePullRequestMergeAsync,
             ConfirmGitRowActionAsync,
             DescribePullRequestAsync,
-            OpenChecksForPullRequest);
+            OpenChecksForPullRequest,
+            (path, ct) => composition.Trash.MoveToTrashAsync(path, ct));
         // One clipboard for both inspector trees: a report copied in the artifacts page pastes beside a source file.
         fileClipboard = new FileClipboard();
         Files = new FilesPanelViewModel(
@@ -3187,7 +3188,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>The 提交目标 row's merge dialog, same split: the view owns the window, the row gets the answer.</summary>
+    /// <summary>The dock's merge dialog, same split: the view owns the window, the row gets the answer.</summary>
     private Task<Git.PullRequestMergeChoice?> ComposePullRequestMergeAsync(Git.PullRequestMergeRequest request) =>
         dialogs is null ? Task.FromResult<Git.PullRequestMergeChoice?>(null) : dialogs.ComposePullRequestMergeAsync(request, CancellationToken.None);
 
@@ -3198,7 +3199,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private Task<bool> ConfirmGitRowActionAsync(string title, string message) =>
         dialogs is null ? Task.FromResult(false) : dialogs.ConfirmAsync(title, message, ShellStrings.Ok, ShellStrings.Cancel);
 
-    /// <summary>The 提交目标 row's "打开 PR…": the dialog lives in the view, the row only gets the answer.</summary>
+    /// <summary>The dock's "打开 PR…": the dialog lives in the view, the row only gets the answer.</summary>
     private Task<Git.PullRequestDraft?> ComposePullRequestAsync(Git.PullRequestDraft draft) =>
         dialogs is null ? Task.FromResult<Git.PullRequestDraft?>(null) : dialogs.ComposePullRequestAsync(draft, CancellationToken.None);
 

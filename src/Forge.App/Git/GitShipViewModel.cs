@@ -40,7 +40,7 @@ internal enum PullRequestPhase
 }
 
 /// <summary>
-/// One row of the 提交目标 menu. Rows are never removed while the menu is built — an action that does not apply right now is
+/// One row of the dock's ▲ menu. Rows are never removed while the menu is built — an action that does not apply right now is
 /// disabled and says why, so the menu keeps its shape between states.
 /// </summary>
 internal sealed class ShipActionViewModel(
