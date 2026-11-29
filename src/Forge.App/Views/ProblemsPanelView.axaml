@@ -2,103 +2,247 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:loc="using:Forge.App.Localization"
-             xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.ProblemsPanelView"
              x:DataType="vm:ProblemsPanelViewModel">
   <UserControl.Styles>
-    <Style Selector="Ellipse.problem-severity">
-      <Setter Property="Width" Value="7" />
-      <Setter Property="Height" Value="7" />
-      <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/TreeStyles.axaml" />
+
+    <!-- The severity mark is a line, not a dot: 3 px wide, as tall as the row's two lines, one colour per severity. -->
+    <Style Selector="Border.problem-bar">
+      <Setter Property="Width" Value="3" />
+      <Setter Property="CornerRadius" Value="1.5" />
+      <Setter Property="Margin" Value="6,4,0,4" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
     </Style>
-    <Style Selector="Ellipse.problem-severity.error">
-      <Setter Property="Fill" Value="{DynamicResource StatusErrorBrush}" />
+    <Style Selector="Border.problem-bar.warning">
+      <Setter Property="Background" Value="{DynamicResource StatusWarningBrush}" />
     </Style>
-    <Style Selector="Ellipse.problem-severity.warning">
-      <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
+    <Style Selector="Border.problem-bar.information">
+      <Setter Property="Background" Value="{DynamicResource StatusInfoBrush}" />
     </Style>
-    <Style Selector="Ellipse.problem-severity.information">
-      <Setter Property="Fill" Value="{DynamicResource StatusInfoBrush}" />
+    <Style Selector="Border.problem-bar.hint">
+      <Setter Property="Background" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+
+    <!-- One row is two lines: where it is (name, directory, position, rule) and what it says, on a single ellipsised line;
+         the whole message is the row's tooltip. -->
+    <Style Selector="TextBlock.problem-file">
+      <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="TextBlock.problem-dir">
+      <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="TextBlock.problem-location">
+      <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="TextBlock.problem-code">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="TextBlock.problem-message">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <!-- The row's own band is horizontal padding inside the list's 8 px, and the pick is the only background it wears: the
+         list's selection stays blank, exactly like the changed-files tree (a Button inside the row swallows the press). -->
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="0,1" />
+    </Style>
+    <Style Selector="ListBoxItem:selected Border.tree-row-content">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.tree-row-hit">
+      <Setter Property="MinHeight" Value="36" />
+    </Style>
+    <Style Selector="Border.tree-row-content">
+      <Setter Property="Padding" Value="0,2" />
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,*,Auto" Background="Transparent" Margin="8">
-    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-        <CheckBox Classes="filter"
-                  IsChecked="{Binding ShowErrors}"
-                  Content="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="problems-filter-errors" />
-        <CheckBox Classes="filter"
-                  IsChecked="{Binding ShowWarnings}"
-                  Content="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="problems-filter-warnings" />
-        <CheckBox Classes="filter"
-                  IsChecked="{Binding ShowInformation}"
-                  Content="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="problems-filter-information" />
-        <CheckBox Classes="filter"
-                  IsChecked="{Binding ShowHints}"
-                  Content="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="problems-filter-hints" />
-      </StackPanel>
-
-      <TextBlock Grid.Column="1"
-                 Classes="caption"
-                 Text="{Binding Summary}"
-                 VerticalAlignment="Center"
-                 HorizontalAlignment="Right"
-                 TextTrimming="CharacterEllipsis" />
-
-      <Button Grid.Column="2"
-              Classes="ghost icon"
-              Width="26"
-              Height="24"
-              Command="{Binding RefreshCommand}"
-              ToolTip.Tip="{Binding [problems.refresh], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="problems-refresh"
-              AutomationProperties.Name="{Binding [problems.refresh], Source={x:Static loc:Loc.Instance}}">
-        <wc:FluentIcon Data="{DynamicResource IconRefresh}" Width="14" Height="14" />
-      </Button>
-    </Grid>
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Background="Transparent">
+    <!-- The severity band: one 28 px panel-chrome line with a segmented tab per severity, each carrying its own count, exactly
+         like the files panel's 全部 / 已改动 row. There is no refresh button - a publish refreshes this list by itself. -->
+    <Border Grid.Row="0"
+            Classes="toolbar"
+            Height="28"
+            Padding="8,0"
+            Background="{DynamicResource PanelBandBrush}">
+      <ScrollViewer x:Name="BandScroll"
+                    HorizontalScrollBarVisibility="Hidden"
+                    VerticalScrollBarVisibility="Disabled">
+        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsAllFilter}"
+                  Command="{Binding ShowAllCommand}"
+                  AutomationProperties.AutomationId="problems-all"
+                  AutomationProperties.Name="{Binding [problems.filter.all], Source={x:Static loc:Loc.Instance}}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding [problems.filter.all], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding AllCount}" AutomationProperties.AutomationId="problems-all-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsErrorFilter}"
+                  Command="{Binding ShowErrorsCommand}"
+                  AutomationProperties.AutomationId="problems-errors"
+                  AutomationProperties.Name="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding ErrorCount}" AutomationProperties.AutomationId="problems-errors-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsWarningFilter}"
+                  Command="{Binding ShowWarningsCommand}"
+                  AutomationProperties.AutomationId="problems-warnings"
+                  AutomationProperties.Name="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding WarningCount}" AutomationProperties.AutomationId="problems-warnings-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsInformationFilter}"
+                  Command="{Binding ShowInformationCommand}"
+                  AutomationProperties.AutomationId="problems-information"
+                  AutomationProperties.Name="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding InformationCount}" AutomationProperties.AutomationId="problems-information-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button Classes="tab"
+                  Classes.selected="{Binding IsHintFilter}"
+                  Command="{Binding ShowHintsCommand}"
+                  AutomationProperties.AutomationId="problems-hints"
+                  AutomationProperties.Name="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <TextBlock Text="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+              <Border Classes="count-badge">
+                <TextBlock Text="{Binding HintCount}" AutomationProperties.AutomationId="problems-hints-count" />
+              </Border>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
 
     <ListBox x:Name="ProblemList"
              Grid.Row="1"
-             Margin="0,6,0,0"
              ItemsSource="{Binding Items}"
-             AutomationProperties.AutomationId="problems-list"
-             DoubleTapped="OnDoubleTapped">
+             Padding="8"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             AutomationProperties.AutomationId="problems-list">
+      <ListBox.ItemsPanel>
+        <ItemsPanelTemplate>
+          <VirtualizingStackPanel />
+        </ItemsPanelTemplate>
+      </ListBox.ItemsPanel>
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="vm:ProblemRowViewModel">
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="2,3">
-            <Ellipse Classes="problem-severity"
-                     Classes.error="{Binding IsError}"
-                     Classes.warning="{Binding IsWarning}"
-                     Classes.information="{Binding IsInformation}"
-                     VerticalAlignment="Top"
-                     Margin="0,5,0,0"
-                     ToolTip.Tip="{Binding SeverityText}" />
-            <StackPanel Grid.Column="1" Spacing="1">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <TextBlock Classes="mono" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="1" Classes="mono" Text="{Binding Location}" Foreground="{DynamicResource TextSecondaryBrush}" />
-                <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Code}" Foreground="{DynamicResource TextMutedBrush}" />
-              </Grid>
-              <TextBlock Classes="caption"
-                         Text="{Binding Message}"
-                         TextWrapping="Wrap"
-                         ToolTip.Tip="{Binding Description}" />
-            </StackPanel>
-          </Grid>
+          <Border Classes="tree-row">
+            <ToolTip.Tip>
+              <TextBlock Text="{Binding Message}" TextWrapping="Wrap" MaxWidth="420" />
+            </ToolTip.Tip>
+            <Grid ColumnDefinitions="Auto,*">
+              <Border Classes="problem-bar"
+                      Classes.warning="{Binding IsWarning}"
+                      Classes.information="{Binding IsInformation}"
+                      Classes.hint="{Binding IsHint}" />
+              <Border Grid.Column="1"
+                      Classes="tree-row-content"
+                      Classes.picked="{Binding IsPicked}">
+                <Button Classes="tree-row-hit"
+                        AutomationProperties.AutomationId="problem-row"
+                        AutomationProperties.ItemStatus="{Binding PickedStatus}"
+                        AutomationProperties.Name="{Binding Description}">
+                  <Grid RowDefinitions="Auto,Auto"
+                        ColumnDefinitions="*,Auto"
+                        ColumnSpacing="8"
+                        Margin="2,1,4,1">
+                    <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                      <TextBlock Classes="problem-file" Text="{Binding FileName}" />
+                      <TextBlock Classes="problem-dir" Text="{Binding Directory}" IsVisible="{Binding HasDirectory}" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                      <TextBlock Classes="problem-location" Text="{Binding Location}" />
+                      <TextBlock Classes="problem-code" Text="{Binding Code}" />
+                    </StackPanel>
+                    <TextBlock Grid.Row="1"
+                               Grid.ColumnSpan="2"
+                               Classes="problem-message"
+                               Text="{Binding Message}" />
+                  </Grid>
+                </Button>
+              </Border>
+            </Grid>
+          </Border>
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
 
+    <TextBlock Grid.Row="1"
+               Margin="12,12"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Top"
+               MaxWidth="280"
+               TextAlignment="Center"
+               TextWrapping="Wrap"
+               FontSize="{DynamicResource FontSizeSm}"
+               Foreground="{DynamicResource TextMutedBrush}"
+               IsVisible="{Binding IsEmpty}"
+               Text="{Binding EmptyText}"
+               AutomationProperties.AutomationId="problems-empty" />
+
     <TextBlock Grid.Row="2"
-               Margin="0,4,0,0"
+               Margin="8,2,8,0"
                Classes="caption"
                Foreground="{DynamicResource StatusWarningBrush}"
                IsVisible="{Binding IsTruncated}"
                Text="{Binding TruncatedNotice}" />
+
+    <!-- The hand-off: the list's width of one tinted button, the same shape the files panel's git dock uses. It carries its own
+         scope ("修复所选 3 条") and never shows an explanatory line of its own. -->
+    <Border Grid.Row="3" Padding="8,4,8,8" Background="Transparent">
+      <Button Classes="tinted"
+              HorizontalAlignment="Stretch"
+              Command="{Binding FixCommand}"
+              Content="{Binding FixLabel}"
+              ToolTip.Tip="{Binding FixHint}"
+              AutomationProperties.AutomationId="problems-fix"
+              AutomationProperties.Name="{Binding FixLabel}" />
+    </Border>
   </Grid>
 </UserControl>

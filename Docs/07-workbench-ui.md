@@ -100,7 +100,7 @@
 
 ### 问题面板
 
-跨语言会话聚合诊断，见 [06-editor-and-code-intelligence.md](06-editor-and-code-intelligence.md) 6.4。
+列出当前工作区（活动会话的工作目录）的诊断，切会话即换列表；顶部与文件面板同为一条 28 px 分段带（全部/错误/警告/信息/提示，单选 + 计数徽标，没有刷新按钮），单击打开并定位到出错行且只选这一条，Shift 连选、Ctrl/Cmd 切换，底部一枚 tinted 按钮把所选交给当前工作区新开的 Worker 会话。细则见 [06-editor-and-code-intelligence.md](06-editor-and-code-intelligence.md) 6.4。
 
 ## 7.7 转录（聊天时间轴）
 

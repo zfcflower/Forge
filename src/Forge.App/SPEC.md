@@ -787,7 +787,14 @@ TextMate 安装(`Installation` 的公开构造只收 `IRegistryOptions`,拿不�
   - 执行时只有 `data` 的动作先 `codeAction/resolve` 再应用;`WorkspaceEdit` 只认文本编辑(同一文件的多处编辑必须互不重叠),打开中的文件走编辑器文档、合并成一个撤销步,其它文件在线程池里读—映射—原子写回,单文件要么全应用要么整份丢弃,丢弃数写进状态行并通知一次,不假装完成;文件资源操作(create/rename/delete)与只带 `Command` 的动作不执行,只计数说明。`renameProvider` 声明时 F2 先 `textDocument/prepareRename`(服务器声明 `prepareProvider` 时)确认可改并取服务器占位符,输入框预填它(否则预填光标处标识符),Enter 走 `textDocument/rename` 的 `WorkspaceEdit`,与代码操作同一条应用路径;服务器不支持重命名时 F2 不弹框,只在状态行说明。
   - `inlayHintProvider` 声明时在视图绑定、编辑防抖(与诊断同一 500ms,后到的编辑重置窗口)与 `workspace/inlayHint/refresh` 时按整文件 range 拉 `textDocument/inlayHint`,空 label 的提示在 `resolveProvider` 下逐条 resolve(每次答案上限 32 条);提示是零文档长度元素,画在对应偏移,不改文本、不进光标与复制,渲染只读可见行的按行索引(`InlayHintLineIndex`),同偏移的第二条丢弃。开关在编辑器菜单「显示」里的「内联提示」,默认开,写穿偏好 `EditorShowInlayHints`(重启保留;编辑器设置分区的模板在冻结的 `App.axaml` 里,分区行待解冻)。
 
-**问题面板。** 右侧工具组的 `问题` 固定标签(`ProblemsPanelView`)列出**所有语言会话当前持有的诊断**——跨文件、跨工作区,而不只是当前打开的那一个。数据来自 `WorkspaceDiagnostics`:它订阅会话池的 `SessionStarted`/`SessionClosed` 与每个会话的 `Diagnostics.Changed`,只把变化冒泡成一次通知,面板再把通知合并成一次 UI 线程刷新,展平与排序在 UI 线程之外做,不轮询、闲置时零开销。列表按严重度→路径→行排序,可在 错误/警告/信息/提示 四档间筛选,标题行给「错误数 · 警告数 · 总数」;超过 2000 条只列前 2000 条并明说已截断(上限是内部实现细节,不进设置)。双击或 Enter 打开该文件并定位到诊断,工作区取自诊断本身而不是当前活动会话。面板只在被显示时刷新(附加到可视树或 DataContext 变化),语言切换后按当前语言重建文案。
+**问题面板。** 右侧工具组的 `问题` 固定标签(`ProblemsPanelView`)列出**当前工作区**（活动会话的工作目录）的诊断，而不只是当前打开的那一个文件；切会话就等于切工作区，没有活动会话时列表为空并写明。数据来自 `WorkspaceDiagnostics`:它订阅会话池的 `SessionStarted`/`SessionClosed` 与每个会话的 `Diagnostics.Changed`,只把变化冒泡成一次通知,面板再把通知合并成一次 UI 线程刷新,展平与排序在 UI 线程之外做,不轮询、闲置时零开销。
+
+- **筛选带**与文件面板顶部的 `全部 / 已改动` 是同一条 28px 工具栏带：`全部 / 错误 / 警告 / 信息 / 提示` 五段**单选**（`Button.tab` + `Border.count-badge`），每段的徽标是该**未过滤**总数（四档各自计数 + 全部），所以切段不会改动数字；窄于约 340px 时整条带横向滚动，不换行、不改高度。**没有刷新按钮**：发布本身就是刷新信号，“只在被显示时刷新”由附加到可视树/`DataContext` 变化时的首刷承担，语言切换后按当前语言重建文案。
+- **每行**：行首 3px 严重度竖线（错误/警告/信息各一色，提示取弱色）；第一行是文件名（14px 等宽主色）+ 目录（12px 弱色，相对工作区）+ 右侧位置与规则代码；第二行是消息，**一行**省略号，完整消息挂在该行的 tooltip 上。行面与已改动树同构（`Border.tree-row-content`）：悬停 `SurfaceHoverBrush`、选中 `TiffanySelectionBrush`；列表自身的选中面不画。
+- **选择与打开是同一个手势**：单击（或聚焦后 Enter）打开文件并定位到诊断，同时**只选这一条**并成为锚点；`Shift+单击`从锚点到该行连选，`Ctrl/Cmd+单击`加减单行，`Ctrl/Cmd+Space` / `Shift+Space` 是键盘等价。诊断刷新后消失的行退出选择（按行对象对账，不按下标）。
+- **交给 Worker**：列表下方满宽一枚 `Button.tinted`（与文件面板底部 git dock 同位），“修复所选 n 条”；未选或无活动根会话时禁用（45%），原因写 tooltip。点击 = 在**该工作区活动根会话**下新建一个 Worker Agent 会话（与树的「新增 Agent 会话 → Worker」同一条路），并把所选诊断预填进输入框作为草稿（引导句 + 每条 `- [严重度] 路径:行:列 — 代码 消息`，最多 40 条，超出写“另有 n 条已略去”，末尾一句要求）；不自动发送，也不弹对话框，用户读完自己发。
+
+超过 2000 条只列前 2000 条并明说已截断(上限是内部实现细节,不进设置)。
 
 **顶部横幅与 Toast 的分工。** 随文件长期成立的状态(这个文件没有语言服务器、配置的服务器起不来)是编辑器顶部的横幅(`LspBanner`,可关闭,关闭按"种类:语言"在本次运行内记住);一次性事件(配置的服务器起不来而改用发现的、`languages.json` 有误)是 Toast(`EditorServices` 订阅 `ServerFellBack` 与 `LoadErrors`,同句重复折叠)。状态行显示会话实际所用服务器,不是语言表里写的那个。
 

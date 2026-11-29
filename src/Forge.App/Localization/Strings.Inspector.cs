@@ -103,16 +103,26 @@ internal static class InspectorStrings
     public const string EditorLspReferencesLocationPattern = "files.editorLsp.references.location";
     public const string ProblemsPrefix = "problems.";
     public const string ProblemsNone = "problems.none";
+    public const string ProblemsNoSession = "problems.noSession";
     public const string ProblemsFailed = "problems.failed";
     public const string ProblemsTruncated = "problems.truncated";
-    public const string ProblemsSummaryPattern = "problems.summary";
     public const string ProblemsRowDescriptionPattern = "problems.row.description";
     public const string ProblemsRowCodePattern = "problems.row.code";
+    public const string ProblemsFilterAll = "problems.filter.all";
     public const string ProblemsFilterErrors = "problems.filter.errors";
     public const string ProblemsFilterWarnings = "problems.filter.warnings";
     public const string ProblemsFilterInformation = "problems.filter.information";
     public const string ProblemsFilterHints = "problems.filter.hints";
-    public const string ProblemsRefresh = "problems.refresh";
+    public const string ProblemsFixSelected = "problems.fix.selected";
+    public const string ProblemsFixSelectedCountBase = "problems.fix.selectedCount";
+    public const string ProblemsFixPickFirst = "problems.fix.pickFirst";
+    public const string ProblemsFixNoSession = "problems.fix.noSession";
+    public const string ProblemsFixNoWorker = "problems.fix.noWorker";
+    public const string ProblemsFixStartBase = "problems.fix.start";
+    public const string ProblemsDraftIntroBase = "problems.draft.intro";
+    public const string ProblemsDraftLinePattern = "problems.draft.line";
+    public const string ProblemsDraftOmittedBase = "problems.draft.omitted";
+    public const string ProblemsDraftTail = "problems.draft.tail";
     public const string EditorLspSnippetsConverted = "files.editorLsp.snippetsConverted";
     public const string EditorLspInvalidItems = "files.editorLsp.invalidItems";
     public const string EditorLspInvalidDiagnostics = "files.editorLsp.invalidDiagnostics";
@@ -305,16 +315,30 @@ internal static class InspectorStrings
         Loc.Register(EditorLspReferencesHint, "Enter 跳到引用，Esc 关闭", "Enter jumps to the reference, Esc closes");
         Loc.Register(EditorLspReferencesLocationPattern, "{0}:{1}", "{0}:{1}");
         Loc.Register(ProblemsNone, "没有问题。", "No problems.");
+        Loc.Register(ProblemsNoSession, "没有活动会话，问题列表跟随当前会话的工作区。", "No active session; the list follows the active session's workspace.");
         Loc.Register(ProblemsFailed, "读取问题列表失败。", "Could not read the problem list.");
         Loc.Register(ProblemsTruncated, "只显示前 {0} 条。", "Only the first {0} are shown.");
-        Loc.Register(ProblemsSummaryPattern, "{0} 个错误 · {1} 个警告 · 共 {2} 条", "{0} errors · {1} warnings · {2} total");
         Loc.Register(ProblemsRowDescriptionPattern, "{0} — {1}", "{0} — {1}");
         Loc.Register(ProblemsRowCodePattern, "{0}({1})", "{0}({1})");
+        Loc.Register(ProblemsFilterAll, "全部", "All");
         Loc.Register(ProblemsFilterErrors, "错误", "Errors");
         Loc.Register(ProblemsFilterWarnings, "警告", "Warnings");
         Loc.Register(ProblemsFilterInformation, "信息", "Info");
         Loc.Register(ProblemsFilterHints, "提示", "Hints");
-        Loc.Register(ProblemsRefresh, "刷新", "Refresh");
+        Loc.Register(ProblemsFixSelected, "修复所选", "Fix selected");
+        Loc.Register(ProblemsFixSelectedCountBase + ".one", "修复所选 {0} 条", "Fix {0} problem");
+        Loc.Register(ProblemsFixSelectedCountBase + ".other", "修复所选 {0} 条", "Fix {0} problems");
+        Loc.Register(ProblemsFixPickFirst, "先选择要修复的问题", "Pick the problems to fix first");
+        Loc.Register(ProblemsFixNoSession, "当前工作区没有活动的根会话，无法新建 Worker 会话", "The workspace has no active root session, so no Worker session can start");
+        Loc.Register(ProblemsFixNoWorker, "该工作区没有可用于新会话的 Worker Agent 种类", "This workspace has no Worker agent kind that can drive a session");
+        Loc.Register(ProblemsFixStartBase + ".one", "在当前工作区新建 Worker 会话，修复所选 {0} 条", "Start a Worker session in this workspace to fix the selected problem");
+        Loc.Register(ProblemsFixStartBase + ".other", "在当前工作区新建 Worker 会话，修复所选 {0} 条", "Start a Worker session in this workspace to fix the {0} selected problems");
+        Loc.Register(ProblemsDraftIntroBase + ".one", "修复以下 {0} 条诊断：", "Fix the following diagnostic:");
+        Loc.Register(ProblemsDraftIntroBase + ".other", "修复以下 {0} 条诊断：", "Fix the following {0} diagnostics:");
+        Loc.Register(ProblemsDraftLinePattern, "- [{0}] {1}:{2}:{3} — {4}", "- [{0}] {1}:{2}:{3} — {4}");
+        Loc.Register(ProblemsDraftOmittedBase + ".one", "…另有 1 条已略去。", "…1 more is left out.");
+        Loc.Register(ProblemsDraftOmittedBase + ".other", "…另有 {0} 条已略去。", "…{0} more are left out.");
+        Loc.Register(ProblemsDraftTail, "只改与这些诊断相关的代码；改完请确认这些位置不再报错。", "Change only what these diagnostics point at, then confirm they are gone.");
         Loc.Register(FilesLspStopped, "语言服务未能启动，编辑不受影响。", "The language server could not start; editing is unaffected.");
         Loc.Register(FilesLspServer, "语言服务：{0}（来源：{1}）", "Language server: {0} (from {1})");
         Loc.Register(LspBannerMissing, "没有可用于 {0} 的语言服务器，代码提示、错误标记和跳转都不可用。安装：{1}", "No language server for {0}: completion, error marks and navigation are unavailable. Install: {1}");
@@ -496,12 +520,33 @@ internal static class InspectorStrings
     public static LocText EditorLspReferences(int count) =>
         LocText.Plural(EditorLspReferencesCountBase, count, TextFormat.Number(count));
 
-    /// <summary>"3 个错误 · 12 个警告 · 共 15 条": the two severities a reader scans first, then the filtered total.</summary>
-    public static LocText ProblemsSummary(int errors, int warnings, int total) =>
-        new(ProblemsSummaryPattern, TextFormat.Number(errors), TextFormat.Number(warnings), TextFormat.Number(total));
-
     /// <summary>"只显示前 2000 条" / "Only the first 2,000 are shown".</summary>
     public static LocText ProblemsTruncatedRows(int rows) => new(ProblemsTruncated, TextFormat.Number(rows));
+
+    /// <summary>"修复所选 3 条" / "Fix 3 problems": the hand-off button carries its own scope.</summary>
+    public static LocText ProblemsFixSelectedCount(int count) =>
+        LocText.Plural(ProblemsFixSelectedCountBase, count, TextFormat.Number(count));
+
+    /// <summary>"新建 Worker 会话，修复所选 3 条": what the enabled hand-off button will do.</summary>
+    public static LocText ProblemsFixStart(int count) =>
+        LocText.Plural(ProblemsFixStartBase, count, TextFormat.Number(count));
+
+    /// <summary>"修复以下 3 条诊断：" — the draft's opening line.</summary>
+    public static LocText ProblemsDraftIntro(int count) =>
+        LocText.Plural(ProblemsDraftIntroBase, count, TextFormat.Number(count));
+
+    /// <summary>"- [错误] dom/2-obj.js:67:19 — ts(2339) Property …" — one problem of the draft.</summary>
+    public static LocText ProblemsDraftLine(string severity, string path, int line, int column, string code, string message) =>
+        new(ProblemsDraftLinePattern,
+            severity,
+            LocText.Literal(path),
+            TextFormat.Id(line),
+            TextFormat.Id(column),
+            LocText.Literal(code.Length == 0 ? message : code + " " + message));
+
+    /// <summary>"…另有 4 条已略去。" / "…4 more are left out."</summary>
+    public static LocText ProblemsDraftOmitted(int count) =>
+        LocText.Plural(ProblemsDraftOmittedBase, count, TextFormat.Number(count));
 
     /// <summary>"C#(CS0168)": the rule with its source, or just the rule when the server names no source.</summary>
     public static string ProblemsRowCode(string? source, string code) =>

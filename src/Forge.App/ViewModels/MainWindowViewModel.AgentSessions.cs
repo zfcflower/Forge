@@ -53,7 +53,15 @@ internal sealed partial class MainWindowViewModel
     /// loaded here when it is not (its host builds with the first turn), and the root's own tab is neither opened nor brought
     /// to the front.
     /// </summary>
-    internal async Task OpenAgentSessionAsync(SessionInfo root, AgentDefinition kind, CancellationToken ct)
+    internal Task OpenAgentSessionAsync(SessionInfo root, AgentDefinition kind, CancellationToken ct) =>
+        OpenAgentSessionAsync(root, kind, draft: null, ct);
+
+    /// <summary>
+    /// <see cref="OpenAgentSessionAsync(SessionInfo, AgentDefinition, CancellationToken)"/> with a prompt already in the
+    /// composer — the problems panel's hand-off uses it: the Worker tab opens on the list it was given, and the user reads the
+    /// prompt and sends it.
+    /// </summary>
+    internal async Task OpenAgentSessionAsync(SessionInfo root, AgentDefinition kind, string? draft, CancellationToken ct)
     {
         SessionInfo? current;
         try
@@ -107,7 +115,13 @@ internal sealed partial class MainWindowViewModel
         var ordinal = 1 + stored + open;
         var draftId = NewAgentDraftId(current.Id, ++agentSessionSequence);
         agentDrafts[current.Id] = open + 1;
-        OpenAgentSessionTab(CreateAgentSessionView(current, current, ordinal, isDraft: true, draftId, kind), activate: true);
+        var view = CreateAgentSessionView(current, current, ordinal, isDraft: true, draftId, kind);
+        if (!string.IsNullOrEmpty(draft))
+        {
+            view.Draft = draft;
+        }
+
+        OpenAgentSessionTab(view, activate: true);
     }
 
     /// <summary>
