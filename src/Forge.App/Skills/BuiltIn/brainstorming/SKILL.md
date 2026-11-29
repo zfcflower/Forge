@@ -42,7 +42,7 @@ a preference between valid designs, a requirement that is missing, a cost they s
 
 - Which module and which spec owns this? The specs are plain Markdown in the repository: `architecture.md` and
   `goal-and-requirements.md` at the root, `src/<Module>/SPEC.md` per module. The read-only `spec_get`/`spec_graph`/`spec_validate` tools exist only when the orchestration is on or the
-  workspace already has specs with an `id`; otherwise `grep` and `read` find and read them (the `read` tool only accepts paths inside the workspace), `edit` and `write` to
+  workspace already has specs with an `id`; otherwise `grep` and `read` find and read them, `edit` and `write` to
   change them. New spec files start with a frontmatter block: `id` (stable, unique), `type`, `title`, `status`, and, when they
   apply, `parent`, `depends-on`, `references`, `implements`, `covers`, `tags`. Give every spec you create an `id` so the spec
   tools can see it.
@@ -51,8 +51,8 @@ a preference between valid designs, a requirement that is missing, a cost they s
 - What did you reject, and why, in one line each? A design without a rejected alternative is usually a guess.
 - How will it be verified: the command that has to pass, and the test project that should cover it. "It builds" is
   not a verification for a behavior change.
-- What constraints does the repository impose: Native AOT in the main app, no new package without the user's
-  agreement, the existing layering and naming. Read them out of the repo/specs instead of asking.
+- What constraints does the repository impose (runtime targets, dependency policy, layering, naming)? Read them out
+  of AGENTS.md, the specs and the code instead of asking.
 
 If reading turns into a lot of ground, delegate it: `spawn_agent` with kind `Scout` (read-only) for "where does X
 live and who calls it", or `Plan` for a second opinion on the design. You still own the decision.
@@ -71,11 +71,12 @@ live and who calls it", or `Plan` for a second opinion on the design. You still 
   assumption with what would settle it.
 - If the whole call was dismissed, continue on your best judgment, say which choices you assumed, and keep going.
 - Parts of the design, the acceptance criteria or the edge cases the request already states are approved. Record
-  them; do not ask them again. Never ask permission for work you were already asked to do.
+  them; do not ask them again. Never ask permission for work you were already asked to do. When the request already settles the product and the
+  design, record them in the task spec and ask nothing.
 
 ## The task spec
 
-Write the answers to `.forge/context/TASK-<slug>.md` (kebab-case slug from the work) and update it after every
+Write the answers to `.forge/context/_work/TASK-<slug>.md` (kebab-case slug from the work) and update it after every
 round. Five sections, nothing else:
 
 - `## Request`: what was asked, in one paragraph, plus the paths or issues it points at.
@@ -84,13 +85,12 @@ round. Five sections, nothing else:
 - `## Unconfirmed assumptions`: each assumption with what would settle it, and who owns it.
 - `## Out of scope`: what this change deliberately does not do, so it is not smuggled in later.
 
-It is scratch, not a deliverable. The step committer stages every uncommitted file when a step goes done, so keep
-it out of commits: move its durable content into the owning spec (step 6) and delete it, and never let it reach
-the pull request.
+It is scratch, not a deliverable, and git ignores it. Move its durable content into the owning spec (step 6), then
+delete it.
 
 The design is accepted when the user approved it in an answer, or when the request itself already stated it. It is
 not accepted because you are confident. Only after acceptance do you edit source files, plan the steps, or run
-anything that writes to the worktree.
+anything that writes to the worktree (the task spec itself excepted).
 
 ## A bug is the same workflow, shorter
 
@@ -101,12 +101,12 @@ anything that writes to the worktree.
 - Fix minimally: no opportunistic refactor in the same change. If a cleanup is needed, it is a separate group.
 - Add or adjust a regression test that fails before the fix and passes after, in the project the repository uses
   for that layer. If the layer has no test, say so in the step's verification instead of pretending.
-- The interview shrinks to one round: expected behavior, and who else is affected by the bug fix.
+- The interview shrinks to what is still unclear: expected behavior, and who else is affected by the bug fix.
 
 ## Scale, not ceremony
 
-- Small (a message, a default, a narrow condition): one short product round, a task spec of a few lines, one or
-  two steps. Never zero.
+- Small (a message, a default, a narrow condition): at most one short product round, a task spec of a few lines, one
+  or two steps.
 - Medium (a new option, a changed flow): product round, design round, a plan of two to five steps.
 - Large or cross-module: update the owning spec before the code as its own step, split the work by module, and
   consider a `Plan` sub-agent before starting.

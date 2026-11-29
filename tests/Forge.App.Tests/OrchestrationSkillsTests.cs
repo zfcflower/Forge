@@ -42,14 +42,16 @@ public sealed class OrchestrationSkillsTests : IDisposable
     }
 
     [Fact]
-    public void The_routing_text_sends_work_on_the_tests_to_hardening_tests()
+    public void The_routing_text_lists_every_skill_and_hands_the_decision_to_the_router()
     {
         var text = OrchestrationPrompt.Build(DiscoverBuiltIn());
 
-        Assert.Contains("goes through hardening-tests", text, StringComparison.Ordinal);
-        Assert.Contains("- hardening-tests — ", text, StringComparison.Ordinal);
-        Assert.Contains("goes through brainstorming first", text, StringComparison.Ordinal);
-        Assert.Contains("goes through shipping-a-pr", text, StringComparison.Ordinal);
+        foreach (var name in new[] { "brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos" })
+        {
+            Assert.Contains("- " + name + " — ", text, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("load the choosing-a-workflow skill before any other tool call", text, StringComparison.Ordinal);
     }
 
     [Fact]

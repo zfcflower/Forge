@@ -42,7 +42,7 @@ internal static class AppPromptTexts
     public const string CiScout =
         """
         The CI checks of PR #{pr} (branch {branch}) failed. The failed jobs and the tails of their logs follow.
-        Investigate read-only: find the root cause (cite files and lines), decide whether it is a code problem, a test problem or an environment/flaky problem, and propose the smallest fix. Do not change any file.
+        Investigate read-only: find the root cause (cite files and lines), decide whether it is a code problem, a test problem or an environment/flaky problem, and say in a sentence what the smallest fix is. Do not change any file.
 
         {failures}
         """;
@@ -53,7 +53,7 @@ internal static class AppPromptTexts
 
         {analysis}
 
-        Fix the root cause and commit (do not push; the automation pushes). If it is a flaky or environment problem that needs no code change, say so and do not commit.
+        Fix the root cause and commit it through the plan: add or reopen the todo step it belongs to, and marking that step done commits it after its review. Do not push; the automation pushes. If it is a flaky or environment problem that needs no code change, say so and do not commit.
         """;
 
     /// <summary>Core's built-ins plus the pull request workflow phases and the automation prompts.</summary>

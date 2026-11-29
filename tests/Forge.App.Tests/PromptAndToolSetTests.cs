@@ -53,8 +53,8 @@ public sealed class PromptAndToolSetTests
         var named = BuiltInPrompts.SystemNamed.Split('\n');
         var unnamed = BuiltInPrompts.System.Split('\n');
 
-        Assert.Equal("You are Forge, a coding agent working inside an isolated Git worktree.", named[0]);
-        Assert.Equal("You are a coding agent working inside an isolated Git worktree.", unnamed[0]);
+        Assert.Equal("You are Forge, a coding agent working in the user's workspace.", named[0]);
+        Assert.Equal("You are a coding agent working in the user's workspace.", unnamed[0]);
         Assert.Equal(named[1..], unnamed[1..]);
     }
 
@@ -63,10 +63,10 @@ public sealed class PromptAndToolSetTests
     {
         // The scout holds read/grep/find/ls only; a prompt telling it to reach for bash (which it once did) cost a production
         // run three turns and its first collapse. The shared layer is composed before the kind is known, so it must stay
-        // generic: it may name a shell only conditionally.
-        Assert.DoesNotContain("use bash only", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
+        // generic: it names no tool at all.
+        Assert.DoesNotContain("bash", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("shell", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("read/ls/find/grep", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("when a shell tool is declared", BuiltInPrompts.System, StringComparison.Ordinal);
     }
 
     [Fact]

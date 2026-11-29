@@ -84,9 +84,9 @@ Anything you can settle by reading the code, the specs or the request is not amb
 Each of these is a wrong route, not a shortcut:
 
 - Editing product behavior - a condition, a user-facing string, a default, a validation - without `brainstorming`.
-  "It is one line" and "the requirement is already clear" are the usual reasons and both are wrong: a one-line
-  change gets a one-round interview, not zero.
-- Skipping the interview because you already understand the design. Understanding buys fewer questions, not no
+  "It is one line" and "the requirement is already clear" are the usual reasons and both are wrong: the work still
+  gets a task spec, and a question only where a user decision is open.
+- Skipping the task spec because you already understand the design. Understanding buys fewer questions, not no
   record.
 - Putting `brainstorming` on work that changes no behavior: the interview would ask the user about a change nobody
   is making. Answer the question or fix the typo instead.
@@ -95,13 +95,3 @@ Each of these is a wrong route, not a shortcut:
 - Routing by the word the user used. "Refactor", "bug" and "feature" are labels; judge the change.
 - Sending a behavior change to `hardening-tests` because it happens to touch tests, or a test audit to
   `brainstorming` because it will edit files. Who owns the change decides the route, not which files move.
-
-## What each route starts with
-
-- `brainstorming`: an interview in rounds through `ask_user`, a task spec under `.forge/context/`, then the plan
-  in the `todo` tool, then implementation step by step with `request_review` on every code step.
-- `hardening-tests`: the module's own tests, then the contract that governs it, then the repository's own test
-  command, then the measurement and the probes. It never changes observable behavior: a confirmed defect leaves for
-  `brainstorming`, and finished tests leave for `shipping-a-pr` when the user asks for them to be delivered.
-- `shipping-a-pr`: `pr_workflow` for the phase, `pr_create` after its gates, then CI and review comments driven
-  back into the implementation. It never merges.

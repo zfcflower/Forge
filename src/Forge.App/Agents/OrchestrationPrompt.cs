@@ -23,7 +23,7 @@ internal static class OrchestrationPrompt
     private const string Header =
         """
         <skills>
-        Skills are playbooks, not knowledge you already have. Load one with the skill tool ({"name": "<name>"}) before following it, and follow the text you read instead of a skill from memory. Available here:
+        Skills are playbooks you load with the skill tool ({"name": "<name>"}). Available here:
         """;
 
     private const string Routing =
@@ -31,8 +31,7 @@ internal static class OrchestrationPrompt
         </skills>
 
         <workflow-routing>
-        At the start of each new piece of work the user gives you in this session, load the choosing-a-workflow skill and follow its routing before any other tool call. It decides whether the work needs a workflow at all: a feature, a behavior change or a bug fix goes through brainstorming first, work on the tests themselves (hardening a module, pinning behavior through a refactor, an audit of test quality, one-off or scheduled) goes through hardening-tests, finished work shipping as a pull request goes through shipping-a-pr, and a question, a check or an edit that changes no behavior needs no workflow.
-        Work already routed resumes its workflow instead of routing again. One piece of work gets one route. The plan panel and the step gates are part of the workflow, not optional extras: read the todos skill before you plan or mark a step done.
+        At the start of each new piece of work the user gives you in this session, load the choosing-a-workflow skill before any other tool call and follow its routing; it decides whether the work needs a workflow at all. Work already routed resumes its workflow instead of routing again. Read the todos skill before you plan or mark a step done.
         </workflow-routing>
         """;
 

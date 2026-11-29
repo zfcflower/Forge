@@ -15,8 +15,9 @@ that belong to no group yet.
 
 ## Read before you write
 
-`todo {"operation": "list"}` before you choose the next step, after every user message, and before you wrap up.
-The stored checklist is the source of truth, not your memory of it: the user edits it while you work, in parallel.
+Once the work has a plan, `todo {"operation": "list"}` before you choose the next step, after a user message that
+arrives mid-work, and before you wrap up. The stored checklist is the source of truth, not your memory of it: the
+user edits it while you work, in parallel. A question or a fix that needs no plan never touches it.
 
 ## The operations
 
