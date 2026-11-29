@@ -206,10 +206,8 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
         if (changed)
         {
             anchor = null;
-            items = [];
-            OnPropertyChanged(nameof(Items));
+            Items = [];
             SetPicked([]);
-            RefreshPicked();
         }
 
         OnPropertyChanged(nameof(EmptyText));
@@ -344,8 +342,7 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
         if (source is null || workspace is null || disposed)
         {
             rowsByKey = [];
-            items = [];
-            OnPropertyChanged(nameof(Items));
+            Items = [];
             IsTruncated = false;
             failed = false;
             SetCounts(default);
@@ -535,6 +532,11 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
         picked.Clear();
         picked.UnionWith(next);
         RefreshPicked();
+        NotifyPickChanged();
+    }
+
+    private void NotifyPickChanged()
+    {
         OnPropertyChanged(nameof(PickedCount));
         OnPropertyChanged(nameof(HasPicked));
         OnPropertyChanged(nameof(FixLabel));
@@ -546,19 +548,17 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
     /// <summary>Rows that left the list (fixed, filtered away, another workspace) leave the pick with them.</summary>
     private void Prune()
     {
-        picked.RemoveWhere(row => !items.Contains(row));
+        var dropped = picked.RemoveWhere(row => !items.Contains(row));
         if (anchor is not null && !items.Contains(anchor))
         {
             anchor = null;
         }
 
         RefreshPicked();
-        OnPropertyChanged(nameof(PickedCount));
-        OnPropertyChanged(nameof(HasPicked));
-        OnPropertyChanged(nameof(FixLabel));
-        OnPropertyChanged(nameof(FixHint));
-        OnPropertyChanged(nameof(CanFix));
-        FixCommand.NotifyCanExecuteChanged();
+        if (dropped > 0)
+        {
+            NotifyPickChanged();
+        }
     }
 
     private void RefreshPicked()
@@ -691,7 +691,7 @@ internal sealed class ProblemRowViewModel(WorkspaceDiagnostic diagnostic) : Obse
     }
 
     /// <summary>"已选中" / "Selected": what a screen reader says about a picked row.</summary>
-    public string PickedStatus => isPicked ? Loc.Instance[GitStrings.RowPicked] : string.Empty;
+    public string PickedStatus => isPicked ? Loc.Instance[InspectorStrings.ProblemsRowPicked] : string.Empty;
 
     /// <summary>The file name only; the directory rides beside it, the tooltip carries the full path.</summary>
     public string FileName => System.IO.Path.GetFileName(Diagnostic.Path);

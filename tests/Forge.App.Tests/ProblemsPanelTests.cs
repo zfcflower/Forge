@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using Avalonia.Automation;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.Localization;
@@ -166,10 +169,11 @@ public sealed class ProblemsPanelTests
     [Fact]
     public Task The_panel_renders_one_band_with_badges_and_a_tinted_footer() => SharedUi.RunAsync(async () =>
     {
+        var opened = new List<string>();
         var source = new FakeSource(
             Diagnostic(Workspace, "a.ts", 1, 1, DiagnosticSeverity.Error, "E1"),
             Diagnostic(Workspace, "a.ts", 2, 1, DiagnosticSeverity.Warning, "W1"));
-        var model = Model(source, handOff: _ => { });
+        var model = Model(source, diagnostic => opened.Add(diagnostic.Path), handOff: _ => { });
         model.SetWorkspace(Workspace, hasActiveRoot: true);
         await UntilAsync(model, () => model.Items.Count == 2);
 
@@ -192,10 +196,18 @@ public sealed class ProblemsPanelTests
         Assert.Equal(Loc.Instance[InspectorStrings.ProblemsFixSelected], fix.Content);
         Assert.False(fix.IsEffectivelyEnabled);
 
-        model.Click(model.Items[0]);
-        SharedUi.Settle(window);
+        // A plain click opens the file and makes the row the pick, exactly as the row's button reports it.
+        Click(window, Row(window, 0), RawInputModifiers.None);
+        Assert.Equal("a.ts", Assert.Single(opened));
+        Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
         Assert.True(fix.IsEffectivelyEnabled);
         Assert.Equal(InspectorStrings.ProblemsFixSelectedCount(1).Resolve(), fix.Content);
+
+        // Shift+click extends from the anchor, the command key takes a row back out.
+        Click(window, Row(window, 1), RawInputModifiers.Shift);
+        Assert.Equal(2, model.PickedCount);
+        Click(window, Row(window, 0), RawInputModifiers.Control);
+        Assert.Equal("W1", Assert.Single(model.PickedDiagnostics()).Message);
 
         // The pick paints the row, and it is the pick's own background (the list's selection stays blank).
         var picked = window.GetVisualDescendants().OfType<Border>()
@@ -240,6 +252,19 @@ public sealed class ProblemsPanelTests
     private static string Text(Window window, string automationId) =>
         window.GetVisualDescendants().OfType<TextBlock>()
             .Single(text => AutomationProperties.GetAutomationId(text) == automationId).Text ?? string.Empty;
+
+    private static Button Row(Window window, int index) =>
+        window.GetVisualDescendants().OfType<Button>()
+            .Where(button => AutomationProperties.GetAutomationId(button) == "problem-row")
+            .ElementAt(index);
+
+    private static void Click(Window window, Button row, RawInputModifiers modifiers)
+    {
+        var point = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(point, MouseButton.Left, modifiers);
+        window.MouseUp(point, MouseButton.Left, modifiers);
+        SharedUi.Settle(window);
+    }
 
     private static Button Button(Window window, string automationId) =>
         window.GetVisualDescendants().OfType<Button>()
