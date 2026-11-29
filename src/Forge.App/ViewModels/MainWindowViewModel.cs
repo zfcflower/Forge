@@ -243,7 +243,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Projects.ArchiveGuard = ConfirmArchiveAsync;
         Projects.HasVsCode = instruments.HasVsCode;
         Projects.OpenInVsCode = instruments.OpenInVsCode;
-        Projects.NewAgentSession = OpenAgentSessionAsync;
+        Projects.NewAgentSession = (root, kind, ct) => OpenAgentSessionAsync(root, kind, ct);
         // The tree menu's kinds come from the same store the session hosts read, models included, so a kind row can name the
         // model its session will run on.
         Projects.AgentKinds = workspacePath =>
@@ -335,7 +335,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         // One aggregator for every language session of the app: the pool spans workspaces, so the list does too. Null when
         // there is no editor layer at all (a headless composition), and the panel then simply has nothing to show.
         problemsDiagnostics = composition.Editor is { } editor ? new WorkspaceDiagnostics(editor.Sessions) : null;
-        Problems = new ProblemsPanelViewModel(problemsDiagnostics, OpenProblem);
+        Problems = new ProblemsPanelViewModel(problemsDiagnostics, OpenProblem, HandOffProblems);
+        SyncProblemsWorkspace();
         ShowChangesCommand = new RelayCommand(() => ShowChangesAsync(null));
         NewTerminalCommand = new RelayCommand(OpenTerminal);
         AddProjectCommand = new AsyncRelayCommand(AddProjectAsync, () => !disposed, OnCommandFailed);
@@ -508,6 +509,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 OnPropertyChanged(nameof(HasActiveSession));
                 OnPropertyChanged(nameof(ActiveSessionTitle));
                 ApplyPanelContext();
+                SyncProblemsWorkspace();
                 terminals.OnActiveSessionChanged(activeSession?.SessionId, activeSession?.WorkDir);
                 questionPanels?.OnActiveSessionChanged(activeSession?.SessionId);
             }
