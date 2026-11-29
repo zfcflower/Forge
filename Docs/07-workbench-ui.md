@@ -222,7 +222,7 @@
 - 文本选区：一层浅色透明的品牌底（`SelectionBackgroundBrush`，亮 24% / 暗 30% alpha），选中文字保持自身颜色；转录卡片、输入区与代码编辑器同一标准（输入框经 `TextControlSelectionHighlightColor` 指向同一 brush）。
 - 弹层：所有 flyout / 下拉 / tooltip 同一张卡片——白底、1 px `BorderBrush`、圆角 5；弹层画在窗口的 overlay 层（不建原生窗口），因此超出窗口的部分会被切掉：新建工作区对话框的“基于分支”在打开时把分支列表夹到窗口剩余（或上方）空间并让列表自行滚动，短窗口也能看到全部。弹层里的可选项共用一种行，悬停底一律 `SurfaceHoverBrush`（模型行、提供商分组、Agent 与编排选择器、底部组的“SubAgents 历史”菜单、范围下拉、git 出货菜单都是这一份）；行本身铺满弹层宽（`HorizontalAlignment=Stretch`），否则按钮会左对齐到内容，短标签右侧的空白既不高亮也点不到（SubAgents 历史菜单与改动范围/基准分支选择器两组行已显式对齐）。
 - 主题：`appearance` 分区第一组是「主题模式」三段式分段控件（系统 / 浅色 / 深色；选中段 `BrandTintBrush` 底 + `BrandActionBrush` 字，外壳是 `SurfaceSubtleBrush` 的 28 px 轨道 + 2 px 内距），写入偏好 `theme`（默认 `system`），由 `AppearanceApplier` 映射到 `Application.RequestedThemeVariant`（`Default` = 跟随系统），启动时与改动时都即时生效。
-- 字体：界面与代码可分别设置字体族与字号（9–28 步进 1），即时生效、重启保留；字体只经资源键传递（`FontUi`/`FontMono`/`FontSizeXs…Xl`/`FontSizeCode`），默认界面字体族是 `Segoe UI, PingFang SC, Microsoft YaHei, sans-serif`；内嵌 Inter 仍注册，手输 `fonts:Inter#Inter` 可用。族名解析失败保留上一个有效值，非法文本只 Trace 一次、不抛。
+- 字体：界面与代码可分别设置字体族与字号（9–28 步进 1），即时生效、重启保留；字体只经资源键传递（`FontUi`/`FontMono`/`FontSizeXs…Xl`/`FontSizeCode`），默认界面字体族是 `Segoe UI, PingFang SC, Microsoft YaHei, sans-serif`，应用不自带任何字体文件，可选字体一律来自系统。族名解析失败保留上一个有效值，非法文本只 Trace 一次、不抛。
 - 动效：`appearance` 分区的“减少动画”（默认关）写入全局闸门，树的运行中行与聊天时间轴运行中节点立即停止脉冲。
 - 图标：只来自 Fluent System Icons 24 px 系列、只内化用到的图形，集中 `Resources/Icons.axaml`，只用 `FluentIcon`（内置 `PathIcon` 的零逻辑子类）渲染；尺寸两档——panel 标题栏与面板内工具栏 14 px、行内微标记 12 px；窗口标题行另有一档（15/13/12）。没有自绘图标控件，视图不手写 `d`。
 

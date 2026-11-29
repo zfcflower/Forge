@@ -475,10 +475,8 @@
 
   <!-- Fonts. These static values are the defaults (the designer and a test without an applier use them);
        AppearanceApplier replaces them at runtime with the values from the preferences.
-       The static default is the system Segoe UI chain, not the embedded Inter: Inter reads visibly larger at the same
-       pixel size because of its bigger x-height. Inter still ships with the app (WithInterFont registers it as the
-       "fonts:Inter" collection), so typing "fonts:Inter#Inter" in the settings selects it; a bare "Inter" only
-       searches the OS-installed fonts and would fall through to the next family. -->
+       Both chains name fonts that ship with the OS: the app embeds no font of its own, so every family the user types
+       in the appearance settings comes from the system catalog or from the OS defaults these chains end in. -->
   <FontFamily x:Key="FontUi">Segoe UI, PingFang SC, Microsoft YaHei, sans-serif</FontFamily>
   <FontFamily x:Key="FontMono">Consolas, Cascadia Mono, Menlo, monospace</FontFamily>
 
