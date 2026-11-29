@@ -212,7 +212,7 @@
   | 边框 + 底色（主题色） | `tinted` | `BrandTintBrush` 底 + `BrandInteractiveBrush` 边 + `BrandActionBrush` 字 | `BrandTintHoverBrush`（边框不变） | 底色同上、边框与字降到 `BrandActionBrush` |
   | 无边框 + 底色（主题色） | `primary` | `BrandActionBrush` 实底 + 反白字 | `BrandHoverBrush` | `BrandPressedBrush` |
 
-  选档：行内/次要动作 `flat`，普通动作 `ghost`（卡片里 `outline`），品牌强调 `tinted`，一屏只有一个 `primary`（它的主操作）。图标按钮仍是现状（26 px、无边框无底色、悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`）；标签、链接、面包屑与 chip 档各自几何，不套 32 px。焦点由 Fluent focus adorner 统一画在外侧。
+  选档：行内/次要动作 `flat`，普通动作 `ghost`（卡片里 `outline`），品牌强调 `tinted`，一屏只有一个 `primary`（它的主操作）。**弹窗只有两档**：取消（连同次要动作）是有边框的浅色档，弹窗的主操作是无边框、主题色实底的 `primary`；按钮里的文字取该档自己的字色（实底档 `TextOnBrandBrush`、`tinted` 档 `BrandActionBrush`），放了图标 + 文字时也一样，不会被正文颜色改成另一种色。图标按钮仍是现状（26 px、无边框无底色、悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`）；标签、链接、面包屑与 chip 档各自几何，不套 32 px。焦点由 Fluent focus adorner 统一画在外侧。
 - **表单文字**：只有两级——分组标题 `h2`（14 px Bold，主色），字段标签 `label`（13 px Normal，次要色）；输入框里的文字同样 13 px（`ControlContentThemeFontSize`，主色），占位符 13 px 次要色，字段下的说明/错误提示 11 px（`caption`，错误时 `StatusErrorBrush`）。标签与输入同号，层级靠颜色与位置，不靠加粗；标签单行省略号，标签与字段间 4 px；三档字号都随界面字号偏好缩放。
 - **输入控件（唯一标准，细则见 `src/Forge.App/SPEC.md`「控件形态 › 输入控件」）**：TextBox / 多行 TextBox / ComboBox / NumericUpDown 的模板与几何交给 Fluent（高 28 px、内距 10,4 / 12,4,0,4、圆角 3、字号 13、底 `SurfaceInputBrush`、字 `TextPrimaryBrush`、占位 `TextMutedBrush`）。
   - **框是自有的控件主题**：`Resources/FieldStyles.axaml`（由 `ChromeStyles.axaml` 引入）给 `TextBox` / `ComboBox` / `ButtonSpinner` 各写一份 `ControlTheme`，结构与 Fluent 12.2.0 逐字一致（同名部件、同款绑定、同套状态、同样的剪贴板菜单），只把框拆成两个元素——`PART_BorderElement` 画底色与顶/侧 1px，新增 `PART_EdgeLine` 画底边（填色圆角带 `0,0,3,3`、左右各内缩 1px 收口到字段底弧，子元素末位，内容盖不住它）；一个 Border 只有一根 BorderBrush，逐边异色只能这样。

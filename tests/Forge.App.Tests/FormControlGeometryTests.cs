@@ -264,6 +264,59 @@ public sealed class FormControlGeometryTests
 
 
     [Fact]
+    public Task A_disabled_button_keeps_its_own_fill_edge_and_ink() => SharedUi.RunAsync(() =>
+    {
+        var buttons = new Dictionary<string, Button>();
+        foreach (var name in new[] { "ghost", "outline", "flat", "tinted", "primary" })
+        {
+            var button = new Button { Content = "按钮" };
+            button.Classes.Add(name);
+            buttons[name] = button;
+        }
+
+        var stack = new StackPanel();
+        foreach (var button in buttons.Values)
+        {
+            stack.Children.Add(button);
+        }
+
+        var window = Pane(stack);
+
+        // Disabled is each tier at 45 %, not a fifth "disabled grey" tier: Fluent's own :disabled rule repaints the content
+        // presenter - fill, edge and ink - on top of the template binding, so every tier has to name its own again. A null
+        // fill or edge is the frameless value the tier draws (transparent).
+        var expected = new (string Name, string? Fill, string? Ink, string? Edge)[]
+        {
+            ("ghost", "CardBackgroundBrush", "TextPrimaryBrush", "BorderBrush"),
+            ("outline", "CardBackgroundBrush", "TextPrimaryBrush", "BorderBrush"),
+            ("flat", null, "TextSecondaryBrush", null),
+            ("tinted", "BrandTintBrush", "BrandActionBrush", "BrandInteractiveBrush"),
+            ("primary", "BrandActionBrush", "TextOnBrandBrush", null),
+        };
+
+        foreach (var (name, fill, ink, edge) in expected)
+        {
+            var button = buttons[name];
+            var presenter = button.GetVisualDescendants().OfType<ContentPresenter>()
+                .First(p => p.Name == "PART_ContentPresenter");
+
+            button.IsEnabled = false;
+            SharedUi.Settle(window);
+
+            Assert.Equal(0.45, button.Opacity);
+            Assert.Equal(Colour(window, fill), Colour(presenter.Background));
+            Assert.Equal(Colour(window, ink), Colour(presenter.Foreground));
+            if (edge is not null)
+            {
+                Assert.Equal(Colour(window, edge), Colour(presenter.BorderBrush));
+            }
+        }
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task A_number_field_stacks_its_chevrons_and_still_spins() => SharedUi.RunAsync(() =>
     {
         var spinner = new NumericUpDown { Value = 10, Width = 220 };
@@ -312,6 +365,8 @@ public sealed class FormControlGeometryTests
     private static Border Edge(TextBox box) =>
         box.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_EdgeLine");
 
+    private static Color? Colour(IBrush? brush) => (brush as ISolidColorBrush)?.Color;
+
     /// <summary>The named resource of the window's current theme; a missing key fails here instead of comparing two nulls.</summary>
     private static object Resource(Visual anchor, string key)
     {
@@ -319,4 +374,8 @@ public sealed class FormControlGeometryTests
         Assert.NotNull(value);
         return value;
     }
+
+    /// <summary>A tier's brush as a colour; a null key is the frameless value (transparent).</summary>
+    private static Color? Colour(Window window, string? key) =>
+        key is null ? Colors.Transparent : Colour(Resource(window, key) as IBrush);
 }

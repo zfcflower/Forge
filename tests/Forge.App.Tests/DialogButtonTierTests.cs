@@ -38,16 +38,6 @@ public sealed class DialogButtonTierTests
         Assert.Equal(Color(Resource("CardBackgroundBrush", null)), Color(outline.Background));
         Assert.Equal(Color(Resource("BorderBrush", null)), Color(outline.BorderBrush));
 
-        // Disabled keeps each tier's own fill and border and only fades, so neither button can turn into a third look.
-        confirm.IsEnabled = false;
-        cancel.IsEnabled = false;
-        SharedUi.Settle(window);
-        Assert.Equal(0.45d, confirm.Opacity);
-        Assert.Equal(0.45d, cancel.Opacity);
-        Assert.Equal(Color(Resource("BrandActionBrush", null)), Color(action.Background));
-        Assert.Equal(Color(Resource("CardBackgroundBrush", null)), Color(outline.Background));
-        Assert.Equal(Color(Resource("BorderBrush", null)), Color(outline.BorderBrush));
-
         window.Close();
         return Task.CompletedTask;
     });
