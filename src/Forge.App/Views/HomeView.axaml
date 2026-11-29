@@ -1,0 +1,159 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:views="using:Forge.App.Views"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             x:Class="Forge.App.Views.HomeView"
+             x:DataType="vm:HomeViewModel">
+  <UserControl.Styles>
+    <!-- One card shape for all four: a pressable tile with its own template, so Fluent's button states (and its
+         ButtonBackground* keys) never reach it. Grey cards rest on CardMutedBrush, the mint ones on the brand tint. -->
+    <Style Selector="Button.home-card">
+      <Setter Property="Background" Value="{DynamicResource CardMutedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="22,22,22,20" />
+      <Setter Property="MinHeight" Value="168" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Stretch" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.12" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+              </Transitions>
+            </Border.Transitions>
+            <!-- Deliberately unnamed: Fluent's button theme paints `ContentPresenter#PART_ContentPresenter` on hover and
+                 press, which would put a second fill inside the card. -->
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.home-card:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+    </Style>
+    <Style Selector="Button.home-card.tint">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+    </Style>
+    <Style Selector="Button.home-card.tint:pointerover">
+      <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+    </Style>
+
+    <Style Selector="Button.home-card wc|FluentIcon">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.home-card.tint wc|FluentIcon">
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    </Style>
+    <Style Selector="TextBlock.home-card-title">
+      <Setter Property="Margin" Value="0,28,0,6" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+    </Style>
+    <Style Selector="TextBlock.home-card-body">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="LineHeight" Value="20.8" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style Selector="Run.home-card-name">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- The page is one centred column: the logo lockup, a hairline, one row of cards. It scrolls instead of clipping when
+       the main region is shorter than the column. -->
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="32,48" MaxWidth="1120" VerticalAlignment="Center" Spacing="28">
+      <StackPanel Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
+        <Image x:Name="Logo"
+               Width="52"
+               Height="52"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapInterpolationMode="HighQuality"
+               AutomationProperties.Name="Forge" />
+        <TextBlock Text="FORGE"
+                   FontSize="44"
+                   FontWeight="SemiBold"
+                   LetterSpacing="6.16"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource BrandDisplayBrush}" />
+      </StackPanel>
+
+      <Border Height="1" Background="{DynamicResource DividerSubtleBrush}" />
+
+      <!-- One row: as many columns as cards on show, each card as wide as a quarter of the full row. The row stretches up to
+           that width and no further, and a stretched element capped by MaxWidth is centred. -->
+      <UniformGrid Rows="1"
+                   Columns="{Binding CardCount}"
+                   ColumnSpacing="12"
+                   MaxWidth="{Binding CardCount, Converter={x:Static views:HomeView.RowWidth}}">
+        <Button Classes="home-card"
+                Command="{Binding AddProjectCommand}"
+                AutomationProperties.AutomationId="home-add-project">
+          <Grid RowDefinitions="Auto,*,Auto">
+            <wc:FluentIcon Data="{StaticResource IconProjectNew}" />
+            <TextBlock Grid.Row="1" Classes="home-card-title" Text="{Binding [home.addProject.title], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Grid.Row="2" Classes="home-card-body" Text="{Binding [home.addProject.body], Source={x:Static loc:Loc.Instance}}" />
+          </Grid>
+        </Button>
+
+        <Button Classes="home-card tint"
+                IsVisible="{Binding ShowSpec}"
+                Command="{Binding SpecCommand}"
+                AutomationProperties.AutomationId="home-spec">
+          <Grid RowDefinitions="Auto,*,Auto">
+            <wc:FluentIcon Data="{StaticResource IconSparkle}" />
+            <TextBlock Grid.Row="1" Classes="home-card-title" Text="{Binding [home.spec.title], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Grid.Row="2" Classes="home-card-body"><Run Text="{Binding [home.spec.before], Source={x:Static loc:Loc.Instance}}" /><Run Classes="home-card-name" Text="{Binding ProjectName}" /><Run Text="{Binding [home.spec.after], Source={x:Static loc:Loc.Instance}}" /></TextBlock>
+          </Grid>
+        </Button>
+
+        <Button Classes="home-card"
+                IsVisible="{Binding HasProject}"
+                Command="{Binding NewWorkspaceCommand}"
+                AutomationProperties.AutomationId="home-new-workspace">
+          <Grid RowDefinitions="Auto,*,Auto">
+            <wc:FluentIcon Data="{StaticResource IconBranch}" />
+            <TextBlock Grid.Row="1" Classes="home-card-title" Text="{Binding [home.workspace.title], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Grid.Row="2" Classes="home-card-body"><Run Text="{Binding [home.workspace.before], Source={x:Static loc:Loc.Instance}}" /><Run Classes="home-card-name" Text="{Binding ProjectName}" /><Run Text="{Binding [home.workspace.after], Source={x:Static loc:Loc.Instance}}" /></TextBlock>
+          </Grid>
+        </Button>
+
+        <Button Classes="home-card tint"
+                IsVisible="{Binding HasProject}"
+                Command="{Binding TestsCommand}"
+                AutomationProperties.AutomationId="home-tests">
+          <Grid RowDefinitions="Auto,*,Auto">
+            <wc:FluentIcon Data="{StaticResource IconShieldCheck}" />
+            <TextBlock Grid.Row="1" Classes="home-card-title" Text="{Binding [home.tests.title], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Grid.Row="2" Classes="home-card-body"><Run Text="{Binding [home.tests.before], Source={x:Static loc:Loc.Instance}}" /><Run Classes="home-card-name" Text="{Binding ProjectName}" /><Run Text="{Binding [home.tests.after], Source={x:Static loc:Loc.Instance}}" /></TextBlock>
+          </Grid>
+        </Button>
+      </UniformGrid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

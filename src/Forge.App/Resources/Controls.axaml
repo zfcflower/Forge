@@ -68,7 +68,7 @@
 
   <!-- The opened reasoning: one quiet inset block instead of loose text, so it reads as an aside beside the answer. -->
   <Style Selector="Border.thinking-block">
-    <Setter Property="Background" Value="#F8F8FA" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="Padding" Value="8,6" />
     <Setter Property="BorderThickness" Value="0" />

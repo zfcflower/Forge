@@ -32,17 +32,36 @@ internal static class LinkLauncher
     {
         var workDir = WorkDirOf(origin);
         var key = workDir + "|" + url;
+        return ExistsCache.TryGetValue(key, out var known) ? known : Remember(key, IsFile(url, workDir));
+    }
+
+    /// <summary>
+    /// The same answer with the disk touched off the UI thread: a reply styles its path links as it attaches, and a slow or
+    /// network drive must not stall the transcript for that. Called and resumed on the UI thread, which owns the cache.
+    /// </summary>
+    internal static async Task<bool> ExistsAsync(Control origin, string url)
+    {
+        var workDir = WorkDirOf(origin);
+        var key = workDir + "|" + url;
         if (ExistsCache.TryGetValue(key, out var known))
         {
             return known;
         }
 
+        var exists = await Task.Run(() => IsFile(url, workDir)).ConfigureAwait(true);
+        return Remember(key, exists);
+    }
+
+    private static bool IsFile(string url, string? workDir) =>
+        LinkTarget.Classify(url, workDir).Kind is LinkTargetKind.EditorFile or LinkTargetKind.SystemFile;
+
+    private static bool Remember(string key, bool exists)
+    {
         if (ExistsCache.Count >= 512)
         {
             ExistsCache.Clear();
         }
 
-        var exists = LinkTarget.Classify(url, workDir).Kind is LinkTargetKind.EditorFile or LinkTargetKind.SystemFile;
         ExistsCache[key] = exists;
         return exists;
     }

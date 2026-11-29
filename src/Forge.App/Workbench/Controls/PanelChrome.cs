@@ -494,7 +494,7 @@ internal sealed partial class PanelChrome : TemplatedControl
             WatchTab(group.ActiveTab);
         }
 
-        Body = model.IsVisible ? (group is null ? model.Content : group.ActiveTab?.Content) : null;
+        Body = BodyOf(model);
         // An empty bottom group can be opened by its own restore button: with no tab on show its body carries a line of text
         // instead of a blank box. Only that group - the others have nothing to open without a tab.
         ShowEmptyText = model.Id == WorkbenchIds.BottomTabs && model.IsVisible && !model.IsMinimized && group?.ActiveTab is null;
@@ -562,7 +562,12 @@ internal sealed partial class PanelChrome : TemplatedControl
             return;
         }
 
-        var group = model as TabGroupModel;
-        Body = model.IsVisible ? (group is null ? model.Content : group.ActiveTab?.Content) : null;
+        Body = BodyOf(model);
     }
+
+    /// <summary>A plain panel's content; a tab group's active tab, or the group's own content while it has no tab.</summary>
+    private static object? BodyOf(PanelModel model) =>
+        !model.IsVisible ? null
+        : model is TabGroupModel { ActiveTab: { } tab } ? tab.Content
+        : model.Content;
 }

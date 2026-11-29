@@ -83,7 +83,7 @@ internal sealed class TurnLedgerRowViewModel
     }
 
     private static void Label(StringBuilder text, string label) =>
-        text.Append("**").Append(label).Append("**：\n\n");
+        text.Append(SessionStrings.SessionLedgerHeading(label)).Append("\n\n");
 
     private static void Bullet(StringBuilder text, string label, IReadOnlyList<string> values)
     {
@@ -97,7 +97,7 @@ internal sealed class TurnLedgerRowViewModel
         {
             if (index > 0)
             {
-                text.Append('、');
+                text.Append(SessionStrings.SessionLedgerSeparator);
             }
 
             AppendValue(text, values[index]);

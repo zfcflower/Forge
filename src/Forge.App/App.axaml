@@ -26,8 +26,6 @@
         <ResourceInclude Source="avares://Forge.App/Resources/Workbench.axaml" />
         <ResourceInclude Source="avares://Forge.App/Resources/FileTree.axaml" />
       </ResourceDictionary.MergedDictionaries>
-      <!-- The user-requested accent of the round marker: a deep Tiffany blue, readable on both theme variants. -->
-      <SolidColorBrush x:Key="TiffanyInkBrush" Color="#1B9EAA" />
     </ResourceDictionary>
   </Application.Resources>
 
@@ -68,6 +66,9 @@
     </DataTemplate>
     <DataTemplate DataType="vm:ProblemsPanelViewModel" x:DataType="vm:ProblemsPanelViewModel">
       <views:ProblemsPanelView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:HomeViewModel" x:DataType="vm:HomeViewModel">
+      <views:HomeView />
     </DataTemplate>
 
     <!-- Window overlays (MainWindowViewModel.Palette/Checks/Comments/Plan/Inspector/Onboarding): one template per overlay. -->

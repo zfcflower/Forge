@@ -685,6 +685,9 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
 
     public void NotifyChildrenChanged() => OnPropertyChanged(nameof(HasToggle));
 
+    /// <summary>Told before the row's action runs: a project or workspace row makes its project the home page's project.</summary>
+    public Action? Focused { get; set; }
+
     /// <summary>
     /// What a click anywhere on the row does: a row that opens something (a session) opens it, any other row with
     /// children expands or collapses, and a childless project/worktree/general row starts a new session. Returns false
@@ -692,6 +695,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// </summary>
     public bool Activate()
     {
+        Focused?.Invoke();
         if (OpenCommand is { } open)
         {
             if (open.CanExecute(null))
@@ -992,6 +996,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>The project row's "pair a remote" button: asks how (a URL or a new GitHub repository), runs it and reports the outcome.</summary>
     public Func<ProjectInfo, CancellationToken, Task>? PairRemote { get; set; }
+
+    /// <summary>A project or workspace row was clicked: the shell makes that project the home page's project.</summary>
+    public Action<ProjectInfo>? ProjectFocused { get; set; }
+
+    /// <summary>The home page's "new workspace" card: the project row's own new-worktree flow.</summary>
+    internal Task NewWorkspaceAsync(ProjectInfo project, CancellationToken ct) => CreateWorktreeSessionAsync(project, ct);
 
     /// <summary>"Close project…" (7.7): the soft close; the hard <see cref="IProjectRegistry.RemoveAsync"/> is never offered.</summary>
     public Func<ProjectInfo, CancellationToken, Task>? CloseProject { get; set; }
@@ -2248,6 +2258,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         node.NewSessionTipKey = plan.Kind == TreeNodeKind.Project
             ? ProjectStrings.NewWorkspaceKey
             : ProjectStrings.NewSessionTooltipKey;
+        node.Focused = plan.Kind is TreeNodeKind.Project or TreeNodeKind.Worktree && plan.Project is { } focusedProject
+            ? () => ProjectFocused?.Invoke(focusedProject)
+            : null;
         switch (plan.Kind)
         {
             case TreeNodeKind.General:
@@ -2535,67 +2548,76 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
         // The dialog can outlive the command (the window closing, the flow being cancelled): nothing is created then.
         ct.ThrowIfCancellationRequested();
+        await CreateAsync(WorktreeSessionFactory(project, choice), ct).ConfigureAwait(true);
+    }
 
+    /// <summary>
+    /// The home page's flow cards, once the user chose a new workspace in the dialog: the worktree and its session are created
+    /// at once - the dialog was the confirmation - and the session opens.
+    /// </summary>
+    internal Task NewWorktreeSessionAsync(ProjectInfo project, NewBranchChoice choice, CancellationToken ct) =>
+        CreateImmediatelyAsync(WorktreeSessionFactory(project, choice), ct);
+
+    /// <summary>Creates the worktree <paramref name="choice"/> describes and its session row, on the thread pool.</summary>
+    private Func<CancellationToken, Task<SessionInfo>> WorktreeSessionFactory(ProjectInfo project, NewBranchChoice choice)
+    {
         var branchName = choice.BranchName;
         var startPoint = choice.StartPoint;
         var sparse = choice.Sparse;
-        await CreateAsync(
-                token => BackgroundRead.RunAsync(
-                    async backgroundToken =>
-                    {
-                        var title = ProjectStrings.WorktreeSessionTitle();
-                        WorktreeSession worktree;
-                        try
-                        {
-                            worktree = await worktrees.CreateAsync(
-                                    project.RootPath,
-                                    title,
-                                    branchName,
-                                    startPoint,
-                                    sparse,
-                                    backgroundToken)
-                                .ConfigureAwait(false);
-                        }
-                        catch (ArgumentException exception)
-                        {
-                            // ArgumentException.Message ends in "(Parameter 'x')"; the user gets the branch name and a
-                            // fixed reason instead, the exception stays as the inner exception for the trace.
-                            throw new InvalidOperationException(
-                                Loc.Instance.Format(GitStrings.WorktreeBranchInvalid, branchName),
-                                exception);
-                        }
-                        catch (GitException exception)
-                        {
-                            throw new InvalidOperationException(
-                                sparse is null
-                                    ? Loc.Instance.Format(GitStrings.WorktreeBranchUnavailable, branchName, exception.Message)
-                                    : TreeMenuStrings.SparseCreateFailed(branchName, exception.Message),
-                                exception);
-                        }
+        return token => BackgroundRead.RunAsync(
+            async backgroundToken =>
+            {
+                var title = ProjectStrings.WorktreeSessionTitle();
+                WorktreeSession worktree;
+                try
+                {
+                    worktree = await worktrees.CreateAsync(
+                            project.RootPath,
+                            title,
+                            branchName,
+                            startPoint,
+                            sparse,
+                            backgroundToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ArgumentException exception)
+                {
+                    // ArgumentException.Message ends in "(Parameter 'x')"; the user gets the branch name and a
+                    // fixed reason instead, the exception stays as the inner exception for the trace.
+                    throw new InvalidOperationException(
+                        Loc.Instance.Format(GitStrings.WorktreeBranchInvalid, branchName),
+                        exception);
+                }
+                catch (GitException exception)
+                {
+                    throw new InvalidOperationException(
+                        sparse is null
+                            ? Loc.Instance.Format(GitStrings.WorktreeBranchUnavailable, branchName, exception.Message)
+                            : TreeMenuStrings.SparseCreateFailed(branchName, exception.Message),
+                        exception);
+                }
 
-                        try
-                        {
-                            return await catalog.CreateAsync(
-                                    new SessionCreate(worktree.Path, title)
-                                    {
-                                        ProjectId = project.Id,
-                                        WorktreePath = worktree.Path,
-                                        Branch = worktree.Branch,
-                                    },
-                                    backgroundToken)
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception)
-                        {
-                            // The session row was not created (or the flow was cancelled right after the worktree),
-                            // so nothing refers to the folder: take the fresh, untouched worktree away again.
-                            await TryRemoveOrphanedWorktreeAsync(worktree).ConfigureAwait(false);
-                            throw;
-                        }
-                    },
-                    token),
-                ct)
-            .ConfigureAwait(true);
+                try
+                {
+                    return await catalog.CreateAsync(
+                            new SessionCreate(worktree.Path, title)
+                            {
+                                ProjectId = project.Id,
+                                WorktreePath = worktree.Path,
+                                Branch = worktree.Branch,
+                            },
+                            backgroundToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // The session row was not created (or the flow was cancelled right after the worktree),
+                    // so nothing refers to the folder: take the fresh, untouched worktree away again.
+                    await TryRemoveOrphanedWorktreeAsync(worktree).ConfigureAwait(false);
+                    throw;
+                }
+            },
+            token);
     }
 
     /// <summary>
@@ -2612,7 +2634,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// timestamp is part of the name because an explicitly typed branch is never suffixed (unlike the title-based default,
     /// whose Chinese title always reduced to <c>session</c>), so the default has to look distinct on its own.
     /// </summary>
-    private string DefaultBranchName() =>
+    internal string DefaultBranchName() =>
         worktrees.Manager.Options.BranchPrefix
         + "session-"
         + DateTimeOffset.Now.ToString("MMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);

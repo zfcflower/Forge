@@ -47,7 +47,10 @@ internal class PanelModel(string id, RegionRole region, string title) : Observab
         set => Set(ref title, value);
     }
 
-    /// <summary>View model of a plain panel's body (project tree, files); tab groups show their active tab instead.</summary>
+    /// <summary>
+    /// View model of a plain panel's body (project tree, files). A tab group shows its active tab instead, and this only
+    /// while it has none (the main group's home page).
+    /// </summary>
     public object? Content { get; init; }
 
     /// <summary>

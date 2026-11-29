@@ -124,6 +124,8 @@ internal static class SessionStrings
     public const string SessionLedgerSpecsKey = "session.ledger.specs";
     public const string SessionLedgerMessagesKey = "session.ledger.messages";
     public const string SessionLedgerNoConclusionKey = "session.ledger.noConclusion";
+    public const string SessionLedgerHeadingKey = "session.ledger.heading";
+    public const string SessionLedgerSeparatorKey = "session.ledger.separator";
     public const string NoToolResultKey = "turn.noToolResult";
     public const string TurnFailedKey = "turn.failed";
     public const string TurnFailedRetriedKey = "turn.failedRetried";
@@ -431,6 +433,12 @@ internal static class SessionStrings
     /// <summary>What a turn that left no conclusion shows: a pending turn, or one whose reply carried none.</summary>
     public static string SessionLedgerNoConclusion => Loc.Instance[SessionLedgerNoConclusionKey];
 
+    /// <summary>A card section's bold heading with the language's own colon.</summary>
+    public static string SessionLedgerHeading(string label) => Loc.Instance.Format(SessionLedgerHeadingKey, label);
+
+    /// <summary>Between two values of one evidence bullet.</summary>
+    public static string SessionLedgerSeparator => Loc.Instance[SessionLedgerSeparatorKey];
+
     /// <summary>
     /// The banner above the composer while the session waits out a busy endpoint on its own. A plain string, not a
     /// <see cref="LocText"/>: the banner slot takes text, exactly as the automation banner does.
@@ -732,6 +740,8 @@ internal static class SessionStrings
         Loc.Register(SessionLedgerSpecsKey, "规格", "Specs");
         Loc.Register(SessionLedgerMessagesKey, "消息", "Messages");
         Loc.Register(SessionLedgerNoConclusionKey, "（本轮还没有结论）", "(no conclusion yet)");
+        Loc.Register(SessionLedgerHeadingKey, "**{0}**：", "**{0}**:");
+        Loc.Register(SessionLedgerSeparatorKey, "、", ", ");
         Loc.Register(NoToolResultKey, "没有结果：本轮已结束", "No result: the turn ended");
         Loc.Register(TurnFailedKey, "本轮无法运行：{0}", "This turn could not run: {0}");
         Loc.Register(

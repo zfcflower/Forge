@@ -1,0 +1,69 @@
+---
+name: writing-specs
+description: >-
+  Use before you create or edit a spec file, and when a finished change moves its durable decisions into the owning
+  spec. It says which spec owns a file, what a spec states and what it leaves to the code, how to keep each fact in
+  one place, and how to keep the spec graph valid. Do not use it to decide what to build (brainstorming) or for an
+  edit that touches no spec.
+---
+
+# Writing specs
+
+A spec is the contract the code is held to. The agent that reads it next has no memory of why it was written, so it
+must state the rule, not the story, and it must be the only place the rule is stated.
+
+## Which spec owns a file
+
+A spec is a Markdown file whose frontmatter carries an `id`. Where specs live is the repository's own convention:
+read it from AGENTS.md, or list them with `spec_graph` from a root id, or `grep` for `^id:` in `*.md` when the spec
+tools are not in your tool list.
+
+The owner of a file is the nearest spec in the file's own directory or above it. A rule that spans modules belongs to
+their common parent (the architecture spec), not to each of them.
+
+## What goes in
+
+- Contracts and invariants: what callers may rely on, what never happens, the limits and defaults as numbers.
+- Boundaries: what this unit does not do, and which unit does it instead.
+- Decisions that the code alone cannot explain: the chosen shape and, in one line, the alternative that was rejected
+  and why, when that alternative is the obvious regression.
+- How it is verified: the observable behavior a test or a command checks.
+
+## What stays out
+
+- Implementation steps, pseudo-code, and the order of edits; the code is the authority on how.
+- History: what it used to be, when it changed, who asked. Git keeps that.
+- Interview notes, plans, open questions that are now settled, and anything else from a task spec that was only true
+  while the work was in flight.
+
+## One fact, one place
+
+- Write each rule, number or default once, in its owner. Everywhere else, refer to it by spec id and section name;
+  do not copy the value.
+- Before adding a rule, search the specs for it. If it is already stated, move or link it instead of stating it twice.
+- When two specs disagree, the code decides nothing: report the conflict and fix the spec that is not the owner.
+
+## Anchors
+
+Name code by path and symbol (`src/Billing/Invoice.cs`, `InvoiceBuilder.Close`), never by line number: a line number
+is wrong after the next edit.
+
+## Frontmatter
+
+Every new spec starts with a frontmatter block, or the spec tools cannot see it:
+
+- `id` (stable, unique, kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`,
+  `submodule-design` or `task-spec`), `title`, `status` (`draft`, `active`, `stale`, `done` or `deprecated`).
+- When they apply: `parent` (the tree edge), `depends-on`, `references`, `implements`, `covers`, `tags`.
+
+## Size
+
+A spec that one task has to read end to end should fit that task. When one grows past a few hundred lines, split it by
+section into `submodule-design` specs whose `parent` is the module spec, and leave a one-line pointer where each
+section was.
+
+## Before you finish
+
+- Run `spec_validate` when it is in your tool list, and fix every issue your edit introduced (dangling link, missing
+  parent, duplicate id, cycle).
+- Re-read your diff of the spec: every added line is a rule someone can check, and nothing in it restates another spec.

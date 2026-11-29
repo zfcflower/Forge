@@ -31,6 +31,7 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
     private bool disposed;
     private int validationGeneration;
     private bool isSparse;
+    private bool isNewWorkspace = true;
     private SparseState sparseState = SparseState.Off;
     private string? sparseError;
     private int sparseGeneration;
@@ -94,12 +95,34 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
     /// True only for a name git accepts that no local branch already uses, once the start point is known; with the sparse
     /// option on, also only once the start point's top-level directories are listed and at least one is chosen (7.9).
     /// </summary>
-    public bool CanCreate => !isLoadingBranches && nameState == NameState.Ok && Picker.SelectedBranch is not null && SparseReady;
+    public bool CanCreate => !IsNewWorkspace
+        || (!isLoadingBranches && nameState == NameState.Ok && Picker.SelectedBranch is not null && SparseReady);
 
     /// <summary>The answer the dialog closes with; null whenever Create must not create anything.</summary>
-    public NewBranchChoice? Result => CanCreate && Picker.SelectedBranch is { } start
-        ? new NewBranchChoice(start.RefName, branchName.Trim(), isSparse ? new SparseCheckout(SelectedDirectories()) : null)
-        : null;
+    public NewBranchChoice? Result => !IsNewWorkspace
+        ? new NewBranchChoice(string.Empty, string.Empty, InCheckout: true)
+        : CanCreate && Picker.SelectedBranch is { } start
+            ? new NewBranchChoice(start.RefName, branchName.Trim(), isSparse ? new SparseCheckout(SelectedDirectories()) : null)
+            : null;
+
+    /// <summary>Whether the "start in a new workspace" switch is shown; only the home page's flow cards ask for it.</summary>
+    public bool OfferCheckout => request.OfferCheckout;
+
+    /// <summary>
+    /// The switch: on (the default) creates the branch and worktree below, off hides them and answers "the project's own
+    /// checkout". Always on when the switch is not offered.
+    /// </summary>
+    public bool IsNewWorkspace
+    {
+        get => isNewWorkspace;
+        set
+        {
+            if (Set(ref isNewWorkspace, value || !request.OfferCheckout))
+            {
+                OnPropertyChanged(nameof(CanCreate));
+            }
+        }
+    }
 
     /// <summary>Whether the "sparse checkout" option is offered at all; only the project row's "new workspace…" asks for it.</summary>
     public bool OfferSparse => request.OfferSparse;

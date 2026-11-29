@@ -20,73 +20,84 @@
     <StyleInclude Source="avares://Forge.App/Resources/ChangeMenuStyles.axaml" />
   </Window.Styles>
   <StackPanel Margin="18,16" Spacing="12">
-    <!-- Start point: the branch the new one begins at, opened in the same searchable picker the changes panel uses. -->
-    <Grid ColumnDefinitions="Auto,*">
-      <TextBlock Grid.Column="0"
-                 Classes="label"
-                 VerticalAlignment="Center"
-                 Margin="0,0,12,0"
-                 Text="{Binding [project.newBranch.baseLabel], Source={x:Static loc:Loc.Instance}}" />
-      <Button x:Name="BasePicker"
-              Grid.Column="1"
-              Classes="change-picker"
-              HorizontalAlignment="Left"
-              AutomationProperties.AutomationId="new-branch-base"
-              AutomationProperties.Name="{Binding BaseBranchLabel}"
-              ToolTip.Tip="{Binding BaseBranchLabel}">
-        <StackPanel Orientation="Horizontal" Spacing="5">
-          <wc:FluentIcon Data="{StaticResource IconBranch}" Width="14" Height="14" />
-          <TextBlock Text="{Binding BaseBranchLabel}"
-                     TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center" />
-          <wc:FluentIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12" />
-        </StackPanel>
-        <Button.Flyout>
-          <Flyout Placement="BottomEdgeAlignedLeft"
-                  FlyoutPresenterClasses="change-flyout"
-                  Opening="OnBasePickerOpening">
-            <views:BranchPickerView x:Name="BasePickerView"
-                                    DataContext="{Binding Picker}"
-                                    BranchSelected="OnBranchPicked" />
-          </Flyout>
-        </Button.Flyout>
-      </Button>
-    </Grid>
+    <!-- The home page's flow cards ask this when the project's checkout already has a session: on (the default) creates the
+         workspace below, off hides it and starts a root session in the checkout instead. -->
+    <ToggleSwitch IsVisible="{Binding OfferCheckout}"
+                  IsChecked="{Binding IsNewWorkspace, Mode=TwoWay}"
+                  Content="{Binding [project.newBranch.newWorkspace], Source={x:Static loc:Loc.Instance}}"
+                  OnContent="{Binding [project.newBranch.yes], Source={x:Static loc:Loc.Instance}}"
+                  OffContent="{Binding [project.newBranch.no], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="new-branch-new-workspace" />
 
-    <!-- Name: prefilled with the flow's suggestion, fully selected when the dialog opens. -->
-    <StackPanel Spacing="4">
-      <TextBlock Classes="label"
-                 Text="{Binding [project.newBranch.nameLabel], Source={x:Static loc:Loc.Instance}}" />
-      <TextBox x:Name="BranchNameBox"
-               Text="{Binding BranchName, Mode=TwoWay}"
-               PlaceholderText="{Binding [project.newBranch.namePlaceholder], Source={x:Static loc:Loc.Instance}}"
-               AutomationProperties.AutomationId="new-branch-name"
-               AutomationProperties.Name="{Binding [project.newBranch.nameLabel], Source={x:Static loc:Loc.Instance}}" />
-      <TextBlock Classes="caption"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasHint}"
-                 Text="{Binding Hint}"
-                 AutomationProperties.AutomationId="new-branch-hint" />
-    </StackPanel>
+    <StackPanel Spacing="12" IsVisible="{Binding IsNewWorkspace}">
+      <!-- Start point: the branch the new one begins at, opened in the same searchable picker the changes panel uses. -->
+      <Grid ColumnDefinitions="Auto,*">
+        <TextBlock Grid.Column="0"
+                   Classes="label"
+                   VerticalAlignment="Center"
+                   Margin="0,0,12,0"
+                   Text="{Binding [project.newBranch.baseLabel], Source={x:Static loc:Loc.Instance}}" />
+        <Button x:Name="BasePicker"
+                Grid.Column="1"
+                Classes="change-picker"
+                HorizontalAlignment="Left"
+                AutomationProperties.AutomationId="new-branch-base"
+                AutomationProperties.Name="{Binding BaseBranchLabel}"
+                ToolTip.Tip="{Binding BaseBranchLabel}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <wc:FluentIcon Data="{StaticResource IconBranch}" Width="14" Height="14" />
+            <TextBlock Text="{Binding BaseBranchLabel}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" />
+            <wc:FluentIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft"
+                    FlyoutPresenterClasses="change-flyout"
+                    Opening="OnBasePickerOpening">
+              <views:BranchPickerView x:Name="BasePickerView"
+                                      DataContext="{Binding Picker}"
+                                      BranchSelected="OnBranchPicked" />
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </Grid>
 
-    <!-- Sparse checkout (7.9): only offered from the project row; at least one top-level directory must be chosen. -->
-    <StackPanel Spacing="6" IsVisible="{Binding OfferSparse}">
-      <CheckBox IsChecked="{Binding IsSparse, Mode=TwoWay}"
-                Content="{Binding [lifecycle.sparse.option], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="new-branch-sparse" />
-      <ScrollViewer MaxHeight="180" IsVisible="{Binding IsSparse}">
-        <ItemsControl ItemsSource="{Binding SparseDirectories}"
-                      AutomationProperties.AutomationId="new-branch-sparse-directories">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:SparseDirectoryOption">
-              <CheckBox Margin="20,0,0,0"
-                        IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                        Content="{Binding Name}"
-                        AutomationProperties.Name="{Binding Name}" />
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </ScrollViewer>
+      <!-- Name: prefilled with the flow's suggestion, fully selected when the dialog opens. -->
+      <StackPanel Spacing="4">
+        <TextBlock Classes="label"
+                   Text="{Binding [project.newBranch.nameLabel], Source={x:Static loc:Loc.Instance}}" />
+        <TextBox x:Name="BranchNameBox"
+                 Text="{Binding BranchName, Mode=TwoWay}"
+                 PlaceholderText="{Binding [project.newBranch.namePlaceholder], Source={x:Static loc:Loc.Instance}}"
+                 AutomationProperties.AutomationId="new-branch-name"
+                 AutomationProperties.Name="{Binding [project.newBranch.nameLabel], Source={x:Static loc:Loc.Instance}}" />
+        <TextBlock Classes="caption"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   IsVisible="{Binding HasHint}"
+                   Text="{Binding Hint}"
+                   AutomationProperties.AutomationId="new-branch-hint" />
+      </StackPanel>
+
+      <!-- Sparse checkout (7.9): only offered from the project row; at least one top-level directory must be chosen. -->
+      <StackPanel Spacing="6" IsVisible="{Binding OfferSparse}">
+        <CheckBox IsChecked="{Binding IsSparse, Mode=TwoWay}"
+                  Content="{Binding [lifecycle.sparse.option], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="new-branch-sparse" />
+        <ScrollViewer MaxHeight="180" IsVisible="{Binding IsSparse}">
+          <ItemsControl ItemsSource="{Binding SparseDirectories}"
+                        AutomationProperties.AutomationId="new-branch-sparse-directories">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SparseDirectoryOption">
+                <CheckBox Margin="20,0,0,0"
+                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                          Content="{Binding Name}"
+                          AutomationProperties.Name="{Binding Name}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </StackPanel>
     </StackPanel>
 
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">

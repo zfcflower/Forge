@@ -32,9 +32,9 @@ public sealed class OrchestrationSkillsTests : IDisposable
         var skills = DiscoverBuiltIn();
 
         Assert.Equal(
-            ["brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos"],
+            ["brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos", "writing-specs"],
             skills.Select(skill => skill.Name));
-        // codemode is a technique, not a workflow: it must not show up in the orchestration chip or in the routing table.
+        // codemode and writing-specs are techniques, not workflows: they must not show up in the orchestration chip or in the routing table.
         Assert.Equal(
             ["brainstorming", "hardening-tests", "shipping-a-pr"],
             skills.Where(skill => skill.IsWorkflow).Select(skill => skill.Name));
@@ -46,7 +46,7 @@ public sealed class OrchestrationSkillsTests : IDisposable
     {
         var text = OrchestrationPrompt.Build(DiscoverBuiltIn());
 
-        foreach (var name in new[] { "brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos" })
+        foreach (var name in new[] { "brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos", "writing-specs" })
         {
             Assert.Contains("- " + name + " — ", text, StringComparison.Ordinal);
         }
@@ -63,5 +63,15 @@ public sealed class OrchestrationSkillsTests : IDisposable
 
         Assert.Contains("| `hardening-tests` |", text, StringComparison.Ordinal);
         Assert.Contains("`skill {\"name\": \"hardening-tests\"}`", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_brainstorming_skill_hands_spec_writing_to_the_shipped_technique()
+    {
+        var brainstorming = DiscoverBuiltIn().Single(skill => skill.Name == "brainstorming");
+
+        var text = File.ReadAllText(brainstorming.Path);
+
+        Assert.Contains("`skill {\"name\": \"writing-specs\"}`", text, StringComparison.Ordinal);
     }
 }

@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.Media;
 using Avalonia.VisualTree;
 
 namespace Forge.App.Views;
@@ -36,8 +35,8 @@ internal sealed class PickerPopup
             Child = presenter,
             IsVisible = false,
             CornerRadius = new CornerRadius(8),
-            BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 4, Blur = 16, Color = Color.FromArgb(0x40, 0, 0, 0) }),
         };
+        host.Bind(Border.BoxShadowProperty, host.GetResourceObservable("ShadowCard"));
         host.SizeChanged += (_, e) =>
         {
             if (IsOpen)

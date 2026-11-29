@@ -338,7 +338,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Problems = new ProblemsPanelViewModel(problemsDiagnostics, OpenProblem);
         ShowChangesCommand = new RelayCommand(() => ShowChangesAsync(null));
         NewTerminalCommand = new RelayCommand(OpenTerminal);
-        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Problems);
+        AddProjectCommand = new AsyncRelayCommand(AddProjectAsync, () => !disposed, OnCommandFailed);
+        Home = CreateHome();
+        Projects.ProjectFocused = project => Home.Follow(project.Id);
+        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Problems, Home);
+        Workbench.MainTabs.PropertyChanged += OnMainTabsChanged;
         terminals = new TerminalWorkbench(
             Workbench,
             composition.Preferences,
@@ -378,7 +382,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Workbench.PropertyChanged += OnWorkbenchPropertyChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
 
-        AddProjectCommand = new AsyncRelayCommand(AddProjectAsync, () => !disposed, OnCommandFailed);
         ToggleSettingsCommand = new RelayCommand(ToggleSettings);
         ReloadSettingsCommand = new RelayCommand(ReloadSettings);
         RevealGeneralCommand = new AsyncRelayCommand(
@@ -494,6 +497,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 if (value is { } shown)
                 {
                     _ = shown.EnsureHistoryAsync(CancellationToken.None);
+                    if (shown.Info.ProjectId is { } projectId)
+                    {
+                        Home.Follow(projectId);
+                    }
                 }
 
                 CloseChecks();
