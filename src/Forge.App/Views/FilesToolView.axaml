@@ -681,31 +681,8 @@
           </Button>
         </StackPanel>
 
-        <Button DockPanel.Dock="Right"
-                Classes="git-row-details"
-                Margin="4,0,0,0"
-                IsVisible="{Binding Git.HasMessageDetail}"
-                VerticalAlignment="Center"
-                Content="{Binding [git.row.details], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="git-message-details">
-          <Button.Flyout>
-            <Flyout Placement="TopEdgeAlignedLeft">
-              <StackPanel MaxWidth="420" Spacing="6">
-                <SelectableTextBlock Classes="mono"
-                                     MaxHeight="220"
-                                     TextWrapping="Wrap"
-                                     Text="{Binding Git.MessageDetail}" />
-                <TextBlock Classes="caption"
-                           IsVisible="{Binding Git.HasHint}"
-                           TextWrapping="Wrap"
-                           Text="{Binding Git.HintText}" />
-              </StackPanel>
-            </Flyout>
-          </Button.Flyout>
-        </Button>
-
-        <!-- The last operation's outcome, or the last re-read's failure; one line, bounded so it can never push the
-             verbs out. Its full text stays available in the branch tooltip's row (the row's own name carries the state). -->
+        <!-- The row's one line, bounded so it can never push the verbs out: the last operation's outcome or the last
+             re-read's failure. A failed fetch/pull/push is not here — it is a notification, which does not time out. -->
         <StackPanel DockPanel.Dock="Right"
                     Orientation="Horizontal"
                     Margin="6,0,0,0"

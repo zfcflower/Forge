@@ -29,8 +29,9 @@
   </Style>
 
   <!-- Tier 4 of the one button system (see the module SPEC, 「控件形态」): a brand fill with no border of its own. The scale
-       gives it three stops - `BrandActionBrush` at rest, `BrandHoverBrush` under the pointer, `BrandPressedBrush` while
-       pressed - because a filled button cannot borrow the grey hover tints the two outlined tiers use. -->
+       gives it three stops - `BrandFillBrush` at rest, `BrandFillHoverBrush` under the pointer, `BrandFillPressedBrush` while
+       pressed - because a filled button cannot borrow the grey hover tints the two outlined tiers use. It is the fill/ink
+       pair, not the action tier, so the dark theme can hold white words on it. -->
   <Style Selector="Button.primary">
     <Setter Property="MinHeight" Value="32" />
     <Setter Property="Padding" Value="12,4" />
@@ -38,8 +39,8 @@
     <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
     <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandFillBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -78,19 +79,20 @@
   </Style>
 
   <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandHoverBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandFillHoverBrush}" />
   </Style>
 
   <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandPressedBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandFillPressedBrush}" />
   </Style>
 
   <!-- A label that is a TextBlock (an icon beside the word) is painted by the app's TextBlock style in the body colour,
        not by the button's own Foreground: on the brand fill that meant near-black type in the light theme (#1D2129 on
-       #067A76). The two filled tiers therefore name their label ink, so the label follows the tier like a string label
-       does. One grey ink covers both outlines; these two are the only tiers whose ink differs from it. -->
+       #067A76) and, on dark, type that read as black on the light mint. The two filled tiers therefore name their label ink,
+       so the label follows the tier like a string label does. One grey ink covers both outlines; these two are the only tiers
+       whose ink differs from it. -->
   <Style Selector="Button.primary TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
   </Style>
 
   <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">

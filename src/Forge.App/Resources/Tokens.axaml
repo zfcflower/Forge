@@ -149,6 +149,14 @@
       <SolidColorBrush x:Key="BrandInteractiveBrush" Color="#078A86" />
       <SolidColorBrush x:Key="BrandActionBrush" Color="#067A76" />
       <SolidColorBrush x:Key="BrandHoverBrush" Color="#066E6A" />
+      <!-- The fill and ink of the one brand-filled button tier (`Button.primary`, see "控件形态 › 按钮"). They exist as a
+           pair of their own because the two themes cannot share one rule: light keeps the action tier's deep teal under white
+           type, dark has to name a fill dark enough for white type instead of reusing the bright `BrandActionBrush`. Values
+           here are the action tier's own, so the light theme is unchanged. -->
+      <SolidColorBrush x:Key="BrandFillBrush" Color="#067A76" />
+      <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#066E6A" />
+      <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#055E5A" />
+      <SolidColorBrush x:Key="TextOnBrandFillBrush" Color="#FFFFFF" />
       <!-- One step past hover, for the pressed state of a brand-filled button: the scale needs a third stop so a
            press reads differently from a hover without an opacity trick. -->
       <SolidColorBrush x:Key="BrandPressedBrush" Color="#055E5A" />
@@ -356,6 +364,15 @@
       <SolidColorBrush x:Key="BrandActionBrush" Color="#26C6C1" />
       <SolidColorBrush x:Key="BrandHoverBrush" Color="#3CD4CF" />
       <SolidColorBrush x:Key="BrandPressedBrush" Color="#1E9E9B" />
+      <!-- The filled button tier on dark: the action tier is a light mint here, so its fill cannot carry white type (2.1:1)
+           and carried near-black type instead (#072625, which reads as black - the reported bug). This is the one fill that
+           puts the brand under white words: #0B7C78 clears 5.0:1 with white and still stands 3.2:1 off the card body, so the
+           button keeps an edge. Marks that stay small and dark on the bright mint (check squares, count discs, the composer's
+           send arrow) keep using `BrandActionBrush`/`TextOnBrandBrush`. -->
+      <SolidColorBrush x:Key="BrandFillBrush" Color="#0B7C78" />
+      <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#0F817D" />
+      <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#075F5C" />
+      <SolidColorBrush x:Key="TextOnBrandFillBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="BrandSoftBrush" Color="#81D8D0" />
       <SolidColorBrush x:Key="OnBrandSoftBrush" Color="#072625" />
       <SolidColorBrush x:Key="BrandTintBrush" Color="#0D3F3E" />

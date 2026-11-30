@@ -154,8 +154,8 @@
 ## 7.11 通知
 
 - 唯一入口 `INotifications.NotifyAsync(level, title, body, key?, ct)`：开关关掉什么都不做；`IsBackground` 为真走系统通知，否则在窗口顶部居中弹 Toast。**任何界面功能要说“某件事发生了”都走这个入口**，不许自建 toast、横幅或第三方通知库。
-- 四个等级决定等级条颜色与停留时长：`Info` 4 秒、`Success` 4 秒、`Warning` 6 秒、`Error` 8 秒；两行文本（标题说“发生了什么”，正文给“哪一次/为什么”），都进 `Strings.Notifications.cs`。
-- Toast：最新在最上、最多 5 条；同 key 合并成一条并计数 `×N`（key 缺省是“等级 + 标题 + 正文”，重复到来重启计时）；到时先 `IsLeaving` 淡出下滑 180 ms 再移除；`IsHitTestVisible=False`，不挡点击；集合与计时只在 UI 线程动，`NotifyAsync` 可从任意线程调用。
+- 四个等级决定等级条颜色与停留时长：`Info` 4 秒、`Success` 4 秒、`Warning` 6 秒、`Error` **不自动关闭**（常驻到用户点卡片右上角的 ×）；两行文本（标题说“发生了什么”，正文给“哪一次/为什么”），都进 `Strings.Notifications.cs`。
+- Toast：最新在最上、最多 5 条；同 key 合并成一条并计数 `×N`（key 缺省是“等级 + 标题 + 正文”，重复到来重启计时）；到时先 `IsLeaving` 淡出下滑 180 ms 再移除；浮层与堆栈不带底色、不接收指针，**只有常驻的 `Error` 卡片可点**（× 关闭，正文四行被截断时悬停看全文）；集合与计时只在 UI 线程动，`NotifyAsync` 可从任意线程调用。
 - 窗口在最小化或没有 Forge 窗口在前台时才算后台。释放幂等：就地停计时器与字典，只在 UI 线程清空绑定集合。
 - 通知权限引导（14f）：`INotificationPermissionGuide`（`NotApplicable`/`Unknown`/`Granted`/`Denied`）；`SendTestAsync` 真发一条测试通知并把状态落成 Granted/Denied；`OpenSettingsAsync` 打开平台页面（Windows `ms-settings:notifications`、macOS 通知偏好），Linux/NotApplicable 返回 false。设置分区 `notification-permission` 提供状态、发送测试、打开系统设置、`notificationPermissionReprompt`（再次提示）。
 - 接入点（每条都带稳定去重 key）：手动提交成功（标题“已提交”，正文是提交主题）、回合/发送失败、提供商未配置、检查点失败、子 Agent 失败或停止、附件拒绝、图片拒绝、读文件失败与文件级上限、换模型后附件阻塞、步骤提交被拒、fetch/pull/push 失败、自动评审交接失败、扩展宿主失败、MCP 服务器失败、模型列表拉取失败、`settings.json` 回落默认、启动或数据库初始化失败、项目列表读取失败、移除会话收尾重试失败、终端非零退出、文件保存失败、LSP 应用失败、评审保存失败、审批卡开始等待用户。
@@ -210,9 +210,9 @@
   | 无边框无底色 | `flat` | 透明 + 次要色字 | `SurfaceHoverBrush` | `IconButtonHoverBrush` |
   | 边框 + 底色（浅色） | `ghost`（中）/ `outline`（小） | 白底 + 1 px `BorderBrush` + 主色字 | `SurfaceHoverBrush` | `IconButtonHoverBrush` |
   | 边框 + 底色（主题色） | `tinted` | `BrandTintBrush` 底 + `BrandInteractiveBrush` 边 + `BrandActionBrush` 字 | `BrandTintHoverBrush`（边框不变） | 底色同上、边框与字降到 `BrandActionBrush` |
-  | 无边框 + 底色（主题色） | `primary` | `BrandActionBrush` 实底 + 反白字 | `BrandHoverBrush` | `BrandPressedBrush` |
+  | 无边框 + 底色（主题色） | `primary` | `BrandFillBrush` 实底 + 白字（`TextOnBrandFillBrush`） | `BrandFillHoverBrush` | `BrandFillPressedBrush` |
 
-  选档：行内/次要动作 `flat`，普通动作 `ghost`（卡片里 `outline`），品牌强调 `tinted`，一屏只有一个 `primary`（它的主操作）。**弹窗只有两档**：取消（连同次要动作）是有边框的浅色档，弹窗的主操作是无边框、主题色实底的 `primary`；按钮里的文字取该档自己的字色（实底档 `TextOnBrandBrush`、`tinted` 档 `BrandActionBrush`），放了图标 + 文字时也一样，不会被正文颜色改成另一种色。图标按钮仍是现状（26 px、无边框无底色、悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`）；标签、链接、面包屑与 chip 档各自几何，不套 32 px。焦点由 Fluent focus adorner 统一画在外侧。
+  选档：行内/次要动作 `flat`，普通动作 `ghost`（卡片里 `outline`），品牌强调 `tinted`，一屏只有一个 `primary`（它的主操作）。**弹窗只有两档**：取消（连同次要动作）是有边框的浅色档，弹窗的主操作是无边框、主题色实底的 `primary`；按钮里的文字取该档自己的字色（实底档 `TextOnBrandFillBrush`、`tinted` 档 `BrandActionBrush`），放了图标 + 文字时也一样，不会被正文颜色改成另一种色。实底档的填充与字色自成一对（浅色主题与 `BrandActionBrush` 同值，深色主题把底压深到 `#0B7C78` 才能托住白字）；勾选方块、计数圆牌与 composer 发送箭头仍是亮品牌底 + 深色小图形。图标按钮仍是现状（26 px、无边框无底色、悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`）；标签、链接、面包屑与 chip 档各自几何，不套 32 px。焦点由 Fluent focus adorner 统一画在外侧。
 - **表单文字**：只有两级——分组标题 `h2`（14 px Bold，主色），字段标签 `label`（13 px Normal，次要色）；输入框里的文字同样 13 px（`ControlContentThemeFontSize`，主色），占位符 13 px 次要色，字段下的说明/错误提示 11 px（`caption`，错误时 `StatusErrorBrush`）。标签与输入同号，层级靠颜色与位置，不靠加粗；标签单行省略号，标签与字段间 4 px；三档字号都随界面字号偏好缩放。
 - **输入控件（唯一标准，细则见 `src/Forge.App/SPEC.md`「控件形态 › 输入控件」）**：TextBox / 多行 TextBox / ComboBox / NumericUpDown 的模板与几何交给 Fluent（高 28 px、内距 10,4 / 12,4,0,4、圆角 3、字号 13、底 `SurfaceInputBrush`、字 `TextPrimaryBrush`、占位 `TextMutedBrush`）。
   - **框是自有的控件主题**：`Resources/FieldStyles.axaml`（由 `ChromeStyles.axaml` 引入）给 `TextBox` / `ComboBox` / `ButtonSpinner` 各写一份 `ControlTheme`，结构与 Fluent 12.2.0 逐字一致（同名部件、同款绑定、同套状态、同样的剪贴板菜单），只把框拆成两个元素——`PART_BorderElement` 画底色与顶/侧 1px，新增 `PART_EdgeLine` 画底边（填色圆角带 `0,0,3,3`、左右各内缩 1px 收口到字段底弧，子元素末位，内容盖不住它）；一个 Border 只有一根 BorderBrush，逐边异色只能这样。

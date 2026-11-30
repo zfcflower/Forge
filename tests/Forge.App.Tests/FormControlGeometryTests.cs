@@ -260,7 +260,7 @@ public sealed class FormControlGeometryTests
         AssertStates("ghost", "SurfaceHoverBrush", "IconButtonHoverBrush");
         AssertStates("outline", "SurfaceHoverBrush", "IconButtonHoverBrush");
         AssertStates("flat", "SurfaceHoverBrush", "IconButtonHoverBrush");
-        AssertStates("primary", "BrandHoverBrush", "BrandPressedBrush");
+        AssertStates("primary", "BrandFillHoverBrush", "BrandFillPressedBrush");
         AssertStates("tinted", "BrandTintHoverBrush", "BrandTintHoverBrush");
 
         window.Close();
@@ -296,7 +296,7 @@ public sealed class FormControlGeometryTests
             ("outline", "CardBackgroundBrush", "TextPrimaryBrush", "BorderBrush"),
             ("flat", null, "TextSecondaryBrush", null),
             ("tinted", "BrandTintBrush", "BrandActionBrush", "BrandInteractiveBrush"),
-            ("primary", "BrandActionBrush", "TextOnBrandBrush", null),
+            ("primary", "BrandFillBrush", "TextOnBrandFillBrush", null),
         };
 
         foreach (var (name, fill, ink, edge) in expected)

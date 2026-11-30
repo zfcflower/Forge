@@ -326,7 +326,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Message of the last operation of the attached worktree, or the last re-read's failure; one line only. A failed
     /// re-read wins, because it means the state behind the row may be stale: showing the earlier success over it would
-    /// report a state nobody has verified.
+    /// report a state nobody has verified. A failed operation is not in here at all — it goes to the notification center,
+    /// where it stays until the user closes it (see <see cref="RunOperationAsync"/>).
     /// </summary>
     public string MessageText =>
         refreshProblem is { } problem
@@ -344,20 +345,14 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string MessageDetail => current.Result.Detail;
-
-    public bool HasMessageDetail => current.Result.Detail.Length > 0;
-
-    public bool HasResult => LastResultText.Length > 0;
-
+    /// <summary>
+    /// True when the row's line reports a failure: the re-read failed, or an outcome that is the row's to tell (a ship
+    /// action's refusal, a local precondition) failed. A failed fetch/pull/push never lands here — it leaves no row text at
+    /// all (see <see cref="RunOperationAsync"/>), so the tint that goes with it never appears either.
+    /// </summary>
     public bool MessageIsError => current.Result.Failure != GitRemoteFailureKind.None || HasRefreshProblem;
 
     public bool HasMessage => MessageText.Length > 0;
-
-    /// <summary>Recovery hint for the last failure kind (sign in, pull first, resolve conflicts, add a remote…).</summary>
-    public string HintText => HintFor(current.Result.Failure);
-
-    public bool HasHint => HintText.Length > 0;
 
     /// <summary>"Git failed: …" when the last re-read of the state failed, kept apart from the operation's own result.</summary>
     public string RefreshProblemText =>
@@ -832,7 +827,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 ? new PanelResult(
                     GitRemoteFailureKind.None,
                     GitStrings.GitShipCreated(created.Value.Number),
-                    string.Empty,
                     null,
                     null)
                 : ResultOf(created.Status));
@@ -1075,7 +1069,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                     ? new PanelResult(
                         GitRemoteFailureKind.None,
                         GitStrings.GitShipMergedNumber(number),
-                        string.Empty,
                         null,
                         null)
                     : ResultOf(merged.Status));
@@ -1100,7 +1093,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                         new PanelResult(
                             GitRemoteFailureKind.Other,
                             GitStrings.GitShipMergedFinaleProblem(number, exception.Message),
-                            string.Empty,
                             null,
                             null));
                 }
@@ -1117,7 +1109,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                     new PanelResult(
                         GitRemoteFailureKind.None,
                         GitStrings.GitShipQueuedNumber(number),
-                        string.Empty,
                         null,
                         null));
             }
@@ -1172,13 +1163,11 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             ? new PanelResult(
                 GitRemoteFailureKind.None,
                 GitStrings.GitShipMergedWithFinale(number, finale.Message),
-                string.Empty,
                 null,
                 null)
             : new PanelResult(
                 finale.Failure,
                 GitStrings.GitShipMergedFinaleProblem(number, finale.Message),
-                finale.StandardError.Trim(),
                 null,
                 null);
 
@@ -1208,7 +1197,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                     ? new PanelResult(
                         GitRemoteFailureKind.None,
                         GitStrings.GitShipReadyNumber(number),
-                        string.Empty,
                         null,
                         null)
                     : ResultOf(ready.Status));
@@ -1594,8 +1582,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// One write on the attached worktree. The write runs to the end even if another session is attached meanwhile; its
-    /// outcome is recorded on its own <see cref="WorktreeState"/> and only shown when that worktree is still attached.
+    /// One write on the attached worktree, run off the UI thread. The write runs to the end even if another session is
+    /// attached meanwhile; its outcome is recorded on its own <see cref="WorktreeState"/> and only shown when that worktree is
+    /// still attached.
+    /// <para>A failure never lands in the row: its one line has room for a branch-state readout, not for git's stderr (which
+    /// used to overlap the details link and squeeze the branch name out). Failures go to the notification center instead, as
+    /// an <see cref="NotificationLevel.Error"/> that stays until the user closes it — that toast is the only record of what
+    /// git said, so it must not time out behind the user's back.</para>
     /// </summary>
     private async Task RunOperationAsync(Func<string, CancellationToken, Task<GitRemoteResult>> operation)
     {
@@ -1628,7 +1621,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             }
             catch (Exception exception) when (IsGitFailure(exception))
             {
-                Report(state, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message));
+                Report(state, PanelResult.None);
+                ReportFailure(GitRemoteFailureKind.Other, workingDirectory, exception.Message);
             }
 
             if (disposed)
@@ -1638,17 +1632,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
             if (outcome is not null)
             {
-                Report(state, ResultOf(outcome));
+                Report(state, outcome.Success ? ResultOf(outcome) : PanelResult.None);
                 if (!outcome.Success)
                 {
-                    // The row's own line is the record; a push or pull that failed is what the user misses while the
-                    // workbench is showing something else.
-                    notifications.Notify(
-                        NotificationLevel.Error,
-                        NotificationsStrings.NotificationsTitleGitOperationFailedText(),
-                        LocText.Literal(
-                            outcome.StandardError.Trim() is { Length: > 0 } error ? error : outcome.Message),
-                        "git-op:" + workingDirectory);
+                    ReportFailure(
+                        outcome.Failure,
+                        workingDirectory,
+                        outcome.StandardError.Trim() is { Length: > 0 } error ? error : outcome.Message);
                 }
             }
 
@@ -1663,6 +1653,19 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             EndWork();
         }
     }
+
+    /// <summary>
+    /// One failed remote operation, told where it does not get in the row's way: the first line says why it failed and what
+    /// to do about it (sign in, pull first, add a remote), then git's own words as the detail — the toast caps its body at
+    /// four lines and shows the rest on hover, so the explanation goes first and is never clipped by a long <c>fatal:</c>.
+    /// The key is the worktree, so a user who retries a push three times gets one toast counting ×3 instead of three.
+    /// </summary>
+    private void ReportFailure(GitRemoteFailureKind failure, string workingDirectory, string detail) =>
+        notifications.Notify(
+            NotificationLevel.Error,
+            NotificationsStrings.NotificationsTitleGitOperationFailedText(),
+            LocText.Literal(HintFor(failure) + "\n" + detail),
+            "git-op:" + workingDirectory);
 
     /// <summary>Releases the busy flag and runs the refresh that a context change or a turn completion queued behind the work item.</summary>
     private void EndWork()
@@ -1896,13 +1899,12 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     }
 
     private static PanelResult LocalFailure(GitRemoteFailureKind kind, string key, string? argument) =>
-        new(kind, string.Empty, string.Empty, key, argument);
+        new(kind, string.Empty, key, argument);
 
     private static PanelResult ResultOf(GitRemoteResult outcome) =>
         new(
             outcome.Failure,
             outcome.Message,
-            outcome.Success ? string.Empty : outcome.StandardError.Trim(),
             null,
             null);
 
@@ -1955,13 +1957,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasOperation));
         OnPropertyChanged(nameof(MessageText));
         OnPropertyChanged(nameof(LastResultText));
-        OnPropertyChanged(nameof(MessageDetail));
-        OnPropertyChanged(nameof(HasMessageDetail));
-        OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(MessageIsError));
         OnPropertyChanged(nameof(HasMessage));
-        OnPropertyChanged(nameof(HintText));
-        OnPropertyChanged(nameof(HasHint));
         OnPropertyChanged(nameof(RefreshProblemText));
         OnPropertyChanged(nameof(HasRefreshProblem));
         OnPropertyChanged(nameof(FetchTooltip));
@@ -2000,6 +1997,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>The one line that says why a failure happened and what to do about it; the toast puts it above git's own
+    /// words, which are the detail rather than the explanation.</summary>
     private static string HintFor(GitRemoteFailureKind failure) => failure switch
     {
         GitRemoteFailureKind.AuthenticationFailed => GitStrings.GitHintAuthentication,
@@ -2010,8 +2009,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         GitRemoteFailureKind.DirtyWorkTree => GitStrings.GitHintDirtyWorkTree,
         GitRemoteFailureKind.Network => GitStrings.GitHintNetwork,
         GitRemoteFailureKind.TimedOut => GitStrings.GitHintTimedOut,
-        GitRemoteFailureKind.Other => GitStrings.GitHintUnclassified,
-        _ => string.Empty,
+        _ => GitStrings.GitHintUnclassified,
     };
 
     private static string Shorten(string commit) =>
@@ -2084,11 +2082,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly record struct PanelResult(
         GitRemoteFailureKind Failure,
         string Message,
-        string Detail,
         string? LocalizedKey,
         string? LocalizedArgument)
     {
-        public static PanelResult None { get; } = new(GitRemoteFailureKind.None, string.Empty, string.Empty, null, null);
+        public static PanelResult None { get; } = new(GitRemoteFailureKind.None, string.Empty, null, null);
     }
 
     /// <summary>The ahead/behind pair, or null when there is nothing to compare against.</summary>

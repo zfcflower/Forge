@@ -34,7 +34,7 @@ public sealed class DialogButtonTierTests
 
         var action = Face(confirm);
         var outline = Face(cancel);
-        Assert.Equal(Color(Resource("BrandActionBrush", null)), Color(action.Background));
+        Assert.Equal(Color(Resource("BrandFillBrush", null)), Color(action.Background));
         Assert.Equal(Color(Resource("CardBackgroundBrush", null)), Color(outline.Background));
         Assert.Equal(Color(Resource("BorderBrush", null)), Color(outline.BorderBrush));
 
@@ -57,20 +57,25 @@ public sealed class DialogButtonTierTests
                 // button: on the brand fill that used to be the body ink - near-black type in the light theme.
                 var primaryLabel = new TextBlock { Text = "confirm" };
                 var tintedLabel = new TextBlock { Text = "discuss" };
+                var primary = new Button { Classes = { "primary" }, Content = primaryLabel };
                 var window = DialogFrame.Create("labels", 320, new StackPanel
                 {
                     Spacing = 6,
                     Children =
                     {
-                        new Button { Classes = { "primary" }, Content = primaryLabel },
+                        primary,
                         new Button { Classes = { "tinted" }, Content = tintedLabel },
                     },
                 });
                 window.Show();
                 SharedUi.Settle(window);
 
-                Assert.Equal(Color(Resource("TextOnBrandBrush", variant)), Color(primaryLabel.Foreground));
+                Assert.Equal(Color(Resource("TextOnBrandFillBrush", variant)), Color(primaryLabel.Foreground));
                 Assert.Equal(Color(Resource("BrandActionBrush", variant)), Color(tintedLabel.Foreground));
+
+                // The filled tier's face is the fill that carries white type in this theme, not the action colour: on dark
+                // the action colour is the light mint, and white on it would be unreadable (2.1:1).
+                Assert.Equal(Color(Resource("BrandFillBrush", variant)), Color(Face(primary).Background));
                 window.Close();
             }
         }
