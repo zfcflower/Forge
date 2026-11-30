@@ -41,9 +41,13 @@ public sealed class PreviewSplitterTests
 
         // A 60 px drag to the right widens the preview column by 60: the preview sits on the left in this window.
         var start = layout.PreviewWidth;
-        Drag(floating, splitter, new Vector(60, 0));
+        var seen = Drag(floating, splitter, new Vector(60, 0));
 
-        Assert.Equal(start + 60, layout.PreviewWidth);
+        Assert.True(
+            layout.PreviewWidth == start + 60,
+            $"the 60 px drag left the preview at {layout.PreviewWidth} instead of {start + 60} with {seen.Presses} press(es) "
+            + $"and {seen.Moves} move(s); the splitter draws {splitter.Bounds} on the left {splitter.PreviewOnLeft} in a window "
+            + $"of {floating.ClientSize} at scaling {floating.RenderScaling}");
 
         floating.Close();
         window.Close();
@@ -72,9 +76,13 @@ public sealed class PreviewSplitterTests
             .OfType<PanelChrome>()
             .Single(chrome => ReferenceEquals(chrome.Model, layout.PreviewTabs))
             .Bounds.Width;
-        Drag(window, splitter, new Vector(40, 0));
+        var seen = Drag(window, splitter, new Vector(40, 0));
 
-        Assert.Equal(arrangedStart - 40, layout.PreviewWidth);
+        Assert.True(
+            layout.PreviewWidth == arrangedStart - 40,
+            $"the 40 px drag left the preview at {layout.PreviewWidth} instead of {arrangedStart - 40} with {seen.Presses} "
+            + $"press(es) and {seen.Moves} move(s); the splitter draws {splitter.Bounds} on the left {splitter.PreviewOnLeft} "
+            + $"in a window of {window.ClientSize} at scaling {window.RenderScaling}");
         window.Close();
         return Task.CompletedTask;
     });
@@ -113,12 +121,15 @@ public sealed class PreviewSplitterTests
     /// Drags <paramref name="splitter"/> by <paramref name="delta"/> and says so when the drag never reached it: a press the
     /// platform did not deliver leaves the width assert reporting a drag the control never saw.
     /// </summary>
-    private static void Drag(Window window, PanelSplitter splitter, Vector delta)
+    private static (int Presses, int Moves) Drag(Window window, PanelSplitter splitter, Vector delta)
     {
         var from = StartOf(window, splitter);
         var presses = 0;
+        var moves = 0;
         void OnPressed(object? sender, PointerPressedEventArgs e) => presses++;
+        void OnMoved(object? sender, PointerEventArgs e) => moves++;
         splitter.AddHandler(InputElement.PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        splitter.AddHandler(InputElement.PointerMovedEvent, OnMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
         try
         {
             window.MouseDown(from, MouseButton.Left);
@@ -129,12 +140,13 @@ public sealed class PreviewSplitterTests
         finally
         {
             splitter.RemoveHandler(InputElement.PointerPressedEvent, OnPressed);
+            splitter.RemoveHandler(InputElement.PointerMovedEvent, OnMoved);
         }
 
         Assert.True(
-            presses > 0,
-            $"the drag from {from} never reached the splitter: it occupies {splitter.Bounds} in a window of {window.ClientSize} "
-            + $"at scaling {window.RenderScaling}, and the hit test there finds "
-            + $"{window.InputHitTest(from)?.GetType().Name ?? "nothing"}");
+            presses > 0 && moves > 0,
+            $"the drag from {from} brought the {splitter.Kind} splitter {presses} press(es) and {moves} move(s); it draws "
+            + $"{splitter.Bounds} in a window of {window.ClientSize} at scaling {window.RenderScaling}");
+        return (presses, moves);
     }
 }
