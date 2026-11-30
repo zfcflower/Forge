@@ -121,18 +121,6 @@ public sealed class PreviewSplitterTests
     /// Drags <paramref name="splitter"/> by <paramref name="delta"/> and says so when the drag never reached it: a press the
     /// platform did not deliver leaves the width assert reporting a drag the control never saw.
     /// </summary>
-    /// <summary>One render pass, described: a window whose render never lands has no transformed bounds, and no hit testing.</summary>
-    private static string Render(Window window)
-    {
-        try
-        {
-            return window.CaptureRenderedFrame() is { } frame ? $"a {frame.PixelSize} frame" : "nothing";
-        }
-        catch (Exception exception)
-        {
-            return $"nothing ({exception.GetType().Name}: {exception.Message})";
-        }
-    }
 
     private static (int Presses, int Moves) Drag(Window window, PanelSplitter splitter, Vector delta)
     {
@@ -160,7 +148,8 @@ public sealed class PreviewSplitterTests
             presses > 0 && moves > 0,
             $"the drag from {from} brought the {splitter.Kind} splitter {presses} press(es) and {moves} move(s); it draws "
             + $"{splitter.Bounds} in a window of {window.ClientSize} at scaling {window.RenderScaling}, the hit test finds "
-            + $"{window.InputHitTest(from)?.GetType().Name ?? "nothing"}, and the window renders {Render(window)}");
+            + $"{window.InputHitTest(from)?.GetType().Name ?? "nothing"}; ancestry of the splitter: "
+            + SharedUi.Chain(splitter));
         return (presses, moves);
     }
 }

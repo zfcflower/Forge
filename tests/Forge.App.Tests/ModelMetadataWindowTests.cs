@@ -831,24 +831,10 @@ public sealed class ModelMetadataWindowTests : IDisposable
         return $"window {window.ClientSize} (bounds {window.Bounds}, scaling {window.RenderScaling}, visible {window.IsVisible}), "
             + $"table at {table.TranslatePoint(new Point(0, 0), window)} in {table.Bounds} (visible {table.IsVisible}), "
             + $"the target draws {target.Bounds}, under {point}: {(chain.Length > 0 ? chain : "nothing")}, "
-            + $"the hit test finds {window.InputHitTest(point)?.GetType().Name ?? "nothing"}, and the window renders {Render(window)}";
+            + $"the hit test finds {window.InputHitTest(point)?.GetType().Name ?? "nothing"}; ancestry of the target: "
+            + SharedUi.Chain(target);
     }
 
-    /// <summary>
-    /// One render pass, described: a window whose render never lands has no transformed bounds, and hit testing then finds
-    /// nothing at any point while every layout number still looks right.
-    /// </summary>
-    private static string Render(Window window)
-    {
-        try
-        {
-            return window.CaptureRenderedFrame() is { } frame ? $"a {frame.PixelSize} frame" : "nothing";
-        }
-        catch (Exception exception)
-        {
-            return $"nothing ({exception.GetType().Name}: {exception.Message})";
-        }
-    }
 
     /// <summary>Sends one key to the window and lets the layout settle.</summary>
     private static void Press(Window window, Key key, KeyModifiers modifiers = KeyModifiers.None)
