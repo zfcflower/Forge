@@ -283,7 +283,7 @@
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Foreground="{DynamicResource ComboBoxDropDownGlyphForeground}"
-                        Data="M1939 486L2029 576L1024 1581L19 576L109 486L1024 1401L1939 486Z" />
+                        Data="{StaticResource IconDropdownChevron}" />
 
               <Border x:Name="PART_EdgeLine"
                       Grid.Column="0"

@@ -476,7 +476,6 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
             OnPropertyChanged(nameof(IsAgentCompleted));
             OnPropertyChanged(nameof(IsAgentFailed));
             OnPropertyChanged(nameof(IsAgentStopped));
-            OnPropertyChanged(nameof(IsAgentRunningAnimated));
             OnPropertyChanged(nameof(ShowsStatusDot));
             OnPropertyChanged(nameof(ShowsStatusCheck));
         }
@@ -491,12 +490,6 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     public bool IsAgentFailed => agentState == AgentState.Failed;
 
     public bool IsAgentStopped => agentState == AgentState.Stopped;
-
-    /// <summary>True when the running agent's breathing animation may play (the reduced-motion gate is off).</summary>
-    public bool IsAgentRunningAnimated => IsAgentRunning && !TreeMotion.ReducedMotion;
-
-    /// <summary>Re-raises <see cref="IsAgentRunningAnimated"/> after the global motion gate flipped.</summary>
-    internal void RefreshMotion() => OnPropertyChanged(nameof(IsAgentRunningAnimated));
 
     public string SessionId { get; init; } = string.Empty;
 
@@ -892,7 +885,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         // The tree is a long-lived owner: it is the one that hears a language switch and pushes the rows to re-render.
         // Rows stay unsubscribed (RefreshText is called on them), so closing a window does not leave rows in the table.
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-        TreeMotion.Changed += OnMotionChanged;
     }
 
     public ObservableCollection<TreeNodeViewModel> Sections { get; } = [];
@@ -1039,19 +1031,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     public void Dispose()
     {
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        TreeMotion.Changed -= OnMotionChanged;
-    }
-
-    /// <summary>The reduced-motion switch flipped: every row that may be animating re-reads the gate.</summary>
-    private void OnMotionChanged(object? sender, EventArgs e)
-    {
-        foreach (var row in Rows)
-        {
-            if (row.IsAgentRunning)
-            {
-                row.RefreshMotion();
-            }
-        }
     }
 
     /// <summary>Registers the general workspace project and rebuilds the tree.</summary>

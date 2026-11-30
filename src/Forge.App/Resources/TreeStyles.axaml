@@ -128,9 +128,17 @@
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
-  <!-- Agent kind icons are coloured by run state; ended/unknown falls back to the muted stroke above. -->
+  <!-- A running agent breathes: the one looping animation left in the tree, unconditional now that the reduce-motion switch
+       is gone. Colour still carries the state on its own. -->
   <Style Selector="wc|FluentIcon.tree-icon.agent-running">
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Style.Animations>
+      <Animation Duration="0:0:1.2" IterationCount="INFINITE" Easing="SineEaseInOut">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+        <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.3" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
   </Style>
 
   <Style Selector="wc|FluentIcon.tree-icon.agent-queued">
@@ -147,16 +155,6 @@
 
   <Style Selector="wc|FluentIcon.tree-icon.agent-stopped">
     <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-  </Style>
-
-  <Style Selector="wc|FluentIcon.tree-icon.agent-running-animated">
-    <Style.Animations>
-      <Animation Duration="0:0:1.2" IterationCount="INFINITE" Easing="SineEaseInOut">
-        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
-        <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.3" /></KeyFrame>
-        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
-      </Animation>
-    </Style.Animations>
   </Style>
 
   <!-- The project tree spells a sub-agent's state with a dot or a check instead of a caption; the colours match the icon

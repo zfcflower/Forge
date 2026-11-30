@@ -1,5 +1,5 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Media;
@@ -33,7 +33,7 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool disposed;
 
-    /// <summary>Starts loading <paramref name="catalog"/> in the background; the groups' <see cref="FontGroupViewModel.Families"/> fill in when it completes.</summary>
+    /// <summary>Starts loading <paramref name="catalog"/> in the background; the groups' families fill in when it completes.</summary>
     public AppearanceSettingsViewModel(AppPreferences preferences, SystemFontCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(preferences);
@@ -91,16 +91,6 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(IsThemeDark));
     }
 
-    /// <summary>
-    /// Whether looping animations are off. Bound straight to the preference: the <see cref="AppearanceApplier"/> that already
-    /// listens to it pushes it into the global motion gate, so the switch needs no apply step of its own.
-    /// </summary>
-    public bool ReduceMotion
-    {
-        get => preferences.ReduceMotion;
-        set => preferences.ReduceMotion = value;
-    }
-
     /// <summary>Unsubscribes from the preferences and <c>Loc.LanguageChanged</c>. Idempotent.</summary>
     public void Dispose()
     {
@@ -152,7 +142,7 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// Re-reads both groups' family text, size and preview from the preferences. The preferences finish loading after this
+    /// Re-reads both groups' chain, size and preview from the preferences. The preferences finish loading after this
     /// view model is built and the load raises no PropertyChanged, so without this the editors would keep the defaults and
     /// a later commit would write that stale text over the saved value. UI thread only.
     /// </summary>
@@ -192,9 +182,6 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
             case nameof(AppPreferences.CodeFontSize):
                 Code.SyncSize();
                 break;
-            case nameof(AppPreferences.ReduceMotion):
-                OnPropertyChanged(nameof(ReduceMotion));
-                break;
             case nameof(AppPreferences.Theme):
                 RaiseTheme();
                 break;
@@ -222,12 +209,23 @@ internal enum FontGroupKind
     Code,
 }
 
-/// <summary>One font group (family + size + preview + reset) bound by <c>AppearanceSettingsView</c>.</summary>
+/// <summary>
+/// One font group (a chain of families + the size + the preview + the reset) bound by <c>AppearanceSettingsView</c>.
+/// <para>The chain is edited as tags: picking a family appends it, removing a tag drops it, and the preference text is the
+/// tags joined with <see cref="FontFamilyChain.Separator"/>. Order is the fallback priority and is never rearranged by the
+/// editor - dropping and re-picking a tag is how a family moves.</para>
+/// </summary>
 internal sealed class FontGroupViewModel : ObservableObject
 {
     public const int MinSize = (int)AppPreferences.MinFontSize;
     public const int MaxSize = (int)AppPreferences.MaxFontSize;
     public const int SizeStep = 1;
+
+    /// <summary>
+    /// The most families one chain may hold. Two cover a script pair (a Latin face and the CJK one behind it); six leaves room
+    /// for a few spares without turning the field into a second list or the chain into a lookup nobody can reason about.
+    /// </summary>
+    public const int MaxFamilies = 6;
 
     // The numeric-up-down range takes decimal(?); the XAML compiler will not convert these int constants, so
     // AppearanceSettingsView binds the decimal mirrors below. The numbers themselves stay in one place.
@@ -240,21 +238,33 @@ internal sealed class FontGroupViewModel : ObservableObject
     private readonly AppPreferences preferences;
     private readonly FontGroupKind kind;
     private readonly RelayCommand resetCommand;
-    private IReadOnlyList<string> families = [];
-    private string familyText;
+
+    /// <summary>Every family this system has, in catalogue order; the picker lists this set, filtered.</summary>
+    private readonly List<FontFamilyItem> catalog = [];
+
+    /// <summary>One item per family name the group ever shows, so a tag and its picker row are the same object.</summary>
+    private readonly Dictionary<string, FontFamilyItem> items = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>False until the catalogue arrives; a stored name is treated as installed until then (no dashed flash).</summary>
+    private bool catalogLoaded;
+
+    /// <summary>Backing store of <see cref="Options"/>; a new list per filter edit, so the items control hears one change.</summary>
+    private List<FontFamilyItem> options = [];
+
     private decimal? size;
-    private string previewFamilyName;
     private FontFamily previewFamily;
+    private string previewFamilyName;
+    private string filter = string.Empty;
 
     internal FontGroupViewModel(AppPreferences preferences, FontGroupKind kind)
     {
         this.preferences = preferences;
         this.kind = kind;
-        familyText = StoredFamily;
         size = (decimal)StoredSize;
-        previewFamilyName = familyText;
-        previewFamily = ParseFamily(familyText);
+        previewFamilyName = StoredFamily;
+        previewFamily = FontFamilyChain.Parse(previewFamilyName);
         resetCommand = new RelayCommand(Reset);
+        SyncFamily();
     }
 
     /// <summary>Group heading in the current language.</summary>
@@ -266,37 +276,73 @@ internal sealed class FontGroupViewModel : ObservableObject
 
     public string ResetText => Loc.Instance[AppearanceStrings.Reset];
 
+    /// <summary>What the empty field says: the families are picked, not typed.</summary>
+    public string EmptyText => Loc.Instance[AppearanceStrings.FamilyEmpty];
+
+    public string SearchHint => Loc.Instance[AppearanceStrings.FamilySearch];
+
+    /// <summary>Footer of the picker: what the order means, or that the chain already holds its six families.</summary>
+    public string PickerHint => CanAdd
+        ? Loc.Instance[AppearanceStrings.FamilyOrder]
+        : Loc.Instance[AppearanceStrings.FamilyFull];
+
     /// <summary>Sample sentence rendered with <see cref="PreviewFamily"/>/<see cref="PreviewSize"/>.</summary>
     public string PreviewText => Loc.Instance[kind == FontGroupKind.Ui ? AppearanceStrings.UiPreview : AppearanceStrings.CodePreview];
 
-    /// <summary>Installed families offered by the editable box; empty until the catalog finished.</summary>
-    public IReadOnlyList<string> Families => families;
+    /// <summary>The chosen families, in chain order; the field draws one tag per entry.</summary>
+    public ObservableCollection<FontFamilyItem> Tags { get; } = [];
 
-    /// <summary>The text in the family editor. Typing does not apply; <see cref="CommitFamily"/> does.</summary>
-    public string FamilyText
+    /// <summary>The picker's rows: installed families matching <see cref="Filter"/>, in catalogue order.</summary>
+    public IReadOnlyList<FontFamilyItem> Options => options;
+
+    public bool HasTags => Tags.Count > 0;
+
+    /// <summary>Whether another family may be appended; the picker's rows are disabled while the chain is full.</summary>
+    public bool CanAdd => Tags.Count < MaxFamilies;
+
+    /// <summary>The picker's search box; filters <see cref="Options"/>, never edits the chain.</summary>
+    public string Filter
     {
-        get => familyText;
-        set => Set(ref familyText, value ?? string.Empty);
+        get => filter;
+        set
+        {
+            if (Set(ref filter, value ?? string.Empty))
+            {
+                Refilter();
+            }
+        }
     }
 
-    /// <summary>
-    /// Writes <see cref="FamilyText"/> to the preference (on selection, Enter or focus loss), then re-reads the validated
-    /// value into <see cref="FamilyText"/> (an empty text becomes the default family).
-    /// </summary>
-    public void CommitFamily()
-    {
-        if (kind == FontGroupKind.Ui)
-        {
-            preferences.UiFontFamily = familyText;
-        }
-        else
-        {
-            preferences.CodeFontFamily = familyText;
-        }
+    /// <summary>True while the catalogue is still being read (the picker shows a line instead of an empty list).</summary>
+    public bool ShowsLoading => !catalogLoaded;
 
-        // The setter trims and substitutes the default for an empty text; the preference change may not have raised
-        // PropertyChanged (the value can already be stored), so read the editor's value back unconditionally.
-        SyncFamily();
+    /// <summary>True when the catalogue is in and the filter matches nothing.</summary>
+    public bool ShowsNoMatch => catalogLoaded && Options.Count == 0;
+
+    /// <summary>
+    /// One line under the field saying what actually draws the text: with a chain, the first family and the one that supplies
+    /// the rest of the glyphs; with none, the system default.
+    /// </summary>
+    public string EffectiveText
+    {
+        get
+        {
+            var names = FontFamilyChain.Split(StoredFamily);
+            if (names.Count == 0)
+            {
+                return Loc.Instance[AppearanceStrings.FamilyEffectiveNone];
+            }
+
+            var resolved = names.Where(Installed).ToList();
+            if (resolved.Count == 0)
+            {
+                return Loc.Instance[AppearanceStrings.FamilyEffectiveMissing];
+            }
+
+            return resolved.Count > 1
+                ? Loc.Instance.Format(AppearanceStrings.FamilyEffectiveChain, resolved[0], resolved[1])
+                : Loc.Instance.Format(AppearanceStrings.FamilyEffectiveOne, resolved[0]);
+        }
     }
 
     /// <summary>Bound to <c>NumericUpDown.Value</c>; setting applies immediately (null is ignored).</summary>
@@ -330,30 +376,111 @@ internal sealed class FontGroupViewModel : ObservableObject
 
     public double PreviewSize => StoredSize;
 
-    /// <summary>Resets only this group's family and size to the defaults of <see cref="AppPreferences"/>.</summary>
+    /// <summary>Resets only this group's chain and size to the defaults of <see cref="AppPreferences"/>.</summary>
     public ICommand ResetCommand => resetCommand;
 
     private string StoredFamily => kind == FontGroupKind.Ui ? preferences.UiFontFamily : preferences.CodeFontFamily;
 
     private double StoredSize => kind == FontGroupKind.Ui ? preferences.UiFontSize : preferences.CodeFontSize;
 
-    internal void SetFamilies(IReadOnlyList<string> loaded) => Set(ref families, loaded, nameof(Families));
+    /// <summary>
+    /// Appends a family to the chain (the end of the fallback order). Does nothing when it is already in the chain, and nothing
+    /// once the chain holds <see cref="MaxFamilies"/> families.
+    /// </summary>
+    public void Add(string family)
+    {
+        if (string.IsNullOrWhiteSpace(family) || !CanAdd)
+        {
+            return;
+        }
 
-    /// <summary>Re-reads the family preference into the editor and the preview; called for external changes and after a write.</summary>
+        var names = FontFamilyChain.Split(StoredFamily).ToList();
+        if (names.Any(name => string.Equals(name, family, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        names.Add(family);
+        WriteFamily(names);
+    }
+
+    /// <summary>Drops one family from the chain, leaving the order of the others alone.</summary>
+    public void Remove(FontFamilyItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        var names = FontFamilyChain.Split(StoredFamily)
+            .Where(name => !string.Equals(name, item.Name, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        WriteFamily(names);
+    }
+
+    /// <summary>
+    /// Publishes the installed families: the picker's rows, plus the install state of every tag already in the chain (a name
+    /// the user carried over from another machine is drawn dashed rather than dropped).
+    /// </summary>
+    internal void SetFamilies(IReadOnlyList<string> families)
+    {
+        catalog.Clear();
+        foreach (var name in families)
+        {
+            catalog.Add(ItemFor(name));
+        }
+
+        catalogLoaded = true;
+
+        // Names the chain carries are looked up first, so a tag created before the catalogue arrived is the same object.
+        var installed = new HashSet<string>(families, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items.Values)
+        {
+            item.SetInstalled(installed.Contains(item.Name));
+        }
+
+        Refilter();
+        OnPropertyChanged(nameof(ShowsLoading));
+        OnPropertyChanged(nameof(ShowsNoMatch));
+        OnPropertyChanged(nameof(EffectiveText));
+    }
+
+    /// <summary>Re-reads the chain preference into the tags and the preview; called for external changes and after a write.</summary>
     internal void SyncFamily()
     {
         var stored = StoredFamily;
-        if (!string.Equals(familyText, stored, StringComparison.Ordinal))
+        var names = FontFamilyChain.Split(stored);
+
+        var ordered = new List<FontFamilyItem>(names.Count);
+        for (var i = 0; i < names.Count; i++)
         {
-            familyText = stored;
-            OnPropertyChanged(nameof(FamilyText));
+            var item = ItemFor(names[i]);
+            item.SetOrder(i + 1);
+            ordered.Add(item);
         }
 
-        // Only a changed family needs a new preview; comparing the source text avoids relying on FontFamily equality.
+        foreach (var item in items.Values)
+        {
+            if (!ordered.Contains(item))
+            {
+                item.SetOrder(0);
+            }
+        }
+
+        // Rebuilt rather than diffed: a chain has a handful of entries and the order is the whole value of the list.
+        Tags.Clear();
+        foreach (var item in ordered)
+        {
+            Tags.Add(item);
+        }
+
+        OnPropertyChanged(nameof(HasTags));
+        OnPropertyChanged(nameof(CanAdd));
+        OnPropertyChanged(nameof(PickerHint));
+        OnPropertyChanged(nameof(EffectiveText));
+
+        // Only a changed chain needs a new preview; comparing the source text avoids relying on FontFamily equality.
         if (!string.Equals(previewFamilyName, stored, StringComparison.Ordinal))
         {
             previewFamilyName = stored;
-            previewFamily = ParseFamily(stored);
+            previewFamily = FontFamilyChain.Parse(stored);
             OnPropertyChanged(nameof(PreviewFamily));
         }
     }
@@ -379,6 +506,68 @@ internal sealed class FontGroupViewModel : ObservableObject
         OnPropertyChanged(nameof(SizeLabel));
         OnPropertyChanged(nameof(ResetText));
         OnPropertyChanged(nameof(PreviewText));
+        OnPropertyChanged(nameof(EmptyText));
+        OnPropertyChanged(nameof(SearchHint));
+        OnPropertyChanged(nameof(PickerHint));
+        OnPropertyChanged(nameof(EffectiveText));
+    }
+
+    /// <summary>True when this system has the family; a name read before the catalogue arrived counts as installed.</summary>
+    private bool Installed(string name) =>
+        !catalogLoaded || items.TryGetValue(name, out var item) && item.Installed;
+
+    /// <summary>The item for a family name, created on first sight; a name outside the catalogue is not installed.</summary>
+    private FontFamilyItem ItemFor(string name)
+    {
+        if (items.TryGetValue(name, out var existing))
+        {
+            return existing;
+        }
+
+        var item = new FontFamilyItem(name);
+        if (catalogLoaded)
+        {
+            item.SetInstalled(catalog.Any(known => string.Equals(known.Name, name, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        items.Add(name, item);
+        return item;
+    }
+
+    /// <summary>
+    /// Rebuilds the picker's rows for the current filter. A fresh list assigned once, not a per-row add: the control hears one
+    /// change instead of one per family, and typing in the search box stays free of a re-layout per entry.
+    /// </summary>
+    private void Refilter()
+    {
+        var matching = new List<FontFamilyItem>(catalog.Count);
+        foreach (var item in catalog)
+        {
+            if (filter.Length == 0 || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                matching.Add(item);
+            }
+        }
+
+        options = matching;
+        OnPropertyChanged(nameof(Options));
+        OnPropertyChanged(nameof(ShowsNoMatch));
+    }
+
+    /// <summary>Writes the chain, then re-reads it: the setter may store the same text (a no-op raise), so nothing is assumed.</summary>
+    private void WriteFamily(IReadOnlyList<string> names)
+    {
+        var text = FontFamilyChain.Join(names);
+        if (kind == FontGroupKind.Ui)
+        {
+            preferences.UiFontFamily = text;
+        }
+        else
+        {
+            preferences.CodeFontFamily = text;
+        }
+
+        SyncFamily();
     }
 
     private void Reset()
@@ -394,24 +583,72 @@ internal sealed class FontGroupViewModel : ObservableObject
             preferences.CodeFontSize = AppPreferences.DefaultCodeFontSize;
         }
 
-        // Same reasoning as CommitFamily: the defaults may already be stored, so the editors are re-read explicitly.
+        // Same reasoning as WriteFamily: the defaults may already be stored, so the editors are re-read explicitly.
         SyncFamily();
         SyncSize();
     }
+}
 
-    /// <summary>
-    /// The preview font for a preference value. A family list that does not parse (a typo in a fallback chain) shows the
-    /// default font instead of throwing; the text stays editable.
-    /// </summary>
-    private static FontFamily ParseFamily(string family)
+/// <summary>
+/// One font family as both a tag in the field and a row of the picker, so the two always agree on whether the chain holds it
+/// and where. Only <see cref="Order"/> and <see cref="Installed"/> change after construction.
+/// </summary>
+internal sealed class FontFamilyItem : ObservableObject
+{
+    private bool installed = true;
+    private int order;
+
+    public FontFamilyItem(string name)
+    {
+        Name = name;
+        Font = CreateFont(name);
+    }
+
+    public string Name { get; }
+
+    /// <summary>The name set in its own face, so the picker previews the family it offers.</summary>
+    public FontFamily Font { get; }
+
+    /// <summary>False for a family the chain carries but this system does not have; its tag is drawn dashed and skipped.</summary>
+    public bool Installed => installed;
+
+    /// <summary>1-based place in the fallback chain; 0 when the family is not in it.</summary>
+    public int Order => order;
+
+    public bool IsSelected => order > 0;
+
+    internal void SetInstalled(bool value)
+    {
+        if (installed == value)
+        {
+            return;
+        }
+
+        installed = value;
+        OnPropertyChanged(nameof(Installed));
+    }
+
+    internal void SetOrder(int value)
+    {
+        if (order == value)
+        {
+            return;
+        }
+
+        order = value;
+        OnPropertyChanged(nameof(Order));
+        OnPropertyChanged(nameof(IsSelected));
+    }
+
+    private static FontFamily CreateFont(string name)
     {
         try
         {
-            return FontFamily.Parse(family);
+            return new FontFamily(name);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
         {
-            AppLogs.Appearance.ZLogWarning($"unparsable font family: {family} ({exception.Message})");
+            AppLogs.Appearance.ZLogWarning($"unusable font family name: {name} ({exception.Message})");
             return FontFamily.Default;
         }
     }

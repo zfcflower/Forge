@@ -41,12 +41,12 @@ internal enum TimelineRowRole
 /// style. The sizes still come from <c>Tokens.axaml</c> (read once), the colours are the theme's brushes (resolved when
 /// drawn and again after a theme or resource change), the icons are the dictionary's geometries on their 24×24 grid scaled
 /// into the node box exactly as <c>FluentIcon</c> does. The running pulse and the two rings are computed from one process
-/// clock and ask for a frame only while one is on screen and motion is allowed.
+/// clock and ask for a frame only while one is on screen.
 /// </para>
 /// <para>Nothing here allocates per message: the geometry is read from the icon dictionary when first drawn, and the
 /// subscriptions are limited to the realized rows (the two collections that can move a node, the turn view model while a
-/// turn's expansion changes, the language and the motion gate). The row keeps its position current across append, expand and
-/// collapse without rebuilding anything.</para>
+/// turn's expansion changes, and the language). The row keeps its position current across append, expand and collapse
+/// without rebuilding anything.</para>
 /// </summary>
 internal sealed partial class TimelineGutter : Control
 {
@@ -191,7 +191,6 @@ internal sealed partial class TimelineGutter : Control
         appliedName = null;
         ResolvePlacement();
         Subscribe();
-        TreeMotion.Changed += OnMotionChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         Recompute();
     }
@@ -248,7 +247,6 @@ internal sealed partial class TimelineGutter : Control
         placementRetries = 0;
         UnsubscribeCollections();
         turn = null;
-        TreeMotion.Changed -= OnMotionChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         owner = null;
         container = null;
@@ -348,8 +346,6 @@ internal sealed partial class TimelineGutter : Control
         }
     }
 
-    private void OnMotionChanged(object? sender, EventArgs e) => ApplyNode(force: true);
-
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         // A gutter of a window whose session is gone still sits in the subscriber list of the process-wide
@@ -398,7 +394,7 @@ internal sealed partial class TimelineGutter : Control
         ShowNode = layout.ShowNode;
         ShowTopLine = layout.ShowTopLine;
         ShowBottomLine = layout.ShowBottomLine;
-        ApplyNode(force: false);
+        ApplyNode();
         ApplyName(force: false);
     }
 
@@ -430,13 +426,12 @@ internal sealed partial class TimelineGutter : Control
 
     /// <summary>
     /// Repaints the node. Skipped when neither the effective kind, the state nor the node's visibility changed since the last
-    /// paint: a collection change or a turn property that left the node alone costs no redraw. Only the motion gate (which is
-    /// not part of that key) forces a repaint.
+    /// paint: a collection change or a turn property that left the node alone costs no redraw.
     /// </summary>
-    private void ApplyNode(bool force)
+    private void ApplyNode()
     {
         var (kind, state) = Effective();
-        if (!force && appliedNode == (kind, state, ShowNode))
+        if (appliedNode == (kind, state, ShowNode))
         {
             return;
         }
@@ -466,15 +461,11 @@ internal sealed partial class TimelineGutter : Control
 
         /// <summary>Ripples outward from a node that waits for the user (a pending question or approval).</summary>
         Waiting,
-
-        /// <summary>The waiting ring with motion reduced: it does not move but stays as a still outline.</summary>
-        Still,
     }
 
     /// <summary>
     /// What moves on this node. The ring is the second signal besides the pulse: a running reasoning stretch breathes a slow
-    /// halo, and a node that waits for the user sends ripples outward. With motion reduced the waiting ring stays as a still
-    /// outline, so the state reads without animation.
+    /// halo, and a node that waits for the user sends ripples outward.
     /// </summary>
     private Motion MotionOf(TimelineNodeKind kind, TimelineNodeState state)
     {
@@ -483,21 +474,15 @@ internal sealed partial class TimelineGutter : Control
             return Motion.None;
         }
 
-        var animated = !TreeMotion.ReducedMotion;
         if (kind is TimelineNodeKind.Approval or TimelineNodeKind.Notice)
         {
-            return animated ? Motion.Waiting : Motion.Still;
+            return Motion.Waiting;
         }
 
-        if (kind == TimelineNodeKind.Thinking)
-        {
-            return animated ? Motion.ThinkingPulse : Motion.None;
-        }
-
-        return animated ? Motion.Pulse : Motion.None;
+        return kind == TimelineNodeKind.Thinking ? Motion.ThinkingPulse : Motion.Pulse;
     }
 
-    private static bool Moves(Motion motion) => motion is not (Motion.None or Motion.Still);
+    private static bool Moves(Motion motion) => motion is not Motion.None;
 
     /// <summary>Asks for frames while something on this node moves and the control is on screen; stops by itself otherwise.</summary>
     private void UpdateClock(TimelineNodeKind kind, TimelineNodeState state)
@@ -615,9 +600,9 @@ internal sealed partial class TimelineGutter : Control
 
         var (kind, state) = Effective();
         var motion = MotionOf(kind, state);
-        if (motion is Motion.Waiting or Motion.Still)
+        if (motion is Motion.Waiting)
         {
-            DrawRing(context, motion, new Point(node / 2, Metrics.NodeTopGap + node / 2));
+            DrawRing(context, new Point(node / 2, Metrics.NodeTopGap + node / 2));
         }
 
         var filled = state is TimelineNodeState.Running or TimelineNodeState.Failed or TimelineNodeState.Warning;
@@ -661,25 +646,11 @@ internal sealed partial class TimelineGutter : Control
         }
     }
 
-    private void DrawRing(DrawingContext context, Motion motion, Point centre)
+    private void DrawRing(DrawingContext context, Point centre)
     {
-        double size;
-        double opacity;
-        switch (motion)
-        {
-            case Motion.Waiting:
-            {
-                var f = 1 - Math.Pow(1 - Phase(1.4), 3);
-                size = 11.2 + (26.6 - 11.2) * f;
-                opacity = 0.9 * (1 - f);
-                break;
-            }
-
-            default:
-                size = 18.9;
-                opacity = 0.8;
-                break;
-        }
+        var f = 1 - Math.Pow(1 - Phase(1.4), 3);
+        var size = 11.2 + (26.6 - 11.2) * f;
+        var opacity = 0.9 * (1 - f);
 
         if (Brush("BrandInteractiveBrush") is not { } brush)
         {

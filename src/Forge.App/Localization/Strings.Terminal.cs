@@ -43,6 +43,7 @@ internal static class TerminalStrings
 
     public const string SettingsSection = "terminal.settings.section";
     public const string SettingsFontFamily = "terminal.settings.fontFamily";
+    public const string SettingsFontFamilyPlaceholder = "terminal.settings.fontFamily.placeholder";
     public const string SettingsFontSize = "terminal.settings.fontSize";
     public const string SettingsFontsHint = "terminal.settings.fontsHint";
     public const string SettingsShell = "terminal.settings.shell";
@@ -99,6 +100,10 @@ internal static class TerminalStrings
 
         Loc.Register(SettingsSection, "终端", "Terminal");
         Loc.Register(SettingsFontFamily, "字体", "Font family");
+        Loc.Register(
+            SettingsFontFamilyPlaceholder,
+            "从已安装字体中选择族名，或写逗号分隔的回退链",
+            "An installed family name, or a comma-separated fallback chain");
         Loc.Register(SettingsFontSize, "字号", "Font size");
         Loc.Register(
             SettingsFontsHint,

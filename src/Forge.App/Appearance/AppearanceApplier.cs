@@ -5,21 +5,18 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Forge.App.Preferences;
-using Forge.App.ViewModels;
 using Forge.App.Logging;
 using ZLogger;
 
 namespace Forge.App.Appearance;
 
 /// <summary>
-/// Pushes the appearance preferences into the app: the font values into a resource dictionary (at runtime
-/// <c>Application.Current.Resources</c>) under <see cref="FontResourceKeys"/>, and the motion switch into the global
-/// <see cref="TreeMotion"/> gate that both the tree and the chat timeline read. UI thread only.
-/// <para>The values live in one child dictionary owned by this class and merged into the target; every apply builds a new
+/// Pushes the appearance preferences into the app: the font chain, the size scale and the light/dark variant. UI thread only.
+/// <para>The font values live in one child dictionary owned by this class and merged into the target; every apply builds a new
 /// child and swaps it in place, so a preference change raises at most two whole-dictionary notifications (Avalonia
 /// notifies once when the old child lets go of the host and once when the new one takes it) instead of one per key. Only
-/// the four font properties and the motion switch trigger an apply, and a font apply whose values equal the current ones
-/// swaps nothing. A family that does not parse keeps the previous valid family and is reported through <c>Trace</c>.</para>
+/// the four font properties and the theme trigger an apply, and a font apply whose values equal the current ones swaps
+/// nothing. A family that does not parse keeps the previous valid family and is reported through <c>Trace</c>.</para>
 /// </summary>
 internal sealed class AppearanceApplier : IDisposable
 {
@@ -70,12 +67,8 @@ internal sealed class AppearanceApplier : IDisposable
         var sizes = FontScale.Compute(preferences.UiFontSize);
         var codeSize = preferences.CodeFontSize;
 
-        // Not a resource: the animation gate is read by live controls (the tree rows and the chat timeline's gutters), which
-        // subscribe to TreeMotion.Changed; setting it before the early return keeps the switch live even when no font changed.
-        TreeMotion.ReducedMotion = preferences.ReduceMotion;
-
         // The window's variant is a property of the app, not a resource: Default means "whatever the OS says", so the three
-        // options are the two pinned variants around the system-following default. Also set before the early return.
+        // options are the two pinned variants around the system-following default. Set before the early return.
         if (application is { } app)
         {
             var variant = preferences.Theme switch
@@ -145,10 +138,10 @@ internal sealed class AppearanceApplier : IDisposable
     }
 
     /// <summary>
-    /// Reads a fallback chain into a <see cref="FontFamily"/>. A chain that does not parse (<see cref="FontFamily.Parse"/>
-    /// throws on an empty string) or that carries no usable family name ("," or " ") keeps the previous family, so a typo
-    /// can never blank out the interface; the problem goes to <c>Trace</c>. The same text is never parsed twice, which is
-    /// what lets the caller compare effective values by text.
+    /// Reads a fallback chain into a <see cref="FontFamily"/> (an empty chain is the OS default family, see
+    /// <see cref="FontFamilyChain.Parse"/>). A chain that does not parse or that carries no usable family name ("," or " ")
+    /// keeps the previous family, so a typo can never blank out the interface; the problem goes to <c>Trace</c>. The same text
+    /// is never parsed twice, which is what lets the caller compare effective values by text.
     /// </summary>
     private static ResolvedFamily Resolve(string text, ResolvedFamily? previous, string which, string defaultText, ref string? rejected)
     {
@@ -159,7 +152,7 @@ internal sealed class AppearanceApplier : IDisposable
 
         try
         {
-            var family = FontFamily.Parse(text);
+            var family = FontFamilyChain.Parse(text);
             if (HasFamilyName(family))
             {
                 rejected = null;
@@ -173,7 +166,7 @@ internal sealed class AppearanceApplier : IDisposable
             Reject(text, which, "does not parse (" + exception.Message + ")", ref rejected);
         }
 
-        return previous ?? new ResolvedFamily(defaultText, FontFamily.Parse(defaultText));
+        return previous ?? new ResolvedFamily(defaultText, FontFamilyChain.Parse(defaultText));
     }
 
     /// <summary>Traces a rejected text once; the same text arriving again (every Apply re-reads it) stays silent.</summary>
@@ -191,6 +184,11 @@ internal sealed class AppearanceApplier : IDisposable
     /// <summary>A chain of only empty segments ("," or " ") parses to a family with no name that nothing can render.</summary>
     private static bool HasFamilyName(FontFamily family)
     {
+        if (ReferenceEquals(family, FontFamily.Default))
+        {
+            return true;
+        }
+
         foreach (var name in family.FamilyNames)
         {
             if (!string.IsNullOrWhiteSpace(name))
@@ -229,7 +227,6 @@ internal sealed class AppearanceApplier : IDisposable
         || string.Equals(name, nameof(AppPreferences.UiFontSize), StringComparison.Ordinal)
         || string.Equals(name, nameof(AppPreferences.CodeFontFamily), StringComparison.Ordinal)
         || string.Equals(name, nameof(AppPreferences.CodeFontSize), StringComparison.Ordinal)
-        || string.Equals(name, nameof(AppPreferences.ReduceMotion), StringComparison.Ordinal)
         || string.Equals(name, nameof(AppPreferences.Theme), StringComparison.Ordinal);
 
     /// <summary>A resolved chain: the text it came from (the change key) and the family it produced.</summary>

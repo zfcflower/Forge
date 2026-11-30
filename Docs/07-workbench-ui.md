@@ -44,7 +44,7 @@
 - 整行可点：会话行打开会话；有子项的行展开/折叠；没有子项的项目/worktree 行新建会话；子 Agent 行先把会话带到主区前台、再展开底部组并选中该标签（活的与已结束的都算）；Enter/空格对选中行生效；点在行内按钮只执行按钮。
 - 行尾“+”：项目行是分支加号（打开「新建工作区」对话框，regular `organization_add` 16 px）、常规对话/worktree 行是纯加号（新建会话，`chat_add` 14 px），按钮都是 22 px，tooltip 写清是哪一种。**Agent 会话把 worktree 行（含仓库根检出行）的纯加号改为两项菜单**：“新建会话” / “新增 Agent 会话”（后者是二级菜单：白底、比一级菜单宽，每行“种类名 + 不超过 40 字简述”；Worker 首位加粗，其余种类按模板顺序，不能当 Agent 会话的置灰并给原因）；它挂到该 worktree 的活动根会话，没有活动根会话、合并冲突、工作区操作中时置灰并写入 tooltip，常规对话不提供。一个根名下的 Agent 会话不设数量上限。
 - 活动会话行：名称块浅强调底色 + 会话气泡换成实心（与标签页同一对 regular/filled）。
-- 子树图标：Scout 放大镜、Worker 锤子、Plan 三行、Reviewer 对勾、未知回落会话气泡；状态：排队/运行/失败/已停止/未知是圆点，正常完成是绿色对勾，文案退到 tooltip；运行中带透明度呼吸动画（受“减少动画”闸门控制）。
+- 子树图标：Scout 放大镜、Worker 锤子、Plan 三行、Reviewer 对勾、未知回落会话气泡；状态：排队/运行/失败/已停止/未知是圆点，正常完成是绿色对勾，文案退到 tooltip；运行中带透明度呼吸动画。
 - 活动会话行浅强调底；底部组当前选中的子 Agent 标签让树里对应行拿同样的 active 底。
 - 会话行带自动化闪电标记（tooltip “由自动化任务创建”）；已归档/已移除/目录缺失/worktree prunable/未登记/状态未知的标记见 01.8。
 - 历史行（归档或自愈产生的已移除）点行即打开只读标签（标签没有输入区），右键统一为“恢复会话 / 移除会话”（归档行另有“重命名”）：恢复会话先重建缺失的目录再激活，Agent 会话在分支没有活动 root 时恢复后成为该 root（原父会话转成它的 Agent 会话），有活动 root 时挂到那个 root 下；移除会话不可撤销、直接删除会话记录与附属文件，分支与工作区原样保留。
@@ -174,7 +174,7 @@
 | `prompts` 130 | AGENT | 命令/Agent/内置提示词的编辑、复制、追加、还原 |
 | `web` 140 | AGENT | 搜索后端（exa/tavily/deepseek/brave/searxng/无，默认 exa；可用项前置绿点）、SearXNG 地址、允许私网 |
 | `automations` 150 | AGENT | 自动化定义与运行历史 |
-| `appearance` 200 | 界面 | 主题模式（系统/浅色/深色）、界面/代码字体与字号、减少动画 |
+| `appearance` 200 | 界面 | 主题模式（系统/浅色/深色）、界面/代码字体（可多选的回退链）与字号 |
 | `keymap` 210 | 界面 | 21 个可重绑动作、冲突检测、恢复默认 |
 | `language` 300 | 界面 | 跟随系统 / 中文 / English |
 | `editor` 350 | 界面 | 编辑器显示开关、缩进、主题等默认值 |
@@ -221,9 +221,8 @@
   - **数字框的 stepper 换成自有主题** `ForgeNumberStepper`：Fluent 原样式是两块 34px 宽、撑满字段高、前方还有竖分隔线的按钮，且布局值是模板内部局部值、外部改不动；现在是尾端竖排两块 16×12 按钮（间距 2、圆角 `RadiusSm`、静止无边框无底色）、箭头 10×6 取次要色，悬停/按下走 `RepeatButton` 的中性档。实装是 `Tokens.axaml` 里把 Fluent 的 `TextControl*` / `ComboBox*` / `SystemControlErrorTextForegroundBrush` 用 `<StaticResource>` 别名指到这些令牌。原型图：`.thinkrail/context/mockups/input-system.html`（顶部输入框可直接点进去看真实聚焦态）。
 - 文本选区：一层浅色透明的品牌底（`SelectionBackgroundBrush`，亮 24% / 暗 30% alpha），选中文字保持自身颜色；转录卡片、输入区与代码编辑器同一标准（输入框经 `TextControlSelectionHighlightColor` 指向同一 brush）。
 - 弹层：所有 flyout / 下拉 / tooltip 同一张卡片——白底、1 px `BorderBrush`、圆角 5；弹层画在窗口的 overlay 层（不建原生窗口），因此超出窗口的部分会被切掉：新建工作区对话框的“基于分支”在打开时把分支列表夹到窗口剩余（或上方）空间并让列表自行滚动，短窗口也能看到全部。弹层里的可选项共用一种行，悬停底一律 `SurfaceHoverBrush`（模型行、提供商分组、Agent 与编排选择器、底部组的“SubAgents 历史”菜单、范围下拉、git 出货菜单都是这一份）；行本身铺满弹层宽（`HorizontalAlignment=Stretch`），否则按钮会左对齐到内容，短标签右侧的空白既不高亮也点不到（SubAgents 历史菜单与改动范围/基准分支选择器两组行已显式对齐）。
-- 主题：`appearance` 分区第一组是「主题模式」三段式分段控件（系统 / 浅色 / 深色；选中段 `BrandTintBrush` 底 + `BrandActionBrush` 字，外壳是 `SurfaceSubtleBrush` 的 28 px 轨道 + 2 px 内距），写入偏好 `theme`（默认 `system`），由 `AppearanceApplier` 映射到 `Application.RequestedThemeVariant`（`Default` = 跟随系统），启动时与改动时都即时生效。
-- 字体：界面与代码可分别设置字体族与字号（9–28 步进 1），即时生效、重启保留；字体只经资源键传递（`FontUi`/`FontMono`/`FontSizeXs…Xl`/`FontSizeCode`），默认界面字体族是 `Segoe UI, PingFang SC, Microsoft YaHei, sans-serif`，应用不自带任何字体文件，可选字体一律来自系统。族名解析失败保留上一个有效值，非法文本只 Trace 一次、不抛。
-- 动效：`appearance` 分区的“减少动画”（默认关）写入全局闸门，树的运行中行与聊天时间轴运行中节点立即停止脉冲。
+- 主题：`appearance` 分区第一组是「主题模式」三段式胶囊（系统 / 浅色 / 深色）：外壳 `BrandTintBrush` 浅底 + `BrandTintBorderBrush` 1 px 边框 + 胶囊圆角，选中段 `BrandActionBrush` 实色 + 反色字、字重与另两段相同。写入偏好 `theme`（默认 `system`），由 `AppearanceApplier` 映射到 `Application.RequestedThemeVariant`（`Default` = 跟随系统），启动时与改动时都即时生效。
+- 字体：界面与代码可分别设置字体族与字号（9–28 步进 1），即时生效、重启保留；字体只经资源键传递（`FontUi`/`FontMono`/`FontSizeXs…Xl`/`FontSizeCode`）。字体族是一个**可多选的有序回退链**（tags 字段，候选只来自本机已装字体）：排版用链上第一个装了的族，它缺的字按顺序往后补，所以「第一个覆盖英文、第二个覆盖中文」成立；链上本机没有的族画虚线保留、不生效；一条链最多 6 个族，满了仍可删。默认链按平台给（Windows `Segoe UI, Microsoft YaHei` / `Consolas, Cascadia Mono`，macOS `PingFang SC, Helvetica Neue` / `Menlo, Monaco`，其余 `Noto Sans, DejaVu Sans` / `DejaVu Sans Mono, Noto Sans Mono`），不选任何字体表示跟随系统默认。应用不自带任何字体文件。
 - 图标：只来自 Fluent System Icons 24 px 系列、只内化用到的图形，集中 `Resources/Icons.axaml`，只用 `FluentIcon`（内置 `PathIcon` 的零逻辑子类）渲染；尺寸两档——panel 标题栏与面板内工具栏 14 px、行内微标记 12 px；窗口标题行另有一档（15/13/12）。没有自绘图标控件，视图不手写 `d`。
 
 ## 7.14 本地化

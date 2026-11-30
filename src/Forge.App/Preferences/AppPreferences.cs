@@ -38,27 +38,29 @@ internal enum ThemeMode
 /// <summary>
 /// User preferences that apply live (no restart). Owned by <see cref="PreferencesStore"/>, edited only on the UI thread;
 /// every setter raises PropertyChanged and the store persists after a short debounce. Values are validated by the
-/// setters: an empty family falls back to the default, sizes are clamped to [<see cref="MinFontSize"/>, <see cref="MaxFontSize"/>].
+/// setters: an empty font chain means the OS default font family, sizes are clamped to
+/// [<see cref="MinFontSize"/>, <see cref="MaxFontSize"/>].
 /// </summary>
 internal sealed class AppPreferences : ObservableObject
 {
     public const double MinFontSize = 9;
     public const double MaxFontSize = 28;
     /// <summary>
-    /// Both chains name fonts that ship with the OS: the app embeds no font of its own, so a family typed into the
-    /// appearance settings has to come from the system catalog (<c>SystemFontCatalog</c>) or from the OS defaults these
-    /// chains end in.
+    /// The default font chains: one pair per OS, each naming a font that system ships plus the fallback covering the
+    /// scripts it does not carry (a CJK face behind the Latin one). The app embeds no font of its own, so every entry has to
+    /// come from the OS; a chain is applied in order - the first installed family draws the text and the next one supplies
+    /// the glyphs it lacks, because <c>FontFamily</c> turns a comma list into a composite family.
     /// </summary>
-    public const string DefaultUiFontFamily = "Segoe UI, PingFang SC, Microsoft YaHei, sans-serif";
-    public const string DefaultCodeFontFamily = "Consolas, Cascadia Mono, Menlo, monospace";
+    public static string DefaultUiFontFamily { get; } = OperatingSystem.IsWindows()
+        ? "Segoe UI, Microsoft YaHei"
+        : OperatingSystem.IsMacOS() ? "PingFang SC, Helvetica Neue" : "Noto Sans, DejaVu Sans";
+
+    public static string DefaultCodeFontFamily { get; } = OperatingSystem.IsWindows()
+        ? "Consolas, Cascadia Mono"
+        : OperatingSystem.IsMacOS() ? "Menlo, Monaco" : "DejaVu Sans Mono, Noto Sans Mono";
+
     public const double DefaultUiFontSize = 13;
     public const double DefaultCodeFontSize = 13;
-
-    /// <summary>
-    /// Whether looping animations (a running agent's breathing in the tree, a running timeline node in the chat) are off.
-    /// Default off-the-animations, i.e. motion is allowed; the switch exists for users who need the app to stand still.
-    /// </summary>
-    public const bool DefaultReduceMotion = false;
 
     /// <summary>
     /// Which light/dark variant the window wears. The default follows the OS, so a fresh install matches the rest of the
@@ -279,7 +281,6 @@ internal sealed class AppPreferences : ObservableObject
     private double uiFontSize = DefaultUiFontSize;
     private string codeFontFamily = DefaultCodeFontFamily;
     private double codeFontSize = DefaultCodeFontSize;
-    private bool reduceMotion = DefaultReduceMotion;
     private ThemeMode theme = DefaultTheme;
     private UiLanguage language = UiLanguage.System;
     private string terminalShell = string.Empty;
@@ -376,9 +377,6 @@ internal sealed class AppPreferences : ObservableObject
     public string CodeFontFamily { get => codeFontFamily; set => Set(ref codeFontFamily, Family(value, DefaultCodeFontFamily)); }
 
     public double CodeFontSize { get => codeFontSize; set => Set(ref codeFontSize, Size(value, DefaultCodeFontSize)); }
-
-    /// <summary>Whether looping animations are off; see <see cref="DefaultReduceMotion"/>.</summary>
-    public bool ReduceMotion { get => reduceMotion; set => Set(ref reduceMotion, value); }
 
     /// <summary>Light/dark variant of the whole app; see <see cref="DefaultTheme"/>.</summary>
     public ThemeMode Theme { get => theme; set => Set(ref theme, value); }
@@ -983,7 +981,6 @@ internal sealed class AppPreferences : ObservableObject
         uiFontSize = Size(section.UiFontSize, DefaultUiFontSize);
         codeFontFamily = Family(section.CodeFontFamily, DefaultCodeFontFamily);
         codeFontSize = Size(section.CodeFontSize, DefaultCodeFontSize);
-        reduceMotion = section.ReduceMotion ?? DefaultReduceMotion;
         theme = ParseTheme(section.Theme);
         language = loadedLanguage;
         terminalShell = (section.TerminalShell ?? string.Empty).Trim();
@@ -1161,7 +1158,6 @@ internal sealed class AppPreferences : ObservableObject
             UiFontSize = uiFontSize,
             CodeFontFamily = codeFontFamily,
             CodeFontSize = codeFontSize,
-            ReduceMotion = reduceMotion,
             Theme = ThemeToken(theme),
             Language = LanguageToken(language),
             TerminalShell = terminalShell,
@@ -1459,11 +1455,11 @@ internal sealed class AppPreferences : ObservableObject
 
     private static string Text(string? value, string fallback) => value?.Trim() ?? fallback;
 
-    private static string Family(string? value, string fallback)
-    {
-        var trimmed = value?.Trim();
-        return string.IsNullOrEmpty(trimmed) ? fallback : trimmed;
-    }
+    /// <summary>
+    /// A stored font chain: a missing value (a section written before the key existed) is the OS default chain, an empty one
+    /// stays empty - that is the explicit "follow the system default font" choice the appearance page offers.
+    /// </summary>
+    private static string Family(string? value, string fallback) => value is null ? fallback : value.Trim();
 
     private static double Size(double? value, double fallback) =>
         value is { } size && !double.IsNaN(size) ? Math.Clamp(size, MinFontSize, MaxFontSize) : fallback;
@@ -1503,9 +1499,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("codeFontSize")]
     public double? CodeFontSize { get; set; }
-
-    [JsonPropertyName("reduceMotion")]
-    public bool? ReduceMotion { get; set; }
 
     /// <summary><c>system</c> | <c>light</c> | <c>dark</c>; absent means <c>system</c>.</summary>
     [JsonPropertyName("theme")]

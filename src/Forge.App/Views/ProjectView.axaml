@@ -187,7 +187,6 @@
                   <wc:FluentIcon Grid.Column="0"
                                  Classes="tree-icon"
                                  Classes.agent-running="{Binding IsAgentRunning}"
-                                 Classes.agent-running-animated="{Binding IsAgentRunningAnimated}"
                                  Classes.agent-queued="{Binding IsAgentQueued}"
                                  Classes.agent-completed="{Binding IsAgentCompleted}"
                                  Classes.agent-failed="{Binding IsAgentFailed}"
