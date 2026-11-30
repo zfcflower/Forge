@@ -1,10 +1,15 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.VisualTree;
+using Forge.App.Approval;
+using UserQuestion = Forge.Abstractions.UserQuestion;
+using UserQuestionOption = Forge.Abstractions.UserQuestionOption;
+using UserQuestionRequest = Forge.Abstractions.UserQuestionRequest;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -339,6 +344,42 @@ public sealed class FormControlGeometryTests
         // The theme draws the buttons itself, so the spinner has to find them by name and wire the clicks up.
         increase.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(11m, spinner.Value);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// A question card is a popup whose rows are the small tier: the chip strip (one button per question) and the discuss
+    /// toggle beside the prompt are the same 26 px, and the chip's face carries no padding of its own - the frame, the fill and
+    /// the radius are the chip Border's (see src/Forge.App/SPEC.md, 「控件形态」). The footer keeps the medium tier, since it is
+    /// the card's own action line.
+    /// </summary>
+    [Fact]
+    public Task A_question_card_stands_its_chips_level_with_the_discuss_button() => SharedUi.RunAsync(() =>
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("first", "问题一", "要哪种做法？", [new UserQuestionOption("甲"), new UserQuestionOption("乙")]),
+            new UserQuestion("second", "问题二", "还要别的吗？", [new UserQuestionOption("丙")]),
+        ]);
+        var view = new QuestionPanelView { DataContext = new UserQuestionCardViewModel(request, "会话") };
+        var window = Pane(view);
+
+        var buttons = view.GetVisualDescendants().OfType<Button>().ToArray();
+        var chips = buttons.Where(button => AutomationProperties.GetAutomationId(button) == "question-chip").ToArray();
+        var discuss = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-discuss" && button.IsEffectivelyVisible);
+        var next = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-next");
+
+        Assert.Equal(2, chips.Length);
+        Assert.All(chips, chip => Assert.Contains("flat", chip.Classes));
+        Assert.All(chips, chip => Assert.Equal(new Thickness(8, 3), chip.Padding));
+        Assert.All(chips, chip => Assert.Equal(26, chip.Bounds.Height));
+        Assert.Equal(26, discuss.Bounds.Height);
+
+        // The footer is its own zone, so it keeps the medium tier rather than following the chip strip down.
+        Assert.Contains("ghost", next.Classes);
+        Assert.Equal(32, next.Bounds.Height);
 
         window.Close();
         return Task.CompletedTask;

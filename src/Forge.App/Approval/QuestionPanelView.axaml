@@ -17,6 +17,14 @@
       <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
     </Style>
+    <!-- The chip's face is the quiet tier: it paints no fill of its own, so the chip's tint, frame and radius are the whole
+         shape. The ink goes back to primary on the current chip, which is the one the reader is looking at. -->
+    <Style Selector="Border.chip Button">
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    </Style>
+    <Style Selector="Border.chip.current Button">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
     <!-- An option is one click target: the bullet and the two text lines sit in one toggle card, so the row is picked by
          clicking anywhere on it. Fluent's CheckBox/RadioButton pin the bullet to the top of a fixed 32 px box, which no
          amount of VerticalContentAlignment moves, so the bullet is drawn here: a ring for single select, a rounded square
@@ -108,9 +116,10 @@
       </ItemsControl.ItemsPanel>
       <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="ap:QuestionItemViewModel">
+          <!-- The chip's frame is the Border's, so the button inside it is the quiet tier: a transparent 26 px face lets the
+               selected chip's own tint show through, and it stands level with the 26 px discuss button beside it. -->
           <Border Classes="chip" Classes.current="{Binding IsCurrent}">
-            <Button Classes="ghost"
-                    Padding="8,3"
+            <Button Classes="flat"
                     Command="{Binding SelectCommand}"
                     Content="{Binding ChipText}"
                     AutomationProperties.AutomationId="question-chip" />

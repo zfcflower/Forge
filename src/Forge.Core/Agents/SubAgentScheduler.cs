@@ -291,9 +291,17 @@ public sealed class SubAgentScheduler : ISubAgentControl
         $"Agent '{name}' declares no usable `tools` list (missing or empty), so it was not started: without one it would get every tool. "
         + "Ask the user (ask_user) which role it should have, then add a `tools:` line to the frontmatter of its agent file "
         + "(`<workspace>/.forge/agents/<name>.md` you can edit; a file under `~/.forge/agents/` is outside the workspace, so give the user "
-        + "the exact line to add). Suggested lists: read-only scout or planner: read, grep, find, ls; implementer: read, grep, find, ls, edit, write, bash; "
-        + "reviewer: read, grep, find, ls, git_diff. Agent files are read when a session starts, so the change applies from the next session, or from the next message once the user presses the reload-prompts button in the title bar. "
+        + "the exact line to add). Suggested lists, the built-in kinds' own: " + SuggestedToolLists + ". "
+        + "Agent files are read when a session starts, so the change applies from the next session, or from the next message once the user presses the reload-prompts button in the title bar. "
         + "An agent contributed by a plugin cannot be edited here. For this task use a built-in kind: Scout, Plan, Worker or Reviewer.";
+
+    /// <summary>
+    /// The suggestion is the built-in kinds' own lists, so it cannot drift from them (a hand-written copy once left
+    /// run_code out, and a role written from it never got the tool).
+    /// </summary>
+    private static readonly string SuggestedToolLists = string.Join(
+        "; ",
+        BuiltInAgents.All.Select(static kind => kind.Name + ": " + string.Join(", ", kind.ToolNames ?? [])));
 
     /// <summary>
     /// A child is meant to stay within its parent's tools, but this is not enforced (the child's own definition decides).

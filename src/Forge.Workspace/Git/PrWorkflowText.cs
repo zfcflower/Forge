@@ -57,10 +57,10 @@ public static class PrWorkflowText
         4. Pushes: after a rebase with --force-with-lease and a lease read fresh with ls-remote, after a merge with a plain push. The push names the HEAD it audited, so a commit that lands while the checks run is refused as a gate-to-push race; call pr_sync again when that happens. It refuses to overwrite remote commits that this checkout never had (someone else pushed); do not force past that refusal, read those commits first.
 
         ## Conflicts
-        pr_sync stops and lists the conflicted files. Before editing any of them, read both sides:
-        - what the base changed: git log -p <branch>..origin/<base> -- <file>
-        - what this branch changed: git log -p origin/<base>..<branch> -- <file>
-        Work out what each side intended and combine them. Never take one side wholesale just to make the conflict go away. Then stage the files, run git_sync continue (a rebase may stop again on the next commit; repeat), and call pr_sync again to push. git_sync abort backs out entirely.
+        pr_sync stops and lists the conflicted files. Before editing any of them, read both sides with git_log, patch true and paths [<file>]:
+        - what the base changed: revision <branch>..origin/<base>
+        - what this branch changed: revision origin/<base>..<branch>
+        Work out what each side intended and combine them. Never take one side wholesale just to make the conflict go away. Then stage the resolved files (git add), run git_sync continue (a rebase may stop again on the next commit; repeat), and call pr_sync again to push. git_sync abort backs out entirely.
 
         ## Afterwards
         HEAD changed, so everything that depended on it is stale: re-run the tests, read git_diff again (pr_create's review gate is bound to HEAD), and check whether the description still matches (phase "body"). Then wait for checks again (phase "checks").

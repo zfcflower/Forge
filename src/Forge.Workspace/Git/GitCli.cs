@@ -379,7 +379,46 @@ public sealed partial class GitCli
     public async Task<IReadOnlyList<GitCommit>> GetLogAsync(string workingDirectory, GitLogOptions? options = null, CancellationToken ct = default)
     {
         options ??= new GitLogOptions();
-        var arguments = Args("log", "--no-color", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1e");
+        var arguments = LogArguments(options, "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1e");
+        var output = await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
+        var commits = new List<GitCommit>();
+        foreach (var record in output.Split('\x1e', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = record.TrimStart('\n').Split('\x1f', 7);
+            if (fields.Length < 7)
+            {
+                continue;
+            }
+
+            commits.Add(new GitCommit(
+                fields[0],
+                fields[1],
+                fields[2],
+                fields[3],
+                DateTimeOffset.TryParse(fields[4], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : default,
+                fields[5],
+                fields[6].TrimEnd('\n')));
+        }
+
+        return commits;
+    }
+
+    /// <summary>
+    /// The same selection as <see cref="GetLogAsync"/> with each commit's patch, as <c>git log --patch</c> prints it: one
+    /// <c>commit &lt;short sha&gt; &lt;subject&gt;</c> line per commit, then its diff, limited to
+    /// <see cref="GitLogOptions.Paths"/> when given.
+    /// </summary>
+    public async Task<string> GetLogPatchAsync(string workingDirectory, GitLogOptions options, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var arguments = LogArguments(options, "--format=commit %h %s", "--patch", "--no-ext-diff");
+        return await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
+    }
+
+    private static List<string> LogArguments(GitLogOptions options, params string[] shape)
+    {
+        var arguments = Args("log", "--no-color");
+        arguments.AddRange(shape);
         if (options.Limit > 0)
         {
             arguments.Add($"--max-count={options.Limit.ToString(CultureInfo.InvariantCulture)}");
@@ -417,27 +456,7 @@ public sealed partial class GitCli
             arguments.AddRange(options.Paths);
         }
 
-        var output = await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
-        var commits = new List<GitCommit>();
-        foreach (var record in output.Split('\x1e', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var fields = record.TrimStart('\n').Split('\x1f', 7);
-            if (fields.Length < 7)
-            {
-                continue;
-            }
-
-            commits.Add(new GitCommit(
-                fields[0],
-                fields[1],
-                fields[2],
-                fields[3],
-                DateTimeOffset.TryParse(fields[4], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : default,
-                fields[5],
-                fields[6].TrimEnd('\n')));
-        }
-
-        return commits;
+        return arguments;
     }
 
     public async Task<GitCommit> GetCommitAsync(string workingDirectory, string revision, CancellationToken ct = default)

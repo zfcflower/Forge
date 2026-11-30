@@ -218,6 +218,96 @@ public sealed class SpecContractTests
         SyntaxKind.Utf8MultiLineRawStringLiteralToken,
     ];
 
+    /// <summary>
+    /// forge-app 「控件形态」: a row of buttons is one geometry. <c>flat</c>/<c>outline</c>/<c>tinted</c> are the 26 px small
+    /// tier and <c>ghost</c>/<c>primary</c> the 32 px medium one, so a row holding one of each draws two button heights side
+    /// by side. A row is a container that lays its children out horizontally, or one line of a <c>Grid</c>; buttons inside a
+    /// further row belong to that inner row, and a flyout's or menu's buttons belong to the popup they open. The <c>icon</c>,
+    /// <c>link</c>, <c>tab</c> and <c>breadcrumb</c> classes have a geometry of their own and take no part.
+    /// </summary>
+    [Fact]
+    public void A_row_of_buttons_is_one_geometry()
+    {
+        string[] ownGeometry = ["icon", "link", "tab", "breadcrumb"];
+        string[] popupContent = ["Button.Flyout", "Flyout", "ContextMenu", "ToolTip"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            // One entry per row: its first line, and the geometry each of its buttons wears, grouped by the Grid line it sits on
+            // (the empty key is a row that names no Grid.Row).
+            var rows = new Dictionary<XElement, (int Line, string Name, Dictionary<string, List<string>> Tiers)>(ReferenceEqualityComparer.Instance);
+
+            void Walk(XElement element, XElement? row, string? line)
+            {
+                foreach (var child in element.Elements())
+                {
+                    var name = child.Name.LocalName;
+                    if (popupContent.Contains(name, StringComparer.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var childLine = (string?)child.Attribute("Grid.Row") ?? line;
+                    var inner = row;
+                    var innerLine = childLine;
+                    if (SideBySide(child))
+                    {
+                        inner = child;
+                        innerLine = name == "Grid" ? childLine : line;
+                        rows.TryAdd(child, (((IXmlLineInfo)child).LineNumber, name, new Dictionary<string, List<string>>()));
+                    }
+
+                    if (name == "Button" && inner is not null)
+                    {
+                        var classes = ((string?)child.Attribute("Classes") ?? string.Empty)
+                            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        var tier = classes.FirstOrDefault(tier => tiers.Contains(tier, StringComparer.Ordinal));
+                        if (tier is not null && !classes.Any(own => ownGeometry.Contains(own, StringComparer.Ordinal)))
+                        {
+                            var group = rows[inner].Tiers.TryGetValue(childLine ?? string.Empty, out var found) ? found : rows[inner].Tiers[childLine ?? string.Empty] = [];
+                            group.Add(tier);
+                        }
+
+                        continue;
+                    }
+
+                    Walk(child, inner, innerLine);
+                }
+            }
+
+            Walk(XDocument.Load(full, LoadOptions.SetLineInfo).Root!, null, null);
+
+            foreach (var row in rows.Values)
+            {
+                foreach (var (line, worn) in row.Tiers)
+                {
+                    if (worn.Count > 1 && worn.Any(smallTier.Contains) && worn.Any(mediumTier.Contains))
+                    {
+                        hits.Add($"{relative}:{row.Line}: <{row.Name}> row {(line.Length == 0 ? "-" : line)} holds {string.Join(" + ", worn)}");
+                    }
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>The 26 px tiers, and the 32 px ones their rows must not sit beside (the four in the SPEC's button table).</summary>
+    private static readonly string[] smallTier = ["flat", "outline", "tinted"];
+
+    private static readonly string[] mediumTier = ["ghost", "primary"];
+
+    private static readonly string[] tiers = [.. smallTier, .. mediumTier];
+
+    /// <summary>A container that puts its children on one line, or a <c>Grid</c> whose lines are read one at a time.</summary>
+    private static bool SideBySide(XElement element) => element.Name.LocalName switch
+    {
+        "StackPanel" => (string?)element.Attribute("Orientation") == "Horizontal",
+        "WrapPanel" or "DockPanel" or "UniformGrid" or "Panel" or "Canvas" or "Grid" => true,
+        _ => false,
+    };
+
     /// <summary>Han (with extension A), kana, Hangul syllables, CJK punctuation and the full-width forms.</summary>
     private static bool HasCjk(string text) =>
         text.Any(static c => c is (>= '㐀' and <= '䶿') or (>= '一' and <= '鿿') or (>= '　' and <= 'ヿ')

@@ -249,7 +249,8 @@
                            Text="{Binding Status}"
                            AutomationProperties.AutomationId="prompts-status" />
 
-                <!-- Actions by mode. -->
+                <!-- Actions by mode. The page's own actions are the medium tier; the destructive pair is the quiet small tier,
+                     so it keeps lines of its own instead of standing next to a 32 px button (see the module SPEC, 「控件形态」). -->
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsBuiltIn}">
                   <Button Classes="primary"
                           Command="{Binding CopyGlobalCommand}"
@@ -260,28 +261,31 @@
                           Content="{Binding CopyProjectText}"
                           AutomationProperties.AutomationId="prompts-copy-project" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !IsBuiltIn}">
-                  <Button Classes="primary"
-                          Command="{Binding SaveCommand}"
-                          Content="{Binding SaveText}"
-                          AutomationProperties.AutomationId="prompts-save" />
-                  <Button Classes="ghost"
-                          Command="{Binding RevertCommand}"
-                          Content="{Binding RevertText}"
-                          AutomationProperties.AutomationId="prompts-revert" />
-                  <Button Classes="flat"
-                          Foreground="{DynamicResource StatusErrorBrush}"
-                          IsVisible="{Binding ShowsDeleteButton}"
-                          Command="{Binding DeleteCommand}"
-                          Content="{Binding DeleteText}"
-                          AutomationProperties.AutomationId="prompts-delete" />
+                <StackPanel Spacing="6" IsVisible="{Binding !IsBuiltIn}">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Classes="primary"
+                            Command="{Binding SaveCommand}"
+                            Content="{Binding SaveText}"
+                            AutomationProperties.AutomationId="prompts-save" />
+                    <Button Classes="ghost"
+                            Command="{Binding RevertCommand}"
+                            Content="{Binding RevertText}"
+                            AutomationProperties.AutomationId="prompts-revert" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowsDeleteButton}">
+                    <Button Classes="flat"
+                            Foreground="{DynamicResource StatusErrorBrush}"
+                            Command="{Binding DeleteCommand}"
+                            Content="{Binding DeleteText}"
+                            AutomationProperties.AutomationId="prompts-delete" />
+                  </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ConfirmingDelete}">
                     <Button Classes="flat"
                             Foreground="{DynamicResource StatusErrorBrush}"
                             Command="{Binding ConfirmDeleteCommand}"
                             Content="{Binding DeleteConfirmText}"
                             AutomationProperties.AutomationId="prompts-delete-confirm" />
-                    <Button Classes="ghost"
+                    <Button Classes="flat"
                             Command="{Binding CancelDeleteCommand}"
                             Content="{Binding DeleteCancelText}"
                             AutomationProperties.AutomationId="prompts-delete-cancel" />

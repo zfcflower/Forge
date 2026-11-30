@@ -287,9 +287,14 @@ internal static class RunCodeToolSurface
         return declarations;
     }
 
-    /// <summary>The one rule both passes use: the caller holds the tool. Fail closed when it holds nothing to compare with.</summary>
-    private static bool Callable(RunCodeToolEntry entry, IToolRegistry? held) =>
-        held is not null && held.TryGet(entry.Name, out _);
+    private static bool Callable(RunCodeToolEntry entry, IToolRegistry? held) => IsHeld(entry.Name, held);
+
+    /// <summary>
+    /// The one rule both passes use - the declarations the script is told about and the main program's resolution of each
+    /// inner call: the caller holds the tool. Fail closed when it holds nothing to compare with.
+    /// </summary>
+    internal static bool IsHeld(string name, IToolRegistry? held) =>
+        held is not null && held.TryGet(name, out _);
 }
 
 /// <summary>Builds <c>run_code</c>'s description: the script surface and the enforced budgets. The callable tool names,

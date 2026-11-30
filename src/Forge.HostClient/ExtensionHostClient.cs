@@ -1665,8 +1665,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
         // The session comes from the run record the Host-validated context registered, never from the worker's message.
         var sessionId = run.Context.SessionId;
+        // A script's call is resolved against the session's script surface and, again here, against what the calling agent
+        // holds: the declarations already left the rest out, but the worker's word is not the boundary.
         var tool = run.IsCode
-            ? run.Registry is { } registry && registry.TryGet(call.Name, out var registered) ? registered : null
+            ? run.Registry is { } registry && registry.TryGet(call.Name, out var registered)
+              && RunCodeToolSurface.IsHeld(call.Name, run.Context.Tools) ? registered : null
             : router is not null
                 ? router.Resolve(sessionId, call.Name)
                 : toolResolver?.Invoke(call.Name);

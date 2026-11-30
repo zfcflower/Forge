@@ -13,9 +13,9 @@ public static class BuiltInCommands
         PromptTemplateKind.Command,
         "review",
         "review",
-        "Review the uncommitted changes (or the given paths) and report material findings.",
+        "Review this branch's changes (or the given paths) and report material findings.",
         """
-        Review the current uncommitted changes in this worktree. $ARGUMENTS
+        Review this branch's changes - what it adds over the default branch, uncommitted work included, or only the paths named here: $ARGUMENTS
 
         Read the diff and the code around it, and check it against the repository's specs. Report correctness bugs, broken contracts, missed call sites, unhandled failure or cancellation, and missing tests. Most severe first, each with file, line and the concrete fix. Do not edit any source file.
         """,
@@ -43,7 +43,7 @@ public static class BuiltInCommands
         """
         Write tests for: $ARGUMENTS
 
-        If a workflow applies to this work, it decides the steps; the rest is the default when none does.
+        If a workflow applies to this work, follow it; otherwise:
 
         Follow the test conventions already in the repository. Cover the main path, the edge cases, and the failure and cancellation paths that matter. Run the new tests and report what they showed.
         """,
@@ -58,7 +58,7 @@ public static class BuiltInCommands
         """
         Diagnose and fix: $ARGUMENTS
 
-        If a workflow applies to this work, it decides the steps; the rest is the default when none does.
+        If a workflow applies to this work, follow it; otherwise:
 
         Reproduce or locate the problem first, find the root cause rather than the symptom, make the smallest fix, and verify it.
         """,

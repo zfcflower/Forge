@@ -93,13 +93,19 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para><c>message_session</c> is the other way round: only the root and the sessions the user drives
     /// (<paramref name="canMessage"/>) may see it, and a model-spawned child drops it even when its allow-list names it - the
     /// model's only channel to a user session is the user's own <c>@</c> mention.</para>
+    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes their calls into the
+    /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
+    /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back. A session the user drives
+    /// (<paramref name="userSession"/>) also keeps <c>ask_user</c> and <c>todo</c>: the user is there to answer, and the
+    /// checklist is how the work is shown to them.</para>
     /// </summary>
     public ToolRegistry Select(
         IReadOnlyList<string>? toolNames,
         bool canSpawn,
         IReadOnlyList<string> subAgentTools,
         bool isRoot = true,
-        bool canMessage = false)
+        bool canMessage = false,
+        bool userSession = false)
     {
         var selected = new List<ITool>(Tools.Count);
         if (toolNames is null)
@@ -131,6 +137,12 @@ public sealed class ToolRegistry : IToolRegistry
                 allowed.Add(SessionReplies.ToolName);
             }
 
+            allowed.UnionWith(HarnessRetrievalTools);
+            if (userSession)
+            {
+                allowed.UnionWith(UserSessionTools);
+            }
+
             foreach (var tool in Tools)
             {
                 var name = tool.Definition.Name;
@@ -145,6 +157,12 @@ public sealed class ToolRegistry : IToolRegistry
 
         return new ToolRegistry(selected, hidden, preserveOrder: true);
     }
+
+    /// <summary>The retrieval tools the loop names in its own notes; every allow-list keeps them (read-only, bounded).</summary>
+    public static IReadOnlyList<string> HarnessRetrievalTools { get; } = [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name];
+
+    /// <summary>What a session the user drives keeps on top of its kind's allow-list.</summary>
+    private static readonly string[] UserSessionTools = [AskUserTool.Name, TodoTool.Name];
 
     private static bool IsExtensionTool(string name) =>
         name is ExtensionToolNames.List or ExtensionToolNames.Create or ExtensionToolNames.Update
