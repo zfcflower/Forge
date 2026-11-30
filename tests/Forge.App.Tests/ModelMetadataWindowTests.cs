@@ -238,7 +238,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
                 Math.Abs(width + 30 - input.ActualWidth) < 1,
                 $"a 30 px drag on the resizer of '{input.Header}' left the column at {input.ActualWidth} instead of "
                 + $"{width + 30}: the thumb saw {presses} press(es) and {moves} move(s); "
-                + Where(win, table, $"the resizer of '{input.Header}' sits at {grab} and draws {thumb.Bounds}", grab));
+                + Where(win, table, thumb, grab));
             Assert.Equal(edge + 30, RightEdge(header, win), 1);
             Assert.Equal(fillWidth, fill.ActualWidth, 1);
 
@@ -818,21 +818,36 @@ public sealed class ModelMetadataWindowTests : IDisposable
         Assert.True(
             presses > 0,
             $"the click at {middle} on the cell {cell.Bounds} never reached the table: "
-            + Where(window, table!, $"the cell occupies {cell.Bounds} (visible {cell.IsVisible})", middle));
+            + Where(window, table!, cell, middle));
     }
 
     /// <summary>
     /// What the platform saw around a point: the window, the table's place in it and in its viewport, the target inside the
     /// table, and the visuals the hit test finds there. A gesture that never landed says which of those was wrong.
     /// </summary>
-    private static string Where(Window window, TableView table, string target, Point point)
+    private static string Where(Window window, TableView table, Visual target, Point point)
     {
-        var viewport = table.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
         var chain = string.Join(" > ", window.GetVisualsAt(point).Take(6).Select(visual => visual.GetType().Name));
         return $"window {window.ClientSize} (bounds {window.Bounds}, scaling {window.RenderScaling}, visible {window.IsVisible}), "
-            + $"table at {table.TranslatePoint(new Point(0, 0), window)} in {table.Bounds} "
-            + $"(visible {table.IsVisible}), viewport {viewport?.Viewport} at offset {viewport?.Offset}, {target}; "
-            + $"under {point}: {(chain.Length > 0 ? chain : "nothing")}";
+            + $"table at {table.TranslatePoint(new Point(0, 0), window)} in {table.Bounds} (visible {table.IsVisible}), "
+            + $"the target draws {target.Bounds}, under {point}: {(chain.Length > 0 ? chain : "nothing")}, "
+            + $"the hit test finds {window.InputHitTest(point)?.GetType().Name ?? "nothing"}, and the window renders {Render(window)}";
+    }
+
+    /// <summary>
+    /// One render pass, described: a window whose render never lands has no transformed bounds, and hit testing then finds
+    /// nothing at any point while every layout number still looks right.
+    /// </summary>
+    private static string Render(Window window)
+    {
+        try
+        {
+            return window.CaptureRenderedFrame() is { } frame ? $"a {frame.PixelSize} frame" : "nothing";
+        }
+        catch (Exception exception)
+        {
+            return $"nothing ({exception.GetType().Name}: {exception.Message})";
+        }
     }
 
     /// <summary>Sends one key to the window and lets the layout settle.</summary>
