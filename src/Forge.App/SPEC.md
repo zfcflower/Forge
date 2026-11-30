@@ -189,6 +189,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 
 - **选档顺序**:只读、展开/折叠、重置这类不改变状态的安静动作 → `flat`;普通动作用 `ghost`/`outline`(白底灰边,界面里的默认按钮;行内的普通动作按位置取小档 `outline`);品牌强调但不是这一屏的主操作 → `tinted`;一屏只有一个 `primary`,它是这一屏的主操作(决定、发送、保存)。破坏性动作不进 `primary`,用 `flat` 配 `StatusErrorBrush` 字或专用入口。
 - **单主按钮**:同一个视图层级(一屏、一个对话框、一张卡片)里最多一个 `primary`;有两个时其中一个必须降档。
+- **同一行不混档**:并排在同一行(一个横向容器,或一个 `Grid` 的同一行)的动作按钮取同一档几何——行里同时出现 32px 与 26px,读起来就是按钮一大一小。页级动作(保存、主操作)所在的行取中档;卡片内、行内、弹层行里的动作取小档。一行里既要页级 `primary`/`ghost` 又要有破坏性的安静动作(只有小档的 `flat`)时,**没有第五档可降**:把那一簇安静动作另起一行,不要把两档几何折进同一行。`icon`/`link`/`tab`/`breadcrumb` 有自己的几何,不参与这条。守卫:`SpecContractTests.A_row_of_buttons_is_one_geometry`。
 - **禁用**:任何档位都是 `Opacity 0.45` + 箭头光标,底色与边框不变——不发明“禁用灰”这一档。Fluent 自己的 `:disabled` 会在模板绑定之上把 `ContentPresenter` 的底色、边框与字色刷成它那一套禁用色,所以四档(以及 `icon` / `link`)都在 `Resources/Controls.axaml` 里按 `Button.<档>:disabled /template/ ContentPresenter#PART_ContentPresenter` 把这些项写回本档的颜色;少了这段,45% 淡出的是禁用灰而不是这一档。
 - **档位字色也管按钮内的标签**:按钮内容是纯字符串时字色由 `ContentPresenter` 的 `Foreground` 继承;内容换成 `TextBlock`(图标旁带字)时,全局 `TextBlock` 样式会把字色写成 `TextPrimaryBrush`(亮色主题近黑),所以两个品牌档另在 `Resources/ChromeStyles.axaml` 里给子元素声明字色(`Button.primary TextBlock` → `TextOnBrandBrush`、`Button.tinted TextBlock` → `BrandActionBrush`)。图标不用另写:`PathIcon` 的 `Foreground` 本来就继承按钮。
 - **焦点**:一律由 Fluent 的 focus adorner 画在按钮外侧,四档都不自己描边、不改边框色。

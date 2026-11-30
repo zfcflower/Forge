@@ -671,7 +671,8 @@ public sealed class AgentHost
             instance.Depth < options.MaxSubAgentDepth,
             SubAgentTools.Names,
             instance.Depth == 0,
-            instance.Depth == 0 || instance.IsUserSession);
+            instance.Depth == 0 || instance.IsUserSession,
+            instance.IsUserSession);
         return PromptFingerprint.Compute(instance.Prompt.StablePrefix, registry.Definitions);
     }
 

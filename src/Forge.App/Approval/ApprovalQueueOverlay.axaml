@@ -135,8 +135,10 @@
                                Text="{Binding DirectoriesText}"
                                TextWrapping="Wrap"
                                AutomationProperties.AutomationId="approval-directories" />
+          <!-- Every action of this card wears the small tier (see the module SPEC, 「控件形态」): it is an inline card in the
+               transcript, not a dialog, so the allow/deny row and the two remember rows above it share one geometry. -->
           <WrapPanel IsVisible="{Binding HasRunScope}" Margin="0,0,0,6">
-            <Button Classes="ghost"
+            <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding AllowRunCommand}"
                     Content="{Binding [Extensions.Tool.RunScopeAllow], Source={x:Static loc:Loc.Instance}}"
@@ -144,13 +146,13 @@
                     AutomationProperties.Name="{Binding [Extensions.Tool.RunScopeAllow], Source={x:Static loc:Loc.Instance}}" />
           </WrapPanel>
           <WrapPanel IsVisible="{Binding CanRemember}">
-            <Button Classes="ghost"
+            <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding RememberSessionCommand}"
                     Content="{Binding [Extensions.Tool.RememberSession], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-remember-session"
                     AutomationProperties.Name="{Binding [Extensions.Tool.RememberSession], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="ghost"
+            <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding RememberProjectCommand}"
                     IsEnabled="{Binding CanRememberProject}"
@@ -158,7 +160,7 @@
                     Content="{Binding [Extensions.Tool.RememberProject], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-remember-project"
                     AutomationProperties.Name="{Binding [Extensions.Tool.RememberProject], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="ghost"
+            <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding RememberGlobalCommand}"
                     Content="{Binding [Extensions.Tool.RememberGlobal], Source={x:Static loc:Loc.Instance}}"
@@ -179,7 +181,7 @@
                     Content="{Binding [Extensions.Tool.AllowDirectories], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-allow-directories"
                     AutomationProperties.Name="{Binding [Extensions.Tool.AllowDirectories], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="ghost"
+            <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding DenyCommand}"
                     Content="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}"

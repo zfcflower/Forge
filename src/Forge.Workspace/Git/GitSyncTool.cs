@@ -12,8 +12,9 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
     "immediately before pushing; with force_with_lease that fresh sha is the lease, and there is no plain force. " +
     "set_upstream defaults to true when the branch has no upstream. rebase and merge never fetch: they use onto, which " +
     "defaults to the branch's upstream and otherwise to origin/<default branch> as it was last fetched, so fetch first " +
-    "when the remote may have moved. On conflicts, read both sides' history with git log -p before resolving, never " +
-    "mechanically take one side; stage the resolutions, then run continue (or abort).",
+    "when the remote may have moved. On conflicts, read both sides' history for each conflicted file with git_log " +
+    "(patch true, paths [file]) before resolving, never mechanically take one side; stage the resolutions (git add), " +
+    "then run continue (or abort).",
     """
     {"type":"object","properties":{"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"],"description":"What to do."},"onto":{"type":"string","description":"Commit or ref to rebase or merge onto; default the branch's upstream, else origin/<default branch> as last fetched."},"remote":{"type":"string","description":"Remote to push to; default the branch's push remote, else origin."},"set_upstream":{"type":"boolean","description":"Push with -u; default true when the branch has no upstream."},"force_with_lease":{"type":"boolean","description":"Push with --force-with-lease=<ref>:<sha observed just now>; default false."}},"required":["operation"],"additionalProperties":false}
     """,

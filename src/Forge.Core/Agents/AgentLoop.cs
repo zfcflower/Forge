@@ -144,7 +144,8 @@ public sealed class AgentLoop(AgentLoopServices services)
             services.SubAgentToolNames,
             instance.Depth == 0,
             // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does.
-            instance.Depth == 0 || instance.IsUserSession);
+            instance.Depth == 0 || instance.IsUserSession,
+            instance.IsUserSession);
         var provider = services.Providers(instance.Definition.Model);
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
@@ -1853,7 +1854,8 @@ public sealed class AgentLoop(AgentLoopServices services)
         bool canSpawn,
         IReadOnlyList<string> subAgentTools,
         bool isRoot,
-        bool canMessage)
+        bool canMessage,
+        bool userSession)
     {
         private Selected? selected;
 
@@ -1885,7 +1887,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 return cached;
             }
 
-            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage));
+            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage, userSession));
             Volatile.Write(ref selected, fresh);
             return fresh;
         }

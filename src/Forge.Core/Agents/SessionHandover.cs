@@ -26,11 +26,11 @@ public static class HandoverSummary
         ## Uncommitted changes
         What the working-tree description reports and what those changes are for; "None." when it reports none.
         ## Open items
-        Unresolved questions, failing or unrun checks, known risks.
+        Unresolved questions, failing or unrun checks, plan steps not done yet, known risks.
         ## Next steps
         The concrete actions to take first, in order.
 
-        Use only facts from the conversation and the working-tree description. No preamble, under 500 words.
+        Use only facts from the conversation and the working-tree description. Keep paths, symbol names, commands and error messages exactly as they appeared. No preamble, under 500 words.
         """;
 
     /// <summary>Opening line of the persisted message, so the model can tell the note from a user request.</summary>

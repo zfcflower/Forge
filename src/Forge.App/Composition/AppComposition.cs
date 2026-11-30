@@ -458,6 +458,9 @@ internal sealed class AppComposition : IAsyncDisposable
         if (layout is null)
         {
             hostProblem = locateProblem;
+            // Without the host every session silently lacks plugins and run_code; the session's "codemode host=absent" line
+            // says that it happened, this one says why.
+            AppLogs.Shell.ZLogWarning($"extension host unavailable: {locateProblem.Resolve()}");
         }
         else
         {

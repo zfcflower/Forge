@@ -40,4 +40,16 @@
     <ProjectReference Include="..\Forge.Editor\Forge.Editor.csproj" />
     <ProjectReference Include="..\Forge.HostClient\Forge.HostClient.csproj" />
   </ItemGroup>
+  <!-- The JIT side the extension host runs on, found by JitHostLayout in its sibling bin/ output: built with the app, so
+       building only Forge.App can no longer leave every session without plugins and run_code. Build order only - no
+       assembly crosses the AOT/JIT boundary. The SDK's self-contained check (NETSDK1150) is about running a referenced exe
+       out of this one's output, which never happens here: the host is started from its own bin/. -->
+  <PropertyGroup>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Forge.ExtensionHost\Forge.ExtensionHost.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
+    <ProjectReference Include="..\Forge.PluginWorker\Forge.PluginWorker.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
+    <ProjectReference Include="..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
+  </ItemGroup>
 </Project>
