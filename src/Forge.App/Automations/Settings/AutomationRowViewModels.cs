@@ -82,23 +82,23 @@ internal sealed class AutomationRowViewModel : NotifyingObject
 
     public ObservableCollection<AutomationCiProjectViewModel> CiProjects { get; } = [];
 
-    public string BadgeText => Loc.Instance[AutomationSettingsStrings.BuiltInBadgeKey];
+    public string BadgeText => AutomationSettingsStrings.AutomationsSettingsListBuiltIn;
 
-    public string RunNowText => Loc.Instance[AutomationSettingsStrings.RunNowKey];
+    public string RunNowText => AutomationSettingsStrings.AutomationsSettingsListRunNow;
 
-    public string EditText => Loc.Instance[AutomationSettingsStrings.EditKey];
+    public string EditText => AutomationSettingsStrings.AutomationsSettingsListEdit;
 
-    public string DeleteText => Loc.Instance[AutomationSettingsStrings.DeleteKey];
+    public string DeleteText => AutomationSettingsStrings.AutomationsSettingsListDelete;
 
-    public string EnabledText => Loc.Instance[AutomationSettingsStrings.EnabledKey];
+    public string EnabledText => AutomationSettingsStrings.AutomationsSettingsListEnabled;
 
-    public string CiTitle => Loc.Instance[AutomationSettingsStrings.CiTitleKey];
+    public string CiTitle => AutomationSettingsStrings.AutomationsSettingsCiTitle;
 
-    public string CiHint => Loc.Instance[AutomationSettingsStrings.CiHintKey];
+    public string CiHint => AutomationSettingsStrings.AutomationsSettingsCiHint;
 
-    public string CiNoProjectsText => Loc.Instance[AutomationSettingsStrings.CiNoProjectsKey];
+    public string CiNoProjectsText => AutomationSettingsStrings.AutomationsSettingsCiNoProjects;
 
-    public string CiToggleText => Loc.Instance[IsCiExpanded ? AutomationSettingsStrings.CiCollapseKey : AutomationSettingsStrings.CiExpandKey];
+    public string CiToggleText => IsCiExpanded ? AutomationSettingsStrings.AutomationsSettingsCiCollapse : AutomationSettingsStrings.AutomationsSettingsCiExpand;
 
     public bool HasNoCiProjects => CiProjects.Count == 0;
 
@@ -190,13 +190,10 @@ internal sealed class AutomationRunRowViewModel : ObservableObject
         SourceText = AutomationText.Source(run.Source);
         var started = AutomationText.Moment(run.StartedAt);
         TimeText = run.EndedAt is { } ended
-            ? Loc.Instance.Format(AutomationSettingsStrings.RunsRangeKey, started, AutomationText.Moment(ended))
-            : Loc.Instance.Format(AutomationSettingsStrings.RunsStartedKey, started);
+            ? AutomationSettingsStrings.AutomationsSettingsRunsRange(started, AutomationText.Moment(ended))
+            : AutomationSettingsStrings.AutomationsSettingsRunsStarted(started);
         UsageText = run.Usage is { } usage
-            ? Loc.Instance.Format(
-                AutomationSettingsStrings.RunsUsageKey,
-                TextFormat.Number((long)usage.InputTokens),
-                TextFormat.Number((long)usage.OutputTokens))
+            ? AutomationSettingsStrings.AutomationsSettingsRunsUsage(                TextFormat.Number((long)usage.InputTokens),                 TextFormat.Number((long)usage.OutputTokens))
             : string.Empty;
         MessageText = !string.IsNullOrEmpty(run.Message) ? run.Message : run.Detail ?? string.Empty;
         OpenCommand = new RelayCommand(() => open(this), () => CanOpen);

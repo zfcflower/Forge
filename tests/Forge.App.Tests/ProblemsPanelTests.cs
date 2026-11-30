@@ -68,7 +68,7 @@ public sealed class ProblemsPanelTests
 
         model.SetWorkspace(null, hasActiveRoot: false);
         Assert.True(model.IsEmpty);
-        Assert.Equal(Loc.Instance[InspectorStrings.ProblemsNoSession], model.EmptyText);
+        Assert.Equal(InspectorStrings.ProblemsNoSession, model.EmptyText);
         model.Dispose();
     });
 
@@ -130,12 +130,12 @@ public sealed class ProblemsPanelTests
 
         // No pick, or no root session, and the footer cannot run.
         Assert.False(model.CanFix);
-        Assert.Equal(Loc.Instance[InspectorStrings.ProblemsFixSelected], model.FixLabel);
+        Assert.Equal(InspectorStrings.ProblemsFixSelected, model.FixLabel);
 
         model.SetWorkspace(Workspace, hasActiveRoot: true);
         model.Click(model.Items[0]);
         Assert.True(model.CanFix);
-        Assert.Equal(InspectorStrings.ProblemsFixSelectedCount(1).Resolve(), model.FixLabel);
+        Assert.Equal(InspectorStrings.ProblemsFixSelectedCountText(1).Resolve(), model.FixLabel);
         model.Toggle(model.Items[1]);
         model.FixCommand.Execute(null);
         var sent = Assert.Single(handled);
@@ -145,7 +145,7 @@ public sealed class ProblemsPanelTests
         Assert.StartsWith(InspectorStrings.ProblemsDraftIntro(2).Resolve(), draft, StringComparison.Ordinal);
         Assert.Contains($"src/a.ts:12:5 — ts(2339) Property 'x' does not exist", draft, StringComparison.Ordinal);
         Assert.Contains($"src/b.ts:7:1 — ts(6133) Unused import", draft, StringComparison.Ordinal);
-        Assert.EndsWith(Loc.Instance[InspectorStrings.ProblemsDraftTail], draft, StringComparison.Ordinal);
+        Assert.EndsWith(InspectorStrings.ProblemsDraftTail, draft, StringComparison.Ordinal);
         model.Dispose();
     });
 
@@ -193,7 +193,7 @@ public sealed class ProblemsPanelTests
             button => AutomationProperties.GetAutomationId(button) == "problems-refresh");
 
         var fix = Button(window, "problems-fix");
-        Assert.Equal(Loc.Instance[InspectorStrings.ProblemsFixSelected], fix.Content);
+        Assert.Equal(InspectorStrings.ProblemsFixSelected, fix.Content);
         Assert.False(fix.IsEffectivelyEnabled);
 
         // A plain click opens the file and makes the row the pick, exactly as the row's button reports it.
@@ -201,7 +201,7 @@ public sealed class ProblemsPanelTests
         Assert.Equal("a.ts", Assert.Single(opened));
         Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
         Assert.True(fix.IsEffectivelyEnabled);
-        Assert.Equal(InspectorStrings.ProblemsFixSelectedCount(1).Resolve(), fix.Content);
+        Assert.Equal(InspectorStrings.ProblemsFixSelectedCountText(1).Resolve(), fix.Content);
 
         // Shift+click extends from the anchor, the command key takes a row back out.
         Click(window, Row(window, 1), RawInputModifiers.Shift);

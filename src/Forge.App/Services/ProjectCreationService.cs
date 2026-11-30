@@ -239,7 +239,7 @@ internal sealed class ProjectCreationService
             return null;
         }
 
-        return CarriesPassword(url) ? ProjectCreationStrings.UrlCarriesPassword : ProjectCreationStrings.UrlNotUsable;
+        return CarriesPassword(url) ? ProjectCreationStrings.ProjectCreateHintUrlPasswordText() : ProjectCreationStrings.ProjectCreateHintUrlText();
     }
 
     /// <summary>
@@ -250,10 +250,10 @@ internal sealed class ProjectCreationService
     {
         if (string.IsNullOrWhiteSpace(parentDirectory))
         {
-            return ProjectCreationStrings.ParentDirectoryMissing;
+            return ProjectCreationStrings.ProjectCreateHintParentMissingText();
         }
 
-        return Path.IsPathFullyQualified(parentDirectory.Trim()) ? null : ProjectCreationStrings.ParentDirectoryNotAbsolute;
+        return Path.IsPathFullyQualified(parentDirectory.Trim()) ? null : ProjectCreationStrings.ProjectCreateHintParentRelativeText();
     }
 
     /// <summary>
@@ -389,7 +389,7 @@ internal sealed class ProjectCreationService
         // A refused request is an answer, not an exception: the dialog shows the reason instead of unwinding.
         if (string.IsNullOrWhiteSpace(request.ParentDirectory))
         {
-            return ProjectCreationResult.Failed(ProjectCreationStrings.ParentDirectoryMissing);
+            return ProjectCreationResult.Failed(ProjectCreationStrings.ProjectCreateHintParentMissingText());
         }
 
         var problem = ValidateName(request.ParentDirectory, request.Name);

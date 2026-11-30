@@ -254,7 +254,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// compare against, so the strip does not grow a pair of zeroes.
     /// </summary>
     public string AheadBehindText => Counts is { } counts
-        ? Loc.Instance.Format(GitStrings.AheadBehind, counts.Ahead, counts.Behind)
+        ? GitStrings.GitStateAheadBehind(counts.Ahead, counts.Behind)
         : string.Empty;
 
     /// <summary>The upstream as configured ("origin/main"), "no upstream", or the gone marker; empty outside a repository.</summary>
@@ -268,8 +268,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             }
 
             return status.Upstream is { Length: > 0 } upstream
-                ? status.UpstreamGone ? Loc.Instance.Format(GitStrings.UpstreamGone, upstream) : upstream
-                : Loc.Instance[GitStrings.NoUpstream];
+                ? status.UpstreamGone ? GitStrings.GitStateUpstreamGone(upstream) : upstream
+                : GitStrings.GitStateNoUpstream;
         }
     }
 
@@ -292,10 +292,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>"Rebase in progress" etc.; empty when nothing is in progress.</summary>
     public string OperationText => snapshot.Conflicts.Operation switch
     {
-        GitOperationKind.Rebase => Loc.Instance[GitStrings.OperationRebase],
-        GitOperationKind.Merge => Loc.Instance[GitStrings.OperationMerge],
-        GitOperationKind.CherryPick => Loc.Instance[GitStrings.OperationCherryPick],
-        GitOperationKind.Revert => Loc.Instance[GitStrings.OperationRevert],
+        GitOperationKind.Rebase => GitStrings.GitOperationRebase,
+        GitOperationKind.Merge => GitStrings.GitOperationMerge,
+        GitOperationKind.CherryPick => GitStrings.GitOperationCherryPick,
+        GitOperationKind.Revert => GitStrings.GitOperationRevert,
         _ => string.Empty,
     };
 
@@ -330,7 +330,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// </summary>
     public string MessageText =>
         refreshProblem is { } problem
-            ? Loc.Instance.Format(GitStrings.ErrorGitFailed, problem)
+            ? GitStrings.GitErrorGitFailed(problem)
             : LastResultText;
 
     public string LastResultText
@@ -361,20 +361,20 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>"Git failed: …" when the last re-read of the state failed, kept apart from the operation's own result.</summary>
     public string RefreshProblemText =>
-        refreshProblem is { } problem ? Loc.Instance.Format(GitStrings.ErrorGitFailed, problem) : string.Empty;
+        refreshProblem is { } problem ? GitStrings.GitErrorGitFailed(problem) : string.Empty;
 
     public bool HasRefreshProblem => refreshProblem is not null;
 
     // ---------------------------------------------------------------- the row's tooltips and names
 
     /// <summary>"抓取：只看远端，不动本地分支" — the read-only verb, never tinted.</summary>
-    public string FetchTooltip => Loc.Instance[GitStrings.RowFetchHint];
+    public string FetchTooltip => GitStrings.GitRowFetchHint;
 
     /// <summary>"拉取：按 ff-only 并入 origin/main（落后 2 个提交）"; the strategy comes from the settings page.</summary>
     public string PullTooltip => Loc.Instance.Format(
-        HasBehind ? GitStrings.RowPullHintBehind : GitStrings.RowPullHint,
+        HasBehind ? GitStrings.Keys.GitRowPullHintBehind : GitStrings.Keys.GitRowPullHint,
         StrategyText,
-        HasUpstream ? UpstreamText : Loc.Instance[GitStrings.NoUpstream],
+        HasUpstream ? UpstreamText : GitStrings.GitStateNoUpstream,
         Behind);
 
     /// <summary>"推送：把 2 个提交推到 origin/x", or the first-push variant when there is no upstream yet.</summary>
@@ -384,17 +384,17 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             if (IsDetached)
             {
-                return Loc.Instance[GitStrings.PushDetached];
+                return GitStrings.GitPushDetached;
             }
 
             if (!HasRemote)
             {
-                return Loc.Instance[GitStrings.RowNoRemote];
+                return GitStrings.GitRowNoRemote;
             }
 
             return HasUpstream
-                ? Loc.Instance.Format(GitStrings.RowPushHint, Ahead, PushTarget)
-                : Loc.Instance.Format(GitStrings.RowPushHintFirst, PushTarget);
+                ? GitStrings.GitRowPushHint(Ahead, PushTarget)
+                : GitStrings.GitRowPushHintFirst(PushTarget);
         }
     }
 
@@ -402,27 +402,17 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// The branch label's tooltip: what the branch tracks, where a push lands (the refspec is name-matched, which the
     /// upstream need not be) and the head commit. The single place both facts are visible at once.
     /// </summary>
-    public string BranchTooltip => Loc.Instance.Format(
-        GitStrings.RowBranchHint,
-        BranchLabel,
-        PushTarget.Length > 0 ? PushTarget : "-",
-        HasUpstream ? UpstreamText : Loc.Instance[GitStrings.NoUpstream],
-        HeadShort is { Length: > 0 } head ? head : "-");
+    public string BranchTooltip => GitStrings.GitRowBranchHint(        BranchLabel,         PushTarget.Length > 0 ? PushTarget : "-",         HasUpstream ? UpstreamText : GitStrings.GitStateNoUpstream,         HeadShort is { Length: > 0 } head ? head : "-");
 
     /// <summary>The row's accessible name; the numbers are in it because a chip's colour and arrow are not read out.</summary>
-    public string RowAutomationName => Loc.Instance.Format(
-        GitStrings.RowAutomationName,
-        BranchLabel,
-        UpstreamText,
-        Ahead,
-        Behind);
+    public string RowAutomationName => GitStrings.GitRowAutomationName(        BranchLabel,         UpstreamText,         Ahead,         Behind);
 
     /// <summary>"ff-only" / "rebase" / "merge" — the strategy a pull would use right now.</summary>
     public string StrategyText => settings.PullStrategy() switch
     {
-        GitPullStrategy.Rebase => Loc.Instance[GitStrings.SettingsPullStrategyRebase],
-        GitPullStrategy.Merge => Loc.Instance[GitStrings.SettingsPullStrategyMerge],
-        _ => Loc.Instance[GitStrings.SettingsPullStrategyFastForward],
+        GitPullStrategy.Rebase => GitStrings.GitSettingsPullStrategyRebase,
+        GitPullStrategy.Merge => GitStrings.GitSettingsPullStrategyMerge,
+        _ => GitStrings.GitSettingsPullStrategyFfOnly,
     };
 
     // ---------------------------------------------------------------- the dock's pull-request state
@@ -454,32 +444,32 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
             if (!HasRemote)
             {
-                return Loc.Instance[GitStrings.ShipNoRemote];
+                return GitStrings.GitShipNoRemote;
             }
 
             if (!HasUpstream)
             {
-                return Loc.Instance[GitStrings.RemoteNotPublished];
+                return GitStrings.GitShipRemoteNotPublished;
             }
 
             if (Ahead > 0)
             {
-                return Loc.Instance.Format(GitStrings.RemoteToPush, Ahead);
+                return GitStrings.GitShipRemoteToPush(Ahead);
             }
 
             return Behind > 0
-                ? Loc.Instance.Format(GitStrings.RemoteBehind, Behind)
-                : Loc.Instance[GitStrings.RemoteInSync];
+                ? GitStrings.GitShipRemoteBehind(Behind)
+                : GitStrings.GitShipRemoteInSync;
         }
     }
 
     /// <summary>The state of the branch's pull request; empty before one was read.</summary>
     public string PullRequestLabel => pullRequestPhase switch
     {
-        PullRequestPhase.Open => Loc.Instance[GitStrings.PrStateOpen],
-        PullRequestPhase.Draft => Loc.Instance[GitStrings.PrStateDraft],
-        PullRequestPhase.Merged => Loc.Instance[GitStrings.PrStateMerged],
-        PullRequestPhase.Closed => Loc.Instance[GitStrings.PrStateClosed],
+        PullRequestPhase.Open => GitStrings.GitPrStateOpen,
+        PullRequestPhase.Draft => GitStrings.GitPrStateDraft,
+        PullRequestPhase.Merged => GitStrings.GitPrStateMerged,
+        PullRequestPhase.Closed => GitStrings.GitPrStateClosed,
         _ => string.Empty,
     };
 
@@ -644,54 +634,54 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             "compose",
             ComposePullRequestCommand,
             () => CanComposePullRequest,
-            () => Loc.Instance[GitStrings.ShipCompose],
+            () => GitStrings.GitShipCompose,
             () => ShipComposeHint()));
         ShipActions.Add(new ShipActionViewModel(
             "browser",
             OpenPullRequestCommand,
             () => PullRequestUrl.Length > 0,
-            () => Loc.Instance[GitStrings.ShipOpenInBrowser],
-            () => PullRequestUrl.Length > 0 ? PullRequestUrl : Loc.Instance[GitStrings.ShipNoPullRequest]));
+            () => GitStrings.GitShipBrowser,
+            () => PullRequestUrl.Length > 0 ? PullRequestUrl : GitStrings.GitShipNoPullRequest));
         ShipActions.Add(new ShipActionViewModel(
             "compare",
             ComparePageCommand,
             () => HasCompareUrl && !HasPullRequestState,
-            () => Loc.Instance[GitStrings.ShipComparePage],
+            () => GitStrings.GitShipComparePage,
             () => HasCompareUrl ? CompareUrl : ShipCompareHint()));
         ShipActions.Add(new ShipActionViewModel(
             "local",
             MergeLocallyCommand,
             CanMergeLocally,
-            () => Loc.Instance.Format(GitStrings.ShipMergeLocally, DefaultBranchLabel),
+            () => GitStrings.GitShipMergeLocally(DefaultBranchLabel),
             () => CanMergeLocally()
-                ? (confirm is null ? Loc.Instance[GitStrings.ShipNoDialog] : string.Empty)
+                ? (confirm is null ? GitStrings.GitShipNoDialog : string.Empty)
                 : LocalMergeHint()));
         ShipActions.Add(new ShipActionViewModel(
             "merge-pr",
             MergePullRequestCommand,
             () => CanMergePullRequest && confirm is not null,
-            () => Loc.Instance[GitStrings.ShipMergePullRequest],
+            () => GitStrings.GitShipMergePullRequest,
             () => PullRequestMergeHint()));
         ShipActions.Add(new ShipActionViewModel(
             "ready",
             MarkPullRequestReadyCommand,
             () => CanMarkPullRequestReady,
-            () => Loc.Instance[GitStrings.ShipMarkReady],
+            () => GitStrings.GitShipMarkReady,
             () => PullRequestReadyHint()));
         ShipActions.Add(new ShipActionViewModel(
             "checks",
             OpenChecksCommand,
             () => pullRequestNumber is not null && openChecks is not null,
-            () => Loc.Instance[GitStrings.ShipChecks],
+            () => GitStrings.GitShipChecks,
             () => ChecksHint()));
         ShipActions.Add(new ShipActionViewModel(
             "delete-remote",
             DeleteRemoteBranchCommand,
             () => CanDeleteRemoteBranch && confirm is not null,
-            () => Loc.Instance[GitStrings.ShipDeleteRemoteBranch],
+            () => GitStrings.GitShipDeleteRemote,
             () => PullRequestPhase is PullRequestPhase.Merged or PullRequestPhase.Closed
-                ? Loc.Instance[GitStrings.ShipDeleteRemoteHint]
-                : Loc.Instance[GitStrings.ShipDeleteRemoteNotYet]));
+                ? GitStrings.GitShipDeleteRemoteHint
+                : GitStrings.GitShipDeleteRemoteNotYet));
     }
 
     /// <summary>Why 在本地合并 is unavailable: no project root, or the session is already on the default branch.</summary>
@@ -699,15 +689,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     {
         if (context.ProjectRoot is not { Length: > 0 })
         {
-            return Loc.Instance[GitStrings.ShipNoProjectRoot];
+            return GitStrings.GitShipNoProjectRoot;
         }
 
         if (defaultBranch is not { Length: > 0 })
         {
-            return Loc.Instance[GitStrings.ShipNoDefaultBranch];
+            return GitStrings.GitShipNoDefaultBranch;
         }
 
-        return Loc.Instance.Format(GitStrings.ShipAlreadyOnBranch, DefaultBranchLabel);
+        return GitStrings.GitShipAlreadyOnBranch(DefaultBranchLabel);
     }
 
     /// <summary>
@@ -718,38 +708,38 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     {
         if (HasPullRequestState)
         {
-            return Loc.Instance[GitStrings.ShipAlreadyExists];
+            return GitStrings.GitShipAlreadyExists;
         }
 
         if (!HasRemote)
         {
-            return Loc.Instance[GitStrings.ShipNoRemote];
+            return GitStrings.GitShipNoRemote;
         }
 
         if (WebUrlOf(CompareRemote?.FetchUrl) is not { Length: > 0 })
         {
-            return Loc.Instance[GitStrings.ShipCompareNotGitHub];
+            return GitStrings.GitShipCompareNotGitHub;
         }
 
-        return defaultBranch is { Length: > 0 } ? string.Empty : Loc.Instance[GitStrings.ShipNoDefaultBranch];
+        return defaultBranch is { Length: > 0 } ? string.Empty : GitStrings.GitShipNoDefaultBranch;
     }
 
     /// <summary>Why 合并 PR is unavailable: nothing open, a draft, or the platform's own mergeability says no.</summary>
     private string PullRequestMergeHint() => pullRequestPhase switch
     {
-        PullRequestPhase.Unknown => Loc.Instance[GitStrings.ShipReading],
-        PullRequestPhase.None => Loc.Instance[GitStrings.ShipNoPullRequest],
-        PullRequestPhase.Draft => Loc.Instance[GitStrings.ShipMergeDraft],
-        PullRequestPhase.Merged => Loc.Instance[GitStrings.ShipMerged],
-        PullRequestPhase.Closed => Loc.Instance[GitStrings.ShipClosed],
+        PullRequestPhase.Unknown => GitStrings.GitShipReading,
+        PullRequestPhase.None => GitStrings.GitShipNoPullRequest,
+        PullRequestPhase.Draft => GitStrings.GitShipMergeDraft,
+        PullRequestPhase.Merged => GitStrings.GitShipMerged,
+        PullRequestPhase.Closed => GitStrings.GitShipClosed,
         PullRequestPhase.Unavailable => PullRequestProblemText,
         _ => pullRequestMergeState switch
         {
             PrMergeStateStatus.Clean or PrMergeStateStatus.HasHooks or PrMergeStateStatus.Unstable => string.Empty,
-            PrMergeStateStatus.Behind => Loc.Instance[GitStrings.ShipMergeBehind],
-            PrMergeStateStatus.Dirty => Loc.Instance[GitStrings.ShipMergeDirty],
-            PrMergeStateStatus.Blocked => Loc.Instance[GitStrings.ShipMergeBlocked],
-            _ => Loc.Instance[GitStrings.ShipMergeUnknown],
+            PrMergeStateStatus.Behind => GitStrings.GitShipMergeBehind,
+            PrMergeStateStatus.Dirty => GitStrings.GitShipMergeDirty,
+            PrMergeStateStatus.Blocked => GitStrings.GitShipMergeBlocked,
+            _ => GitStrings.GitShipMergeUnknown,
         },
     };
 
@@ -757,10 +747,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private string PullRequestReadyHint() => pullRequestPhase switch
     {
         PullRequestPhase.Draft => string.Empty,
-        PullRequestPhase.None => Loc.Instance[GitStrings.ShipNoPullRequest],
-        PullRequestPhase.Unknown => Loc.Instance[GitStrings.ShipReading],
+        PullRequestPhase.None => GitStrings.GitShipNoPullRequest,
+        PullRequestPhase.Unknown => GitStrings.GitShipReading,
         PullRequestPhase.Unavailable => PullRequestProblemText,
-        _ => Loc.Instance[GitStrings.ShipReadyNotDraft],
+        _ => GitStrings.GitShipReadyNotDraft,
     };
 
     /// <summary>Why PR 检查… is unavailable: the pull request number was never read, or the host has no checks panel.</summary>
@@ -768,10 +758,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     {
         if (pullRequestNumber is null)
         {
-            return Loc.Instance[GitStrings.ShipChecksNoPullRequest];
+            return GitStrings.GitShipChecksNoPullRequest;
         }
 
-        return openChecks is null ? Loc.Instance[GitStrings.ShipNoDialog] : string.Empty;
+        return openChecks is null ? GitStrings.GitShipNoDialog : string.Empty;
     }
 
     /// <summary>Why 打开 PR is unavailable, in the order the user would hit the reasons.</summary>
@@ -781,20 +771,20 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         // is not even published would point the user at the wrong thing.
         if (!HasRemote)
         {
-            return Loc.Instance[GitStrings.ShipNoRemote];
+            return GitStrings.GitShipNoRemote;
         }
 
         if (!HasUpstream)
         {
-            return Loc.Instance[GitStrings.ShipPublishFirst];
+            return GitStrings.GitShipPublishFirst;
         }
 
         var world = pullRequestPhase switch
         {
-            PullRequestPhase.Unknown => Loc.Instance[GitStrings.ShipReading],
+            PullRequestPhase.Unknown => GitStrings.GitShipReading,
             PullRequestPhase.Unavailable => PullRequestProblemText,
             PullRequestPhase.None => string.Empty,
-            _ => Loc.Instance[GitStrings.ShipAlreadyExists],
+            _ => GitStrings.GitShipAlreadyExists,
         };
         if (world.Length > 0)
         {
@@ -803,10 +793,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
         if (pullRequests is null)
         {
-            return Loc.Instance[GitStrings.ShipNoPlatform];
+            return GitStrings.GitShipNoPlatform;
         }
 
-        return composePullRequest is null ? Loc.Instance[GitStrings.ShipNoDialog] : string.Empty;
+        return composePullRequest is null ? GitStrings.GitShipNoDialog : string.Empty;
     }
 
     private async Task ComposePullRequestAsync()
@@ -841,7 +831,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             Report(writing, created.Success && created.Value is not null
                 ? new PanelResult(
                     GitRemoteFailureKind.None,
-                    Loc.Instance.Format(GitStrings.ShipCreated, created.Value.Number),
+                    GitStrings.GitShipCreated(created.Value.Number),
                     string.Empty,
                     null,
                     null)
@@ -862,7 +852,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             if (!busy)
             {
-                Report(current, LocalFailure(GitRemoteFailureKind.Other, GitStrings.ShipNoDefaultBranch, null));
+                Report(current, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitShipNoDefaultBranch, null));
             }
 
             return;
@@ -899,7 +889,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (IsGitFailure(exception))
         {
-            Report(state, LocalFailure(GitRemoteFailureKind.Other, GitStrings.ErrorGitFailed, exception.Message));
+            Report(state, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message));
         }
         finally
         {
@@ -935,8 +925,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         // Diverged: a merge commit writes into the user's mainline, so it is asked for on the UI thread.
         var confirmed = confirm is not null
             && await confirm(
-                    Loc.Instance.Format(GitStrings.ShipMergeCommitTitle, baseBranch),
-                    Loc.Instance.Format(GitStrings.ShipMergeCommitMessage, branch, baseBranch))
+                    GitStrings.GitShipMergeCommitTitle(baseBranch),
+                    GitStrings.GitShipMergeCommitMessage(branch, baseBranch))
                 .ConfigureAwait(true);
         if (!confirmed || disposed)
         {
@@ -966,7 +956,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             return (new GitRemoteResult(
                 GitRemoteFailureKind.None,
-                Loc.Instance.Format(GitStrings.ShipAlreadyMerged, branch, baseBranch),
+                GitStrings.GitShipAlreadyMerged(branch, baseBranch),
                 string.Empty), null, false);
         }
 
@@ -1008,7 +998,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             return new GitRemoteResult(
                 GitRemoteFailureKind.Other,
-                Loc.Instance.Format(GitStrings.ShipRootElsewhere, root, current ?? "(detached)", baseBranch),
+                GitStrings.GitShipRootElsewhere(root, current ?? "(detached)", baseBranch),
                 string.Empty);
         }
 
@@ -1016,7 +1006,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         return changes > 0
             ? new GitRemoteResult(
                 GitRemoteFailureKind.DirtyWorkTree,
-                Loc.Instance.Format(GitStrings.ShipRootDirty, root, changes),
+                GitStrings.GitShipRootDirty(root, changes),
                 string.Empty)
             : null;
     }
@@ -1084,7 +1074,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 merged.Success
                     ? new PanelResult(
                         GitRemoteFailureKind.None,
-                        Loc.Instance.Format(GitStrings.ShipMergedNumber, number),
+                        GitStrings.GitShipMergedNumber(number),
                         string.Empty,
                         null,
                         null)
@@ -1109,7 +1099,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                         writing,
                         new PanelResult(
                             GitRemoteFailureKind.Other,
-                            Loc.Instance.Format(GitStrings.ShipMergedFinaleProblem, number, exception.Message),
+                            GitStrings.GitShipMergedFinaleProblem(number, exception.Message),
                             string.Empty,
                             null,
                             null));
@@ -1126,7 +1116,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                     writing,
                     new PanelResult(
                         GitRemoteFailureKind.None,
-                        Loc.Instance.Format(GitStrings.ShipQueuedNumber, number),
+                        GitStrings.GitShipQueuedNumber(number),
                         string.Empty,
                         null,
                         null));
@@ -1153,12 +1143,12 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var branch = await git.GetCurrentBranchAsync(root, ct).ConfigureAwait(false);
         if (!string.Equals(branch, baseBranch, StringComparison.Ordinal))
         {
-            return GitRemoteResult.Ok(Loc.Instance.Format(GitStrings.ShipFinaleSkipped, baseBranch, branch ?? "HEAD"));
+            return GitRemoteResult.Ok(GitStrings.GitShipFinaleSkipped(baseBranch, branch ?? "HEAD"));
         }
 
         if (await RootChangeCountAsync(root, ct).ConfigureAwait(false) is > 0)
         {
-            return GitRemoteResult.Ok(Loc.Instance.Format(GitStrings.ShipFinaleDirty, baseBranch));
+            return GitRemoteResult.Ok(GitStrings.GitShipFinaleDirty(baseBranch));
         }
 
         // Always a fast-forward, whatever the row's pull strategy says: this step runs without a question on a checkout the
@@ -1173,7 +1163,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         // Where the base branch landed: the short commit when git can name it, else the base branch itself.
         var commit = await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false);
         var updated = commit is { Length: > 0 } ? Shorten(commit) : baseBranch;
-        return GitRemoteResult.Ok(Loc.Instance.Format(GitStrings.ShipFinaleUpdated, baseBranch, updated));
+        return GitRemoteResult.Ok(GitStrings.GitShipFinaleUpdated(baseBranch, updated));
     }
 
     /// <summary>The follow-up's outcome in the row's words: still merged, plus what the fetch and pull did or why they failed.</summary>
@@ -1181,13 +1171,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         finale.Success
             ? new PanelResult(
                 GitRemoteFailureKind.None,
-                Loc.Instance.Format(GitStrings.ShipMergedWithFinale, number, finale.Message),
+                GitStrings.GitShipMergedWithFinale(number, finale.Message),
                 string.Empty,
                 null,
                 null)
             : new PanelResult(
                 finale.Failure,
-                Loc.Instance.Format(GitStrings.ShipMergedFinaleProblem, number, finale.Message),
+                GitStrings.GitShipMergedFinaleProblem(number, finale.Message),
                 finale.StandardError.Trim(),
                 null,
                 null);
@@ -1217,7 +1207,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 ready.Success
                     ? new PanelResult(
                         GitRemoteFailureKind.None,
-                        Loc.Instance.Format(GitStrings.ShipReadyNumber, number),
+                        GitStrings.GitShipReadyNumber(number),
                         string.Empty,
                         null,
                         null)
@@ -1243,8 +1233,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var directory = context.WorkingDirectory;
         var (remote, branch) = tracked;
         var confirmed = await confirm(
-                Loc.Instance.Format(GitStrings.ShipDeleteRemoteTitle, remote, branch),
-                Loc.Instance[GitStrings.ShipDeleteRemoteMessage])
+                GitStrings.GitShipDeleteRemoteTitle(remote, branch),
+                GitStrings.GitShipDeleteRemoteMessage)
             .ConfigureAwait(true);
         if (!confirmed || disposed || !IsCurrent(state))
         {
@@ -1304,7 +1294,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Report(current, LocalFailure(GitRemoteFailureKind.Other, GitStrings.ErrorGitFailed, exception.Message));
+            Report(current, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message));
         }
     }
 
@@ -1616,7 +1606,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
         if (!HasContext)
         {
-            ApplyLocalFailure(GitRemoteFailureKind.Other, GitStrings.ErrorNoRepository, null);
+            ApplyLocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorNoRepository, null);
             return;
         }
 
@@ -1638,7 +1628,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             }
             catch (Exception exception) when (IsGitFailure(exception))
             {
-                Report(state, LocalFailure(GitRemoteFailureKind.Other, GitStrings.ErrorGitFailed, exception.Message));
+                Report(state, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message));
             }
 
             if (disposed)
@@ -1655,7 +1645,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                     // workbench is showing something else.
                     notifications.Notify(
                         NotificationLevel.Error,
-                        NotificationsStrings.GitOperationFailedTitle,
+                        NotificationsStrings.NotificationsTitleGitOperationFailedText(),
                         LocText.Literal(
                             outcome.StandardError.Trim() is { Length: > 0 } error ? error : outcome.Message),
                         "git-op:" + workingDirectory);
@@ -1813,10 +1803,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             var baseBranch = defaultBranch!;
             var confirmed = confirm is not null
                 && await confirm(
-                        Loc.Instance.Format(GitStrings.PushSharedTitle, baseBranch),
+                        GitStrings.GitShipPushSharedTitle(baseBranch),
                         HasUpstream
-                            ? Loc.Instance.Format(GitStrings.PushSharedMessage, baseBranch, Ahead)
-                            : Loc.Instance.Format(GitStrings.PushSharedMessageFirst, baseBranch))
+                            ? GitStrings.GitShipPushSharedMessage(baseBranch, Ahead)
+                            : GitStrings.GitShipPushSharedMessageFirst(baseBranch))
                     .ConfigureAwait(true);
             if (!confirmed || disposed)
             {
@@ -1850,7 +1840,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private GitNetworkOptions NetworkOptions() => new() { Timeout = settings.NetworkTimeout() };
 
     private void ReportCommandFailure(Exception exception) =>
-        ApplyLocalFailure(GitRemoteFailureKind.Other, GitStrings.ErrorGitFailed, exception.Message);
+        ApplyLocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message);
 
     // ---------------------------------------------------------------- state application
 
@@ -2012,15 +2002,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     private static string HintFor(GitRemoteFailureKind failure) => failure switch
     {
-        GitRemoteFailureKind.AuthenticationFailed => Loc.Instance[GitStrings.HintAuthentication],
-        GitRemoteFailureKind.NonFastForward => Loc.Instance[GitStrings.HintNonFastForward],
-        GitRemoteFailureKind.Conflict => Loc.Instance[GitStrings.HintConflict],
-        GitRemoteFailureKind.RemoteNotFound => Loc.Instance[GitStrings.HintRemoteNotFound],
-        GitRemoteFailureKind.NoUpstream => Loc.Instance[GitStrings.HintNoUpstream],
-        GitRemoteFailureKind.DirtyWorkTree => Loc.Instance[GitStrings.HintDirtyWorkTree],
-        GitRemoteFailureKind.Network => Loc.Instance[GitStrings.HintNetwork],
-        GitRemoteFailureKind.TimedOut => Loc.Instance[GitStrings.HintTimedOut],
-        GitRemoteFailureKind.Other => Loc.Instance[GitStrings.HintOther],
+        GitRemoteFailureKind.AuthenticationFailed => GitStrings.GitHintAuthentication,
+        GitRemoteFailureKind.NonFastForward => GitStrings.GitHintNonFastForward,
+        GitRemoteFailureKind.Conflict => GitStrings.GitHintConflict,
+        GitRemoteFailureKind.RemoteNotFound => GitStrings.GitHintRemoteNotFound,
+        GitRemoteFailureKind.NoUpstream => GitStrings.GitHintNoUpstream,
+        GitRemoteFailureKind.DirtyWorkTree => GitStrings.GitHintDirtyWorkTree,
+        GitRemoteFailureKind.Network => GitStrings.GitHintNetwork,
+        GitRemoteFailureKind.TimedOut => GitStrings.GitHintTimedOut,
+        GitRemoteFailureKind.Other => GitStrings.GitHintUnclassified,
         _ => string.Empty,
     };
 

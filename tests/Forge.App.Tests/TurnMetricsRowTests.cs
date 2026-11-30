@@ -182,10 +182,10 @@ public sealed class TurnMetricsRowTests
     [Fact]
     public void A_turn_the_user_stopped_is_stopped_whatever_else_arrived()
     {
-        var row = Build(error: SessionStrings.Stopped, rootFailure: "cancelled request");
+        var row = Build(error: SessionStrings.SessionStoppedText(), rootFailure: "cancelled request");
 
         Assert.Equal(TurnMetricStatus.Stopped, row.Status);
-        Assert.Equal(SessionStrings.Stopped.Resolve(), row.Error);
+        Assert.Equal(SessionStrings.SessionStoppedText().Resolve(), row.Error);
     }
 
     [Fact]

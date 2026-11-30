@@ -29,7 +29,7 @@ internal sealed class McpImportCandidateViewModel : NotifyingObject
 
     public string Name => Entry.Name;
 
-    public string TransportText => Entry.IsHttp ? McpSettingsStrings.TransportHttp : McpSettingsStrings.TransportStdio;
+    public string TransportText => Entry.IsHttp ? McpSettingsStrings.SettingsMcpTransportHttp : McpSettingsStrings.SettingsMcpTransportStdio;
 
     public string Detail => Entry.Command ?? Entry.Url ?? string.Empty;
 

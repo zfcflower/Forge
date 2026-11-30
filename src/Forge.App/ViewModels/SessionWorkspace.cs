@@ -447,11 +447,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         if (!providers.IsConfigured)
         {
-            var missing = SessionStrings.ProviderMissing(providers.StatusText.Resolve());
+            var missing = SessionStrings.SessionProviderMissingText(providers.StatusText.Resolve());
             Transcript.AddNotice(missing, isError: true);
             notifications.Notify(
                 NotificationLevel.Error,
-                NotificationsStrings.ProviderMissingTitle,
+                NotificationsStrings.NotificationsTitleProviderMissingText(),
                 missing,
                 "provider-missing:" + Info.Id);
         }
@@ -504,8 +504,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // Said once per change: the flag only rises again after a reload (or a new host) cleared it.
             notifications.Notify(
                 NotificationLevel.Info,
-                SessionStrings.PromptsChangedTitle,
-                SessionStrings.PromptsChangedBody(Info.Title),
+                SessionStrings.SessionPromptsChangedTitleText(),
+                SessionStrings.SessionPromptsChangedBodyText(Info.Title),
                 "prompts-stale:" + Info.Id);
         }
     });
@@ -868,8 +868,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             new(
                 "root",
                 null,
-                SessionStrings.MainAgentTitle,
-                IsRunning ? SessionStrings.SubAgentRunning : string.Empty,
+                SessionStrings.SubagentMainAgent,
+                IsRunning ? SessionStrings.SubagentRunning : string.Empty,
                 IsRunning,
                 true),
         };
@@ -897,7 +897,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private void OnAgentStateChanged() => AgentTreeChanged?.Invoke();
 
     /// <summary>The chip's label: just the noun. The count is the badge's job, so the label never repeats a number.</summary>
-    public string SubAgentLabel => SessionStrings.SubAgentsLabel;
+    public string SubAgentLabel => SessionStrings.SubagentToggle;
 
     /// <summary>
     /// Sub-agents that hold a run slot right now. A queued child is waiting for one and a finished one has left the live
@@ -928,10 +928,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// has to appear here or the count would be invisible to it.
     /// </summary>
     public string SubAgentToggleName => RunningSubAgentCount > 0
-        ? SessionStrings.SubAgentsRunningName(RunningSubAgentCount)
-        : SessionStrings.SubAgentsToggleName;
+        ? SessionStrings.SubagentRunningName(RunningSubAgentCount)
+        : SessionStrings.SubagentToggleName;
 
-    public string SubAgentToggleTooltip => SessionStrings.SubAgentsToggleTooltip;
+    public string SubAgentToggleTooltip => SessionStrings.SubagentToggleTooltip;
 
     /// <summary>
     /// Re-raises the chip's badge reading. A status change is not a layout change, so this deliberately does not touch
@@ -1182,7 +1182,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException)
         {
-            Transcript.AddNotice(SessionStrings.ReadFailed(exception.Message), isError: true);
+            Transcript.AddNotice(SessionStrings.SessionReadFailedText(exception.Message), isError: true);
         }
     }
 
@@ -1567,11 +1567,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // session has no id of its own yet and therefore no scope: it stops nothing rather than falling back to the whole tree.
             if (ScopeSessionId() is { Length: > 0 } scope)
             {
-                runtime?.StopBackgroundChildren(scope, SessionStrings.SubAgentStoppedByUser);
+                runtime?.StopBackgroundChildren(scope, SessionStrings.SubagentStoppedByUser);
             }
             else if (agentSession is null)
             {
-                runtime?.StopBackgroundChildren(parentSessionId: null, SessionStrings.SubAgentStoppedByUser);
+                runtime?.StopBackgroundChildren(parentSessionId: null, SessionStrings.SubagentStoppedByUser);
             }
         }
 
@@ -1582,14 +1582,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // and their runtime is kept alive for exactly that.
             if (!disposed)
             {
-                runtime?.StopUserChildren(SessionStrings.SubAgentStoppedByUser);
+                runtime?.StopUserChildren(SessionStrings.SubagentStoppedByUser);
             }
         }
         else if (!disposed && Volatile.Read(ref agentAgentId) is { Length: > 0 } agentId)
         {
             // The child's own stop goes through the host's control surface as well, so the run ends the way a stop always
             // ends (partial text kept, the session reported as stopped) instead of being cut off at the token.
-            runtime?.StopUserChild(agentId, SessionStrings.SubAgentStoppedByUser);
+            runtime?.StopUserChild(agentId, SessionStrings.SubagentStoppedByUser);
         }
 
         RefreshCanSend();
@@ -1608,7 +1608,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     public void StopSubAgent(string agentId)
     {
-        runtime?.SubAgentControl?.Stop(agentId, SessionStrings.SubAgentStoppedByUser);
+        runtime?.SubAgentControl?.Stop(agentId, SessionStrings.SubagentStoppedByUser);
     }
 
     /// <summary>
@@ -1640,7 +1640,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (agent.Transcript.IsEmpty)
             {
                 // The store kept nothing for this child: the tab says so rather than showing an empty timeline.
-                agent.Transcript.AddNotice(SessionStrings.FinishedAgentsNoTranscript, isError: true);
+                agent.Transcript.AddNotice(SessionStrings.SubagentNoTranscriptText(), isError: true);
                 return;
             }
 
@@ -1652,7 +1652,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException)
         {
-            agent.Transcript.AddNotice(SessionStrings.SubAgentReplayFailed(exception.Message), isError: true);
+            agent.Transcript.AddNotice(SessionStrings.SubagentReplayFailedText(exception.Message), isError: true);
         }
     }
 
@@ -1738,27 +1738,27 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var reasons = new List<string>(5);
         if (isRunning || compacting)
         {
-            reasons.Add(HandoverStrings.BusyTurn);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyTurn);
         }
 
         if (subAgents.Any(CountsAsRunning))
         {
-            reasons.Add(HandoverStrings.BusySubAgents);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusySubAgents);
         }
 
         if (queued.Count > 0)
         {
-            reasons.Add(HandoverStrings.BusyQueued);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyQueued);
         }
 
         if (runtime?.HasUndeliveredInterjections == true)
         {
-            reasons.Add(HandoverStrings.BusyInterjections);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyInterjections);
         }
 
         if (isHandingOver)
         {
-            reasons.Add(HandoverStrings.BusyHandingOver);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyHandingOver);
         }
 
         return reasons;
@@ -1853,7 +1853,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (!CanCompactNow)
         {
-            Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
+            Transcript.AddNotice(CompactionStrings.CompactionManualBusyText(), isError: true);
             return;
         }
 
@@ -1874,7 +1874,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 CancellationToken.None).ConfigureAwait(true);
             if (result is null)
             {
-                Transcript.AddNotice(CompactionStrings.Nothing());
+                Transcript.AddNotice(CompactionStrings.CompactionManualNothingText());
             }
             else
             {
@@ -1891,11 +1891,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (InvalidOperationException)
         {
-            Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
+            Transcript.AddNotice(CompactionStrings.CompactionManualBusyText(), isError: true);
         }
         catch (Exception exception) when (exception is ProviderException or IOException or DbException or ObjectDisposedException)
         {
-            Transcript.AddNotice(CompactionStrings.Failed(exception.Message), isError: true);
+            Transcript.AddNotice(CompactionStrings.CompactionManualFailedText(exception.Message), isError: true);
         }
         finally
         {
@@ -2001,7 +2001,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         if (!IsAutomationIdle)
         {
-            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.SessionBusyText);
+            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionBusy);
         }
 
         automationTurn = true;
@@ -2035,18 +2035,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (automationRejected)
         {
-            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.SessionUnavailableText);
+            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionUnavailable);
         }
 
         if (disposed && !turnRan)
         {
-            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.SessionClosedText);
+            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionClosed);
         }
 
         if (lastTurnError is { IsEmpty: false } failure)
         {
-            return failure.Equals(SessionStrings.Stopped)
-                ? new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.TurnStoppedText)
+            return failure.Equals(SessionStrings.SessionStoppedText())
+                ? new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionTurnStopped)
                 : new MailboxResult(MailboxStatus.TurnFailed, failure.Resolve()) { Quota = turnRootQuota };
         }
 
@@ -2059,14 +2059,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             ? new MailboxResult(MailboxStatus.TurnFailed, error)
             : turnRan
                 ? new MailboxResult(MailboxStatus.Completed)
-                : new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.SessionUnavailableText);
+                : new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionUnavailable);
     }
 
     /// <summary>Starts a sub-agent under this session outside a turn (automations); its tab appears like a tool-spawned one.</summary>
     public Task<ChildAgentResult> LaunchChildAsync(string kind, string task, CancellationToken ct) =>
         runtime is { } live && !IsAutomationClosed
             ? live.SpawnChildAsync(kind, task, OnAutomationChildEvent, ct)
-            : Task.FromException<ChildAgentResult>(new InvalidOperationException(AutomationStrings.SessionUnavailableText));
+            : Task.FromException<ChildAgentResult>(new InvalidOperationException(AutomationStrings.AutomationsSessionUnavailable));
 
     /// <summary>Remembers which child an automation launched (its direct child of the session's agent), then handles the event as usual.</summary>
     private void OnAutomationChildEvent(AgentEvent value)
@@ -2149,7 +2149,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // Checked before anything is taken: a refusal has to leave both the chip and the composer exactly as they were.
         if (!CanRestoreAttachments(message))
         {
-            RefuseWithdraw(SessionStrings.ComposerWithdrawAttachmentsFull, "withdraw-attachments");
+            RefuseWithdraw(SessionStrings.SessionComposerWithdrawAttachmentsFullText(), "withdraw-attachments");
             return;
         }
 
@@ -2157,7 +2157,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             // The loop took it at a tool-batch boundary: the chip goes away on its own when AgentInterjected lands, so the
             // message is not restored (that would send it twice) and the user is told why nothing came back.
-            RefuseWithdraw(SessionStrings.ComposerInterjectDelivered, "interject-delivered");
+            RefuseWithdraw(SessionStrings.SessionComposerInterjectDeliveredText(), "interject-delivered");
             return;
         }
 
@@ -2214,7 +2214,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private void RefuseWithdraw(LocText reason, string key) =>
         notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.WithdrawRefusedTitle,
+            NotificationsStrings.NotificationsTitleWithdrawRefusedText(),
             reason,
             key + ":" + SessionId);
 
@@ -2471,7 +2471,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (OperationCanceledException)
         {
-            error = SessionStrings.Stopped;
+            error = SessionStrings.SessionStoppedText();
         }
         catch (Exception exception) when (IsCheckpointFailure(exception) || exception is ProviderException)
         {
@@ -2483,9 +2483,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             {
                 // A turn that ended by itself is worth interrupting the user for; the transcript line alone is missed
                 // as soon as another session (or another window) has the focus. A cancellation is the user's own doing.
-                if (error is { IsEmpty: false } failure && !failure.Equals(SessionStrings.Stopped))
+                if (error is { IsEmpty: false } failure && !failure.Equals(SessionStrings.SessionStoppedText()))
                 {
-                    notifications.Notify(NotificationLevel.Error, NotificationsStrings.TurnFailedTitle, failure, "turn-failed:" + SessionId);
+                    notifications.Notify(NotificationLevel.Error, NotificationsStrings.NotificationsTitleTurnFailedText(), failure, "turn-failed:" + SessionId);
                 }
 
                 lastTurnError = error;
@@ -2584,7 +2584,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (rejection is TurnRejection.TakenOver or TurnRejection.Removed)
         {
-            Transcript.AddNotice(LifecycleStrings.TakenOver, isError: true);
+            Transcript.AddNotice(LifecycleStrings.LifecycleTurnTakenOverText(), isError: true);
             EnterReadOnly(Info with
             {
                 Status = rejection == TurnRejection.Removed ? SessionStatus.Deleted : SessionStatus.Archived,
@@ -2594,7 +2594,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             queuePaused = true;
             Transcript.AddNotice(
-                rejection == TurnRejection.WorkspaceOperating ? LifecycleStrings.WorkspaceOperating : LifecycleStrings.MergeConflictPending,
+                rejection == TurnRejection.WorkspaceOperating ? LifecycleStrings.LifecycleTurnWorkspaceOperatingText() : LifecycleStrings.LifecycleTurnMergeConflictText(),
                 isError: true);
             OnQueueChanged();
         }
@@ -2626,21 +2626,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private void NoteCheckpointFailure(string sessionId, Exception exception)
     {
-        Transcript.AddNotice(SessionStrings.CheckpointFailed(exception.Message), isError: true);
+        Transcript.AddNotice(SessionStrings.TurnCheckpointFailedText(exception.Message), isError: true);
         notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.TurnFailedTitle,
-            SessionStrings.CheckpointFailed(exception.Message),
+            NotificationsStrings.NotificationsTitleTurnFailedText(),
+            SessionStrings.TurnCheckpointFailedText(exception.Message),
             "checkpoint:" + sessionId);
     }
 
     private void OnSendFailed(Exception exception)
     {
-        Transcript.AddNotice(SessionStrings.TurnFailed(exception.Message), isError: true);
+        Transcript.AddNotice(SessionStrings.TurnFailedText(exception.Message), isError: true);
         notifications.Notify(
             NotificationLevel.Error,
-            NotificationsStrings.TurnFailedTitle,
-            SessionStrings.TurnFailed(exception.Message),
+            NotificationsStrings.NotificationsTitleTurnFailedText(),
+            SessionStrings.TurnFailedText(exception.Message),
             "turn-failed:" + SessionId);
     }
 
@@ -2659,7 +2659,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         var retries = Volatile.Read(ref turnRetries);
         return retries == 0
-            ? SessionStrings.TurnFailed(failure)
+            ? SessionStrings.TurnFailedText(failure)
             : SessionStrings.TurnFailedRetried(
                 failure,
                 retries,
@@ -2752,7 +2752,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var pending = new CancellationTokenSource();
         autoResumePending = pending;
         SetAutomationBanner(
-            SessionStrings.AutoResume((int)Math.Ceiling(AutoResumeDelay.TotalSeconds), autoResumeRounds, MaxAutoResumeRounds),
+            SessionStrings.TurnAutoResume((int)Math.Ceiling(AutoResumeDelay.TotalSeconds), autoResumeRounds, MaxAutoResumeRounds),
             CancelAutoResume);
         _ = RunAutoResumeAsync(pending);
     }
@@ -3091,7 +3091,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // A note about how the turn went, not a failure: a toast, never an error card.
                 notifications?.Notify(
                     NotificationLevel.Warning,
-                    SessionStrings.ProviderNoticeTitle,
+                    SessionStrings.TurnProviderNoticeTitleText(),
                     LocText.Literal(notice.Text),
                     "provider-notice:" + SessionId);
                 Card(notice.AgentId)?.AddNotice(LocText.Literal(notice.Text), isError: false);
@@ -3124,7 +3124,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // refusal whose call never opened a row becomes the notice about it. The live entry goes too: a policy that answers
                 // Deny outright denies a call that was already tracked.
                 FinishTool(denied.AgentId, denied.Call.Id);
-                Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDenied(denied.Call.Name));
+                Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDeniedText(denied.Call.Name));
                 break;
             case AgentCompacted compacted:
                 Card(compacted.AgentId)?.AddNotice(SessionStrings.Compacted(compacted.TokensBefore, compacted.TokensAfter));
@@ -3191,7 +3191,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         // Marked as the user's own words: the note reads at body size in the primary colour, not as a muted caption.
         (card ?? Card(interjected.AgentId))?.AddNotice(
-            SessionStrings.ComposerInterjectedNotice(interjected.Text, attachments),
+            SessionStrings.SessionComposerInterjectedNoticeText(interjected.Text, attachments),
             fromUser: true);
     }
 
@@ -3549,7 +3549,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var written = cacheRewrites.Sum(entry => entry.Tokens);
         notifications?.Notify(
             NotificationLevel.Info,
-            SessionStrings.CacheRewriteTitle,
+            SessionStrings.TurnCacheRewriteTitleText(),
             SessionStrings.CacheRewriteBody(written),
             "cache-rewrite:" + SessionId);
     }
@@ -3767,8 +3767,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             notifications.Notify(
                 finishedEvent.Status == SubAgentStatus.Failed ? NotificationLevel.Error : NotificationLevel.Warning,
-                NotificationsStrings.SubAgentFinishedTitle,
-                NotificationsStrings.SubAgentFinished(agent.Kind, agent.StatusText),
+                NotificationsStrings.NotificationsTitleSubAgentFinishedText(),
+                NotificationsStrings.NotificationsBodySubAgentFinishedText(agent.Kind, agent.StatusText),
                 "subagent:" + finishedEvent.AgentId);
         }
         FinishToolsOf(finishedEvent.AgentId);
@@ -3936,7 +3936,7 @@ internal sealed class SubAgentViewModel : NotifyingObject
     private DateTimeOffset? finishedAt;
     private TimeSpan elapsed;
     private LocText error;
-    private LocText statusNote = SessionStrings.SubAgentWaitingSlot;
+    private LocText statusNote = SessionStrings.SubagentWaitingSlotText();
     private bool isReadOnly;
     private bool isStopRequested;
     private bool outcomeUnknown;
@@ -4019,7 +4019,7 @@ internal sealed class SubAgentViewModel : NotifyingObject
     internal bool IsLiveAutomation => IsAutomation && IsLive;
 
     /// <summary>The kind the store recorded; a stored child without one is named after the region, in the current language.</summary>
-    public string Kind => kind.Length == 0 ? SessionStrings.SubAgentsTitle : kind;
+    public string Kind => kind.Length == 0 ? SessionStrings.SubagentTitle : kind;
 
     public string Task { get; }
 
@@ -4119,7 +4119,7 @@ internal sealed class SubAgentViewModel : NotifyingObject
     public bool HasBackToParent => backToParent is not null && parentTitle.Length > 0;
 
     /// <summary>"Back to &lt;parent title&gt;": the parent segment's tooltip and accessible name.</summary>
-    public string BackToParentText => SessionStrings.BreadcrumbBackToParent(ParentSessionTitle);
+    public string BackToParentText => SessionStrings.SessionBreadcrumbBackToParent(ParentSessionTitle);
 
     /// <summary>Selects the parent's tab again; the sub-agent tab stays where it is.</summary>
     public RelayCommand BackToParentCommand { get; }
@@ -4149,14 +4149,14 @@ internal sealed class SubAgentViewModel : NotifyingObject
     }
 
     public string StatusText => outcomeUnknown
-        ? SessionStrings.SubAgentEnded
+        ? SessionStrings.SubagentEnded
         : status switch
         {
-            SubAgentStatus.Queued => SessionStrings.SubAgentQueued,
-            SubAgentStatus.Running => SessionStrings.SubAgentRunning,
-            SubAgentStatus.Completed => SessionStrings.SubAgentCompleted,
-            SubAgentStatus.Stopped => SessionStrings.SubAgentStopped,
-            _ => SessionStrings.SubAgentFailed,
+            SubAgentStatus.Queued => SessionStrings.SubagentQueued,
+            SubAgentStatus.Running => SessionStrings.SubagentRunning,
+            SubAgentStatus.Completed => SessionStrings.SubagentCompleted,
+            SubAgentStatus.Stopped => SessionStrings.SubagentStopped,
+            _ => SessionStrings.SubagentFailed,
         };
 
     public bool IsFinished => outcomeUnknown || status is SubAgentStatus.Completed or SubAgentStatus.Stopped or SubAgentStatus.Failed;
@@ -4225,7 +4225,7 @@ internal sealed class SubAgentViewModel : NotifyingObject
     public void MarkQueued()
     {
         Status = SubAgentStatus.Queued;
-        SetStatusNote(SessionStrings.SubAgentWaitingSlot);
+        SetStatusNote(SessionStrings.SubagentWaitingSlotText());
     }
 
     /// <summary>Clears the note: the status text itself already shows the running state.</summary>
@@ -4239,13 +4239,13 @@ internal sealed class SubAgentViewModel : NotifyingObject
     public void MarkSteered(string instruction, int droppedToolCalls)
     {
         SetStatusNote(SessionStrings.SubAgentSteeredNote(droppedToolCalls));
-        Transcript.AddNotice(SessionStrings.SteeredNotice(ToolRowViewModel.Compact(instruction, 160)));
+        Transcript.AddNotice(SessionStrings.TurnSteeredNoticeText(ToolRowViewModel.Compact(instruction, 160)));
     }
 
     public void MarkFollowUp(string instruction, int pending)
     {
         SetStatusNote(SessionStrings.SubAgentFollowUpNote(pending));
-        Transcript.AddNotice(SessionStrings.FollowUpNotice(ToolRowViewModel.Compact(instruction, 160)));
+        Transcript.AddNotice(SessionStrings.TurnFollowUpNoticeText(ToolRowViewModel.Compact(instruction, 160)));
     }
 
     /// <summary>
@@ -4398,7 +4398,7 @@ internal sealed class SubAgentViewModel : NotifyingObject
     private void RequestStop()
     {
         isStopRequested = true;
-        SetStatusNote(SessionStrings.SubAgentStopRequested);
+        SetStatusNote(SessionStrings.SubagentStopRequestedText());
         OnPropertyChanged(nameof(CanStop));
         StopCommand.NotifyCanExecuteChanged();
         stopRequested?.Invoke(AgentId);
@@ -4433,7 +4433,7 @@ internal sealed class FinishedSubAgentsViewModel : ObservableObject
     /// </summary>
     public string Title => SessionStrings.FinishedAgentsMenu(Items.Count);
 
-    public string Hint => SessionStrings.FinishedAgentsHint;
+    public string Hint => SessionStrings.SubagentFinishedHint;
 
     /// <summary>Re-raises the texts after a language switch; the owning session calls this.</summary>
     public void RefreshText()

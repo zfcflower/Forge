@@ -103,10 +103,10 @@ internal sealed class ProjectCreationViewModel : NotifyingObject, IDisposable
     public bool IsClone => isClone;
 
     /// <summary>What the dialog is for, in the current language; re-read after a language switch.</summary>
-    public string TitleText => isClone ? ProjectCreationStrings.CloneTitle : ProjectCreationStrings.CreateTitle;
+    public string TitleText => isClone ? ProjectCreationStrings.ProjectCreateCloneTitle : ProjectCreationStrings.ProjectCreateCreateTitle;
 
     /// <summary>The one sentence under the title saying what this dialog does; re-read after a language switch.</summary>
-    public string IntroText => isClone ? ProjectCreationStrings.CloneIntro : ProjectCreationStrings.CreateIntro;
+    public string IntroText => isClone ? ProjectCreationStrings.ProjectCreateCloneIntro : ProjectCreationStrings.ProjectCreateCreateIntro;
 
     /// <summary>The remote address; changing it re-derives the folder name while the user has not typed one.</summary>
     public string Url
@@ -223,10 +223,10 @@ internal sealed class ProjectCreationViewModel : NotifyingObject, IDisposable
     public string? CreatedDirectory => createdDirectory;
 
     /// <summary>The primary button's label, from the mode; re-read after a language switch.</summary>
-    public string StartText => isClone ? ProjectCreationStrings.CloneStart : ProjectCreationStrings.CreateStart;
+    public string StartText => isClone ? ProjectCreationStrings.ProjectCreateCloneStart : ProjectCreationStrings.ProjectCreateCreateStart;
 
     /// <summary>The footer's second label: "Stop" while a creation runs (it can be interrupted), "Cancel" otherwise.</summary>
-    public string CancelText => isRunning ? ProjectCreationStrings.Stop : ProjectCreationStrings.Cancel;
+    public string CancelText => isRunning ? ProjectCreationStrings.ProjectCreateStop : ProjectCreationStrings.ProjectCreateCancel;
 
     /// <summary>Starts the run; false when it was refused, failed or cancelled. Twice in a row is a no-op.</summary>
     public Task<bool> StartAsync()
@@ -312,7 +312,7 @@ internal sealed class ProjectCreationViewModel : NotifyingObject, IDisposable
         catch (OperationCanceledException)
         {
             // "Stopped" is an answer of its own: the dialog stays open with the input it had.
-            errorText = ProjectCreationStrings.Cancelled;
+            errorText = ProjectCreationStrings.ProjectCreateCancelledText();
             return false;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

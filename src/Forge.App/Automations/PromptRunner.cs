@@ -50,7 +50,7 @@ internal sealed class PromptRunner(
         {
             notifications.Notify(
                 NotificationLevel.Info,
-                AutomationStrings.RemindTitle(name),
+                AutomationStrings.AutomationsRemindTitleText(name),
                 LocText.Literal(definition.Prompt ?? string.Empty),
                 "automation-remind:" + definition.Id);
             return AutomationRunOutcome.Completed();
@@ -105,8 +105,8 @@ internal sealed class PromptRunner(
         {
             return AutomationRunOutcome.Failed(
                 context.Definition.Placement == AutomationPlacement.Scratch
-                    ? AutomationStrings.NoProjectText
-                    : AutomationStrings.NoTargetText);
+                    ? AutomationStrings.AutomationsRunNoProject
+                    : AutomationStrings.AutomationsRunNoTarget);
         }
 
         await context.UpdateAsync(run => run with { SessionId = session.Id }, ct).ConfigureAwait(false);
@@ -117,7 +117,7 @@ internal sealed class PromptRunner(
         }).ConfigureAwait(false);
         if (!opened)
         {
-            return Finish(context, name, session.Title, new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.SessionUnavailableText));
+            return Finish(context, name, session.Title, new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionUnavailable));
         }
 
         // The agent (read-only tools, model) travels with the message: it applies to this one turn only, so a reused
@@ -141,7 +141,7 @@ internal sealed class PromptRunner(
         var session = target is null ? null : await sessions.GetAsync(target, ct).ConfigureAwait(false);
         if (session is null || session.Status != SessionStatus.Active || session.ParentSessionId is not null)
         {
-            return AutomationRunOutcome.Failed(AutomationStrings.NoTargetText);
+            return AutomationRunOutcome.Failed(AutomationStrings.AutomationsRunNoTarget);
         }
 
         await context.UpdateAsync(run => run with { TargetSessionId = session.Id }, ct).ConfigureAwait(false);
@@ -157,16 +157,16 @@ internal sealed class PromptRunner(
         {
             notifications.Notify(
                 NotificationLevel.Error,
-                AutomationStrings.RunFailedTitle,
-                AutomationStrings.RunFailedBody(name, result.Text),
+                AutomationStrings.AutomationsRunFailedTitleText(),
+                AutomationStrings.AutomationsRunFailedBodyText(name, result.Text),
                 "automation-failed:" + context.Run.Id);
             return AutomationRunOutcome.Failed(result.Text);
         }
 
         notifications.Notify(
             NotificationLevel.Success,
-            AutomationStrings.RunCompletedTitle,
-            AutomationStrings.RunCompletedBody(name, session.Title),
+            AutomationStrings.AutomationsRunCompletedTitleText(),
+            AutomationStrings.AutomationsRunCompletedBodyText(name, session.Title),
             "automation-done:" + context.Run.Id);
         return AutomationRunOutcome.Completed();
     }
@@ -178,15 +178,15 @@ internal sealed class PromptRunner(
             case MailboxStatus.Completed:
                 notifications.Notify(
                     NotificationLevel.Success,
-                    AutomationStrings.RunCompletedTitle,
-                    AutomationStrings.RunCompletedBody(name, sessionTitle),
+                    AutomationStrings.AutomationsRunCompletedTitleText(),
+                    AutomationStrings.AutomationsRunCompletedBodyText(name, sessionTitle),
                     "automation-done:" + context.Run.Id);
                 return AutomationRunOutcome.Completed();
             case MailboxStatus.Withdrawn:
                 notifications.Notify(
                     NotificationLevel.Warning,
-                    AutomationStrings.RunFailedTitle,
-                    AutomationStrings.RunWithdrawnBody(name, result.Reason ?? string.Empty),
+                    AutomationStrings.AutomationsRunFailedTitleText(),
+                    AutomationStrings.AutomationsRunWithdrawnBodyText(name, result.Reason ?? string.Empty),
                     "automation-failed:" + context.Run.Id);
                 return AutomationRunOutcome.Cancelled(result.Reason ?? string.Empty);
             case MailboxStatus.Cancelled:
@@ -194,8 +194,8 @@ internal sealed class PromptRunner(
             default:
                 notifications.Notify(
                     NotificationLevel.Error,
-                    AutomationStrings.RunFailedTitle,
-                    AutomationStrings.RunFailedBody(name, result.Reason ?? string.Empty),
+                    AutomationStrings.AutomationsRunFailedTitleText(),
+                    AutomationStrings.AutomationsRunFailedBodyText(name, result.Reason ?? string.Empty),
                     "automation-failed:" + context.Run.Id);
                 return AutomationRunOutcome.Failed(result.Reason ?? string.Empty);
         }

@@ -67,11 +67,7 @@ internal sealed class HousekeepingRunner(
 
         var trimmed = await runs.TrimAsync(RunsPerAutomation, RunsTotal, ct).ConfigureAwait(false);
         var archived = await ArchiveIdleAsync(sessions, ct).ConfigureAwait(false);
-        return AutomationRunOutcome.Completed(AutomationStrings.HousekeepingSummary(
-            pruned.ToString(CultureInfo.InvariantCulture),
-            folders.ToString(CultureInfo.InvariantCulture),
-            trimmed.ToString(CultureInfo.InvariantCulture),
-            archived.ToString(CultureInfo.InvariantCulture)));
+        return AutomationRunOutcome.Completed(AutomationStrings.AutomationsHousekeepingSummary(            pruned.ToString(CultureInfo.InvariantCulture),             folders.ToString(CultureInfo.InvariantCulture),             trimmed.ToString(CultureInfo.InvariantCulture),             archived.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>

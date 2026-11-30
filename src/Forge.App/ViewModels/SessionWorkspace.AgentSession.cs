@@ -276,7 +276,7 @@ internal sealed partial class SessionWorkspaceViewModel
 
         if (launch.KindFallbackFrom is { Length: > 0 } missing)
         {
-            Transcript.AddNotice(LocText.Literal(AgentSessionStrings.KindFallback(missing, kind.Name)), isError: true);
+            Transcript.AddNotice(LocText.Literal(AgentSessionStrings.AgentSessionKindFallback(missing, kind.Name)), isError: true);
         }
 
         Composer.FollowKindModel(kind);
@@ -346,7 +346,7 @@ internal sealed partial class SessionWorkspaceViewModel
         {
             // No kind of this session may drive a user session: the message never became a turn, so it goes back to the
             // composer instead of vanishing.
-            Transcript.AddNotice(LocText.Literal(AgentSessionStrings.NoKind), isError: true);
+            Transcript.AddNotice(LocText.Literal(AgentSessionStrings.AgentSessionReasonNoKind), isError: true);
             if (!HasDraft())
             {
                 Draft = prompt.Text;
@@ -446,7 +446,7 @@ internal sealed partial class SessionWorkspaceViewModel
         }
         catch (OperationCanceledException)
         {
-            error = SessionStrings.Stopped;
+            error = SessionStrings.SessionStoppedText();
         }
         catch (Exception exception) when (IsCheckpointFailure(exception) || exception is ProviderException)
         {
@@ -464,8 +464,8 @@ internal sealed partial class SessionWorkspaceViewModel
                 {
                     error = ended.Status switch
                     {
-                        SubAgentStatus.Stopped => SessionStrings.Stopped,
-                        SubAgentStatus.Failed when ended.Error is { Length: > 0 } message => SessionStrings.TurnFailed(message),
+                        SubAgentStatus.Stopped => SessionStrings.SessionStoppedText(),
+                        SubAgentStatus.Failed when ended.Error is { Length: > 0 } message => SessionStrings.TurnFailedText(message),
                         _ => error,
                     };
                 }
@@ -600,7 +600,7 @@ internal sealed partial class SessionWorkspaceViewModel
             var run = Interlocked.Exchange(ref agentRunEnded, null);
             LocText? outcome = run switch
             {
-                { Status: SubAgentStatus.Stopped } => SessionStrings.Stopped,
+                { Status: SubAgentStatus.Stopped } => SessionStrings.SessionStoppedText(),
                 { Status: SubAgentStatus.Failed, Error: { Length: > 0 } failure } => LocText.Literal(failure),
                 _ => error,
             };

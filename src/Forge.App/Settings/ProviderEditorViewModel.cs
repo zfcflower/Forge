@@ -135,39 +135,39 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     /// <summary>Whether the dialog asks for a key at all: a sign-in provider has none to type.</summary>
     public bool ShowsKey => (original?.CredentialKind ?? ProviderCredentialKind.ApiKey) == ProviderCredentialKind.ApiKey;
 
-    public string Title => Loc.Instance[IsNew ? ProviderStrings.EditorNewKey : ProviderStrings.EditorEditKey];
+    public string Title => IsNew ? ProviderStrings.ProvidersEditorNew : ProviderStrings.ProvidersEditorEdit;
 
-    public string NameLabel => Loc.Instance[ProviderStrings.EditorNameKey];
+    public string NameLabel => ProviderStrings.ProvidersEditorName;
 
-    public string BaseUrlLabel => Loc.Instance[ProviderStrings.EditorBaseUrlKey];
+    public string BaseUrlLabel => ProviderStrings.ProvidersEditorBaseUrl;
 
-    public string KeyLabel => Loc.Instance[ProviderStrings.EditorSecretKey];
+    public string KeyLabel => ProviderStrings.ProvidersEditorSecret;
 
-    public string HeadersLabel => Loc.Instance[ProviderStrings.EditorHeadersKey];
+    public string HeadersLabel => ProviderStrings.ProvidersEditorHeaders;
 
-    public string HeadersHint => Loc.Instance[ProviderStrings.EditorHeadersHintKey];
+    public string HeadersHint => ProviderStrings.ProvidersEditorHeadersHint;
 
-    public string MaxOutputLabel => Loc.Instance[ProviderStrings.EditorMaxOutputKey];
+    public string MaxOutputLabel => ProviderStrings.ProvidersEditorMaxOutput;
 
-    public string MaxOutputHint => Loc.Instance[ProviderStrings.EditorMaxOutputHintKey];
+    public string MaxOutputHint => ProviderStrings.ProvidersEditorMaxOutputHint;
 
-    public string KeyAsSecretText => Loc.Instance[ProviderStrings.EditorKeyAsSecretKey];
+    public string KeyAsSecretText => ProviderStrings.ProvidersEditorKeyAsSecret;
 
-    public string KeyVariableLabel => Loc.Instance[ProviderStrings.EditorKeyVariableKey];
+    public string KeyVariableLabel => ProviderStrings.ProvidersEditorKeyVariable;
 
-    public string KeyHint => Loc.Instance[keyIsSecret ? ProviderStrings.EditorKeyHintSecretKey : ProviderStrings.EditorKeyHintVariableKey];
+    public string KeyHint => keyIsSecret ? ProviderStrings.ProvidersEditorKeyHintSecret : ProviderStrings.ProvidersEditorKeyHintVariable;
 
     public string KeyPlaceholder => HasStoredKey && keyIsSecret
-        ? Loc.Instance[ProviderStrings.EditorSecretStoredKey]
+        ? ProviderStrings.ProvidersEditorSecretStored
         : string.Empty;
 
-    public string CancelText => Loc.Instance[ProviderStrings.EditorCancelKey];
+    public string CancelText => ProviderStrings.ProvidersEditorCancel;
 
-    public string SaveText => Loc.Instance[ProviderStrings.EditorSaveKey];
+    public string SaveText => ProviderStrings.ProvidersEditorSave;
 
-    public string TestText => Loc.Instance[ProviderStrings.EditorTestKey];
+    public string TestText => ProviderStrings.ProvidersEditorTest;
 
-    public string TestingText => Loc.Instance[ProviderStrings.EditorTestingKey];
+    public string TestingText => ProviderStrings.ProvidersEditorTesting;
 
     /// <summary>The footer's right-hand button: the test before a pass, the save after it.</summary>
     public string TestOrSaveText => testState switch
@@ -342,7 +342,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
         return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value is > 0 and <= MaxOutputCeiling
             ? null
-            : Loc.Instance.Format(ProviderStrings.EditorMaxOutputInvalidKey, MaxOutputCeiling);
+            : ProviderStrings.ProvidersEditorMaxOutputInvalid(MaxOutputCeiling);
     }
 
     private int? ParseMaxOutput() =>
@@ -393,7 +393,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         {
             SetHeadersError(TryParseHeaders(HeadersText, out _, out var badLine)
                 ? null
-                : Loc.Instance.Format(ProviderStrings.EditorHeadersInvalidKey, badLine));
+                : ProviderStrings.ProvidersEditorHeadersInvalid(badLine));
         }
     }
 
@@ -439,7 +439,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             nameof(HasKeyError));
 
         var headersOk = TryParseHeaders(HeadersText, out var headers, out var badLine);
-        SetHeadersError(headersOk ? null : Loc.Instance.Format(ProviderStrings.EditorHeadersInvalidKey, badLine));
+        SetHeadersError(headersOk ? null : ProviderStrings.ProvidersEditorHeadersInvalid(badLine));
         SetMaxOutputError(DescribeMaxOutput());
         if (nameError is not null || baseUrlError is not null || keyError is not null || headersError is not null || HasMaxOutputError)
         {
@@ -608,7 +608,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
                 if (version == inputVersion && !abandoned)
                 {
                     testedModels = list.Ids;
-                    Status = Loc.Instance.Format(ProviderStrings.EditorTestPassedKey, TextFormat.Number(list.Ids.Count));
+                    Status = ProviderStrings.ProvidersEditorTestPassed(TextFormat.Number(list.Ids.Count));
                     testState = ProviderTestState.Passed;
                 }
             }
@@ -618,7 +618,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
                 if (version == inputVersion && !abandoned)
                 {
                     testedModels = definition.Models;
-                    Status = Loc.Instance[ProviderStrings.EditorTestPassedNoListKey];
+                    Status = ProviderStrings.ProvidersEditorTestPassedNoList;
                     testState = ProviderTestState.Passed;
                 }
             }

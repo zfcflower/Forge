@@ -142,7 +142,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
     public bool HasSummary => summary is { Length: > 0 };
 
     /// <summary>"Changes: …" - the step's recorded change, with its label.</summary>
-    public string SummaryText => summary is { Length: > 0 } text ? PlanStrings.StepSummary(text).Resolve() : string.Empty;
+    public string SummaryText => summary is { Length: > 0 } text ? PlanStrings.PlanStepSummaryText(text).Resolve() : string.Empty;
 
     /// <summary>How the step was checked, as the agent recorded it, or null.</summary>
     public string? Verification
@@ -152,7 +152,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
     }
 
     /// <summary>"Verification: …" - the line that says how the step was proven.</summary>
-    public string VerificationText => verification is { Length: > 0 } text ? PlanStrings.Verification(text).Resolve() : string.Empty;
+    public string VerificationText => verification is { Length: > 0 } text ? PlanStrings.PlanVerificationText(text).Resolve() : string.Empty;
 
     public bool HasVerification => verification is { Length: > 0 };
 

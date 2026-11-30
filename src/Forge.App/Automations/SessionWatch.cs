@@ -160,10 +160,10 @@ internal sealed class SessionWatchRunner(INotifications? notifications) : IAutom
         var minutes = finding.Minutes.ToString(CultureInfo.InvariantCulture);
         var (level, title, body) = finding.Kind switch
         {
-            WatchKind.Stalled => (NotificationLevel.Warning, AutomationStrings.WatchStalledTitle, AutomationStrings.WatchStalledBody(finding.Title, minutes)),
-            WatchKind.ToolRunning => (NotificationLevel.Warning, AutomationStrings.WatchToolTitle, AutomationStrings.WatchToolBody(finding.Title, minutes)),
-            WatchKind.Approval => (NotificationLevel.Warning, AutomationStrings.WatchApprovalTitle, AutomationStrings.WatchApprovalBody(finding.Title, minutes)),
-            _ => (NotificationLevel.Success, AutomationStrings.WatchFinishedTitle, AutomationStrings.WatchFinishedBody(finding.Title)),
+            WatchKind.Stalled => (NotificationLevel.Warning, AutomationStrings.AutomationsWatchStalledTitleText(), AutomationStrings.AutomationsWatchStalledBodyText(finding.Title, minutes)),
+            WatchKind.ToolRunning => (NotificationLevel.Warning, AutomationStrings.AutomationsWatchToolTitleText(), AutomationStrings.AutomationsWatchToolBodyText(finding.Title, minutes)),
+            WatchKind.Approval => (NotificationLevel.Warning, AutomationStrings.AutomationsWatchApprovalTitleText(), AutomationStrings.AutomationsWatchApprovalBodyText(finding.Title, minutes)),
+            _ => (NotificationLevel.Success, AutomationStrings.AutomationsWatchFinishedTitleText(), AutomationStrings.AutomationsWatchFinishedBodyText(finding.Title)),
         };
         notifications.Notify(level, title, body, "watch:" + finding.Kind + ":" + finding.SessionId);
         return Task.FromResult(AutomationRunOutcome.Completed());

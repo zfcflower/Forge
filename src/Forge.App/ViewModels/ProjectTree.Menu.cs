@@ -70,7 +70,7 @@ internal sealed partial class TreeNodeViewModel
         set => Set(ref isSparse, value);
     }
 
-    public string SparseLabel => TreeMenuStrings.SparseMark;
+    public string SparseLabel => TreeMenuStrings.LifecycleMenuMarkSparse;
 
     /// <summary>A project row whose root is not a git repository: no workspaces, so no trailing "+" either (5.2).</summary>
     public bool IsPlainProject
@@ -951,8 +951,8 @@ internal sealed partial class ProjectTreeViewModel
     /// <summary>The menu's reason for a workspace git no longer treats as a worktree; null for any other mark.</summary>
     private static string? StaleText(TreeRowMark mark, string? prunableReason) => mark switch
     {
-        TreeRowMark.Prunable => LifecycleStrings.WorktreePrunable(prunableReason),
-        TreeRowMark.Unregistered => LifecycleStrings.WorktreeUnregistered,
+        TreeRowMark.Prunable => LifecycleStrings.LifecycleWorktreePrunable(TextFormat.Reason(prunableReason)),
+        TreeRowMark.Unregistered => LifecycleStrings.LifecycleWorktreeUnregistered,
         _ => null,
     };
 

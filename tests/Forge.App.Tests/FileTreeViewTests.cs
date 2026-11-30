@@ -204,7 +204,7 @@ public sealed class FileTreeViewTests : IDisposable
         panel.Attach(new PanelContext("session", worktree, null));
         await panel.RefreshAsync(TestContext.Current.CancellationToken);
 
-        var label = Loc.Instance[InspectorStrings.FilesDelete];
+        var label = InspectorStrings.FilesDelete;
         var items = FileRowMenu.Build(
             panel.Rows[0],
             key => Loc.Instance[key],

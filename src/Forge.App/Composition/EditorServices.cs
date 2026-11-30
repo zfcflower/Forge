@@ -87,14 +87,8 @@ internal sealed class EditorServices : IAsyncDisposable
         pool.ServerFellBack += static (_, fallback) =>
             NotificationCenter.Current?.Notify(
                 NotificationLevel.Warning,
-                new LocText(InspectorStrings.LspFallbackTitle),
-                new LocText(
-                    InspectorStrings.LspFallbackBody,
-                    LocText.Literal(fallback.LanguageId),
-                    LocText.Literal(fallback.FailedCommand),
-                    LocText.Literal(fallback.Reason.Length == 0 ? "?" : fallback.Reason.Split('\n')[0].Trim()),
-                    LocText.Literal(fallback.UsedCommand),
-                    LocText.Literal(fallback.UsedOrigin ?? "?")),
+                InspectorStrings.FilesLspFallbackTitleText(),
+                InspectorStrings.FilesLspFallbackBodyText(                    LocText.Literal(fallback.LanguageId),                     LocText.Literal(fallback.FailedCommand),                     LocText.Literal(fallback.Reason.Length == 0 ? "?" : fallback.Reason.Split('\n')[0].Trim()),                     LocText.Literal(fallback.UsedCommand),                     LocText.Literal(fallback.UsedOrigin ?? "?")),
                 "lsp-fallback:" + fallback.LanguageId);
 
         // A languages.json that does not parse (or names a server wrongly) is reported once, after the window exists.
@@ -104,7 +98,7 @@ internal sealed class EditorServices : IAsyncDisposable
             Dispatcher.UIThread.Post(
                 () => NotificationCenter.Current?.Notify(
                     NotificationLevel.Warning,
-                    new LocText(InspectorStrings.LspConfigTitle),
+                    InspectorStrings.FilesLspConfigTitleText(),
                     LocText.Literal(errors),
                     "lsp-config"),
                 DispatcherPriority.Background);

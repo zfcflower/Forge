@@ -31,7 +31,7 @@ public sealed class SessionStripMenuTests
         var menu = SessionView.ResourceMenu(strip, _ => { });
 
         var item = Assert.Single(menu.Items.OfType<MenuItem>());
-        Assert.Equal(InstrumentsStrings.ResourcesCurrent, item.Header);
+        Assert.Equal(InstrumentsStrings.SessionStripResourcesCurrent, item.Header);
         Assert.Equal("strip-resources-current", AutomationProperties.GetAutomationId(item));
         // The window's own command is what the entry runs, so its enabled state stays the overlay's business.
         Assert.Same(strip.OpenInspectorCommand, item.Command);
@@ -60,7 +60,7 @@ public sealed class SessionStripMenuTests
         var menu = SessionView.ResourceMenu(strip, source => opened = source);
 
         var items = menu.Items.OfType<MenuItem>().ToArray();
-        Assert.Equal([InstrumentsStrings.ResourcesCurrent, SessionStrings.SessionLedger.Resolve()], items.Select(item => item.Header));
+        Assert.Equal([InstrumentsStrings.SessionStripResourcesCurrent, SessionStrings.SessionLedgerText().Resolve()], items.Select(item => item.Header));
         Assert.Equal("strip-resources-ledger", AutomationProperties.GetAutomationId(items[1]));
 
         // The entry's own action is the read the strip holds: one source, one window.

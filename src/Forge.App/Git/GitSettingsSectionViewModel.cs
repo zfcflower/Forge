@@ -262,15 +262,15 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
 
     private static GitPullStrategyOption[] CreateOptions() =>
     [
-        new(GitPullStrategy.FastForwardOnly, GitStrings.SettingsPullStrategyFastForward),
-        new(GitPullStrategy.Rebase, GitStrings.SettingsPullStrategyRebase),
-        new(GitPullStrategy.Merge, GitStrings.SettingsPullStrategyMerge),
+        new(GitPullStrategy.FastForwardOnly, GitStrings.Keys.GitSettingsPullStrategyFfOnly),
+        new(GitPullStrategy.Rebase, GitStrings.Keys.GitSettingsPullStrategyRebase),
+        new(GitPullStrategy.Merge, GitStrings.Keys.GitSettingsPullStrategyMerge),
     ];
 
     private static GitReviewModeOption[] CreateReviewModes() =>
     [
-        new(StepReviewSettings.SubAgentModeToken, GitStrings.SettingsReviewModeSubAgent),
-        new(StepReviewSettings.ManualModeToken, GitStrings.SettingsReviewModeManual),
+        new(StepReviewSettings.SubAgentModeToken, GitStrings.Keys.GitSettingsReviewModeSubagent),
+        new(StepReviewSettings.ManualModeToken, GitStrings.Keys.GitSettingsReviewModeManual),
     ];
 
     /// <summary>The picker item for the stored token; the preference setter keeps it one of the two, so the default wins.</summary>

@@ -29,10 +29,10 @@ internal static class NotificationPermissionTexts
     /// <summary>The <see cref="Loc"/> key of <paramref name="state"/>'s sentence.</summary>
     public static string StateKey(NotificationPermissionState state) => state switch
     {
-        NotificationPermissionState.Granted => NotificationsStrings.PermissionStateGranted,
-        NotificationPermissionState.Denied => NotificationsStrings.PermissionStateDenied,
-        NotificationPermissionState.Unknown => NotificationsStrings.PermissionStateUnknown,
-        _ => NotificationsStrings.PermissionStateNotApplicable,
+        NotificationPermissionState.Granted => NotificationsStrings.Keys.NotificationsPermissionStateGranted,
+        NotificationPermissionState.Denied => NotificationsStrings.Keys.NotificationsPermissionStateDenied,
+        NotificationPermissionState.Unknown => NotificationsStrings.Keys.NotificationsPermissionStateUnknown,
+        _ => NotificationsStrings.Keys.NotificationsPermissionStateNotApplicable,
     };
 
     /// <summary>The sentence of <paramref name="state"/> right now; read on every call, so a language switch applies.</summary>
@@ -141,8 +141,8 @@ internal sealed class SystemNotificationPermissionGuide : INotificationPermissio
         try
         {
             taken = await notifier.TryNotifyAsync(
-                NotificationsStrings.PermissionTestTitle.Resolve(),
-                NotificationsStrings.PermissionTestBody.Resolve(),
+                NotificationsStrings.NotificationsPermissionTestTitleText().Resolve(),
+                NotificationsStrings.NotificationsPermissionTestBodyText().Resolve(),
                 ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

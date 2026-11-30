@@ -27,7 +27,7 @@ internal sealed class TurnLedgerRowViewModel
     {
         ArgumentNullException.ThrowIfNull(entry);
         this.entry = entry;
-        var round = Loc.Instance.Format(SessionStrings.UserTurnRoundKey, entry.TurnSequence.ToString(CultureInfo.InvariantCulture));
+        var round = SessionStrings.TurnUserRound(entry.TurnSequence.ToString(CultureInfo.InvariantCulture));
         TaskText = entry.TaskText;
         var task = FirstLine(entry.TaskText);
         RoundLabel = round;
@@ -142,7 +142,7 @@ internal sealed class TurnLedgerWindowViewModel : NotifyingObject
     /// <summary>The timeline, oldest turn first: the top of the list is the oldest turn already read.</summary>
     public RangeObservableCollection<TurnLedgerRowViewModel> Rows => rows;
 
-    public string Title => SessionStrings.SessionLedger.Resolve();
+    public string Title => SessionStrings.SessionLedgerText().Resolve();
 
     /// <summary>The footer: how many turns the session holds. Hidden until the first page says so.</summary>
     public string FooterText => SessionStrings.SessionLedgerFooter(total).Resolve();

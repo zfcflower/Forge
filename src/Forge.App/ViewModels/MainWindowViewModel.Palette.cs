@@ -153,7 +153,7 @@ internal sealed partial class MainWindowViewModel : IPaletteHost
         var symbols = await document.RequestDocumentSymbolsAsync(ct).ConfigureAwait(true);
         ct.ThrowIfCancellationRequested();
         paletteSymbols = symbols is null
-            ? new PaletteSymbolSnapshot([], WorkspaceRelative(document.Path), Loc.Instance[PaletteStrings.NoticeSymbolsUnavailable])
+            ? new PaletteSymbolSnapshot([], WorkspaceRelative(document.Path), PaletteStrings.PaletteNoticeSymbolsUnavailable)
             : new PaletteSymbolSnapshot(PaletteSymbols.Flatten(symbols), WorkspaceRelative(document.Path), null);
         return paletteSymbols;
     }

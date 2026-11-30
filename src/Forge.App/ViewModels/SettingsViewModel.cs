@@ -50,7 +50,7 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             Sections.Add(new SettingsSection(
                 SettingsSectionIds.Paths,
-                CoreStrings.SettingsSectionPaths,
+                CoreStrings.Keys.SettingsSectionPaths,
                 SettingsSectionIds.PathsOrder,
                 paths,
                 SettingsGroups.System,
@@ -125,13 +125,13 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>The expanded mirror, so the title row can show the icon of the direction the button goes.</summary>
     public bool IsNavExpanded => !IsNavCollapsed;
 
-    public string NavToggleTip => Loc.Instance[IsNavCollapsed ? CoreStrings.SettingsExpandNav : CoreStrings.SettingsCollapseNav];
+    public string NavToggleTip => IsNavCollapsed ? CoreStrings.SettingsExpandNav : CoreStrings.SettingsCollapseNav;
 
-    public string Title => Loc.Instance[CoreStrings.SettingsTitle];
+    public string Title => CoreStrings.SettingsTitle;
 
-    public string ReloadText => Loc.Instance[CoreStrings.SettingsReload];
+    public string ReloadText => CoreStrings.SettingsReload;
 
-    public string CloseText => Loc.Instance[CoreStrings.SettingsClose];
+    public string CloseText => CoreStrings.SettingsClose;
 
     /// <summary>Raised when the window's close affordance is used; the window closes itself and clears <see cref="IsOpen"/>.</summary>
     public event EventHandler? CloseRequested;
@@ -207,37 +207,37 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     public void Rebuild()
     {
         paths.Paths.Clear();
-        paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathFile], composition.Paths.SettingsPath));
-        paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathData], composition.Paths.UserDataDirectory));
-        paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathWorkspace], composition.WorkspaceDirectory));
-        paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathGeneralWorkspace], composition.Paths.GeneralWorkspaceDirectory));
-        paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathHostData], composition.Paths.HostDataDirectory));
-        paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathPlugins], composition.Paths.PluginsDirectory));
+        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathFile, composition.Paths.SettingsPath));
+        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathData, composition.Paths.UserDataDirectory));
+        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathWorkspace, composition.WorkspaceDirectory));
+        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathGeneralWorkspace, composition.Paths.GeneralWorkspaceDirectory));
+        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathHostData, composition.Paths.HostDataDirectory));
+        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathPlugins, composition.Paths.PluginsDirectory));
 
         if (composition.PreferencesProblem is { Length: > 0 } preferencesProblem)
         {
-            paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathPreferences], preferencesProblem));
+            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathPreferences, preferencesProblem));
         }
 
         var hostProblem = composition.HostProblem;
         if (!hostProblem.IsEmpty)
         {
-            paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathHost], hostProblem.Resolve()));
+            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathHost, hostProblem.Resolve()));
         }
 
         if (composition.ApprovalsDatabasePath is { Length: > 0 } approvalsDatabase)
         {
-            paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathApprovals], approvalsDatabase));
+            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathApprovals, approvalsDatabase));
         }
 
         if (composition.Mcp is { } mcp)
         {
-            paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathMcp], ShellStrings.McpDetail(mcp.ConfiguredServers, mcp.ConfigDiagnostics)));
+            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathMcp, ShellStrings.DiagMcpDetail(mcp.ConfiguredServers, mcp.ConfigDiagnostics)));
         }
 
         if (composition.Editor is { } editor)
         {
-            paths.Paths.Add(new SettingLine(Loc.Instance[CoreStrings.SettingsPathEditor], ShellStrings.EditorDetail(editor.LanguageCount, editor.GrammarCount, editor.Problem)));
+            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathEditor, ShellStrings.EditorDetail(editor.LanguageCount, editor.GrammarCount, editor.Problem)));
         }
     }
 

@@ -43,7 +43,7 @@ internal static class ViewerSettingsComposition
         // The files section: what the rich viewer parses (CSV rows, notebook output, image size limit).
         settings.Add(new SettingsSection(
             SettingsSectionIds.Files,
-            PreviewStrings.SectionTitleKey,
+            PreviewStrings.Keys.FilesPreviewSettingsSectionTitle,
             SettingsSectionIds.FilesOrder,
             new FilesSettingsSectionViewModel(preferences),
             SettingsGroups.Interface,

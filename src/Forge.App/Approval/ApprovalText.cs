@@ -13,35 +13,35 @@ internal static class ApprovalText
     public static string SideEffect(ToolSideEffect effect) =>
         Loc.Instance[effect switch
         {
-            ToolSideEffect.ReadOnly => ExtensionsStrings.SideEffectReadOnly,
-            ToolSideEffect.Write => ExtensionsStrings.SideEffectWrite,
-            _ => ExtensionsStrings.SideEffectExecute,
+            ToolSideEffect.ReadOnly => ExtensionsStrings.Keys.ExtensionsSideEffectReadOnly,
+            ToolSideEffect.Write => ExtensionsStrings.Keys.ExtensionsSideEffectWrite,
+            _ => ExtensionsStrings.Keys.ExtensionsSideEffectExecute,
         }];
 
     /// <summary>The scope group of the settings section and the remembered-rules list.</summary>
     public static string Scope(ApprovalScope scope) =>
         Loc.Instance[scope switch
         {
-            ApprovalScope.Session => ExtensionsStrings.SettingsScopeSession,
-            ApprovalScope.Project => ExtensionsStrings.SettingsScopeProject,
-            _ => ExtensionsStrings.SettingsScopeGlobal,
+            ApprovalScope.Session => ExtensionsStrings.Keys.ExtensionsSettingsScopeSession,
+            ApprovalScope.Project => ExtensionsStrings.Keys.ExtensionsSettingsScopeProject,
+            _ => ExtensionsStrings.Keys.ExtensionsSettingsScopeGlobal,
         }];
 
     /// <summary>A <c>plugins.status</c> value as localized text; an unknown status stays visible instead of being hidden.</summary>
     public static string Status(string status) =>
         Loc.Instance[status switch
         {
-            "Draft" => ExtensionsStrings.StatusDraft,
-            "Approved" => ExtensionsStrings.StatusApproved,
-            "Disabled" => ExtensionsStrings.StatusDisabled,
-            "Uninstalled" => ExtensionsStrings.StatusUninstalled,
-            "Pending" => ExtensionsStrings.StatusPending,
-            _ => ExtensionsStrings.StatusUnknown,
+            "Draft" => ExtensionsStrings.Keys.ExtensionsStatusDraft,
+            "Approved" => ExtensionsStrings.Keys.ExtensionsStatusApproved,
+            "Disabled" => ExtensionsStrings.Keys.ExtensionsStatusDisabled,
+            "Uninstalled" => ExtensionsStrings.Keys.ExtensionsStatusUninstalled,
+            "Pending" => ExtensionsStrings.Keys.ExtensionsStatusPending,
+            _ => ExtensionsStrings.Keys.ExtensionsStatusUnknown,
         }];
 
     /// <summary>The extension kind as shown on the plugin card.</summary>
     public static string Kind(string kind) =>
-        Loc.Instance[string.Equals(kind, Forge.Core.Tools.ExtensionDraftKinds.Workflow, StringComparison.Ordinal)
-            ? ExtensionsStrings.ExtensionKindWorkflow
-            : ExtensionsStrings.ExtensionKindPlugin];
+string.Equals(kind, Forge.Core.Tools.ExtensionDraftKinds.Workflow, StringComparison.Ordinal)
+            ? ExtensionsStrings.ExtensionsExtensionKindWorkflow
+            : ExtensionsStrings.ExtensionsExtensionKindPlugin;
 }

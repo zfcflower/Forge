@@ -42,7 +42,7 @@ internal sealed class ApprovalQueueViewModel : NotifyingObject, IDisposable
         private set => SetAndNotify(ref isExpanded, value, nameof(ToggleText));
     }
 
-    public string ToggleText => Loc.Instance[IsExpanded ? ExtensionsStrings.QueueToggleCollapse : ExtensionsStrings.QueueToggleExpand];
+    public string ToggleText => IsExpanded ? ExtensionsStrings.ExtensionsQueueCollapse : ExtensionsStrings.ExtensionsQueueExpand;
 
     public RelayCommand ToggleCommand { get; }
 

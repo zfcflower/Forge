@@ -236,7 +236,7 @@ internal sealed class UpdateService : IDisposable
         {
             // A readable answer, not a second download into the same staging directory; nothing is recorded, so the next
             // attempt is judged on the check that is actually running.
-            return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorCheckBusy);
+            return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorCheckBusyText());
         }
 
         try
@@ -256,13 +256,13 @@ internal sealed class UpdateService : IDisposable
     {
         if (!manual && UpdateVersion.IsDevBuild(currentVersion))
         {
-            return UpdateCheckOutcome.DevBuild(UpdatesStrings.ResultDevBuild(currentVersion));
+            return UpdateCheckOutcome.DevBuild(UpdatesStrings.UpdatesResultDevBuildText(currentVersion));
         }
 
         var url = manifestUrl().Trim();
         if (url.Length == 0)
         {
-            return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorManifestUrlEmpty);
+            return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorManifestUrlEmptyText());
         }
 
         if (!IsUsableManifestUrl(url))
@@ -385,7 +385,7 @@ internal sealed class UpdateService : IDisposable
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorManifestTimeout);
+                return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorManifestTimeoutText());
             }
             catch (HttpRequestException exception)
             {
@@ -396,7 +396,7 @@ internal sealed class UpdateService : IDisposable
             {
                 if (!response.IsSuccessStatusCode)
                 {
-                    return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorManifestHttp((int)response.StatusCode));
+                    return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorManifestHttpText((int)response.StatusCode));
                 }
 
                 byte[]? payload;
@@ -407,7 +407,7 @@ internal sealed class UpdateService : IDisposable
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorManifestTimeout);
+                    return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorManifestTimeoutText());
                 }
                 catch (Exception exception) when (exception is IOException or HttpRequestException)
                 {
@@ -416,7 +416,7 @@ internal sealed class UpdateService : IDisposable
 
                 if (payload is null)
                 {
-                    return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorManifestTooLarge);
+                    return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorManifestTooLargeText());
                 }
 
                 if (!UpdateManifestParser.TryParse(payload, out manifest, out var parseError))
@@ -432,23 +432,23 @@ internal sealed class UpdateService : IDisposable
             // A release that published only the other channel is a normal state, not a failure: the user's channel simply
             // has nothing newer. Reported as up-to-date with its own wording so a stable user on a beta-only manifest is
             // not told the check broke.
-            return UpdateCheckOutcome.UpToDate(UpdatesStrings.ResultChannelMissing(channelToken));
+            return UpdateCheckOutcome.UpToDate(UpdatesStrings.UpdatesResultChannelMissingText(channelToken));
         }
 
         var comparison = UpdateVersion.Compare(current, selected.Version);
         if (comparison is null)
         {
-            return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorBadVersion(selected.Version));
+            return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorBadVersionText(selected.Version));
         }
 
         if (comparison.Value <= 0)
         {
-            return UpdateCheckOutcome.UpToDate(UpdatesStrings.ResultUpToDate(current));
+            return UpdateCheckOutcome.UpToDate(UpdatesStrings.UpdatesResultUpToDateText(current));
         }
 
         if (selected.Package(rid) is not { } package)
         {
-            return UpdateCheckOutcome.Failed(UpdatesStrings.ErrorNoPackage(selected.Version, rid));
+            return UpdateCheckOutcome.Failed(UpdatesStrings.UpdatesErrorNoPackageText(selected.Version, rid));
         }
 
         try
@@ -486,7 +486,7 @@ internal sealed class UpdateService : IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw Failure(UpdatesStrings.ErrorDownloadTimeout);
+            throw Failure(UpdatesStrings.UpdatesErrorDownloadTimeoutText());
         }
         catch (HttpRequestException exception)
         {
@@ -498,7 +498,7 @@ internal sealed class UpdateService : IDisposable
         {
             if (!response.IsSuccessStatusCode)
             {
-                throw Failure(UpdatesStrings.ErrorDownloadHttp((int)response.StatusCode));
+                throw Failure(UpdatesStrings.UpdatesErrorDownloadHttpText((int)response.StatusCode));
             }
 
             var declared = response.Content.Headers.ContentLength;
@@ -552,7 +552,7 @@ internal sealed class UpdateService : IDisposable
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 TryDelete(tempPath);
-                throw Failure(UpdatesStrings.ErrorDownloadTimeout);
+                throw Failure(UpdatesStrings.UpdatesErrorDownloadTimeoutText());
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or HttpRequestException
                                               or InvalidOperationException or NotSupportedException)
@@ -579,14 +579,14 @@ internal sealed class UpdateService : IDisposable
                 // An empty body is never a release package. When the manifest declares no size (0 = unknown) the size check
                 // above cannot catch it, and the empty body would pass SHA-256 against the hash of the empty string.
                 TryDelete(tempPath);
-                throw Failure(UpdatesStrings.ErrorEmptyPackage);
+                throw Failure(UpdatesStrings.UpdatesErrorEmptyPackageText());
             }
 
             var actualHash = Convert.ToHexStringLower(hash.GetHashAndReset());
             if (!string.Equals(actualHash, package.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 TryDelete(tempPath);
-                throw Failure(UpdatesStrings.ErrorHashMismatch);
+                throw Failure(UpdatesStrings.UpdatesErrorHashMismatchText());
             }
 
             ClearStagingExcept(targetDirectory);
@@ -613,12 +613,12 @@ internal sealed class UpdateService : IDisposable
         var offer = StagedOffer;
         if (offer is null)
         {
-            return UpdateInstallOutcome.Failed(UpdatesStrings.InstallErrorNothingStaged);
+            return UpdateInstallOutcome.Failed(UpdatesStrings.UpdatesInstallErrorNothingStagedText());
         }
 
         if (!UpdateApplyPaths.TryVersionToken(offer.Version, out var version))
         {
-            return UpdateInstallOutcome.Failed(UpdatesStrings.InstallErrorVersion(offer.Version));
+            return UpdateInstallOutcome.Failed(UpdatesStrings.UpdatesInstallErrorVersionText(offer.Version));
         }
 
         // Hold the check gate so a background download cannot clear the staging tree mid-install (ClearStagingExcept
@@ -626,7 +626,7 @@ internal sealed class UpdateService : IDisposable
         // readable retry instead of blocking the user behind a long download; the gate is released before the app exits.
         if (!await checkGate.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false))
         {
-            return UpdateInstallOutcome.Failed(UpdatesStrings.InstallErrorBusy);
+            return UpdateInstallOutcome.Failed(UpdatesStrings.UpdatesInstallErrorBusyText());
         }
 
         try
@@ -635,7 +635,7 @@ internal sealed class UpdateService : IDisposable
             offer = StagedOffer;
             if (offer is null || !string.Equals(offer.Version, version, StringComparison.Ordinal))
             {
-                return UpdateInstallOutcome.Failed(UpdatesStrings.InstallErrorNothingStaged);
+                return UpdateInstallOutcome.Failed(UpdatesStrings.UpdatesInstallErrorNothingStagedText());
             }
 
             if (!File.Exists(offer.PackagePath))
@@ -663,7 +663,7 @@ internal sealed class UpdateService : IDisposable
             var executable = UpdateApplyPaths.AppExecutable(payload);
             if (!File.Exists(executable))
             {
-                return UpdateInstallOutcome.Failed(UpdatesStrings.InstallErrorNoExecutable(UpdateApplyPaths.AppExecutableName));
+                return UpdateInstallOutcome.Failed(UpdatesStrings.UpdatesInstallErrorNoExecutableText(UpdateApplyPaths.AppExecutableName));
             }
 
             var request = new UpdateApplyRequest(Environment.ProcessId, installDirectory, payload, version);
@@ -675,7 +675,7 @@ internal sealed class UpdateService : IDisposable
             }
 
             return startApplier(validated!)
-                ? UpdateInstallOutcome.Begun(UpdatesStrings.InstallStarted(version))
+                ? UpdateInstallOutcome.Begun(UpdatesStrings.UpdatesInstallStartedText(version))
                 : UpdateInstallOutcome.Failed(UpdatesStrings.InstallErrorStart(executable));
         }
         finally
@@ -768,7 +768,7 @@ internal sealed class UpdateService : IDisposable
         // so the invariant is asserted once more rather than trusted.
         if (version.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
-            throw Failure(UpdatesStrings.ErrorBadVersion(version));
+            throw Failure(UpdatesStrings.UpdatesErrorBadVersionText(version));
         }
 
         return version;

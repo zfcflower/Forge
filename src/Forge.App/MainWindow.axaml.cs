@@ -69,7 +69,7 @@ public partial class MainWindow : Window
             MaximizeIcon.Data = geometry;
         }
 
-        var text = maximized ? ShellStrings.Restore : ShellStrings.Maximize;
+        var text = maximized ? ShellStrings.WindowRestore : ShellStrings.WindowMaximize;
         ToolTip.SetTip(MaximizeButton, text);
         Avalonia.Automation.AutomationProperties.SetName(MaximizeButton, text);
     }
@@ -261,11 +261,11 @@ public partial class MainWindow : Window
             Console.Error.WriteLine("[shell] initialization failed: " + exception);
             Dispatcher.UIThread.Post(() =>
             {
-                model.Status.SetWorkspaceProblem(ShellStrings.InitializationFailed(exception.Message));
+                model.Status.SetWorkspaceProblem(ShellStrings.DiagInitializationFailedText(exception.Message));
                 NotificationCenter.Current?.Notify(
                     NotificationLevel.Error,
-                    NotificationsStrings.StartupProblemTitle,
-                    ShellStrings.InitializationFailed(exception.Message),
+                    NotificationsStrings.NotificationsTitleStartupProblemText(),
+                    ShellStrings.DiagInitializationFailedText(exception.Message),
                     "startup-failed");
             });
         }
@@ -355,7 +355,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     /// <summary>The body of an information dialog: the message and its single acknowledge button.</summary>
     internal static StackPanel NoticeContent(string message, out Button ok)
     {
-        ok = DialogFrame.Action(ShellStrings.Ok);
+        ok = DialogFrame.Action(ShellStrings.DialogOk);
 
         // A notice is a statement, not a question: there is no cancel button, so Esc and the close box answer it too.
         ok.IsCancel = true;
@@ -399,8 +399,8 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     public async Task<string?> PromptTextAsync(string title, string initial)
     {
         var input = new TextBox { Text = initial, AcceptsReturn = false };
-        var confirm = DialogFrame.Action(ShellStrings.Ok);
-        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
+        var confirm = DialogFrame.Action(ShellStrings.DialogOk);
+        var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
         var dialog = DialogFrame.Create(title, 460, new StackPanel
         {
             Margin = new Avalonia.Thickness(16),
@@ -460,9 +460,9 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     /// <summary>A list with one choice (7.10): disabled entries stay visible, greyed out, with their reason as a second line.</summary>
     public async Task<int> PickAsync(string title, string message, IReadOnlyList<PickEntry> entries)
     {
-        var confirm = DialogFrame.Action(ShellStrings.Ok);
+        var confirm = DialogFrame.Action(ShellStrings.DialogOk);
         confirm.IsEnabled = false;
-        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
+        var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
         var list = new StackPanel { Spacing = 6 };
         var chosen = -1;
         for (var i = 0; i < entries.Count; i++)
@@ -518,12 +518,12 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         var controls = new List<Control>();
         if (model.Style == Lifecycle.HandoverDialogStyle.NewRootSession)
         {
-            body.Children.Add(new TextBlock { Text = HandoverStrings.RootIntro(model.OldTitle), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = HandoverStrings.LifecycleHandoverRootIntro(model.OldTitle), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
             if (model.HasUncommitted)
             {
                 body.Children.Add(new TextBlock
                 {
-                    Text = HandoverStrings.RootUncommitted(model.UncommittedCount),
+                    Text = HandoverStrings.LifecycleHandoverRootUncommitted(model.UncommittedCount),
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                     Opacity = 0.8,
                 });
@@ -536,7 +536,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
                 model.Mode = summary.IsChecked == true ? Lifecycle.HandoverContextMode.Summary : Lifecycle.HandoverContextMode.Blank;
             var label = new TextBlock
             {
-                Text = HandoverStrings.RootSummarySwitch(model.OldTitle),
+                Text = HandoverStrings.LifecycleHandoverRootSummarySwitch(model.OldTitle),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
             };
@@ -550,14 +550,14 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         }
         else
         {
-            body.Children.Add(new TextBlock { Text = HandoverStrings.Intro(model.OldTitle), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = HandoverStrings.LifecycleHandoverIntro(model.OldTitle), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         }
 
         if (model.Style == Lifecycle.HandoverDialogStyle.TakeOver && model.HasUncommitted)
         {
-            body.Children.Add(new TextBlock { Text = HandoverStrings.Uncommitted(model.UncommittedCount), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
-            var commit = new RadioButton { GroupName = "uncommitted", Content = HandoverStrings.CommitAsOld(model.OldTitle), IsChecked = true };
-            var carry = new RadioButton { GroupName = "uncommitted", Content = HandoverStrings.CarryToNew };
+            body.Children.Add(new TextBlock { Text = HandoverStrings.LifecycleHandoverUncommitted(model.UncommittedCount), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+            var commit = new RadioButton { GroupName = "uncommitted", Content = HandoverStrings.LifecycleHandoverCommitAsOld(model.OldTitle), IsChecked = true };
+            var carry = new RadioButton { GroupName = "uncommitted", Content = HandoverStrings.LifecycleHandoverCarryToNew };
             commit.IsCheckedChanged += (_, _) => { if (commit.IsChecked == true) model.Uncommitted = Lifecycle.UncommittedChoice.CommitAsOld; };
             carry.IsCheckedChanged += (_, _) => { if (carry.IsChecked == true) model.Uncommitted = Lifecycle.UncommittedChoice.CarryToNew; };
             body.Children.Add(commit);
@@ -566,17 +566,17 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             controls.Add(carry);
             if (model.IsRootCheckout)
             {
-                body.Children.Add(new TextBlock { Text = HandoverStrings.RootCheckoutWarning, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
+                body.Children.Add(new TextBlock { Text = HandoverStrings.LifecycleHandoverRootCheckoutWarning, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
             }
         }
 
         if (model.Style == Lifecycle.HandoverDialogStyle.TakeOver && model.OffersContextMode)
         {
-            body.Children.Add(new TextBlock { Text = HandoverStrings.ModeLabel });
+            body.Children.Add(new TextBlock { Text = HandoverStrings.LifecycleHandoverModeLabel });
             foreach (var (mode, text) in new[]
                      {
-                         (Lifecycle.HandoverContextMode.Summary, HandoverStrings.ModeSummary),
-                         (Lifecycle.HandoverContextMode.Blank, HandoverStrings.ModeBlank),
+                         (Lifecycle.HandoverContextMode.Summary, HandoverStrings.LifecycleHandoverModeSummary),
+                         (Lifecycle.HandoverContextMode.Blank, HandoverStrings.LifecycleHandoverModeBlank),
                      })
             {
                 var radio = new RadioButton { GroupName = "mode", Content = text, IsChecked = mode == model.Mode };
@@ -587,11 +587,11 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         }
 
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false, Foreground = Avalonia.Media.Brushes.IndianRed };
-        var progress = new TextBlock { Text = HandoverStrings.Running, IsVisible = false };
+        var progress = new TextBlock { Text = HandoverStrings.LifecycleHandoverRunning, IsVisible = false };
         var root = model.Style == Lifecycle.HandoverDialogStyle.NewRootSession;
-        var title = root ? HandoverStrings.RootTitle : HandoverStrings.Title;
-        var confirm = DialogFrame.Action(root ? HandoverStrings.RootCreate : title);
-        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
+        var title = root ? HandoverStrings.LifecycleHandoverRootTitle : HandoverStrings.LifecycleHandoverTitle;
+        var confirm = DialogFrame.Action(root ? HandoverStrings.LifecycleHandoverRootCreate : title);
+        var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
         body.Children.Add(error);
         body.Children.Add(progress);
         body.Children.Add(DialogFrame.Row(cancel, confirm));
@@ -604,7 +604,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             error.Text = model.Error;
             error.IsVisible = !running && !string.IsNullOrEmpty(model.Error);
             confirm.IsEnabled = !running;
-            cancel.Content = running ? HandoverStrings.Stop : ShellStrings.Cancel;
+            cancel.Content = running ? HandoverStrings.LifecycleHandoverStop : ShellStrings.DialogCancel;
             foreach (var control in controls)
             {
                 control.IsEnabled = !running;
@@ -662,7 +662,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         var body = new StackPanel { Margin = new Avalonia.Thickness(16), Spacing = 10 };
         body.Children.Add(new TextBlock { Text = ForkStrings.Intro(model.SourceBranch, model.StartCommit), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         var controls = new List<Control>();
-        body.Children.Add(new TextBlock { Text = ForkStrings.BranchLabel });
+        body.Children.Add(new TextBlock { Text = ForkStrings.LifecycleForkBranchLabel });
         var branch = new TextBox { Text = model.BranchName };
         branch.TextChanged += (_, _) => model.BranchName = branch.Text ?? string.Empty;
         body.Children.Add(branch);
@@ -671,13 +671,13 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         {
             body.Children.Add(new TextBlock
             {
-                Text = ForkStrings.Uncommitted(model.UncommittedCount),
+                Text = ForkStrings.LifecycleForkUncommitted(model.UncommittedCount),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 Foreground = Avalonia.Media.Brushes.DarkOrange,
             });
             body.Children.Add(new TextBlock
             {
-                Text = ForkStrings.NotCarried(model.UncommittedCount),
+                Text = ForkStrings.LifecycleForkNotCarried(model.UncommittedCount),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 Opacity = 0.8,
             });
@@ -685,18 +685,18 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
 
         if (model.IsSparse)
         {
-            body.Children.Add(new TextBlock { Text = ForkStrings.Sparse, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
+            body.Children.Add(new TextBlock { Text = ForkStrings.LifecycleForkSparse, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
         }
 
-        body.Children.Add(new TextBlock { Text = ForkStrings.ColdBuild, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
+        body.Children.Add(new TextBlock { Text = ForkStrings.LifecycleForkColdBuild, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.8 });
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false, Foreground = Avalonia.Media.Brushes.IndianRed };
-        var progress = new TextBlock { Text = ForkStrings.Running, IsVisible = false };
-        var confirm = DialogFrame.Action(ForkStrings.Confirm);
-        var cancel = DialogFrame.Cancel(ShellStrings.Cancel);
+        var progress = new TextBlock { Text = ForkStrings.LifecycleForkRunning, IsVisible = false };
+        var confirm = DialogFrame.Action(ForkStrings.LifecycleForkConfirm);
+        var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
         body.Children.Add(error);
         body.Children.Add(progress);
         body.Children.Add(DialogFrame.Row(cancel, confirm));
-        var dialog = DialogFrame.Create(ForkStrings.Title, 560, body);
+        var dialog = DialogFrame.Create(ForkStrings.LifecycleForkTitle, 560, body);
 
         void Sync()
         {
@@ -705,7 +705,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             error.Text = model.Error;
             error.IsVisible = !isRunning && !string.IsNullOrEmpty(model.Error);
             confirm.IsEnabled = !isRunning;
-            cancel.Content = isRunning ? HandoverStrings.Stop : ShellStrings.Cancel;
+            cancel.Content = isRunning ? HandoverStrings.LifecycleHandoverStop : ShellStrings.DialogCancel;
             foreach (var control in controls)
             {
                 control.IsEnabled = !isRunning;

@@ -241,14 +241,14 @@ public sealed class TranscriptRoundsTests
         discussed.Complete(new ToolResult([new TextBlock("Scope: Only the diff\nStyle: (discussion requested) pick the tone with me")]));
         Assert.Equal(2, discussed.QuestionItems.Count);
         var question = discussed.QuestionItems[1];
-        Assert.StartsWith(Loc.Instance[QuestionsStrings.TranscriptDiscussingKey], question.Answer, StringComparison.Ordinal);
+        Assert.StartsWith(QuestionsStrings.QuestionsTranscriptDiscussing, question.Answer, StringComparison.Ordinal);
         Assert.Contains("pick the tone with me", question.Answer, StringComparison.Ordinal);
 
         // Dismissed: no question was answered at all, so the card keeps only its status.
         var dismissed = new ToolRowViewModel("ask_user", arguments);
         dismissed.Complete(new ToolResult([new TextBlock("The user dismissed the questions without answering.")]));
         Assert.Empty(dismissed.QuestionItems);
-        Assert.Equal(Loc.Instance[QuestionsStrings.TranscriptDismissedKey], dismissed.QuestionStatusText);
+        Assert.Equal(QuestionsStrings.QuestionsTranscriptDismissed, dismissed.QuestionStatusText);
     }
 
     [Fact]

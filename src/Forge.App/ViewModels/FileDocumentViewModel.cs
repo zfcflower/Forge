@@ -45,7 +45,7 @@ internal sealed partial class FileDocumentViewModel : NotifyingObject
     public string PathDisplay => path;
 
     /// <summary>The file name, or the generic word until a file is loaded; the tab's leading mark is its icon, not a glyph.</summary>
-    public string TabTitle => InspectorStrings.FileTabTitle((fileName ?? Loc.Instance[InspectorStrings.FilesName]) + (IsDirty ? " *" : string.Empty));
+    public string TabTitle => InspectorStrings.FilesTabTitle((fileName ?? InspectorStrings.FilesName) + (IsDirty ? " *" : string.Empty));
 
     public bool IsLoading
     {

@@ -46,23 +46,23 @@ internal sealed partial class ToolRowViewModel
         {
             if (!HasResult)
             {
-                return Loc.Instance[QuestionsStrings.TranscriptPendingKey];
+                return QuestionsStrings.QuestionsTranscriptPending;
             }
 
             var text = Result ?? string.Empty;
             if (string.Equals(text, "cancelled", StringComparison.Ordinal))
             {
-                return Loc.Instance[QuestionsStrings.TranscriptCancelledKey];
+                return QuestionsStrings.QuestionsTranscriptCancelled;
             }
 
             if (text.StartsWith(DismissedPrefix, StringComparison.Ordinal))
             {
-                return Loc.Instance[QuestionsStrings.TranscriptDismissedKey];
+                return QuestionsStrings.QuestionsTranscriptDismissed;
             }
 
             return text.Contains(DiscussionMarker, StringComparison.Ordinal)
-                ? Loc.Instance[QuestionsStrings.TranscriptDiscussingKey]
-                : Loc.Instance[QuestionsStrings.TranscriptAnsweredKey];
+                ? QuestionsStrings.QuestionsTranscriptDiscussing
+                : QuestionsStrings.QuestionsTranscriptAnswered;
         }
     }
 
@@ -92,7 +92,7 @@ internal sealed partial class ToolRowViewModel
         {
             var close = raw.IndexOf(')', StringComparison.Ordinal);
             var note = close >= 0 ? raw[(close + 1)..].Trim() : string.Empty;
-            var label = Loc.Instance[QuestionsStrings.TranscriptDiscussingKey];
+            var label = QuestionsStrings.QuestionsTranscriptDiscussing;
             return note.Length > 0 ? label + ": " + note : label;
         }
 

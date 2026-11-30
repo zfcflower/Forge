@@ -281,8 +281,8 @@ internal sealed class McpServices : IAsyncDisposable
 
         notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.McpFailedTitle,
-            LocText.Literal(state.Name + " · " + (state.NeedsSignIn ? McpSettingsStrings.NeedsSignIn : error)),
+            NotificationsStrings.NotificationsTitleMcpFailedText(),
+            LocText.Literal(state.Name + " · " + (state.NeedsSignIn ? McpSettingsStrings.SettingsMcpRowNeedsSignIn : error)),
             "mcp:" + state.Name);
     }
 

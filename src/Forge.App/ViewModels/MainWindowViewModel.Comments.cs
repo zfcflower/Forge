@@ -82,7 +82,7 @@ internal sealed partial class MainWindowViewModel
         }
 
         var ran = await session
-            .HandMessageAsync(message, LocText.Literal(Loc.Instance[PrCommentsStrings.HandOffOrigin]))
+            .HandMessageAsync(message, LocText.Literal(PrCommentsStrings.PrCommentsHandoffOrigin))
             .ConfigureAwait(true);
         return ran ? ChecksHandOff.Ran : ChecksHandOff.Queued;
     }

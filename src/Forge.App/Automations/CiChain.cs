@@ -395,8 +395,8 @@ internal sealed class CiFailureWatcher
                     await state.SetStateAsync(flag, "1", ct).ConfigureAwait(false);
                     notifications.Notify(
                         NotificationLevel.Warning,
-                        AutomationStrings.CiStoppedTitle,
-                        LocText.Literal(AutomationStrings.CiStoppedBudget(MaxAttempts.ToString(CultureInfo.InvariantCulture))),
+                        AutomationStrings.AutomationsCiStoppedTitleText(),
+                        LocText.Literal(AutomationStrings.AutomationsCiStoppedBudget(MaxAttempts.ToString(CultureInfo.InvariantCulture))),
                         key: flag);
                 }
 
@@ -456,13 +456,13 @@ internal sealed class CiChainRunner : IAutomationRunner
         var detail = CiDetail.Parse(run.Detail);
         if (detail is null || run.TargetSessionId is null)
         {
-            return AutomationRunOutcome.Skipped(AutomationStrings.NoTargetText);
+            return AutomationRunOutcome.Skipped(AutomationStrings.AutomationsRunNoTarget);
         }
 
         var session = await sessions.GetSessionAsync(run.TargetSessionId, ct).ConfigureAwait(false);
         if (session is not { Status: SessionStatus.Active } || string.IsNullOrEmpty(session.WorktreePath))
         {
-            return AutomationRunOutcome.Skipped(AutomationStrings.NoTargetText);
+            return AutomationRunOutcome.Skipped(AutomationStrings.AutomationsRunNoTarget);
         }
 
         var worktree = session.WorktreePath;
@@ -470,7 +470,7 @@ internal sealed class CiChainRunner : IAutomationRunner
         var failed = checks.Success && checks.Value is { } snapshot ? CiState.Failed(snapshot) : [];
         if (failed.Count == 0)
         {
-            return AutomationRunOutcome.Skipped(AutomationStrings.CiChecksGone);
+            return AutomationRunOutcome.Skipped(AutomationStrings.AutomationsCiChecksGone);
         }
 
         var signature = CiState.Signature(failed);
@@ -484,16 +484,16 @@ internal sealed class CiChainRunner : IAutomationRunner
                 StringComparison.Ordinal))
         {
             // The failing head is the very commit we pushed for these checks: a second attempt would only repeat itself.
-            Stopped(run.Id, AutomationStrings.CiStoppedSameFailure);
-            return AutomationRunOutcome.Failed(AutomationStrings.CiStoppedSameFailure);
+            Stopped(run.Id, AutomationStrings.AutomationsCiStoppedSameFailure);
+            return AutomationRunOutcome.Failed(AutomationStrings.AutomationsCiStoppedSameFailure);
         }
 
         var failures = await BuildFailureReportAsync(worktree, failed, ct).ConfigureAwait(false);
 
         notifications.Notify(
             NotificationLevel.Warning,
-            AutomationStrings.CiFailedTitle,
-            AutomationStrings.CiAnalysingBody(prText, session.Title, failed.Count.ToString(CultureInfo.InvariantCulture)),
+            AutomationStrings.AutomationsCiFailedTitleText(),
+            AutomationStrings.AutomationsCiAnalysingBodyText(prText, session.Title, failed.Count.ToString(CultureInfo.InvariantCulture)),
             key: "ci.failed:" + run.Id);
 
         var prompts = await AutomationPrompts.ResolveAsync(templates, sessions, session.Id, ct).ConfigureAwait(false);
@@ -535,8 +535,8 @@ internal sealed class CiChainRunner : IAutomationRunner
         {
             notifications.Notify(
                 NotificationLevel.Info,
-                AutomationStrings.CiFailedTitle,
-                AutomationStrings.CiNoFixBody(session.Title),
+                AutomationStrings.AutomationsCiFailedTitleText(),
+                AutomationStrings.AutomationsCiNoFixBodyText(session.Title),
                 key: "ci.nofix:" + run.Id);
             return AutomationRunOutcome.Completed();
         }
@@ -545,7 +545,7 @@ internal sealed class CiChainRunner : IAutomationRunner
         if (string.IsNullOrWhiteSpace(branch)
             || string.Equals(branch, detail.BaseBranch, StringComparison.Ordinal))
         {
-            var text = AutomationStrings.CiStoppedBaseBranch(detail.BaseBranch);
+            var text = AutomationStrings.AutomationsCiStoppedBaseBranch(detail.BaseBranch);
             Stopped(run.Id, text);
             return AutomationRunOutcome.Failed(text);
         }
@@ -554,8 +554,8 @@ internal sealed class CiChainRunner : IAutomationRunner
         {
             notifications.Notify(
                 NotificationLevel.Info,
-                AutomationStrings.CiFailedTitle,
-                AutomationStrings.CiNotPushedBody(session.Title),
+                AutomationStrings.AutomationsCiFailedTitleText(),
+                AutomationStrings.AutomationsCiNotPushedBodyText(session.Title),
                 key: "ci.notpushed:" + run.Id);
             return AutomationRunOutcome.Completed();
         }
@@ -565,8 +565,8 @@ internal sealed class CiChainRunner : IAutomationRunner
             // The head branch lives in the contributor's fork; pushing to origin would create a stray branch there instead.
             notifications.Notify(
                 NotificationLevel.Info,
-                AutomationStrings.CiFailedTitle,
-                AutomationStrings.CiNotPushedForkBody(session.Title),
+                AutomationStrings.AutomationsCiFailedTitleText(),
+                AutomationStrings.AutomationsCiNotPushedForkBodyText(session.Title),
                 key: "ci.notpushed:" + run.Id);
             return AutomationRunOutcome.Completed();
         }
@@ -575,8 +575,8 @@ internal sealed class CiChainRunner : IAutomationRunner
         if (!push.Success)
         {
             var text = push.Refusal == CiPushRefusal.None
-                ? AutomationStrings.CiStoppedPushFailed(push.Error ?? string.Empty)
-                : AutomationStrings.CiStoppedUnsafePush(AutomationStrings.CiRefusal(push.Refusal, branch));
+                ? AutomationStrings.AutomationsCiStoppedPushFailed(push.Error ?? string.Empty)
+                : AutomationStrings.AutomationsCiStoppedUnsafePush(AutomationStrings.CiRefusal(push.Refusal, branch));
             Stopped(run.Id, text);
             return AutomationRunOutcome.Failed(text);
         }
@@ -584,8 +584,8 @@ internal sealed class CiChainRunner : IAutomationRunner
         await state.SetStateAsync(lastFixKey, CiState.LastFixValue(after ?? string.Empty, signature), ct).ConfigureAwait(false);
         notifications.Notify(
             NotificationLevel.Success,
-            AutomationStrings.CiPushedTitle,
-            AutomationStrings.CiPushedBody(branch),
+            AutomationStrings.AutomationsCiPushedTitleText(),
+            AutomationStrings.AutomationsCiPushedBodyText(branch),
             key: "ci.pushed:" + run.Id);
         return AutomationRunOutcome.Completed();
     }
@@ -598,7 +598,7 @@ internal sealed class CiChainRunner : IAutomationRunner
     private void Stopped(string runId, string text) =>
         notifications.Notify(
             NotificationLevel.Warning,
-            AutomationStrings.CiStoppedTitle,
+            AutomationStrings.AutomationsCiStoppedTitleText(),
             LocText.Literal(text),
             key: "ci.stopped:" + runId);
 
@@ -638,7 +638,7 @@ internal sealed class CiChainRunner : IAutomationRunner
                 }
                 else
                 {
-                    body = AutomationStrings.CiLogUnavailable(log.Status.Message);
+                    body = AutomationStrings.AutomationsCiLogUnavailable(log.Status.Message);
                 }
 
                 var room = MaxTotalChars - report.Length;

@@ -89,7 +89,7 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
     /// <summary>The start-point trigger: the chosen branch's own name, or the placeholder while none is available.</summary>
     public string BaseBranchLabel => Picker.SelectedBranchName is { Length: > 0 } name
         ? name
-        : ProjectStrings.NewBranchBasePlaceholder;
+        : ProjectStrings.ProjectNewBranchBasePlaceholder;
 
     /// <summary>
     /// True only for a name git accepts that no local branch already uses, once the start point is known; with the sparse
@@ -386,14 +386,14 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
     private void RefreshHint()
     {
         Hint = isLoadingBranches
-            ? ProjectStrings.NewBranchLoading
+            ? ProjectStrings.ProjectNewBranchLoading
             : Picker.SelectedBranch is null
-                ? ProjectStrings.NewBranchNoBase
+                ? ProjectStrings.ProjectNewBranchNoBase
                 : nameState switch
                 {
-                    NameState.Required => ProjectStrings.NewBranchNameRequired,
-                    NameState.Invalid => ProjectStrings.NewBranchNameInvalid,
-                    NameState.Taken => ProjectStrings.NewBranchNameTaken,
+                    NameState.Required => ProjectStrings.ProjectNewBranchNameRequired,
+                    NameState.Invalid => ProjectStrings.ProjectNewBranchNameInvalid,
+                    NameState.Taken => ProjectStrings.ProjectNewBranchNameTaken,
                     _ => SparseHint(),
                 };
         OnPropertyChanged(nameof(CanCreate));
@@ -404,10 +404,10 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
         ? null
         : sparseState switch
         {
-            SparseState.Loading => TreeMenuStrings.SparseLoading,
-            SparseState.Failed => TreeMenuStrings.SparseLoadFailed(sparseError ?? string.Empty),
-            SparseState.Loaded when SparseDirectories.Count == 0 => TreeMenuStrings.SparseNoDirectories,
-            SparseState.Loaded when !SparseDirectories.Any(static option => option.IsSelected) => TreeMenuStrings.SparseNoneSelected,
+            SparseState.Loading => TreeMenuStrings.LifecycleSparseLoading,
+            SparseState.Failed => TreeMenuStrings.LifecycleSparseLoadFailed(sparseError ?? string.Empty),
+            SparseState.Loaded when SparseDirectories.Count == 0 => TreeMenuStrings.LifecycleSparseNoDirectories,
+            SparseState.Loaded when !SparseDirectories.Any(static option => option.IsSelected) => TreeMenuStrings.LifecycleSparseNoneSelected,
             _ => null,
         };
 

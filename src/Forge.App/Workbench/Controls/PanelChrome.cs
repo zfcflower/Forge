@@ -506,7 +506,7 @@ internal sealed partial class PanelChrome : TemplatedControl
 
         CloseVisible = layout is not null && model.Id == WorkbenchIds.PreviewTabs && layout.PreviewTabs.IsVisible;
         CloseIcon = WorkbenchIcons.Find(this, "IconClose");
-        CloseTooltip = ShellStrings.Close;
+        CloseTooltip = ShellStrings.WindowClose;
         CloseAutomationId = "panel-" + model.Id + "-close";
 
         PinVisible = model.CanPin;
@@ -519,7 +519,7 @@ internal sealed partial class PanelChrome : TemplatedControl
         MinimizeVisible = fixedMinimize || (model.CanMinimize && !IsDrawerContent);
         FloatVisible = !model.IsFloating && group?.ActiveTab is not null;
         FloatIcon = WorkbenchIcons.Find(this, "IconWindowExternal");
-        FloatTooltip = ShellStrings.Float;
+        FloatTooltip = ShellStrings.WorkbenchFloat;
         FloatAutomationId = "panel-" + model.Id + "-float";
         PinAutomationId = "panel-" + model.Id + "-pin";
         MinimizeAutomationId = "panel-" + model.Id + "-minimize";
@@ -536,20 +536,20 @@ internal sealed partial class PanelChrome : TemplatedControl
         }
 
         var layout = Layout;
-        CoverTooltip = layout?.IsPreviewCoveringMain == true ? ShellStrings.Uncover : ShellStrings.Cover;
+        CoverTooltip = layout?.IsPreviewCoveringMain == true ? ShellStrings.WorkbenchUncover : ShellStrings.WorkbenchCover;
 
         // One button, one word: the pin shows the state (solid = docked, outline = auto-hidden), the tooltip names the
         // action the region takes.
         var autoHidden = layout?.GetRegion(model.Region).IsAutoHidden == true;
         PinIcon = WorkbenchIcons.Find(this, autoHidden ? "IconPin" : "IconPinSolid");
-        PinTooltip = ShellStrings.AutoHide;
+        PinTooltip = ShellStrings.WorkbenchAutoHide;
 
         var minimized = model.IsMinimized;
-        EmptyText = ShellStrings.BottomGroupEmpty;
+        EmptyText = ShellStrings.WorkbenchBottomGroupEmpty;
         // The restore glyph is the same FIS arrow_maximize_vertical the files panel's "expand all" draws, so the one shape
         // lives in one key rather than being copied a second time under a panel-specific name.
         MinimizeIcon = WorkbenchIcons.Find(this, minimized ? "IconArrowMaximizeVertical" : "IconMinimize");
-        MinimizeTooltip = minimized ? ShellStrings.RestorePanel : ShellStrings.MinimizePanel;
+        MinimizeTooltip = minimized ? ShellStrings.WorkbenchRestorePanel : ShellStrings.WorkbenchMinimizePanel;
         PseudoClasses.Set(":minimized", minimized);
     }
 

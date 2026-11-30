@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Forge.App.Localization;
 
 namespace Forge.App.Views;
 
@@ -84,7 +85,7 @@ internal static class NumberField
             return true;
         }
 
-        var separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
+        var separator = Loc.Instance.NumberFormat.NumberDecimalSeparator;
         var index = allowNegative && text[0] == '-' ? 1 : 0;
         var separators = 0;
         for (; index < text.Length; index++)

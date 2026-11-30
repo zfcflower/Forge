@@ -124,13 +124,13 @@ public sealed class ComposerHistoryTests : IDisposable
         // Local-time stamps, because the row shows local time: a UTC one would be shifted by this machine's offset.
         var now = new DateTimeOffset(new DateTime(2026, 1, 2, 18, 0, 0, DateTimeKind.Local));
 
-        Assert.Equal(Loc.Instance[ComposerHistoryStrings.JustNowKey], ComposerHistoryStrings.Relative(now.AddSeconds(-20), now));
+        Assert.Equal(ComposerHistoryStrings.SessionHistoryJustNow, ComposerHistoryStrings.Relative(now.AddSeconds(-20), now));
         Assert.Equal(
-            Loc.Instance.Format(ComposerHistoryStrings.MinutesAgoKey, 5),
+            ComposerHistoryStrings.SessionHistoryMinutesAgo(5),
             ComposerHistoryStrings.Relative(now.AddMinutes(-5), now));
         Assert.Equal("17:00", ComposerHistoryStrings.Relative(now.AddHours(-1), now));
         Assert.Equal(
-            Loc.Instance.Format(ComposerHistoryStrings.YesterdayKey, "09:30"),
+            ComposerHistoryStrings.SessionHistoryYesterday("09:30"),
             ComposerHistoryStrings.Relative(new DateTimeOffset(new DateTime(2026, 1, 1, 9, 30, 0, DateTimeKind.Local)), now));
         Assert.Equal(
             "12-20 09:30",
@@ -272,7 +272,7 @@ public sealed class ComposerHistoryTests : IDisposable
         Assert.InRange(y, 0, 40);
         Assert.Contains(
             window.GetVisualDescendants().OfType<Button>(),
-            button => AutomationProperties.GetName(button) == TranscriptScrollStrings.Follow && button.IsVisible);
+            button => AutomationProperties.GetName(button) == TranscriptScrollStrings.TranscriptFollow && button.IsVisible);
         Assert.False(trigger.Flyout!.IsOpen);
 
         session.Dispose();

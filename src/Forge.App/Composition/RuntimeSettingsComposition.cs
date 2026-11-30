@@ -36,7 +36,7 @@ internal static class RuntimeSettingsComposition
         SectionViewTemplate.Register<AgentsSettingsSectionViewModel>(static () => new AgentsSettingsSectionView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.Agents,
-            AgentSettingsStrings.AgentsSectionTitleKey,
+            AgentSettingsStrings.Keys.AgentsSection,
             SettingsSectionIds.AgentsOrder,
             new AgentsSettingsSectionViewModel(preferences),
             SettingsGroups.Agent,
@@ -45,7 +45,7 @@ internal static class RuntimeSettingsComposition
         SectionViewTemplate.Register<IdleArchiveSettingsSectionViewModel>(static () => new IdleArchiveSettingsSectionView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.IdleArchive,
-            AgentSettingsStrings.IdleArchiveSectionTitleKey,
+            AgentSettingsStrings.Keys.IdleArchiveSection,
             SettingsSectionIds.IdleArchiveOrder,
             new IdleArchiveSettingsSectionViewModel(preferences),
             SettingsGroups.System,
@@ -60,7 +60,7 @@ internal static class RuntimeSettingsComposition
         SectionViewTemplate.Register<NotificationPermissionSettingsViewModel>(static () => new NotificationPermissionSettingsView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.NotificationPermission,
-            NotificationsStrings.PermissionSectionTitle,
+            NotificationsStrings.Keys.NotificationsPermissionSection,
             SettingsSectionIds.NotificationPermissionOrder,
             new NotificationPermissionSettingsViewModel(preferences, guide),
             SettingsGroups.System,

@@ -149,7 +149,7 @@ internal static class TreeMenu
             TreeRowKind.Workspace => Workspace(row),
             TreeRowKind.RecycledWorkspace =>
             [
-                Gate(TreeMenuKey.RestoreWorkspace, row.Operating ? HandoverStrings.BusyWorkspaceOperating : null),
+                Gate(TreeMenuKey.RestoreWorkspace, row.Operating ? HandoverStrings.LifecycleHandoverBusyWorkspaceOperating : null),
             ],
             TreeRowKind.ActiveSession => ActiveSession(row),
             // A session the user opened under a root stands beside it: it is renamed and archived here, and promoted to the
@@ -203,7 +203,7 @@ internal static class TreeMenu
         var entries = First(row);
         entries.Add(TreeMenuEntry.Divider);
         AddAbort(entries, row);
-        entries.Add(Gate(TreeMenuKey.Reveal, row.DirectoryMissing ? LifecycleStrings.DirectoryMissing : null));
+        entries.Add(Gate(TreeMenuKey.Reveal, row.DirectoryMissing ? LifecycleStrings.LifecycleDirectoryMissing : null));
         AddOpenInVsCode(entries, row);
         return entries;
     }
@@ -215,7 +215,7 @@ internal static class TreeMenu
         if (row.DirectoryMissing)
         {
             // 5.3 "目录缺失": everything else goes; reveal stays disabled, and removal takes the missing-directory branch of 7.3.
-            entries.Add(Gate(TreeMenuKey.Reveal, LifecycleStrings.DirectoryMissing));
+            entries.Add(Gate(TreeMenuKey.Reveal, LifecycleStrings.LifecycleDirectoryMissing));
             entries.Add(TreeMenuEntry.Divider);
             entries.Add(Gate(TreeMenuKey.RemoveWorkspace, OperationBlock(row)));
             return entries;
@@ -243,7 +243,7 @@ internal static class TreeMenu
         // Hidden, not disabled, where it cannot exist: the default branch, a HEAD that is not on a branch, no branch known.
         if (row.HasBranch && !row.IsDefaultBranch && !row.HeadOffBranch)
         {
-            entries.Add(Gate(TreeMenuKey.RenameBranch, waits ?? (row.MergeOrRebase ? TreeMenuStrings.MergeOrRebase : null)));
+            entries.Add(Gate(TreeMenuKey.RenameBranch, waits ?? (row.MergeOrRebase ? TreeMenuStrings.LifecycleMenuReasonMergeOrRebase : null)));
         }
 
         entries.Add(new(TreeMenuKey.Reveal));
@@ -258,22 +258,22 @@ internal static class TreeMenu
     /// and the agent session hangs under whichever root is active.</summary>
     private static List<TreeMenuEntry> First(TreeRowState row)
     {
-        var block = row.DirectoryMissing ? LifecycleStrings.DirectoryMissing : row.StaleReason ?? WorkspaceBlock(row);
-        var warning = row.HeadOffBranch ? TreeMenuStrings.HeadWarning : null;
+        var block = row.DirectoryMissing ? LifecycleStrings.LifecycleDirectoryMissing : row.StaleReason ?? WorkspaceBlock(row);
+        var warning = row.HeadOffBranch ? TreeMenuStrings.LifecycleMenuWarningHeadNotOnBranch : null;
         if (row.SessionTitle is null)
         {
             var empty = new List<TreeMenuEntry>(3)
             {
                 Gate(TreeMenuKey.NewSession, block, isDefault: true) with { Warning = warning },
                 // An agent session hangs under an active root session; without one there is nothing to attach it to.
-                Gate(TreeMenuKey.NewAgentSession, block ?? AgentSessionStrings.NoRoot),
+                Gate(TreeMenuKey.NewAgentSession, block ?? AgentSessionStrings.AgentSessionReasonNoRoot),
             };
 
             // A workspace without a session can still be forked: the new branch records the source branch, which is how a
             // workspace that lost its sessions keeps its fork relation.
             if (row.InRepository)
             {
-                empty.Add(Gate(TreeMenuKey.Fork, block ?? (row.HeadOffBranch ? TreeMenuStrings.HeadNotOnBranch : null)));
+                empty.Add(Gate(TreeMenuKey.Fork, block ?? (row.HeadOffBranch ? TreeMenuStrings.LifecycleMenuReasonHeadNotOnBranch : null)));
             }
 
             return empty;
@@ -291,7 +291,7 @@ internal static class TreeMenu
         };
         if (row.InRepository)
         {
-            var forkReason = block ?? (row.HeadOffBranch ? TreeMenuStrings.HeadNotOnBranch : null);
+            var forkReason = block ?? (row.HeadOffBranch ? TreeMenuStrings.LifecycleMenuReasonHeadNotOnBranch : null);
             entries.Add(Gate(TreeMenuKey.Fork, forkReason, isDefault: replaceReason is not null));
         }
 
@@ -346,7 +346,7 @@ internal static class TreeMenu
     {
         if (row.Conflicted)
         {
-            entries.Add(Gate(TreeMenuKey.AbortMerge, row.Operating ? HandoverStrings.BusyWorkspaceOperating : null));
+            entries.Add(Gate(TreeMenuKey.AbortMerge, row.Operating ? HandoverStrings.LifecycleHandoverBusyWorkspaceOperating : null));
         }
     }
 
@@ -364,15 +364,15 @@ internal static class TreeMenu
 
     /// <summary>The states that stop every entry of a row: handing over, an operation, a merge conflict (5.3).</summary>
     private static string? WorkspaceBlock(TreeRowState row) =>
-        row.HandingOver ? HandoverStrings.BusyHandingOver
-        : row.Operating ? HandoverStrings.BusyWorkspaceOperating
-        : row.Conflicted ? HandoverStrings.BusyMergeConflict
+        row.HandingOver ? HandoverStrings.LifecycleHandoverBusyHandingOver
+        : row.Operating ? HandoverStrings.LifecycleHandoverBusyWorkspaceOperating
+        : row.Conflicted ? HandoverStrings.LifecycleHandoverBusyMergeConflict
         : null;
 
     /// <summary>Removal of a missing directory only waits for an operation or a handover, not for a conflict git cannot see.</summary>
     private static string? OperationBlock(TreeRowState row) =>
-        row.HandingOver ? HandoverStrings.BusyHandingOver
-        : row.Operating ? HandoverStrings.BusyWorkspaceOperating
+        row.HandingOver ? HandoverStrings.LifecycleHandoverBusyHandingOver
+        : row.Operating ? HandoverStrings.LifecycleHandoverBusyWorkspaceOperating
         : null;
 
     private static string? BusyReason(TreeRowState row) =>
@@ -406,26 +406,26 @@ internal static class TreeMenu
     /// <summary>The label of an entry, in the current language; the fork entries name the row's source branch.</summary>
     public static string Header(TreeMenuKey key, TreeRowState row) => key switch
     {
-        TreeMenuKey.NewWorkspace => ProjectStrings.NewWorkspace,
-        TreeMenuKey.LinkWorkspace => TreeMenuStrings.LinkWorkspace,
-        TreeMenuKey.RenameProject => TreeMenuStrings.RenameProject,
-        TreeMenuKey.Reveal => ProjectStrings.RevealInExplorer,
-        TreeMenuKey.OpenInVsCode => ProjectStrings.OpenInVsCode,
-        TreeMenuKey.CloseProject => RemovalStrings.MenuCloseProject,
-        TreeMenuKey.NewSession => ProjectStrings.NewSession,
-        TreeMenuKey.NewAgentSession => AgentSessionStrings.MenuNew,
-        TreeMenuKey.Fork => ForkStrings.MenuFork,
-        TreeMenuKey.MergeBack => ForkStrings.MenuMergeBack(row.ForkOfBranch ?? string.Empty),
-        TreeMenuKey.Sync => ForkStrings.MenuSync(row.ForkOfBranch ?? string.Empty),
-        TreeMenuKey.AbortMerge => ForkStrings.MenuAbort,
-        TreeMenuKey.RenameBranch => TreeMenuStrings.RenameBranch,
-        TreeMenuKey.RemoveWorkspace => RemovalStrings.MenuRemoveWorkspace,
-        TreeMenuKey.RestoreWorkspace => RemovalStrings.MenuRestoreWorkspace,
-        TreeMenuKey.RenameSession => ProjectStrings.Rename,
-        TreeMenuKey.Archive => ProjectStrings.Archive,
-        TreeMenuKey.Promote => ProjectStrings.PromoteToMain,
-        TreeMenuKey.RemoveSession => RemovalStrings.MenuRemoveSession,
-        TreeMenuKey.Restore => RemovalStrings.MenuRestoreSession,
+        TreeMenuKey.NewWorkspace => ProjectStrings.ProjectNewWorkspace,
+        TreeMenuKey.LinkWorkspace => TreeMenuStrings.LifecycleMenuLinkWorkspace,
+        TreeMenuKey.RenameProject => TreeMenuStrings.LifecycleMenuRenameProject,
+        TreeMenuKey.Reveal => ProjectStrings.ProjectReveal,
+        TreeMenuKey.OpenInVsCode => ProjectStrings.ProjectOpenVscode,
+        TreeMenuKey.CloseProject => RemovalStrings.LifecycleCloseMenu,
+        TreeMenuKey.NewSession => ProjectStrings.ProjectNewSession,
+        TreeMenuKey.NewAgentSession => AgentSessionStrings.AgentSessionMenuNew,
+        TreeMenuKey.Fork => ForkStrings.LifecycleForkMenu,
+        TreeMenuKey.MergeBack => ForkStrings.LifecycleMergeMenuMergeBack(row.ForkOfBranch ?? string.Empty),
+        TreeMenuKey.Sync => ForkStrings.LifecycleMergeMenuSync(row.ForkOfBranch ?? string.Empty),
+        TreeMenuKey.AbortMerge => ForkStrings.LifecycleMergeMenuAbort,
+        TreeMenuKey.RenameBranch => TreeMenuStrings.LifecycleMenuRenameBranch,
+        TreeMenuKey.RemoveWorkspace => RemovalStrings.LifecycleRemoveMenuWorkspace,
+        TreeMenuKey.RestoreWorkspace => RemovalStrings.LifecycleRestoreMenuWorkspace,
+        TreeMenuKey.RenameSession => ProjectStrings.ProjectRename,
+        TreeMenuKey.Archive => ProjectStrings.ProjectArchive,
+        TreeMenuKey.Promote => ProjectStrings.ProjectPromoteToMain,
+        TreeMenuKey.RemoveSession => RemovalStrings.LifecycleRemoveMenuSession,
+        TreeMenuKey.Restore => RemovalStrings.LifecycleRestoreMenuSession,
         _ => "-",
     };
 }
@@ -451,7 +451,7 @@ internal sealed class TreeMenuItemViewModel
                     && (runnable || (Kinds.Count > 0 && Kinds.Any(static kind => kind.IsEnabled && kind.Command is not null)));
         Tip = IsSeparator ? null
             : IsEnabled ? entry.Warning
-            : entry.IsEnabled ? TreeMenuStrings.Unavailable
+            : entry.IsEnabled ? TreeMenuStrings.LifecycleMenuReasonUnavailable
             : entry.Reason;
     }
 

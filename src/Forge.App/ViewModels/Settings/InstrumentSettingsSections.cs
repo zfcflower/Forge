@@ -38,10 +38,10 @@ internal sealed record InstrumentRow(string Title, string Detail, string Trailin
     /// </summary>
     public string ScopeText => Scope switch
     {
-        SkillScope.BuiltIn => Loc.Instance[PromptsStrings.ScopeBuiltInKey],
-        SkillScope.Global => Loc.Instance[PromptsStrings.ScopeGlobalKey],
-        SkillScope.Project => Loc.Instance[PromptsStrings.ScopeProjectKey],
-        SkillScope.Product => Loc.Instance[InstrumentsStrings.SkillsScopeProductKey],
+        SkillScope.BuiltIn => PromptsStrings.PromptsScopeBuiltIn,
+        SkillScope.Global => PromptsStrings.PromptsScopeGlobal,
+        SkillScope.Project => PromptsStrings.PromptsScopeProject,
+        SkillScope.Product => InstrumentsStrings.SettingsSkillsScopeProduct,
         _ => string.Empty,
     };
 }
@@ -121,7 +121,7 @@ internal abstract class InstrumentSettingsSectionViewModel : ObservableObject, I
 /// <summary>The <c>approvals</c> section: every plugin version the approval engine has a record for.</summary>
 internal sealed class ApprovalsSettingsSectionViewModel(AppComposition composition) : InstrumentSettingsSectionViewModel
 {
-    protected override string HintText => InstrumentsStrings.ApprovalsSectionHint;
+    protected override string HintText => InstrumentsStrings.SettingsApprovalsHint;
 
     public override void Reload()
     {
@@ -159,7 +159,7 @@ internal sealed class ApprovalsSettingsSectionViewModel(AppComposition compositi
                 record.PluginId + " · " + record.Version,
                 record.Status.ToString(),
                 TextFormat.ShortStamp(record.UpdatedAt))),
-            unavailable ? InstrumentsStrings.ApprovalsSectionUnavailable : InstrumentsStrings.ApprovalsSectionEmpty);
+            unavailable ? InstrumentsStrings.SettingsApprovalsUnavailable : InstrumentsStrings.SettingsApprovalsEmpty);
     }
 }
 
@@ -169,7 +169,7 @@ internal sealed class ApprovalsSettingsSectionViewModel(AppComposition compositi
 /// </summary>
 internal sealed class SkillsSettingsSectionViewModel(AppComposition composition) : InstrumentSettingsSectionViewModel
 {
-    protected override string HintText => InstrumentsStrings.SkillsSectionHint;
+    protected override string HintText => InstrumentsStrings.SettingsSkillsHint;
 
     public override void Reload()
     {
@@ -207,6 +207,6 @@ internal sealed class SkillsSettingsSectionViewModel(AppComposition composition)
 
         Replace(
             skills.Select(Row),
-            InstrumentsStrings.SkillsSectionEmpty);
+            InstrumentsStrings.SettingsSkillsEmpty);
     }
 }

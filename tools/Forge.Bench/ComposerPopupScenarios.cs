@@ -274,7 +274,6 @@ internal static class ComposerPopupScenarios
                 try
                 {
                     Forge.App.Program.BuildAvaloniaApp().SetupWithoutStarting();
-                    Loc.EnsureRegistered();
                     var services = new ProviderServices(Path.Combine(data, "settings.json"), data, new HttpClient());
                     var workspace = fixtures.Workspace.DirectoryAt("composer/workspace");
                     ComposerViewModel NewComposer() => new(

@@ -132,7 +132,7 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
         AddHeaderCommand = new RelayCommand(AddHeaderRow);
     }
 
-    public string Title => isNew ? McpSettingsStrings.EditorTitleAdd : McpSettingsStrings.EditorTitleEdit(nameText);
+    public string Title => isNew ? McpSettingsStrings.SettingsMcpEditorTitleAdd : McpSettingsStrings.SettingsMcpEditorTitleEdit(nameText);
 
     /// <summary>True while the name being saved is one the other file already lists: the entry would shadow it (or be shadowed).</summary>
     public bool HasShadowWarning
@@ -162,11 +162,9 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
 
     /// <summary>Which file wins, in the current language.</summary>
     public string ShadowWarningText => HasShadowWarning
-        ? Loc.Instance[
-            saveToProject
-                ? McpSettingsStrings.EditorShadowedByProjectKey
-                : McpSettingsStrings.EditorShadowedByGlobalKey]
-        : string.Empty;
+        ?             saveToProject
+                ? McpSettingsStrings.SettingsMcpEditorShadowedByProject
+                : McpSettingsStrings.SettingsMcpEditorShadowedByGlobal        : string.Empty;
 
     public string Name
     {
@@ -366,7 +364,7 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
 
         if (timeoutInvalid)
         {
-            lines.Add(McpSettingsStrings.ValidationTimeoutNumber);
+            lines.Add(McpSettingsStrings.SettingsMcpValidationTimeoutNumber);
         }
 
         Issues.Clear();

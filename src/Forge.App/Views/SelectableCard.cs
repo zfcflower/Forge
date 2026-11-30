@@ -521,13 +521,13 @@ internal sealed class SelectableCard : Border
 
         copyItem = new MenuItem
         {
-            Header = Loc.Instance[ChatStrings.SelectionCopy],
+            Header = ChatStrings.ChatSelectionCopy,
             InputGesture = new KeyGesture(Key.C, KeyModifiers.Control),
         };
         copyItem.Click += (_, _) => CopyFromMenu();
         selectAllItem = new MenuItem
         {
-            Header = Loc.Instance[ChatStrings.SelectionSelectAll],
+            Header = ChatStrings.ChatSelectionSelectAll,
             InputGesture = new KeyGesture(Key.A, KeyModifiers.Control),
         };
         selectAllItem.Click += (_, _) => SelectAll();
@@ -538,8 +538,8 @@ internal sealed class SelectableCard : Border
         menu.Opening += (_, _) =>
         {
             // Re-read the labels: a card lives long, and the language may change while its menu instance does not.
-            copyItem.Header = Loc.Instance[ChatStrings.SelectionCopy];
-            selectAllItem.Header = Loc.Instance[ChatStrings.SelectionSelectAll];
+            copyItem.Header = ChatStrings.ChatSelectionCopy;
+            selectAllItem.Header = ChatStrings.ChatSelectionSelectAll;
             copyItem.IsEnabled = SelectedText() is { Length: > 0 } || contextBlock?.SelectedText is { Length: > 0 };
             selectAllItem.IsEnabled = range.Count > 0;
         };

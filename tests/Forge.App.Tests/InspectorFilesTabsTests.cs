@@ -31,7 +31,7 @@ public sealed class InspectorFilesTabsTests
         Assert.False(chrome.ShowTitle);
         var strip = StripOf(chrome, layout.InspectorFiles);
         Assert.Equal(
-            [ShellStrings.FilesTitle, InspectorStrings.ArtifactsTitle],
+            [ShellStrings.WorkbenchFiles, InspectorStrings.ArtifactsTitle],
             HeadersOf(strip).Select(header => header.Model!.Title));
         Assert.Same(files, chrome.Body);
 

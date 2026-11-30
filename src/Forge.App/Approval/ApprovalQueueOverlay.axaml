@@ -29,15 +29,15 @@
                      ToolTip.Tip="{Binding SessionTitle}" />
 
           <Grid ColumnDefinitions="70,*" Margin="0,4,0,0">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.Name], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.tool.name], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding ToolName}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.SideEffect], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.tool.sideEffect], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Grid.Column="1" Classes="caption" Text="{Binding SideEffectText}" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.WorkingDirectory], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.tool.workingDirectory], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Grid.Column="1"
                        Classes="caption"
                        Text="{Binding WorkingDirectory}"
@@ -47,36 +47,36 @@
 
           <StackPanel Spacing="2" Margin="0,4,0,0" IsVisible="{Binding HasMcpServer}">
             <Grid ColumnDefinitions="70,*">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpServer], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpServer], Source={x:Static loc:Loc.Instance}}" />
               <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding McpServerName}" TextWrapping="Wrap" />
             </Grid>
             <Grid ColumnDefinitions="70,*">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpTransport], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpTransport], Source={x:Static loc:Loc.Instance}}" />
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding McpTransportText}" />
             </Grid>
             <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasMcpCommand}">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpCommand], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpCommand], Source={x:Static loc:Loc.Instance}}" />
               <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding McpCommandLine}" TextWrapping="Wrap" />
             </Grid>
             <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasMcpWorkingDirectory}">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpWorkingDirectory], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpWorkingDirectory], Source={x:Static loc:Loc.Instance}}" />
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding McpWorkingDirectory}" TextWrapping="Wrap" />
             </Grid>
             <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasMcpUrl}">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpUrl], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpUrl], Source={x:Static loc:Loc.Instance}}" />
               <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding McpUrl}" TextWrapping="Wrap" />
             </Grid>
             <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasMcpEnvKeys}">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpEnvKeys], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpEnvKeys], Source={x:Static loc:Loc.Instance}}" />
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding McpEnvKeysText}" TextWrapping="Wrap" />
             </Grid>
             <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasMcpHeaderKeys}">
-              <TextBlock Classes="caption" Text="{Binding [Extensions.Tool.McpHeaderKeys], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="caption" Text="{Binding [extensions.tool.mcpHeaderKeys], Source={x:Static loc:Loc.Instance}}" />
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding McpHeaderKeysText}" TextWrapping="Wrap" />
             </Grid>
             <TextBlock Classes="caption"
                        IsVisible="{Binding McpHidesValues}"
-                       Text="{Binding [Extensions.Tool.McpKeysOnly], Source={x:Static loc:Loc.Instance}}" />
+                       Text="{Binding [extensions.tool.mcpKeysOnly], Source={x:Static loc:Loc.Instance}}" />
             <Button Classes="link"
                     HorizontalAlignment="Left"
                     IsVisible="{Binding CanRevokeRemembered}"
@@ -92,7 +92,7 @@
           <TextBlock Classes="caption"
                      Margin="0,4,0,0"
                      IsVisible="{Binding HasScript}"
-                     Text="{Binding [Extensions.Tool.Script], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [extensions.tool.script], Source={x:Static loc:Loc.Instance}}" />
           <ScrollViewer MaxHeight="220"
                         IsVisible="{Binding HasScript}"
                         VerticalScrollBarVisibility="Auto"
@@ -106,7 +106,7 @@
           <TextBlock Classes="caption"
                      Margin="0,4,0,0"
                      IsVisible="{Binding IsArgumentsVisible}"
-                     Text="{Binding [Extensions.Tool.Arguments], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [extensions.tool.arguments], Source={x:Static loc:Loc.Instance}}" />
           <ScrollViewer MaxHeight="220"
                         IsVisible="{Binding IsArgumentsVisible}"
                         VerticalScrollBarVisibility="Auto"
@@ -122,7 +122,7 @@
                   Command="{Binding ToggleArgumentsCommand}"
                   Content="{Binding ArgumentsToggleText}"
                   AutomationProperties.AutomationId="approval-arguments-toggle"
-                  AutomationProperties.Name="{Binding [Extensions.Tool.Arguments], Source={x:Static loc:Loc.Instance}}" />
+                  AutomationProperties.Name="{Binding [extensions.tool.arguments], Source={x:Static loc:Loc.Instance}}" />
 
           <TextBlock IsVisible="{Binding HasPendingCalls}"
                      Classes="muted"
@@ -141,52 +141,52 @@
             <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding AllowRunCommand}"
-                    Content="{Binding [Extensions.Tool.RunScopeAllow], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.runScopeAllow], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-allow-run"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.RunScopeAllow], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.runScopeAllow], Source={x:Static loc:Loc.Instance}}" />
           </WrapPanel>
           <WrapPanel IsVisible="{Binding CanRemember}">
             <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding RememberSessionCommand}"
-                    Content="{Binding [Extensions.Tool.RememberSession], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.rememberSession], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-remember-session"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.RememberSession], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.rememberSession], Source={x:Static loc:Loc.Instance}}" />
             <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding RememberProjectCommand}"
                     IsEnabled="{Binding CanRememberProject}"
                     ToolTip.Tip="{Binding RememberProjectHint}"
-                    Content="{Binding [Extensions.Tool.RememberProject], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.rememberProject], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-remember-project"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.RememberProject], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.rememberProject], Source={x:Static loc:Loc.Instance}}" />
             <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding RememberGlobalCommand}"
-                    Content="{Binding [Extensions.Tool.RememberGlobal], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.rememberGlobal], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-remember-global"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.RememberGlobal], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.rememberGlobal], Source={x:Static loc:Loc.Instance}}" />
           </WrapPanel>
           <WrapPanel Margin="0,6,0,0">
             <Button Classes="tinted"
                     Margin="0,0,6,6"
                     Command="{Binding AllowCommand}"
-                    Content="{Binding [Extensions.Tool.Allow], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.allow], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-allow"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.Allow], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.allow], Source={x:Static loc:Loc.Instance}}" />
             <Button Classes="tinted"
                     Margin="0,0,6,6"
                     IsVisible="{Binding CanAllowDirectories}"
                     Command="{Binding AllowDirectoriesCommand}"
-                    Content="{Binding [Extensions.Tool.AllowDirectories], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.allowDirectories], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-allow-directories"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.AllowDirectories], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.allowDirectories], Source={x:Static loc:Loc.Instance}}" />
             <Button Classes="outline"
                     Margin="0,0,6,6"
                     Command="{Binding DenyCommand}"
-                    Content="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.tool.deny], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-deny"
-                    AutomationProperties.Name="{Binding [Extensions.Tool.Deny], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.tool.deny], Source={x:Static loc:Loc.Instance}}" />
           </WrapPanel>
         </StackPanel>
       </Border>
@@ -205,11 +205,11 @@
                      TextTrimming="CharacterEllipsis" />
 
           <Grid ColumnDefinitions="70,*" Margin="0,4,0,0">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Id], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.id], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding PluginId}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Version], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.version], Source={x:Static loc:Loc.Instance}}" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
               <TextBlock Classes="mono" Text="{Binding Version}" />
               <TextBlock Classes="caption"
@@ -218,20 +218,20 @@
             </StackPanel>
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Kind], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.kind], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Grid.Column="1" Classes="caption" Text="{Binding KindText}" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Permissions], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.permissions], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Grid.Column="1" Classes="caption" Text="{Binding PermissionsText}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Dependencies], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.dependencies], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Grid.Column="1" Classes="caption" Text="{Binding DependenciesText}" TextWrapping="Wrap" />
           </Grid>
 
           <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasTool}">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Tool], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.tool], Source={x:Static loc:Loc.Instance}}" />
             <StackPanel Grid.Column="1" Spacing="2">
               <SelectableTextBlock Classes="mono" Text="{Binding ToolName}" TextWrapping="Wrap" />
               <TextBlock Classes="caption" Text="{Binding ToolDescription}" TextWrapping="Wrap" />
@@ -239,23 +239,23 @@
             </StackPanel>
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.SourceHash], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.sourceHash], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding SourceHash}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.DependencyHash], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.dependencyHash], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding DependencyHash}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.SdkVersion], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.sdkVersion], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding SdkVersion}" TextWrapping="Wrap" />
           </Grid>
 
           <Border Classes="divider" Margin="0,6,0,2" />
-          <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Files], Source={x:Static loc:Loc.Instance}}" />
+          <TextBlock Classes="caption" Text="{Binding [extensions.extension.files], Source={x:Static loc:Loc.Instance}}" />
           <TextBlock Classes="caption"
                      IsVisible="{Binding !IsDiffReady}"
-                     Text="{Binding [Extensions.Extension.BuildingDiff], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [extensions.extension.buildingDiff], Source={x:Static loc:Loc.Instance}}" />
           <ItemsControl ItemsSource="{Binding Files}" IsVisible="{Binding IsDiffReady}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="ap:ExtensionFileViewModel">
@@ -328,10 +328,10 @@
           </ItemsControl>
           <TextBlock Classes="caption"
                      IsVisible="{Binding HasNoFileChanges}"
-                     Text="{Binding [Extensions.Extension.NoFileChanges], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [extensions.extension.noFileChanges], Source={x:Static loc:Loc.Instance}}" />
 
           <StackPanel IsVisible="{Binding HasDiagnostics}" Spacing="2" Margin="0,4,0,0">
-            <TextBlock Classes="caption" Text="{Binding [Extensions.Extension.Diagnostics], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.diagnostics], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Classes="mono"
                                  Text="{Binding DiagnosticsText}"
                                  TextWrapping="Wrap"
@@ -341,21 +341,21 @@
           <TextBlock Classes="caption"
                      Margin="0,6,0,0"
                      TextWrapping="Wrap"
-                     Text="{Binding [Extensions.Extension.ApproveNote], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [extensions.extension.approveNote], Source={x:Static loc:Loc.Instance}}" />
           <WrapPanel Margin="0,6,0,0">
             <Button Classes="primary"
                     Margin="0,0,6,6"
                     IsEnabled="{Binding CanApprove}"
                     Command="{Binding ApproveCommand}"
-                    Content="{Binding [Extensions.Extension.Approve], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.extension.approve], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-extension-approve"
-                    AutomationProperties.Name="{Binding [Extensions.Extension.Approve], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.extension.approve], Source={x:Static loc:Loc.Instance}}" />
             <Button Classes="ghost"
                     Margin="0,0,6,6"
                     Command="{Binding RejectCommand}"
-                    Content="{Binding [Extensions.Extension.Reject], Source={x:Static loc:Loc.Instance}}"
+                    Content="{Binding [extensions.extension.reject], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="approval-extension-reject"
-                    AutomationProperties.Name="{Binding [Extensions.Extension.Reject], Source={x:Static loc:Loc.Instance}}" />
+                    AutomationProperties.Name="{Binding [extensions.extension.reject], Source={x:Static loc:Loc.Instance}}" />
           </WrapPanel>
         </StackPanel>
       </Border>
@@ -374,11 +374,11 @@
               HorizontalContentAlignment="Stretch"
               Command="{Binding ToggleCommand}"
               AutomationProperties.AutomationId="approval-queue-toggle"
-              AutomationProperties.Name="{Binding [Extensions.Queue.Title], Source={x:Static loc:Loc.Instance}}">
+              AutomationProperties.Name="{Binding [extensions.queue.title], Source={x:Static loc:Loc.Instance}}">
         <Grid ColumnDefinitions="Auto,Auto,*,Auto">
           <TextBlock Classes="h2"
                      VerticalAlignment="Center"
-                     Text="{Binding [Extensions.Queue.Title], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [extensions.queue.title], Source={x:Static loc:Loc.Instance}}" />
           <Border Grid.Column="1"
                   Margin="6,0,0,0"
                   Padding="5,0"
