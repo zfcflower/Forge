@@ -5,7 +5,7 @@ namespace Forge.App.Localization;
 /// <summary>
 /// One UI language this build ships: what the settings section calls it, how it counts, and how the texts of this
 /// language are reached. Produced by the localization generator into <c>LocTable.Languages</c> and never built by hand,
-/// so adding a language is a directory of <c>.resx</c> files and nothing else.
+/// so adding a language is one <c>Localization/&lt;tag&gt;.resx</c> and nothing else.
 /// <para>The texts are behind a <see cref="Func{TResult}"/> so the strings of a language the user never picks are never
 /// loaded: the type initializer of <c>LocTable_&lt;tag&gt;</c> runs on the first read, not at start-up.</para>
 /// <para>The format pack is per language, not per region: <see cref="NumberFormat"/> is the invariant
@@ -65,7 +65,7 @@ internal sealed class LanguageInfo
 
     /// <summary>
     /// One shipped language. Called from the generated <c>LocTable.Languages</c> only: the separators come from the
-    /// language's own <c>_language.resx</c>, the rest of the number format is the app's invariant behaviour.
+    /// language's own <c>format.number.*</c> metadata, the rest of the number format is the app's invariant behaviour.
     /// </summary>
     public static LanguageInfo Create(
         string tag,

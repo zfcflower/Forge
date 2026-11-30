@@ -150,8 +150,8 @@ public sealed class LocalizationGeneratorEmissionTests
     [Fact]
     public void Xaml_without_resx_input_leaves_the_generator_silent()
     {
-        // Today's app state: the .axaml files are already fed in, the Text/ directory does not exist yet. Without a
-        // key table there is nothing to check the bindings against, so the generator must not complain either.
+        // Without a language file there is no key table to check the bindings against, so the generator must not
+        // complain either.
         var run = LocGen.Run(LocGen.Source("/proj/Views/Test.axaml", LocGen.Axaml(
             "  <TextBlock Text=\"{Binding [anything], Source={x:Static loc:Loc.Instance}}\" />")));
 

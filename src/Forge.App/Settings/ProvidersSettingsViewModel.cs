@@ -677,9 +677,9 @@ internal sealed class BuiltInProviderRowViewModel
 
     public bool ShowsApiKey { get; }
 
-    public string LoginText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowLogin];
+    public string LoginText => ProviderStrings.ProvidersRowLogin;
 
-    public string ApiKeyText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowApiKey];
+    public string ApiKeyText => ProviderStrings.ProvidersRowApiKey;
 }
 
 /// <summary>One connected provider as the section lists it: name, credential line, status, and the row actions.</summary>
@@ -714,13 +714,13 @@ internal sealed class ProviderRowViewModel : ObservableObject
     /// <summary>The three choices, in the order the control shows them; <c>auto</c> is the default and the product's recommendation.</summary>
     public IReadOnlyList<string> CacheTtlOptions { get; } =
     [
-        Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlAuto],
-        Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlShort],
-        Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlLong],
+        ProviderStrings.ProvidersCacheTtlAuto,
+        ProviderStrings.ProvidersCacheTtlShort,
+        ProviderStrings.ProvidersCacheTtlLong,
     ];
 
     /// <summary>The hover line: the two prices and what <c>auto</c> actually does.</summary>
-    public string CacheTtlTooltip => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlTooltip];
+    public string CacheTtlTooltip => ProviderStrings.ProvidersCacheTtlTooltip;
 
     /// <summary>The choice shown in the control, as one of <see cref="CacheTtlOptions"/>.</summary>
     public string SelectedCacheTtl
@@ -780,17 +780,17 @@ internal sealed class ProviderRowViewModel : ObservableObject
 
     public string StatusTooltip => Status.Kind switch
     {
-        ProviderStatusKind.Ready => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusReady],
-        ProviderStatusKind.NeedsKey => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusNeedsKey],
-        ProviderStatusKind.NeedsSignIn => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusNeedsSignIn],
-        _ => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusError],
+        ProviderStatusKind.Ready => ProviderStrings.ProvidersRowStatusReady,
+        ProviderStatusKind.NeedsKey => ProviderStrings.ProvidersRowStatusNeedsKey,
+        ProviderStatusKind.NeedsSignIn => ProviderStrings.ProvidersRowStatusNeedsSignIn,
+        _ => ProviderStrings.ProvidersRowStatusError,
     };
 
-    public string EditText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowEdit];
+    public string EditText => ProviderStrings.ProvidersRowEdit;
 
-    public string DefaultText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowDefault];
+    public string DefaultText => ProviderStrings.ProvidersRowDefault;
 
-    public string MakeDefaultText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowMakeDefault];
+    public string MakeDefaultText => ProviderStrings.ProvidersRowMakeDefault;
 
     /// <summary>"删除" first; after one click the same button reads "再次点击删除" until the second click or a reload.</summary>
     public string DeleteText => Localization.Loc.Instance[deleteArmed ? ProviderStrings.Keys.ProvidersRowDeleteArmed : ProviderStrings.Keys.ProvidersRowDelete];
@@ -821,12 +821,12 @@ internal sealed class ProviderRowViewModel : ObservableObject
         return provider.CredentialKind switch
         {
             ProviderCredentialKind.ApiKey when provider.HasStoredKey && !provider.KeyComesFromEnvironment =>
-                loc.Format(ProviderStrings.Keys.ProvidersStatusStoredKey, ProviderStrings.ManagedText),
+                loc.Format(ProviderStrings.Keys.ProvidersStatusStoredKey, ProviderStrings.ProvidersStatusManaged),
             ProviderCredentialKind.ApiKey when provider.KeyComesFromEnvironment =>
                 loc.Format(
                     ProviderStrings.Keys.ProvidersStatusEnvironment,
                     provider.EnvironmentVariable ?? string.Empty,
-                    ProviderStrings.ManagedText),
+                    ProviderStrings.ProvidersStatusManaged),
             ProviderCredentialKind.ApiKey => loc.Format(
                 ProviderStrings.Keys.ProvidersStatusNeedsKeyVariable,
                 provider.EnvironmentVariable ?? string.Empty),

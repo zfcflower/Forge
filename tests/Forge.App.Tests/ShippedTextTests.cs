@@ -9,9 +9,14 @@ namespace Forge.App.Tests;
 /// riskiest things this migration touched. The expectations are written out on purpose: read them, do not regenerate them.
 /// <para>Plural forms matter twice over: <c>{0}</c> is always the count, and a group with no other placeholder still has to
 /// substitute it (a run that skipped <c>string.Format</c> used to render a literal <c>{0}</c>).</para>
+/// <para>Switching the language changes it for the whole process, so these cases run in the non-parallel UI collection and
+/// put back the pinned language (<see cref="TestUiLanguage"/>) when each one ends.</para>
 /// </summary>
-public sealed class ShippedTextTests
+[Collection("forge-app-ui")]
+public sealed class ShippedTextTests : IDisposable
 {
+    public void Dispose() => TestUiLanguage.Pin();
+
     [Theory]
     [InlineData("zh-Hans")]
     [InlineData("en")]
@@ -48,6 +53,13 @@ public sealed class ShippedTextTests
     }
 
     [Fact]
+    public void A_key_kept_as_data_is_the_same_text_its_accessor_builds()
+    {
+        // Equal texts compare equal however they were built: a stored key and the generated accessor name one text.
+        Assert.Equal(QuestionsStrings.QuestionsCardTitleText(), new LocText(QuestionsStrings.Keys.QuestionsCardTitle));
+    }
+
+    [Fact]
     public void Every_plural_group_renders_its_count_and_leaves_no_placeholder_behind()
     {
         foreach (var tag in new[] { "zh-Hans", "en" })
@@ -60,7 +72,7 @@ public sealed class ShippedTextTests
                 var text = new LocText(group, 7, ["a", "b", "c"]).Resolve();
                 if (text.Contains('{') || text.Length == 0)
                 {
-                    hits.Add($"{tag}: group {group} '{LocTable.PluralKeys[group]}' rendered '{text}'");
+                    hits.Add($"{tag}: plural group {group} rendered '{text}'");
                 }
             }
 

@@ -6,22 +6,18 @@ using Microsoft.CodeAnalysis.Text;
 namespace Forge.Localization.Generator;
 
 /// <summary>
-/// One additional file parsed into the small immutable model the pipeline collects: the XML is read once here and never
-/// again downstream.
+/// One additional file's text with its line starts: diagnostics point at a whole line, and every entry of a file shares
+/// the one index instead of rescanning the text.
 /// </summary>
-internal abstract class ParsedFile
+internal sealed class SourceLines
 {
-    private readonly int[] lineStarts;
     private readonly string text;
+    private int[]? lineStarts;
 
-    protected ParsedFile(string path, string text)
+    internal SourceLines(string path, string text)
     {
-        this.text = text;
         Path = path;
-        var starts = new List<int> { 0 };
-        for (var i = 0; i < text.Length; i++)
-            if (text[i] == '\n') starts.Add(i + 1);
-        lineStarts = starts.ToArray();
+        this.text = text;
     }
 
     internal string Path { get; }
@@ -29,9 +25,11 @@ internal abstract class ParsedFile
     /// <summary>The whole 1-based <paramref name="line"/> of this file, as a diagnostic location.</summary>
     internal Location At(int line)
     {
-        var index = Math.Max(0, Math.Min(line, lineStarts.Length) - 1);
-        var start = lineStarts[index];
-        var end = index + 1 < lineStarts.Length ? lineStarts[index + 1] : text.Length;
+        // Built on the first diagnostic only: a clean build never needs a location.
+        var starts = lineStarts ??= LineStarts(text);
+        var index = Math.Max(0, Math.Min(line, starts.Length) - 1);
+        var start = starts[index];
+        var end = index + 1 < starts.Length ? starts[index + 1] : text.Length;
         while (end > start && (text[end - 1] == '\n' || text[end - 1] == '\r')) end--;
         var length = Math.Max(0, end - start);
         return Location.Create(
@@ -39,95 +37,87 @@ internal abstract class ParsedFile
             new TextSpan(start, length),
             new LinePositionSpan(new LinePosition(index, 0), new LinePosition(index, length)));
     }
+
+    private static int[] LineStarts(string text)
+    {
+        var starts = new List<int> { 0 };
+        for (var i = 0; i < text.Length; i++)
+            if (text[i] == '\n') starts.Add(i + 1);
+        return starts.ToArray();
+    }
 }
 
-/// <summary>One <c>&lt;data&gt;</c> of a resx: a key, its text, and the line the element sits on.</summary>
+/// <summary>
+/// One <c>&lt;data&gt;</c> of a language file: a key, its text, the feature it belongs to (null for the reserved
+/// <c>language.*</c>/<c>format.*</c> metadata), and the line the element sits on.
+/// </summary>
 internal sealed class ResxEntry
 {
-    internal ResxEntry(ResxFile file, string key, string value, int line)
+    internal ResxEntry(SourceLines file, string key, string value, string? feature, int line)
     {
         File = file;
         Key = key;
         Value = value;
+        Feature = feature;
         Line = line;
     }
 
-    internal ResxFile File { get; }
+    internal SourceLines File { get; }
     internal string Key { get; }
     internal string Value { get; }
-    internal int Line { get; }
-}
-
-/// <summary>A .resx under <c>Text/&lt;tag&gt;</c>: either one feature's texts or the tag's <c>_language.resx</c>.</summary>
-internal sealed class ResxFile : ParsedFile
-{
-    internal ResxFile(string path, string text, string tag, string? feature)
-        : base(path, text)
-    {
-        Tag = tag;
-        Feature = feature;
-    }
-
-    internal string Tag { get; }
-
-    /// <summary>The feature's name; null when this file is the tag's _language.resx.</summary>
     internal string? Feature { get; }
+    internal int Line { get; }
 
-    internal List<ResxEntry> Entries { get; } = [];
-
-    internal List<Diagnostic> ParseDiagnostics { get; } = [];
-
-    internal bool IsMetadata => Feature is null;
+    internal Location Location => File.At(Line);
 }
 
-/// <summary>A .resx that names a <c>Text</c> segment but does not sit in the fixed layout: a diagnostic, nothing else.</summary>
-internal sealed class UnplacedFile : ParsedFile
+/// <summary>A <c>Localization/&lt;tag&gt;.resx</c>: the language it is, its entries in file order, and what failed to parse.</summary>
+internal sealed class ResxFile
 {
-    internal UnplacedFile(string path, string text)
-        : base(path, text)
+    internal ResxFile(SourceLines lines, string tag)
     {
+        Lines = lines;
+        Tag = tag;
     }
 
+    internal SourceLines Lines { get; }
+    internal string Tag { get; }
+    internal List<ResxEntry> Entries { get; } = [];
     internal List<Diagnostic> ParseDiagnostics { get; } = [];
 }
 
 /// <summary>One <c>{Binding [key], Source={x:Static loc:Loc.Instance}}</c> in an .axaml attribute value.</summary>
 internal sealed class XamlLocBinding
 {
-    internal XamlLocBinding(string? key, bool unclosed, int line, string raw)
+    internal XamlLocBinding(string key, bool unclosed, int line)
     {
         Key = key;
         Unclosed = unclosed;
         Line = line;
-        Raw = raw;
     }
 
-    /// <summary>The key between the brackets; null when the path is not closed.</summary>
-    internal string? Key { get; }
+    /// <summary>The key between the brackets; the tail after the bracket when the path is not closed.</summary>
+    internal string Key { get; }
 
     internal bool Unclosed { get; }
 
     /// <summary>The line the attribute holding this binding starts on.</summary>
     internal int Line { get; }
-
-    /// <summary>The key text as written (the tail after the bracket when the path is not closed).</summary>
-    internal string Raw { get; }
 }
 
 /// <summary>An .axaml scanned for Loc bindings; every other kind of <c>[key]</c> is ignored.</summary>
-internal sealed class XamlFile : ParsedFile
+internal sealed class XamlFile
 {
-    internal XamlFile(string path, string text)
-        : base(path, text)
-    {
-    }
+    internal XamlFile(SourceLines lines) => Lines = lines;
+
+    internal SourceLines Lines { get; }
 
     internal List<XamlLocBinding> Bindings { get; } = [];
 }
 
 /// <summary>
-/// Reads the additional files: path classification against the fixed <c>Localization/Text/&lt;tag&gt;/&lt;feature&gt;.resx</c>
-/// layout, XML over a <see cref="StringReader"/> with line info, and the XAML binding scan.
+/// Reads the additional files: a language file is <c>&lt;...&gt;/Localization/&lt;tag&gt;.resx</c> (the base name is the
+/// tag), read as XML with line info; an .axaml is scanned for its Loc bindings.
 /// </summary>
 internal static class SourceFileParser
 {
@@ -136,33 +126,19 @@ internal static class SourceFileParser
     private const string Static = "x:Static";
     private const string LocInstance = "loc:Loc.Instance";
 
-    internal static IEnumerable<ParsedFile> Parse(AdditionalText file, CancellationToken cancellation)
+    internal static bool IsResx(AdditionalText file) => file.Path.EndsWith(".resx", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsXaml(AdditionalText file) => file.Path.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A language file, or null when the resx is not one of ours (another directory, a tag that is not a tag).</summary>
+    internal static ResxFile? ParseResx(AdditionalText file, CancellationToken cancellation)
     {
-        var source = file.GetText(cancellation);
-        if (source is null) return [];
-        var text = source.ToString();
-        cancellation.ThrowIfCancellationRequested();
+        var tag = LanguageTagOf(file.Path.Replace('\\', '/'));
+        if (tag is null) return null;
+        var text = file.GetText(cancellation)?.ToString();
+        if (text is null) return null;
 
-        var path = file.Path.Replace('\\', '/');
-        if (path.EndsWith(".resx", StringComparison.OrdinalIgnoreCase))
-            return ParseResx(file.Path, path, text);
-        if (path.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase))
-            return [ParseXaml(file.Path, text)];
-        return [];
-    }
-
-    /// <summary>
-    /// One language file into the per-feature views the compiler reads: the <c>language.*</c>/<c>format.*</c> entries become
-    /// the language metadata, and every other entry joins the file of the feature its <c>feature</c> attribute names.
-    /// </summary>
-    private static IEnumerable<ParsedFile> ParseResx(string originalPath, string path, string text)
-    {
-        var tag = LanguageTagOf(path);
-        if (tag is null) return [];  // some other project's resx: not ours to read
-
-        var metadata = new ResxFile(originalPath, text, tag, feature: null);
-        var byFeature = new Dictionary<string, ResxFile>(StringComparer.Ordinal);
-        var order = new List<ResxFile>();
+        var resx = new ResxFile(new SourceLines(file.Path, text), tag);
         XDocument document;
         try
         {
@@ -170,15 +146,14 @@ internal static class SourceFileParser
         }
         catch (XmlException exception)
         {
-            metadata.ParseDiagnostics.Add(Diagnostic.Create(
+            resx.ParseDiagnostics.Add(Diagnostic.Create(
                 Floc.BadFormatString,
-                metadata.At(Math.Max(1, exception.LineNumber)),
+                resx.Lines.At(Math.Max(1, exception.LineNumber)),
                 "the file", tag, "not well-formed XML: " + exception.Message));
-            return [metadata];
+            return resx;
         }
 
-        var root = document.Root;
-        if (root is null) return [metadata];
+        if (document.Root is not { } root) return resx;
         foreach (var element in root.Elements())
         {
             if (element.Name.LocalName != "data") continue;
@@ -190,75 +165,58 @@ internal static class SourceFileParser
             var line = ((IXmlLineInfo)element).LineNumber;
             if (name is null)
             {
-                metadata.ParseDiagnostics.Add(Diagnostic.Create(
-                    Floc.IllegalKey, metadata.At(line), "(no name)", "the <data> element has no name attribute"));
+                resx.ParseDiagnostics.Add(Diagnostic.Create(
+                    Floc.IllegalKey, resx.Lines.At(line), "(no name)", "the <data> element has no name attribute"));
                 continue;
             }
-
-            var value = "";
-            foreach (var child in element.Elements())
-                if (child.Name.LocalName == "value")
-                {
-                    value = child.Value;
-                    break;
-                }
 
             var feature = (string?)element.Attribute("feature");
-            if (feature is null)
-            {
-                // The language's own metadata is the only thing that carries no feature.
-                if (!IsMetadataKey(name))
-                {
-                    metadata.ParseDiagnostics.Add(Diagnostic.Create(
-                        Floc.IllegalKey, metadata.At(line), name, "the <data> element has no 'feature' attribute"));
-                    continue;
-                }
 
-                metadata.Entries.Add(new ResxEntry(metadata, name, value, line));
+            // The language's own metadata (language.*, format.*) is the only thing that carries no feature.
+            if (feature is null && !IsMetadataKey(name))
+            {
+                resx.ParseDiagnostics.Add(Diagnostic.Create(
+                    Floc.IllegalKey, resx.Lines.At(line), name, "the <data> element has no 'feature' attribute"));
                 continue;
             }
 
-            if (!byFeature.TryGetValue(feature, out var file))
+            // The feature names the generated class (diff → DiffStrings), so it has to be an identifier.
+            if (feature is not null && !IsFeatureName(feature))
             {
-                file = new ResxFile(originalPath, text, tag, feature);
-                byFeature.Add(feature, file);
-                order.Add(file);
+                resx.ParseDiagnostics.Add(Diagnostic.Create(
+                    Floc.IllegalKey, resx.Lines.At(line), name, $"the feature '{feature}' does not match [a-z][A-Za-z0-9]*"));
+                continue;
             }
 
-            file.Entries.Add(new ResxEntry(file, name, value, line));
+            var value = element.Elements().FirstOrDefault(static child => child.Name.LocalName == "value")?.Value ?? "";
+            resx.Entries.Add(new ResxEntry(resx.Lines, name, value, feature, line));
         }
 
-        return [metadata, .. order];
-    }
-
-    /// <summary>The language tag a <c>Localization/&lt;tag&gt;.resx</c> names, or null when the file is not one of ours.</summary>
-    private static string? LanguageTagOf(string path)
-    {
-        var segments = path.Split('/');
-        if (segments.Length < 2) return null;
-
-        var directory = segments[segments.Length - 2];
-        if (!string.Equals(directory, "Localization", StringComparison.OrdinalIgnoreCase)) return null;
-
-        var name = segments[segments.Length - 1];
-        var dot = name.LastIndexOf('.');
-        if (dot <= 0) return null;
-
-        var tag = name.Substring(0, dot);
-        foreach (var c in tag)
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
-                return null;
-
-        return tag;
+        return resx;
     }
 
     /// <summary>True for the reserved <c>language.*</c> and <c>format.*</c> keys, which describe the language itself.</summary>
-    private static bool IsMetadataKey(string key) =>
+    internal static bool IsMetadataKey(string key) =>
         key.StartsWith("language.", StringComparison.Ordinal) || key.StartsWith("format.", StringComparison.Ordinal);
 
-    private static XamlFile ParseXaml(string originalPath, string text)
+    private static bool IsFeatureName(string feature)
     {
-        var xaml = new XamlFile(originalPath, text);
+        if (feature.Length == 0 || feature[0] < 'a' || feature[0] > 'z') return false;
+        foreach (var c in feature)
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+        return true;
+    }
+
+    internal static XamlFile? ParseXaml(AdditionalText file, CancellationToken cancellation)
+    {
+        var text = file.GetText(cancellation)?.ToString();
+        if (text is null) return null;
+
+        var xaml = new XamlFile(new SourceLines(file.Path, text));
+
+        // Most views bind no Loc text at all; those need no XML parse.
+        if (text.IndexOf(LocInstance, StringComparison.Ordinal) < 0) return xaml;
+
         XDocument document;
         try
         {
@@ -270,13 +228,30 @@ internal static class SourceFileParser
             return xaml;
         }
 
-        var root = document.Root;
-        if (root is null) return xaml;
-        foreach (var element in root.DescendantsAndSelf())
+        foreach (var element in document.Root?.DescendantsAndSelf() ?? [])
             foreach (var attribute in element.Attributes())
                 ScanBindings(attribute.Value, ((IXmlLineInfo)attribute).LineNumber, xaml.Bindings);
 
         return xaml;
+    }
+
+    /// <summary>The language tag a <c>Localization/&lt;tag&gt;.resx</c> names, or null when the file is not one of ours.</summary>
+    private static string? LanguageTagOf(string path)
+    {
+        var segments = path.Split('/');
+        if (segments.Length < 2) return null;
+        if (!string.Equals(segments[segments.Length - 2], "Localization", StringComparison.OrdinalIgnoreCase)) return null;
+
+        var name = segments[segments.Length - 1];
+        var dot = name.LastIndexOf('.');
+        if (dot <= 0) return null;
+
+        var tag = name.Substring(0, dot);
+        foreach (var c in tag)
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                return null;
+
+        return tag;
     }
 
     private static void ScanBindings(string value, int line, List<XamlLocBinding> bindings)
@@ -293,10 +268,9 @@ internal static class SourceFileParser
                 if (j < end && value[j] == '[')
                 {
                     var close = value.IndexOf(']', j + 1);
-                    if (close < 0 || close >= end)
-                        bindings.Add(new XamlLocBinding(null, true, line, value.Substring(j + 1, Math.Min(end, value.Length) - j - 1)));
-                    else
-                        bindings.Add(new XamlLocBinding(value.Substring(j + 1, close - j - 1), false, line, value.Substring(j + 1, close - j - 1)));
+                    bindings.Add(close < 0 || close >= end
+                        ? new XamlLocBinding(value.Substring(j + 1, end - j - 1), true, line)
+                        : new XamlLocBinding(value.Substring(j + 1, close - j - 1), false, line));
                 }
             }
 
@@ -311,11 +285,8 @@ internal static class SourceFileParser
         {
             if (value[i] == '{')
                 depth++;
-            else if (value[i] == '}')
-            {
-                depth--;
-                if (depth == 0) return i + 1;
-            }
+            else if (value[i] == '}' && --depth == 0)
+                return i + 1;
         }
 
         return value.Length;
@@ -329,17 +300,17 @@ internal static class SourceFileParser
         {
             var at = value.IndexOf(Source, pos, end - pos < Source.Length ? 0 : end - pos - Source.Length + 1, StringComparison.Ordinal);
             if (at < 0) return false;
-            var q = SkipWhitespace(value, at + Source.Length);
-            if (q >= end || value[q] != '=') { pos = at + Source.Length; continue; }
+            pos = at + Source.Length;
+            var q = SkipWhitespace(value, pos);
+            if (q >= end || value[q] != '=') continue;
             q = SkipWhitespace(value, q + 1);
-            if (q >= end || value[q] != '{') { pos = at + Source.Length; continue; }
+            if (q >= end || value[q] != '{') continue;
             q = SkipWhitespace(value, q + 1);
-            if (!StartsWithAt(value, Static, q, end)) { pos = at + Source.Length; continue; }
+            if (!StartsWithAt(value, Static, q, end)) continue;
             q = SkipWhitespace(value, q + Static.Length);
-            if (!StartsWithAt(value, LocInstance, q, end)) { pos = at + Source.Length; continue; }
+            if (!StartsWithAt(value, LocInstance, q, end)) continue;
             q = SkipWhitespace(value, q + LocInstance.Length);
             if (q < end && value[q] == '}') return true;
-            pos = at + Source.Length;
         }
     }
 

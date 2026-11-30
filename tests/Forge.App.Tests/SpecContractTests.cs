@@ -161,7 +161,7 @@ public sealed class SpecContractTests
                             Expression: MemberAccessExpressionSyntax
                             {
                                 Expression: var target,
-                                Name.Identifier.Text: "Format" or "Plural" or "PluralKey",
+                                Name.Identifier.Text: "Format" or "Plural",
                             },
                             ArgumentList.Arguments: [var first, ..],
                         } when target.ToString() == "Loc.Instance" => first.Expression,

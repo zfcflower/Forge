@@ -1,6 +1,4 @@
-#nullable enable
 using Forge.Abstractions;
-using System.Runtime.CompilerServices;
 
 namespace Forge.App.Localization;
 

@@ -4,7 +4,7 @@ namespace Forge.App.Localization;
 
 /// <summary>
 /// Formatting shared by every table: numbers, clock times and elapsed time use the current language's format package, so a
-/// language that groups differently or writes the clock differently is one <c>_language.resx</c> away. Identifiers
+/// language that groups differently or writes the clock differently says so in its own <c>&lt;tag&gt;.resx</c>. Identifiers
 /// (process ids, line numbers) never go through <see cref="Number(long)"/> because they must not be grouped.
 /// <para>Prices stay in US dollars: a currency is not part of a language.</para>
 /// </summary>
@@ -49,7 +49,7 @@ internal static class TextFormat
         long ticks = elapsed.Ticks;
         if (ticks < MinuteRoundsUpTicks)
         {
-            return FormatStrings.FormatElapsedSeconds(elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+            return FormatStrings.FormatElapsedSeconds(elapsed.TotalSeconds.ToString("0.0", Loc.Instance.NumberFormat));
         }
 
         // [59.95 s, 60 s) displays as exactly one minute; beyond that minutes and seconds are truncated.

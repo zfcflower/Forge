@@ -1,7 +1,5 @@
-#nullable enable
 using Forge.Abstractions;
 using Forge.App.ViewModels;
-using System.Runtime.CompilerServices;
 
 namespace Forge.App.Localization;
 
