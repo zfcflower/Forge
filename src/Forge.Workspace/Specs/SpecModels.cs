@@ -8,43 +8,19 @@ public sealed record SpecNodeSummary(string Id, string Type, string? Title, stri
 /// <summary>A declared link; <see cref="Target"/> is null when the target id is not in the index.</summary>
 public sealed record SpecLink(SpecEdgeKind Kind, string TargetId, SpecNodeSummary? Target);
 
+/// <summary>One spec as a query returns it; <see cref="Body"/> is the Markdown after the frontmatter block.</summary>
 public sealed record SpecNodeView(
     SpecNodeSummary Node,
     SpecFrontmatter Frontmatter,
     IReadOnlyList<SpecLink> ForwardLinks,
-    IReadOnlyList<SpecLink> ReverseLinks)
+    IReadOnlyList<SpecLink> ReverseLinks,
+    string Body)
 {
     /// <summary>Ids this spec declares but that do not exist, kept so callers can report them without re-validating.</summary>
     public IReadOnlyList<string> DanglingTargets => ForwardLinks.Where(static link => link.Target is null).Select(static link => link.TargetId).ToArray();
 
     public bool HasDanglingTargets => ForwardLinks.Any(static link => link.Target is null);
 }
-
-public sealed record SpecGrepQuery
-{
-    public required string Pattern { get; init; }
-
-    public bool Regex { get; init; }
-
-    public bool IgnoreCase { get; init; } = true;
-
-    /// <summary>Restricts to specs whose <c>type</c> equals this value.</summary>
-    public string? Type { get; init; }
-
-    public string? Tag { get; init; }
-
-    public string? Parent { get; init; }
-
-    public string? DependsOn { get; init; }
-
-    public int Limit { get; init; } = 200;
-
-    public int Offset { get; init; }
-}
-
-public sealed record SpecMatch(string Id, string Path, int Line, string Text);
-
-public sealed record SpecGrepPage(IReadOnlyList<SpecMatch> Matches, int Total, int? NextOffset);
 
 public enum SpecIssueCode { DuplicateId, DanglingParent, DanglingLink, ParentCycle }
 
