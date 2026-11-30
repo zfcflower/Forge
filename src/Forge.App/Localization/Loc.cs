@@ -10,9 +10,8 @@ namespace Forge.App.Localization;
 /// user picked.
 /// <para>A read costs one array index — <c>texts[id]</c>, no lock and no hash. The current language is a single array
 /// reference swapped with <see cref="Volatile"/>, so a switch is atomic and a reader sees either the whole old table or
-/// the whole new one. Only the data channels — a key kept as a string (<see cref="this[string]"/>, <see cref="Format(string,
-/// ReadOnlySpan{object})"/>, <see cref="Plural(string, long, ReadOnlySpan{object})"/>) — go through a lazily built
-/// key-to-id map, because a key is a string only when it travelled as data.</para>
+/// the whole new one. Only the data channel — a key kept as a string (<see cref="this[string]"/>, <see cref="Format(string,
+/// ReadOnlySpan{object})"/>) — goes through a lazily built key-to-id map, because a key is a string only when it travelled as data.</para>
 /// <para>XAML binds <c>{Binding [Key], Source={x:Static loc:Loc.Instance}}</c> (compiled indexer binding, AOT safe);
 /// C# calls the typed accessors the generator emits. Switching the language raises <c>Item[]</c> and <c>Item</c> so every
 /// bound text refreshes without a restart; view models that cache formatted strings listen to
@@ -86,21 +85,6 @@ internal sealed class Loc : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Formats a count-dependent text whose base key is data. The form is chosen when the text is shown, by the rule of the
-    /// language on screen; <c>{0}</c> is the count, formatted with this language's separators.
-    /// </summary>
-    public string Plural(string baseKey, long count, params ReadOnlySpan<object?> args)
-    {
-        if (!string.IsNullOrEmpty(baseKey) && PluralIndex.TryGet(baseKey, out var groupId))
-        {
-            return Plural(groupId, count, args);
-        }
-
-        ReportMissing(baseKey);
-        return "[" + baseKey + "]";
-    }
-
-    /// <summary>
     /// Picks the language: <see cref="System"/> follows the platform, anything else is matched against the shipped tags and
     /// falls back to the neutral language when nothing is close enough. Called by the composition root on start-up and on
     /// every preference change.
@@ -120,10 +104,9 @@ internal sealed class Loc : INotifyPropertyChanged
     /// <summary>The formatted text of a text id.</summary>
     internal string Format(int id, params ReadOnlySpan<object?> args)
     {
-        // One snapshot each: a switch between the two reads would pair a language with another language's table.
+        // One snapshot: the table comes from the same language as the number format, whatever a concurrent switch does.
         var info = Volatile.Read(ref language);
-        var snapshot = Volatile.Read(ref texts);
-        return string.Format(info.NumberFormat, snapshot[id], args);
+        return string.Format(info.NumberFormat, info.Texts[id], args);
     }
 
     /// <summary>
@@ -134,39 +117,45 @@ internal sealed class Loc : INotifyPropertyChanged
     internal string Plural(int groupId, long count, params ReadOnlySpan<object?> args)
     {
         var info = Volatile.Read(ref language);
-        var snapshot = Volatile.Read(ref texts);
+        var snapshot = info.Texts;
 
         // The generator writes six slots per group; this is the only place that assumes it, so it says so once.
         global::System.Diagnostics.Debug.Assert(
             snapshot.Length == LocTable.Keys.Length + (LocTable.PluralGroupCount * SlotsPerGroup));
 
-        var id = Slot(groupId, PluralRules.Select(info.PluralRule, count));
+        var format = snapshot[Slot(groupId, PluralRules.Select(info.PluralRule, count))];
 
-        // Always formatted: `{0}` is the count, and a group with no other placeholder still has to substitute it.
-        return string.Format(info.NumberFormat, snapshot[id], PrependedArgs(count, args));
+        // Always formatted: `{0}` is the count, and a group with no other placeholder still has to substitute it. The
+        // fixed-arity overloads cover every shipped group without an argument array.
+        var number = count.ToString("N0", info.NumberFormat);  // TextFormat.Number, from the same snapshot
+        return args.Length switch
+        {
+            0 => string.Format(info.NumberFormat, format, number),
+            1 => string.Format(info.NumberFormat, format, number, args[0]),
+            2 => string.Format(info.NumberFormat, format, number, args[0], args[1]),
+            _ => string.Format(info.NumberFormat, format, [number, .. args]),
+        };
     }
 
     /// <summary>The text id of a key that arrived as data; a key this build does not know answers false.</summary>
     internal static bool TryGetId(string key, out int id) => KeyIndex.TryGet(key, out id);
 
     /// <summary>
+    /// The language "follow the system" resolves to right now, whatever is on screen: what the picker names next to that
+    /// choice. Read from the platform on every call, because the platform can change it under a running app.
+    /// </summary>
+    internal static LanguageInfo SystemLanguage
+    {
+        get
+        {
+            var index = IndexOf(SystemLanguageDetector.Resolve(SystemLanguageDetector.ReadCurrent()));
+            return LocTable.Languages[index < 0 ? 0 : index];
+        }
+    }
 
     /// <summary>The text id of one plural form; a group's slots follow every normal key.</summary>
     private static int Slot(int groupId, PluralCategory category) =>
         LocTable.Keys.Length + (groupId * SlotsPerGroup) + (int)category;
-
-    /// <summary>
-    /// <c>{0}</c> is always the count; the caller's arguments start at <c>{1}</c>. Allocated because a stack buffer cannot
-    /// be handed to <see cref="string.Format(IFormatProvider, string, object?[])"/> and a plural sentence is a handful of
-    /// words, not a hot path.
-    /// </summary>
-    private object?[] PrependedArgs(long count, ReadOnlySpan<object?> args)
-    {
-        var all = new object?[args.Length + 1];
-        all[0] = TextFormat.Number(count);
-        args.CopyTo(all.AsSpan(1));
-        return all;
-    }
 
     /// <summary>Swaps the whole table, then tells every subscriber; a switch to the language already showing changes nothing.</summary>
     private void SetLanguage(string tag)
@@ -272,26 +261,6 @@ internal sealed class Loc : INotifyPropertyChanged
             for (var id = 0; id < keys.Length; id++)
             {
                 map[keys[id]] = id;
-            }
-
-            return map;
-        }
-    }
-
-    /// <summary>The plural base key to group id map; same reasoning as <see cref="KeyIndex"/>.</summary>
-    private static class PluralIndex
-    {
-        private static readonly Dictionary<string, int> Groups = Build();
-
-        internal static bool TryGet(string baseKey, out int groupId) => Groups.TryGetValue(baseKey, out groupId);
-
-        private static Dictionary<string, int> Build()
-        {
-            var keys = LocTable.PluralKeys;
-            var map = new Dictionary<string, int>(keys.Length, StringComparer.Ordinal);
-            for (var groupId = 0; groupId < keys.Length; groupId++)
-            {
-                map[keys[groupId]] = groupId;
             }
 
             return map;

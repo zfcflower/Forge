@@ -66,10 +66,10 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
     public string ModelHeader => ProviderStrings.ProvidersMetaModel;
 
     /// <summary>The column of what the model accepts (input kinds), which is read-only.</summary>
-    public string CapabilitiesHeader => ProviderStrings.MetadataCapabilities;
+    public string CapabilitiesHeader => ProviderStrings.ProvidersMetadataCapabilities;
 
     /// <summary>The column of the reasoning tiers the model offers, which is read-only.</summary>
-    public string ReasoningHeader => ProviderStrings.MetadataReasoning;
+    public string ReasoningHeader => ProviderStrings.ProvidersMetadataReasoning;
 
     public string ContextHeader => ProviderStrings.ProvidersMetaContext;
 
@@ -83,9 +83,9 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
 
     public string CacheWriteHeader => ProviderStrings.ProvidersMetaCacheWrite;
 
-    public string VisibilityHeader => ProviderStrings.MetadataVisibilityHeader;
+    public string VisibilityHeader => ProviderStrings.ProvidersMetaVisibility;
 
-    public string VisibilityTooltip => ProviderStrings.MetadataVisibilityTooltip;
+    public string VisibilityTooltip => ProviderStrings.ProvidersMetaVisibilityTooltip;
 
     /// <summary>Whether the visibility column exists: only when the window was given the live preferences.</summary>
     public bool HasVisibilityColumn => preferences is not null;
@@ -581,15 +581,15 @@ internal sealed class ModelMetadataRowViewModel : ObservableObject
 
     public string ReasoningLabel => HasReasoning ? ProviderStrings.CapabilityReasoningLabel(reasoningSteps) : string.Empty;
 
-    public string TextCapabilityLabel => ProviderStrings.CapabilityTextLabel;
+    public string TextCapabilityLabel => ProviderStrings.ProvidersMetadataCapabilityText;
 
-    public string ImageCapabilityLabel => ProviderStrings.CapabilityImageLabel;
+    public string ImageCapabilityLabel => ProviderStrings.ProvidersMetadataCapabilityImage;
 
-    public string PdfCapabilityLabel => ProviderStrings.CapabilityPdfLabel;
+    public string PdfCapabilityLabel => ProviderStrings.ProvidersMetadataCapabilityPdf;
 
-    public string AudioCapabilityLabel => ProviderStrings.CapabilityAudioLabel;
+    public string AudioCapabilityLabel => ProviderStrings.ProvidersMetadataCapabilityAudio;
 
-    public string VideoCapabilityLabel => ProviderStrings.CapabilityVideoLabel;
+    public string VideoCapabilityLabel => ProviderStrings.ProvidersMetadataCapabilityVideo;
 
     /// <summary>Whether this row shows the cache-write price; hidden for providers that never bill it.</summary>
     public bool ShowCacheWrite { get; }

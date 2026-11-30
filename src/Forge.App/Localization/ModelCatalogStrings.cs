@@ -1,7 +1,5 @@
-#nullable enable
 using Forge.App.Providers;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 
 namespace Forge.App.Localization;
 

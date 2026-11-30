@@ -155,7 +155,36 @@ public sealed class LocalizationGeneratorDiagnosticsTests
         LocGen.AtLine(diagnostic, $"{LocGen.TextRoot}/zh-Hans.resx", 2);
     }
 
+    [Fact]
+    public void A_plural_category_the_neutral_never_uses_is_a_translation_not_a_foreign_key()
+    {
+        // en counts with "other" alone; a language that separates one translates the group's "one" form, which en
+        // does not have, and that form is what its One slot holds.
+        var run = LocGen.Run(
+            LocGen.Source($"{LocGen.TextRoot}/en.resx", LocGen.Resx(
+                ("language.endonym", "English"), ("language.plural", "other"), ("a.count.other", "{0} items"))),
+            LocGen.Source($"{LocGen.TextRoot}/de.resx", LocGen.Resx(
+                ("language.endonym", "Deutsch"), ("language.plural", "one-other"),
+                ("a.count.one", "{0} Element"), ("a.count.other", "{0} Elemente"))));
+
+        Assert.True(!run.Diagnostics.Any(), LocGen.Describe(run.Diagnostics));
+        var german = LocGen.StringArray(LocGen.Generated(run, "LocTable_de.g.cs"), "LocTable_de", "Texts");
+        Assert.Equal(["{0} Element", "{0} Elemente"], new[] { german[1], german[5] });
+    }
+
     // --- FLOC003 ------------------------------------------------------------------
+
+    [Fact]
+    public void A_translation_that_repeats_a_placeholder_has_the_same_placeholders()
+    {
+        var run = LocGen.Run(
+            LocGen.EnLanguage(),
+            LocGen.EnDiff(("k", "Retry {0}")),
+            LocGen.ZhLanguage(),
+            LocGen.ZhDiff(("k", "重试 {0}({0})")));
+
+        Assert.True(!run.Diagnostics.Any(), LocGen.Describe(run.Diagnostics));
+    }
 
     [Fact]
     public void A_translation_with_other_placeholders_is_an_error()

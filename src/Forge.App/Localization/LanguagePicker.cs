@@ -26,7 +26,10 @@ internal sealed class LanguagePicker : ObservableObject, IDisposable
         choices = Build();
     }
 
-    /// <summary>"Follow the system" first, then every shipped language.</summary>
+    /// <summary>
+    /// "Follow the system" first — naming the language the system resolves to, not the one on screen — then every shipped
+    /// language.
+    /// </summary>
     public IReadOnlyList<LanguageChoice> Choices => choices;
 
     /// <summary>Drops the subscriptions; a disposed picker no longer follows the language or the preference.</summary>
@@ -45,7 +48,7 @@ internal sealed class LanguagePicker : ObservableObject, IDisposable
     private LanguageChoice[] Build()
     {
         var options = new LanguageChoice[Loc.Instance.Languages.Count + 1];
-        options[0] = new LanguageChoice(Select, Current, Loc.System, LanguageStrings.LanguageSystemResolved(Loc.Instance.Language.Endonym));
+        options[0] = new LanguageChoice(Select, Current, Loc.System, LanguageStrings.LanguageSystemResolved(Loc.SystemLanguage.Endonym));
         for (var index = 0; index < Loc.Instance.Languages.Count; index++)
         {
             var language = Loc.Instance.Languages[index];

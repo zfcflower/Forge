@@ -12,7 +12,7 @@ internal enum PluralCategory
 }
 
 /// <summary>
-/// The plural rules this build knows, keyed by the <c>language.plural</c> value of a language's <c>_language.resx</c>.
+/// The plural rules this build knows, keyed by the <c>language.plural</c> metadata of a language's <c>&lt;tag&gt;.resx</c>.
 /// <para>One method of selection per rule family, taken from CLDR. A language that needs a family not listed here adds
 /// one entry, which the generator then accepts; a language that uses a listed family needs no code at all.</para>
 /// <para>Shared verbatim with the generator (it compiles this file in) so a rule id the runtime cannot select is a

@@ -1,6 +1,3 @@
-#nullable enable
-using System.Runtime.CompilerServices;
-
 namespace Forge.App.Localization;
 
 internal static partial class ShellStrings

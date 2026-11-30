@@ -1023,10 +1023,7 @@
   </data>
   <data name="changes.review.revert.missing" feature="changesReview" xml:space="preserve">
     <value>无法撤销：文件已不存在。</value>
-  </data>
-  <data name="chat.settings.title" feature="chat" xml:space="preserve">
-    <value>对话</value>
-  </data>
+  </data>
   <data name="chat.settings.thumbnailEdge" feature="chat" xml:space="preserve">
     <value>工具图片缩略图最长边（像素）</value>
   </data>
@@ -1176,10 +1173,7 @@
   </data>
   <data name="checks.log.loading" feature="checks" xml:space="preserve">
     <value>正在读取日志…</value>
-  </data>
-  <data name="checks.log.empty" feature="checks" xml:space="preserve">
-    <value>日志为空</value>
-  </data>
+  </data>
   <data name="checks.log.failed" feature="checks" xml:space="preserve">
     <value>无法读取日志:{0}</value>
   </data>
@@ -1296,10 +1290,7 @@
   </data>
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>压缩失败：{0}</value>
-  </data>
-  <data name="compaction.gauge.tooltip" feature="compaction" xml:space="preserve">
-    <value>点击压缩上下文</value>
-  </data>
+  </data>
   <data name="session.history.name" feature="composerHistory" xml:space="preserve">
     <value>会话消息记录</value>
   </data>
@@ -1350,16 +1341,10 @@
   </data>
   <data name="settings.expandNav" feature="core" xml:space="preserve">
     <value>展开左栏</value>
-  </data>
-  <data name="settings.section.provider" feature="core" xml:space="preserve">
-    <value>模型提供商</value>
-  </data>
+  </data>
   <data name="settings.section.paths" feature="core" xml:space="preserve">
     <value>路径与服务</value>
-  </data>
-  <data name="settings.provider.hint" feature="core" xml:space="preserve">
-    <value>提供商来自 settings.json，启动时与点击重新加载时读取；密钥可来自该文件指定的环境变量。</value>
-  </data>
+  </data>
   <data name="settings.path.file" feature="core" xml:space="preserve">
     <value>settings.json</value>
   </data>
@@ -1425,10 +1410,7 @@
   </data>
   <data name="changes.diff.fileHeader" feature="diff" xml:space="preserve">
     <value>文件头：{0}</value>
-  </data>
-  <data name="changes.diff.binary" feature="diff" xml:space="preserve">
-    <value>二进制文件，没有可显示的文本改动</value>
-  </data>
+  </data>
   <data name="changes.diff.image.before" feature="diff" xml:space="preserve">
     <value>改动前</value>
   </data>
@@ -1581,10 +1563,7 @@
   </data>
   <data name="editor.link.failed" feature="editor" xml:space="preserve">
     <value>无法打开链接：{0}</value>
-  </data>
-  <data name="editor.diagnostics.count" feature="editor" xml:space="preserve">
-    <value>{0} 条诊断</value>
-  </data>
+  </data>
   <data name="extensions.queue.title" feature="extensions" xml:space="preserve">
     <value>待审批</value>
   </data>
@@ -1593,10 +1572,7 @@
   </data>
   <data name="extensions.queue.collapse" feature="extensions" xml:space="preserve">
     <value>收起</value>
-  </data>
-  <data name="extensions.queue.empty" feature="extensions" xml:space="preserve">
-    <value>没有待审批项</value>
-  </data>
+  </data>
   <data name="extensions.tool.title" feature="extensions" xml:space="preserve">
     <value>工具调用审批</value>
   </data>
@@ -1617,10 +1593,7 @@
   </data>
   <data name="extensions.tool.script" feature="extensions" xml:space="preserve">
     <value>脚本</value>
-  </data>
-  <data name="extensions.tool.session" feature="extensions" xml:space="preserve">
-    <value>会话</value>
-  </data>
+  </data>
   <data name="extensions.tool.name" feature="extensions" xml:space="preserve">
     <value>工具</value>
   </data>
@@ -1665,13 +1638,7 @@
   </data>
   <data name="extensions.tool.noProject" feature="extensions" xml:space="preserve">
     <value>没有项目，无法记住本项目。</value>
-  </data>
-  <data name="extensions.tool.decidedAllow" feature="extensions" xml:space="preserve">
-    <value>已允许</value>
-  </data>
-  <data name="extensions.tool.decidedDeny" feature="extensions" xml:space="preserve">
-    <value>已拒绝</value>
-  </data>
+  </data>
   <data name="extensions.tool.mcpServer" feature="extensions" xml:space="preserve">
     <value>服务器</value>
   </data>
@@ -1731,10 +1698,7 @@
   </data>
   <data name="extensions.extension.version" feature="extensions" xml:space="preserve">
     <value>版本</value>
-  </data>
-  <data name="extensions.extension.liveVersion" feature="extensions" xml:space="preserve">
-    <value>线上版本</value>
-  </data>
+  </data>
   <data name="extensions.extension.kind" feature="extensions" xml:space="preserve">
     <value>类型</value>
   </data>
@@ -1743,10 +1707,7 @@
   </data>
   <data name="extensions.extension.kindWorkflow" feature="extensions" xml:space="preserve">
     <value>声明式工作流</value>
-  </data>
-  <data name="extensions.extension.session" feature="extensions" xml:space="preserve">
-    <value>来源会话</value>
-  </data>
+  </data>
   <data name="extensions.extension.permissions" feature="extensions" xml:space="preserve">
     <value>权限</value>
   </data>
@@ -1797,13 +1758,7 @@
   </data>
   <data name="extensions.extension.toolNoDescription" feature="extensions" xml:space="preserve">
     <value>（无描述）</value>
-  </data>
-  <data name="extensions.extension.diffAdded" feature="extensions" xml:space="preserve">
-    <value>新增行</value>
-  </data>
-  <data name="extensions.extension.diffRemoved" feature="extensions" xml:space="preserve">
-    <value>删除行</value>
-  </data>
+  </data>
   <data name="extensions.extension.buildingDiff" feature="extensions" xml:space="preserve">
     <value>正在计算与线上版本的差异…</value>
   </data>
@@ -2158,10 +2113,7 @@
   </data>
   <data name="format.elapsed.minutesSeconds" feature="format" xml:space="preserve">
     <value>{0} 分 {1} 秒</value>
-  </data>
-  <data name="git.tab.title" feature="git" xml:space="preserve">
-    <value>Git</value>
-  </data>
+  </data>
   <data name="git.settings.section" feature="git" xml:space="preserve">
     <value>Git</value>
   </data>
@@ -2239,85 +2191,13 @@
   </data>
   <data name="git.settings.ghPathHint" feature="git" xml:space="preserve">
     <value>GitHub CLI 的完整路径；留空则使用 PATH 中的 gh。改动对下一次 gh 调用生效，无需重启。</value>
-  </data>
-  <data name="git.label.branch" feature="git" xml:space="preserve">
-    <value>分支</value>
-  </data>
-  <data name="git.label.upstream" feature="git" xml:space="preserve">
-    <value>上游</value>
-  </data>
-  <data name="git.label.aheadBehind" feature="git" xml:space="preserve">
-    <value>超前/落后</value>
-  </data>
-  <data name="git.label.remotes" feature="git" xml:space="preserve">
-    <value>远程</value>
-  </data>
-  <data name="git.label.branches" feature="git" xml:space="preserve">
-    <value>本地分支</value>
-  </data>
-  <data name="git.label.newBranch" feature="git" xml:space="preserve">
-    <value>新建分支或上游名称</value>
-  </data>
-  <data name="git.label.conflicts" feature="git" xml:space="preserve">
-    <value>冲突文件</value>
-  </data>
-  <data name="git.label.result" feature="git" xml:space="preserve">
-    <value>最近结果</value>
-  </data>
-  <data name="git.label.pullRequest" feature="git" xml:space="preserve">
-    <value>拉取请求</value>
-  </data>
-  <data name="git.label.checks" feature="git" xml:space="preserve">
-    <value>检查</value>
-  </data>
-  <data name="git.label.review" feature="git" xml:space="preserve">
-    <value>评审</value>
-  </data>
-  <data name="git.button.refresh" feature="git" xml:space="preserve">
-    <value>刷新</value>
-  </data>
-  <data name="git.button.fetch" feature="git" xml:space="preserve">
-    <value>抓取</value>
-  </data>
-  <data name="git.button.pull" feature="git" xml:space="preserve">
-    <value>拉取</value>
-  </data>
-  <data name="git.button.push" feature="git" xml:space="preserve">
-    <value>推送</value>
-  </data>
-  <data name="git.button.createBranch" feature="git" xml:space="preserve">
-    <value>新建</value>
-  </data>
-  <data name="git.button.switchBranch" feature="git" xml:space="preserve">
-    <value>切换</value>
-  </data>
-  <data name="git.button.setUpstream" feature="git" xml:space="preserve">
-    <value>设置上游</value>
-  </data>
-  <data name="git.button.deleteBranch" feature="git" xml:space="preserve">
-    <value>删除</value>
-  </data>
+  </data>
   <data name="git.button.abort" feature="git" xml:space="preserve">
     <value>中止</value>
   </data>
   <data name="git.button.continue" feature="git" xml:space="preserve">
     <value>继续</value>
-  </data>
-  <data name="git.button.waitChecks" feature="git" xml:space="preserve">
-    <value>等待检查</value>
-  </data>
-  <data name="git.button.cancelWait" feature="git" xml:space="preserve">
-    <value>取消等待</value>
-  </data>
-  <data name="git.state.noRepository" feature="git" xml:space="preserve">
-    <value>当前会话不在 Git 仓库中。</value>
-  </data>
-  <data name="git.state.busy" feature="git" xml:space="preserve">
-    <value>处理中…</value>
-  </data>
-  <data name="git.state.detached" feature="git" xml:space="preserve">
-    <value>（分离 HEAD 于 {0}）</value>
-  </data>
+  </data>
   <data name="git.state.noUpstream" feature="git" xml:space="preserve">
     <value>没有上游</value>
   </data>
@@ -2341,37 +2221,10 @@
   </data>
   <data name="git.error.noRepository" feature="git" xml:space="preserve">
     <value>没有可用的 Git 仓库。</value>
-  </data>
-  <data name="git.error.branchNameRequired" feature="git" xml:space="preserve">
-    <value>先输入分支名。</value>
-  </data>
-  <data name="git.error.selectBranch" feature="git" xml:space="preserve">
-    <value>先选择一个分支。</value>
-  </data>
-  <data name="git.error.cannotDeleteCurrent" feature="git" xml:space="preserve">
-    <value>不能删除当前分支 {0}。</value>
-  </data>
-  <data name="git.error.upstreamRequired" feature="git" xml:space="preserve">
-    <value>输入上游名称，或先配置 origin 远程。</value>
-  </data>
+  </data>
   <data name="git.error.gitFailed" feature="git" xml:space="preserve">
     <value>Git 调用失败：{0}</value>
-  </data>
-  <data name="git.result.branchDeleted" feature="git" xml:space="preserve">
-    <value>已删除分支 {0}。</value>
-  </data>
-  <data name="git.confirm.button" feature="git" xml:space="preserve">
-    <value>确定</value>
-  </data>
-  <data name="git.confirm.deleteBranch.title" feature="git" xml:space="preserve">
-    <value>删除分支</value>
-  </data>
-  <data name="git.confirm.deleteBranch.message" feature="git" xml:space="preserve">
-    <value>确定删除本地分支 {0}？未合并的提交会丢失。</value>
-  </data>
-  <data name="git.worktree.branchPromptTitle" feature="git" xml:space="preserve">
-    <value>新会话的分支名</value>
-  </data>
+  </data>
   <data name="git.worktree.branchInvalid" feature="git" xml:space="preserve">
     <value>分支名 {0} 无效：不符合 Git 的分支命名规则（例如不能含空格、~、^、:、?、*、[ 或 ..）。</value>
   </data>
@@ -2464,10 +2317,7 @@
   </data>
   <data name="git.dock.discardBody" feature="git" xml:space="preserve">
     <value>{0} 个已跟踪文件恢复到 HEAD，无法撤销；{1} 个新文件移入回收站，可以找回。</value>
-  </data>
-  <data name="git.dock.discardConfirm" feature="git" xml:space="preserve">
-    <value>丢弃</value>
-  </data>
+  </data>
   <data name="git.dock.discardStash" feature="git" xml:space="preserve">
     <value>改为储藏，稍后再取回</value>
   </data>
@@ -2857,10 +2707,7 @@
   </data>
   <data name="lifecycle.handover.commitLanded" feature="handover" xml:space="preserve">
     <value>交接提交已落盘({0})。</value>
-  </data>
-  <data name="lifecycle.handover.contextFailed" feature="handover" xml:space="preserve">
-    <value>无法准备新会话的上下文,未接手:{0}</value>
-  </data>
+  </data>
   <data name="lifecycle.handover.summaryFailed" feature="handover" xml:space="preserve">
     <value>交接摘要生成失败:{0}。可重试或改选空白。</value>
   </data>
@@ -2914,13 +2761,7 @@
   </data>
   <data name="home.tests.draft" feature="home" xml:space="preserve">
     <value>为这个项目编写有效测试：找出测试没守住的关键行为，逐条确认缺口，再补上能防回归的测试。</value>
-  </data>
-  <data name="session.images.attach" feature="image" xml:space="preserve">
-    <value>添加图片</value>
-  </data>
-  <data name="session.images.attach.tooltip" feature="image" xml:space="preserve">
-    <value>添加图片（也可粘贴或拖入）</value>
-  </data>
+  </data>
   <data name="session.images.remove" feature="image" xml:space="preserve">
     <value>移除图片</value>
   </data>
@@ -2938,10 +2779,7 @@
   </data>
   <data name="session.images.readFailed" feature="image" xml:space="preserve">
     <value>无法读取 {0}：{1}</value>
-  </data>
-  <data name="session.images.pickerTitle" feature="image" xml:space="preserve">
-    <value>选择图片</value>
-  </data>
+  </data>
   <data name="session.images.fileType" feature="image" xml:space="preserve">
     <value>图片</value>
   </data>
@@ -3157,10 +2995,7 @@
   </data>
   <data name="files.editorLsp.action.noEdit" feature="inspector" xml:space="preserve">
     <value>服务器没有返回可应用的编辑。</value>
-  </data>
-  <data name="files.editorLsp.edit.applyFailed" feature="inspector" xml:space="preserve">
-    <value>编辑未应用：文档已变化，编辑位置不再对应。</value>
-  </data>
+  </data>
   <data name="files.editorLsp.edit.documentChanged" feature="inspector" xml:space="preserve">
     <value>文档已变化，请重新执行。</value>
   </data>
@@ -3322,10 +3157,7 @@
   </data>
   <data name="files.wrap" feature="inspector" xml:space="preserve">
     <value>换行</value>
-  </data>
-  <data name="files.edit" feature="inspector" xml:space="preserve">
-    <value>编辑</value>
-  </data>
+  </data>
   <data name="files.copy" feature="inspector" xml:space="preserve">
     <value>复制</value>
   </data>
@@ -3367,28 +3199,13 @@
   </data>
   <data name="changes.noChanges" feature="inspector" xml:space="preserve">
     <value>没有改动。</value>
-  </data>
-  <data name="changes.noTextualChange" feature="inspector" xml:space="preserve">
-    <value>（没有文本改动：二进制或仅权限变化）</value>
-  </data>
-  <data name="changes.refresh" feature="inspector" xml:space="preserve">
-    <value>刷新</value>
-  </data>
-  <data name="changes.refresh.name" feature="inspector" xml:space="preserve">
-    <value>刷新改动</value>
-  </data>
+  </data>
   <data name="changes.previousFile" feature="inspector" xml:space="preserve">
     <value>上一个文件</value>
   </data>
   <data name="changes.nextFile" feature="inspector" xml:space="preserve">
     <value>下一个文件</value>
-  </data>
-  <data name="changes.openInEditor" feature="inspector" xml:space="preserve">
-    <value>在编辑器中打开</value>
-  </data>
-  <data name="changes.copyPath" feature="inspector" xml:space="preserve">
-    <value>复制路径</value>
-  </data>
+  </data>
   <data name="changes.rows.name" feature="inspector" xml:space="preserve">
     <value>改动内容</value>
   </data>
@@ -3397,22 +3214,13 @@
   </data>
   <data name="changes.summary.files.other" feature="inspector" xml:space="preserve">
     <value>{0} 个文件</value>
-  </data>
-  <data name="changes.turns.name" feature="inspector" xml:space="preserve">
-    <value>轮次</value>
-  </data>
+  </data>
   <data name="changes.compareBranch.label" feature="inspector" xml:space="preserve">
     <value>对比 {0}</value>
   </data>
   <data name="changes.compareBranch.placeholder" feature="inspector" xml:space="preserve">
     <value>选择对比分支</value>
-  </data>
-  <data name="changes.compareBranch.local" feature="inspector" xml:space="preserve">
-    <value>本地分支</value>
-  </data>
-  <data name="changes.compareBranch.remote" feature="inspector" xml:space="preserve">
-    <value>远端分支</value>
-  </data>
+  </data>
   <data name="changes.compareBranch.none" feature="inspector" xml:space="preserve">
     <value>没有可比较的分支。</value>
   </data>
@@ -3550,10 +3358,7 @@
   </data>
   <data name="session.strip.usage.context" feature="instruments" xml:space="preserve">
     <value>{0}/{1} · {2}%</value>
-  </data>
-  <data name="session.strip.context.percent" feature="instruments" xml:space="preserve">
-    <value>{0}%</value>
-  </data>
+  </data>
   <data name="session.strip.context.tokens" feature="instruments" xml:space="preserve">
     <value>{0}</value>
   </data>
@@ -3577,10 +3382,7 @@
   </data>
   <data name="session.strip.cacheRead" feature="instruments" xml:space="preserve">
     <value>RC {0}%</value>
-  </data>
-  <data name="session.strip.usage.none" feature="instruments" xml:space="preserve">
-    <value>暂无用量</value>
-  </data>
+  </data>
   <data name="session.strip.quota.fiveHour" feature="instruments" xml:space="preserve">
     <value>5h</value>
   </data>
@@ -3862,19 +3664,10 @@
   </data>
   <data name="language.section.title" feature="language" xml:space="preserve">
     <value>语言</value>
-  </data>
-  <data name="language.system" feature="language" xml:space="preserve">
-    <value>跟随系统</value>
-  </data>
+  </data>
   <data name="language.system.resolved" feature="language" xml:space="preserve">
     <value>跟随系统(当前:{0})</value>
-  </data>
-  <data name="language.chinese" feature="language" xml:space="preserve">
-    <value>中文</value>
-  </data>
-  <data name="language.english" feature="language" xml:space="preserve">
-    <value>English</value>
-  </data>
+  </data>
   <data name="language.hint" feature="language" xml:space="preserve">
     <value>语言只影响界面文案，切换后立即生效；对话内容、你的输入与文件内容不会翻译。</value>
   </data>
@@ -4012,10 +3805,7 @@
   </data>
   <data name="settings.mcp.row.failed" feature="mcpSettings" xml:space="preserve">
     <value>失败</value>
-  </data>
-  <data name="settings.mcp.row.enable" feature="mcpSettings" xml:space="preserve">
-    <value>启用</value>
-  </data>
+  </data>
   <data name="settings.mcp.row.start" feature="mcpSettings" xml:space="preserve">
     <value>启动</value>
   </data>
@@ -4045,10 +3835,7 @@
   </data>
   <data name="settings.mcp.row.collapse" feature="mcpSettings" xml:space="preserve">
     <value>收起</value>
-  </data>
-  <data name="settings.mcp.row.error" feature="mcpSettings" xml:space="preserve">
-    <value>错误</value>
-  </data>
+  </data>
   <data name="settings.mcp.row.stderr" feature="mcpSettings" xml:space="preserve">
     <value>stderr 尾部</value>
   </data>
@@ -5162,10 +4949,7 @@
   </data>
   <data name="prComments.read.reading" feature="prComments" xml:space="preserve">
     <value>正在读取…</value>
-  </data>
-  <data name="prComments.read.failed" feature="prComments" xml:space="preserve">
-    <value>读取失败:{0}</value>
-  </data>
+  </data>
   <data name="prComments.read.at" feature="prComments" xml:space="preserve">
     <value>读取于 {0}</value>
   </data>
@@ -5384,10 +5168,7 @@
   </data>
   <data name="project.empty" feature="project" xml:space="preserve">
     <value>还没有项目。用“+”添加一个 git 仓库。</value>
-  </data>
-  <data name="project.count.other" feature="project" xml:space="preserve">
-    <value>共 {0} 个区域</value>
-  </data>
+  </data>
   <data name="project.history" feature="project" xml:space="preserve">
     <value>历史 ({0})</value>
   </data>
@@ -5447,28 +5228,10 @@
   </data>
   <data name="project.promotedToMain" feature="project" xml:space="preserve">
     <value>“{0}”现在是这个工作区的主会话。</value>
-  </data>
-  <data name="project.remove" feature="project" xml:space="preserve">
-    <value>移除项目(仅取消注册)</value>
-  </data>
-  <data name="project.open" feature="project" xml:space="preserve">
-    <value>打开</value>
-  </data>
-  <data name="project.openSessionName" feature="project" xml:space="preserve">
-    <value>打开会话</value>
-  </data>
-  <data name="project.refresh" feature="project" xml:space="preserve">
-    <value>刷新</value>
-  </data>
+  </data>
   <data name="project.refreshProjectsName" feature="project" xml:space="preserve">
     <value>刷新项目</value>
-  </data>
-  <data name="project.addProject" feature="project" xml:space="preserve">
-    <value>+ 添加项目</value>
-  </data>
-  <data name="project.addProjectName" feature="project" xml:space="preserve">
-    <value>添加项目</value>
-  </data>
+  </data>
   <data name="project.addProjectTooltip" feature="project" xml:space="preserve">
     <value>添加一个 git 仓库作为项目</value>
   </data>
@@ -6155,10 +5918,7 @@
   </data>
   <data name="providers.editor.testPassedNoList" feature="provider" xml:space="preserve">
     <value>连接成功</value>
-  </data>
-  <data name="providers.editor.needsVariable" feature="provider" xml:space="preserve">
-    <value>请填写环境变量名</value>
-  </data>
+  </data>
   <data name="providers.login.title" feature="provider" xml:space="preserve">
     <value>登录 {0}</value>
   </data>
@@ -6259,13 +6019,7 @@
   </data>
   <data name="providers.editor.deviceCodeWaiting" feature="provider" xml:space="preserve">
     <value>等待授权…</value>
-  </data>
-  <data name="providers.editor.needsName" feature="provider" xml:space="preserve">
-    <value>名称不能为空</value>
-  </data>
-  <data name="providers.editor.needsBaseUrl" feature="provider" xml:space="preserve">
-    <value>Base URL 必须是绝对地址</value>
-  </data>
+  </data>
   <data name="providers.meta.title" feature="provider" xml:space="preserve">
     <value>模型 · {0}</value>
   </data>
@@ -6704,10 +6458,7 @@
   </data>
   <data name="resources.closeTooltip" feature="resourceInspector" xml:space="preserve">
     <value>关闭资源窗口</value>
-  </data>
-  <data name="resources.noSession" feature="resourceInspector" xml:space="preserve">
-    <value>没有打开的会话</value>
-  </data>
+  </data>
   <data name="resources.button.tooltip" feature="resourceInspector" xml:space="preserve">
     <value>资源:自动化 Agent、MCP 服务器、工具与提示词占用的上下文</value>
   </data>
@@ -6824,10 +6575,7 @@
   </data>
   <data name="resources.tail" feature="resourceInspector" xml:space="preserve">
     <value>输出尾部</value>
-  </data>
-  <data name="resources.tail.empty" feature="resourceInspector" xml:space="preserve">
-    <value>还没有输出</value>
-  </data>
+  </data>
   <data name="resources.agent.root" feature="resourceInspector" xml:space="preserve">
     <value>主 Agent</value>
   </data>
@@ -7079,10 +6827,7 @@
   </data>
   <data name="session.composer.command" feature="session" xml:space="preserve">
     <value>命令</value>
-  </data>
-  <data name="session.composer.noMatches" feature="session" xml:space="preserve">
-    <value>没有匹配项</value>
-  </data>
+  </data>
   <data name="session.stopped" feature="session" xml:space="preserve">
     <value>已停止</value>
   </data>
@@ -7130,10 +6875,7 @@
   </data>
   <data name="turn.toolResult" feature="session" xml:space="preserve">
     <value>结果</value>
-  </data>
-  <data name="turn.toolOpenFile" feature="session" xml:space="preserve">
-    <value>打开文件</value>
-  </data>
+  </data>
   <data name="turn.toolCopyResult" feature="session" xml:space="preserve">
     <value>复制结果</value>
   </data>
@@ -7328,10 +7070,7 @@
   </data>
   <data name="subagent.waitingSlot" feature="session" xml:space="preserve">
     <value>等待运行名额</value>
-  </data>
-  <data name="subagent.steered" feature="session" xml:space="preserve">
-    <value>已转向</value>
-  </data>
+  </data>
   <data name="subagent.stop" feature="session" xml:space="preserve">
     <value>停止</value>
   </data>
@@ -7352,10 +7091,7 @@
   </data>
   <data name="subagent.mainAgent" feature="session" xml:space="preserve">
     <value>主 Agent</value>
-  </data>
-  <data name="subagent.finished" feature="session" xml:space="preserve">
-    <value>SubAgents 历史</value>
-  </data>
+  </data>
   <data name="subagent.finishedHint" feature="session" xml:space="preserve">
     <value>本会话的子 Agent 历史会话，按最近一次运行排序；同一子 Agent 被再次领任务时会先回到活标签。选择一个查看只读记录。</value>
   </data>
@@ -7364,16 +7100,7 @@
   </data>
   <data name="subagent.noTranscript" feature="session" xml:space="preserve">
     <value>这次子 Agent 没有存下可重放的消息。</value>
-  </data>
-  <data name="subagent.noModel" feature="session" xml:space="preserve">
-    <value>未配置模型</value>
-  </data>
-  <data name="subagent.collapse" feature="session" xml:space="preserve">
-    <value>收起</value>
-  </data>
-  <data name="subagent.expand" feature="session" xml:space="preserve">
-    <value>展开</value>
-  </data>
+  </data>
   <data name="subagent.toggle" feature="session" xml:space="preserve">
     <value>SubAgents</value>
   </data>
@@ -7409,10 +7136,7 @@
   </data>
   <data name="shell.settings" feature="shell" xml:space="preserve">
     <value>设置</value>
-  </data>
-  <data name="shell.closeSettings" feature="shell" xml:space="preserve">
-    <value>关闭设置</value>
-  </data>
+  </data>
   <data name="window.minimize" feature="shell" xml:space="preserve">
     <value>最小化</value>
   </data>
@@ -7541,25 +7265,7 @@
   </data>
   <data name="status.processId" feature="shell" xml:space="preserve">
     <value>进程 {0}</value>
-  </data>
-  <data name="provider.ready" feature="shell" xml:space="preserve">
-    <value>已就绪：{0}</value>
-  </data>
-  <data name="provider.noKey" feature="shell" xml:space="preserve">
-    <value>已配置但没有 API 密钥：{0}</value>
-  </data>
-  <data name="provider.settingsMissing" feature="shell" xml:space="preserve">
-    <value>未配置提供商（找不到 settings.json）</value>
-  </data>
-  <data name="provider.settingsUnreadable" feature="shell" xml:space="preserve">
-    <value>未配置提供商（settings.json 无法读取：{0}）</value>
-  </data>
-  <data name="provider.sectionMissing" feature="shell" xml:space="preserve">
-    <value>未配置提供商（settings.json 没有 provider 段）</value>
-  </data>
-  <data name="provider.invalid" feature="shell" xml:space="preserve">
-    <value>未配置提供商（{0}）</value>
-  </data>
+  </data>
   <data name="provider.detail" feature="shell" xml:space="preserve">
     <value>{0} · 密钥：{1}</value>
   </data>
@@ -8015,10 +7721,7 @@
   </data>
   <data name="updates.settings.lastCheckNever" feature="updates" xml:space="preserve">
     <value>尚未检查</value>
-  </data>
-  <data name="updates.settings.checking" feature="updates" xml:space="preserve">
-    <value>正在检查…</value>
-  </data>
+  </data>
   <data name="updates.settings.progress" feature="updates" xml:space="preserve">
     <value>已下载 {0} / {1} 字节</value>
   </data>

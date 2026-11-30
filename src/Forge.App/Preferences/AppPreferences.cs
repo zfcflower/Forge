@@ -1302,7 +1302,7 @@ internal sealed class AppPreferences : ObservableObject
         var trimmed = text.Trim();
         switch (trimmed.ToLowerInvariant())
         {
-            case "system" or "":
+            case "system":
                 return true;
             case "chinese" or "zh" or "zh-cn" or "zh-hans":
                 parsed = "zh-Hans";

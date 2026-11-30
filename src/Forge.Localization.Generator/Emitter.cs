@@ -1,11 +1,10 @@
 using System.Text;
-using Forge.App.Localization;
 using Microsoft.CodeAnalysis;
 
 namespace Forge.Localization.Generator;
 
 /// <summary>
-/// Writes the generated sources: the <c>LocTable</c> (keys, languages, plural count), one <c>LocTable_&lt;tag&gt;</c>
+/// Writes the generated sources: the <c>LocTable</c> (keys, languages, plural group count), one <c>LocTable_&lt;tag&gt;</c>
 /// per language (the build-time-resolved texts), and one accessors class per feature. Byte-identical across builds
 /// of the same input: no dictionary order leaks into the output.
 /// </summary>
@@ -61,19 +60,7 @@ internal static class Emitter
 
         sb.Append("    ];\n\n");
         sb.Append("    /// <summary>How many plural groups the build has; group ids are 0..PluralGroupCount-1.</summary>\n");
-        sb.Append("    internal const int PluralGroupCount = ").Append(model.Groups.Count).Append(";\n\n");
-
-        // The base key of every plural group, by group id: how a key that travelled as data finds its forms.
-        sb.Append("    /// <summary>The base key of every plural group, by group id.</summary>\n");
-        sb.Append("    internal static readonly string[] PluralKeys =\n    [\n");
-        foreach (var group in model.Groups)
-        {
-            sb.Append("        ");
-            sb.AppendLiteral(group.BaseKey);
-            sb.Append(",\n");
-        }
-
-        sb.Append("    ];\n");
+        sb.Append("    internal const int PluralGroupCount = ").Append(model.Groups.Count).Append(";\n");
         sb.Append("}\n");
         return sb.ToString();
     }
@@ -169,18 +156,20 @@ internal static class Emitter
     /// </summary>
     internal static string[] ResolveTexts(StringTableModel model, LanguageModel language)
     {
+        var chain = FallbackChain(model, language);
         var texts = new string[model.Keys.Count + model.Groups.Count * KeyGrammar.Categories.Length];
         for (var i = 0; i < model.Keys.Count; i++)
-            texts[i] = Lookup(model, language, model.Keys[i]) ?? model.Keys[i];
+            texts[i] = Lookup(chain, model.Keys[i]) ?? model.Keys[i];
 
         foreach (var group in model.Groups)
         {
-            var other = Lookup(model, language, group.BaseKey + ".other") ?? group.BaseKey;
+            var other = Lookup(chain, group.BaseKey + ".other") ?? group.BaseKey;
             for (var slot = 0; slot < KeyGrammar.Categories.Length; slot++)
             {
-                string? text = null;
-                if (AllowsCategory(language, slot))
-                    text = Lookup(model, language, group.BaseKey + "." + KeyGrammar.Categories[slot]);
+                var category = KeyGrammar.Categories[slot];
+                var text = language.RuleKnown && StringTableCompiler.CategoryAllowed(language.PluralRule, category)
+                    ? Lookup(chain, group.BaseKey + "." + category)
+                    : null;
                 texts[model.Keys.Count + group.Id * KeyGrammar.Categories.Length + slot] = text ?? other;
             }
         }
@@ -188,24 +177,24 @@ internal static class Emitter
         return texts;
     }
 
-    /// <summary>The language's own text, else its fallback's (transitively), else the neutral one.</summary>
-    private static string? Lookup(StringTableModel model, LanguageModel start, string key)
+    /// <summary>The language, its fallbacks (transitively, a cycle cut at the first repeat), then the neutral language.</summary>
+    private static List<LanguageModel> FallbackChain(StringTableModel model, LanguageModel start)
     {
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        for (var current = start; current is not null && visited.Add(current.Tag);
+        var chain = new List<LanguageModel>();
+        for (var current = start; current is not null && !chain.Contains(current);
             current = model.ByTag.TryGetValue(current.FallbackTag, out var next) ? next : null)
-            if (current.Entries.TryGetValue(key, out var entry))
-                return entry.Value;
+            chain.Add(current);
 
-        return model.Neutral!.Entries.TryGetValue(key, out var neutralEntry) ? neutralEntry.Value : null;
+        if (!chain.Contains(model.Neutral!)) chain.Add(model.Neutral!);
+        return chain;
     }
 
-    private static bool AllowsCategory(LanguageModel language, int slot)
+    private static string? Lookup(List<LanguageModel> chain, string key)
     {
-        if (!language.RuleKnown) return false;
-        foreach (var category in PluralRules.Categories(language.PluralRule))
-            if ((int)category == slot) return true;
-        return false;
+        foreach (var language in chain)
+            if (language.Entries.TryGetValue(key, out var entry))
+                return entry.Value;
+        return null;
     }
 
     // --- small text helpers ---------------------------------------------------------

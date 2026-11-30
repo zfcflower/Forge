@@ -1,6 +1,4 @@
-#nullable enable
 using Forge.App.ViewModels.Preview;
-using System.Runtime.CompilerServices;
 
 namespace Forge.App.Localization;
 

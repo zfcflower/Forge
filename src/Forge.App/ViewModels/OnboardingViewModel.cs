@@ -84,12 +84,10 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         // behind the wizard's back, so the wizard listens rather than re-reading on a timer.
         providers.Changed += OnProvidersChanged;
 
-        // The wizard's own texts are resolved per access, so a switch only needs the properties re-raised.
+        // The wizard's own texts are resolved per access, so a switch only needs the properties re-raised; the picker
+        // follows the preference itself.
         languagePicker = new LanguagePicker(preferences);
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-
-        // The selection itself can change without a language switch ("follow the system" while the system already
-        // resolves to the language on screen), so the radio group refreshes from the preference, not from Loc.
     }
 
     /// <summary>Raised once: the wizard was finished or skipped; the shell records that and closes the overlay.</summary>

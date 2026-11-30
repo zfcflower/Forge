@@ -1039,9 +1039,6 @@
   <data name="changes.review.revert.missing" feature="changesReview" xml:space="preserve">
     <value>Cannot revert: the file no longer exists.</value>
   </data>
-  <data name="chat.settings.title" feature="chat" xml:space="preserve">
-    <value>Chat</value>
-  </data>
   <data name="chat.settings.thumbnailEdge" feature="chat" xml:space="preserve">
     <value>Tool image thumbnail edge (pixels)</value>
   </data>
@@ -1192,9 +1189,6 @@
   <data name="checks.log.loading" feature="checks" xml:space="preserve">
     <value>Reading the log…</value>
   </data>
-  <data name="checks.log.empty" feature="checks" xml:space="preserve">
-    <value>The log is empty</value>
-  </data>
   <data name="checks.log.failed" feature="checks" xml:space="preserve">
     <value>Could not read the log: {0}</value>
   </data>
@@ -1312,9 +1306,6 @@
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>Compaction failed: {0}</value>
   </data>
-  <data name="compaction.gauge.tooltip" feature="compaction" xml:space="preserve">
-    <value>Click to compact the context</value>
-  </data>
   <data name="session.history.name" feature="composerHistory" xml:space="preserve">
     <value>Chat history</value>
   </data>
@@ -1366,14 +1357,8 @@
   <data name="settings.expandNav" feature="core" xml:space="preserve">
     <value>Expand the section list</value>
   </data>
-  <data name="settings.section.provider" feature="core" xml:space="preserve">
-    <value>Model provider</value>
-  </data>
   <data name="settings.section.paths" feature="core" xml:space="preserve">
     <value>Paths and services</value>
-  </data>
-  <data name="settings.provider.hint" feature="core" xml:space="preserve">
-    <value>The provider comes from settings.json and is read at startup and on reload; the key may come from the environment variable named there.</value>
   </data>
   <data name="settings.path.file" feature="core" xml:space="preserve">
     <value>settings.json</value>
@@ -1440,9 +1425,6 @@
   </data>
   <data name="changes.diff.fileHeader" feature="diff" xml:space="preserve">
     <value>File header: {0}</value>
-  </data>
-  <data name="changes.diff.binary" feature="diff" xml:space="preserve">
-    <value>Binary file: no text changes to show</value>
   </data>
   <data name="changes.diff.image.before" feature="diff" xml:space="preserve">
     <value>Before</value>
@@ -1597,9 +1579,6 @@
   <data name="editor.link.failed" feature="editor" xml:space="preserve">
     <value>The link could not be opened: {0}</value>
   </data>
-  <data name="editor.diagnostics.count" feature="editor" xml:space="preserve">
-    <value>{0} diagnostics</value>
-  </data>
   <data name="extensions.queue.title" feature="extensions" xml:space="preserve">
     <value>Approvals</value>
   </data>
@@ -1608,9 +1587,6 @@
   </data>
   <data name="extensions.queue.collapse" feature="extensions" xml:space="preserve">
     <value>Collapse</value>
-  </data>
-  <data name="extensions.queue.empty" feature="extensions" xml:space="preserve">
-    <value>Nothing is waiting for approval</value>
   </data>
   <data name="extensions.tool.title" feature="extensions" xml:space="preserve">
     <value>Tool call approval</value>
@@ -1632,9 +1608,6 @@
   </data>
   <data name="extensions.tool.script" feature="extensions" xml:space="preserve">
     <value>Script</value>
-  </data>
-  <data name="extensions.tool.session" feature="extensions" xml:space="preserve">
-    <value>Session</value>
   </data>
   <data name="extensions.tool.name" feature="extensions" xml:space="preserve">
     <value>Tool</value>
@@ -1683,12 +1656,6 @@
   </data>
   <data name="extensions.tool.noProject" feature="extensions" xml:space="preserve">
     <value>There is no project, so this cannot be remembered for one.</value>
-  </data>
-  <data name="extensions.tool.decidedAllow" feature="extensions" xml:space="preserve">
-    <value>Allowed</value>
-  </data>
-  <data name="extensions.tool.decidedDeny" feature="extensions" xml:space="preserve">
-    <value>Denied</value>
   </data>
   <data name="extensions.tool.mcpServer" feature="extensions" xml:space="preserve">
     <value>Server</value>
@@ -1753,9 +1720,6 @@
   <data name="extensions.extension.version" feature="extensions" xml:space="preserve">
     <value>Version</value>
   </data>
-  <data name="extensions.extension.liveVersion" feature="extensions" xml:space="preserve">
-    <value>Live version</value>
-  </data>
   <data name="extensions.extension.kind" feature="extensions" xml:space="preserve">
     <value>Kind</value>
   </data>
@@ -1764,9 +1728,6 @@
   </data>
   <data name="extensions.extension.kindWorkflow" feature="extensions" xml:space="preserve">
     <value>Declarative workflow</value>
-  </data>
-  <data name="extensions.extension.session" feature="extensions" xml:space="preserve">
-    <value>From session</value>
   </data>
   <data name="extensions.extension.permissions" feature="extensions" xml:space="preserve">
     <value>Permissions</value>
@@ -1818,12 +1779,6 @@
   </data>
   <data name="extensions.extension.toolNoDescription" feature="extensions" xml:space="preserve">
     <value>(no description)</value>
-  </data>
-  <data name="extensions.extension.diffAdded" feature="extensions" xml:space="preserve">
-    <value>Added lines</value>
-  </data>
-  <data name="extensions.extension.diffRemoved" feature="extensions" xml:space="preserve">
-    <value>Removed lines</value>
   </data>
   <data name="extensions.extension.buildingDiff" feature="extensions" xml:space="preserve">
     <value>Comparing with the live version…</value>
@@ -2192,9 +2147,6 @@ Try again once it is idle.</value>
   <data name="format.elapsed.minutesSeconds" feature="format" xml:space="preserve">
     <value>{0}m {1}s</value>
   </data>
-  <data name="git.tab.title" feature="git" xml:space="preserve">
-    <value>Git</value>
-  </data>
   <data name="git.settings.section" feature="git" xml:space="preserve">
     <value>Git</value>
   </data>
@@ -2273,83 +2225,11 @@ Try again once it is idle.</value>
   <data name="git.settings.ghPathHint" feature="git" xml:space="preserve">
     <value>Full path of the GitHub CLI; leave empty to use gh from PATH. A change applies to the next gh call, no restart needed.</value>
   </data>
-  <data name="git.label.branch" feature="git" xml:space="preserve">
-    <value>Branch</value>
-  </data>
-  <data name="git.label.upstream" feature="git" xml:space="preserve">
-    <value>Upstream</value>
-  </data>
-  <data name="git.label.aheadBehind" feature="git" xml:space="preserve">
-    <value>Ahead/behind</value>
-  </data>
-  <data name="git.label.remotes" feature="git" xml:space="preserve">
-    <value>Remotes</value>
-  </data>
-  <data name="git.label.branches" feature="git" xml:space="preserve">
-    <value>Local branches</value>
-  </data>
-  <data name="git.label.newBranch" feature="git" xml:space="preserve">
-    <value>New branch or upstream name</value>
-  </data>
-  <data name="git.label.conflicts" feature="git" xml:space="preserve">
-    <value>Conflicted files</value>
-  </data>
-  <data name="git.label.result" feature="git" xml:space="preserve">
-    <value>Last result</value>
-  </data>
-  <data name="git.label.pullRequest" feature="git" xml:space="preserve">
-    <value>Pull request</value>
-  </data>
-  <data name="git.label.checks" feature="git" xml:space="preserve">
-    <value>Checks</value>
-  </data>
-  <data name="git.label.review" feature="git" xml:space="preserve">
-    <value>Review</value>
-  </data>
-  <data name="git.button.refresh" feature="git" xml:space="preserve">
-    <value>Refresh</value>
-  </data>
-  <data name="git.button.fetch" feature="git" xml:space="preserve">
-    <value>Fetch</value>
-  </data>
-  <data name="git.button.pull" feature="git" xml:space="preserve">
-    <value>Pull</value>
-  </data>
-  <data name="git.button.push" feature="git" xml:space="preserve">
-    <value>Push</value>
-  </data>
-  <data name="git.button.createBranch" feature="git" xml:space="preserve">
-    <value>Create</value>
-  </data>
-  <data name="git.button.switchBranch" feature="git" xml:space="preserve">
-    <value>Switch</value>
-  </data>
-  <data name="git.button.setUpstream" feature="git" xml:space="preserve">
-    <value>Set upstream</value>
-  </data>
-  <data name="git.button.deleteBranch" feature="git" xml:space="preserve">
-    <value>Delete</value>
-  </data>
   <data name="git.button.abort" feature="git" xml:space="preserve">
     <value>Abort</value>
   </data>
   <data name="git.button.continue" feature="git" xml:space="preserve">
     <value>Continue</value>
-  </data>
-  <data name="git.button.waitChecks" feature="git" xml:space="preserve">
-    <value>Wait for checks</value>
-  </data>
-  <data name="git.button.cancelWait" feature="git" xml:space="preserve">
-    <value>Cancel waiting</value>
-  </data>
-  <data name="git.state.noRepository" feature="git" xml:space="preserve">
-    <value>This session is not in a Git repository.</value>
-  </data>
-  <data name="git.state.busy" feature="git" xml:space="preserve">
-    <value>Working…</value>
-  </data>
-  <data name="git.state.detached" feature="git" xml:space="preserve">
-    <value>(detached at {0})</value>
   </data>
   <data name="git.state.noUpstream" feature="git" xml:space="preserve">
     <value>no upstream</value>
@@ -2375,35 +2255,8 @@ Try again once it is idle.</value>
   <data name="git.error.noRepository" feature="git" xml:space="preserve">
     <value>No Git repository is available.</value>
   </data>
-  <data name="git.error.branchNameRequired" feature="git" xml:space="preserve">
-    <value>Type a branch name first.</value>
-  </data>
-  <data name="git.error.selectBranch" feature="git" xml:space="preserve">
-    <value>Select a branch first.</value>
-  </data>
-  <data name="git.error.cannotDeleteCurrent" feature="git" xml:space="preserve">
-    <value>The current branch {0} cannot be deleted.</value>
-  </data>
-  <data name="git.error.upstreamRequired" feature="git" xml:space="preserve">
-    <value>Type an upstream name, or configure an origin remote first.</value>
-  </data>
   <data name="git.error.gitFailed" feature="git" xml:space="preserve">
     <value>Git failed: {0}</value>
-  </data>
-  <data name="git.result.branchDeleted" feature="git" xml:space="preserve">
-    <value>Deleted branch {0}.</value>
-  </data>
-  <data name="git.confirm.button" feature="git" xml:space="preserve">
-    <value>Confirm</value>
-  </data>
-  <data name="git.confirm.deleteBranch.title" feature="git" xml:space="preserve">
-    <value>Delete branch</value>
-  </data>
-  <data name="git.confirm.deleteBranch.message" feature="git" xml:space="preserve">
-    <value>Delete the local branch {0}? Unmerged commits are lost.</value>
-  </data>
-  <data name="git.worktree.branchPromptTitle" feature="git" xml:space="preserve">
-    <value>Branch name for the new session</value>
   </data>
   <data name="git.worktree.branchInvalid" feature="git" xml:space="preserve">
     <value>The branch name {0} is invalid: it breaks Git's branch naming rules (for example no spaces, ~, ^, :, ?, *, [ or ..).</value>
@@ -2497,9 +2350,6 @@ Try again once it is idle.</value>
   </data>
   <data name="git.dock.discardBody" feature="git" xml:space="preserve">
     <value>{0} tracked files go back to HEAD and cannot be recovered; {1} new files move to the trash and can be restored.</value>
-  </data>
-  <data name="git.dock.discardConfirm" feature="git" xml:space="preserve">
-    <value>Discard</value>
   </data>
   <data name="git.dock.discardStash" feature="git" xml:space="preserve">
     <value>Stash instead, restore later</value>
@@ -2897,9 +2747,6 @@ Try again once it is idle.</value>
   <data name="lifecycle.handover.commitLanded" feature="handover" xml:space="preserve">
     <value>The handover commit is in ({0}).</value>
   </data>
-  <data name="lifecycle.handover.contextFailed" feature="handover" xml:space="preserve">
-    <value>Could not prepare the new session's context; nothing was taken over: {0}</value>
-  </data>
   <data name="lifecycle.handover.summaryFailed" feature="handover" xml:space="preserve">
     <value>The handover summary could not be generated: {0}. Retry, or choose Blank.</value>
   </data>
@@ -2954,12 +2801,6 @@ Try again once it is idle.</value>
   <data name="home.tests.draft" feature="home" xml:space="preserve">
     <value>Write effective tests for this project: find the key behaviors the tests miss, confirm each gap, then add tests that catch regressions.</value>
   </data>
-  <data name="session.images.attach" feature="image" xml:space="preserve">
-    <value>Attach images</value>
-  </data>
-  <data name="session.images.attach.tooltip" feature="image" xml:space="preserve">
-    <value>Attach images (or paste or drop them here)</value>
-  </data>
   <data name="session.images.remove" feature="image" xml:space="preserve">
     <value>Remove image</value>
   </data>
@@ -2977,9 +2818,6 @@ Try again once it is idle.</value>
   </data>
   <data name="session.images.readFailed" feature="image" xml:space="preserve">
     <value>Could not read {0}: {1}</value>
-  </data>
-  <data name="session.images.pickerTitle" feature="image" xml:space="preserve">
-    <value>Choose images</value>
   </data>
   <data name="session.images.fileType" feature="image" xml:space="preserve">
     <value>Images</value>
@@ -3197,9 +3035,6 @@ Try again once it is idle.</value>
   <data name="files.editorLsp.action.noEdit" feature="inspector" xml:space="preserve">
     <value>The server returned no edit to apply.</value>
   </data>
-  <data name="files.editorLsp.edit.applyFailed" feature="inspector" xml:space="preserve">
-    <value>Edit not applied: the document changed and the edit no longer lines up.</value>
-  </data>
   <data name="files.editorLsp.edit.documentChanged" feature="inspector" xml:space="preserve">
     <value>The document changed; run it again.</value>
   </data>
@@ -3377,9 +3212,6 @@ Try again once it is idle.</value>
   <data name="files.wrap" feature="inspector" xml:space="preserve">
     <value>Wrap</value>
   </data>
-  <data name="files.edit" feature="inspector" xml:space="preserve">
-    <value>Edit</value>
-  </data>
   <data name="files.copy" feature="inspector" xml:space="preserve">
     <value>Copy</value>
   </data>
@@ -3422,26 +3254,11 @@ Try again once it is idle.</value>
   <data name="changes.noChanges" feature="inspector" xml:space="preserve">
     <value>No changes.</value>
   </data>
-  <data name="changes.noTextualChange" feature="inspector" xml:space="preserve">
-    <value>(No textual change: binary or permissions only)</value>
-  </data>
-  <data name="changes.refresh" feature="inspector" xml:space="preserve">
-    <value>Refresh</value>
-  </data>
-  <data name="changes.refresh.name" feature="inspector" xml:space="preserve">
-    <value>Refresh changes</value>
-  </data>
   <data name="changes.previousFile" feature="inspector" xml:space="preserve">
     <value>Previous file</value>
   </data>
   <data name="changes.nextFile" feature="inspector" xml:space="preserve">
     <value>Next file</value>
-  </data>
-  <data name="changes.openInEditor" feature="inspector" xml:space="preserve">
-    <value>Open in editor</value>
-  </data>
-  <data name="changes.copyPath" feature="inspector" xml:space="preserve">
-    <value>Copy path</value>
   </data>
   <data name="changes.rows.name" feature="inspector" xml:space="preserve">
     <value>Change contents</value>
@@ -3455,20 +3272,11 @@ Try again once it is idle.</value>
   <data name="changes.summary.files.other" feature="inspector" xml:space="preserve">
     <value>{0} files</value>
   </data>
-  <data name="changes.turns.name" feature="inspector" xml:space="preserve">
-    <value>Turns</value>
-  </data>
   <data name="changes.compareBranch.label" feature="inspector" xml:space="preserve">
     <value>Compare with {0}</value>
   </data>
   <data name="changes.compareBranch.placeholder" feature="inspector" xml:space="preserve">
     <value>Choose a comparison branch</value>
-  </data>
-  <data name="changes.compareBranch.local" feature="inspector" xml:space="preserve">
-    <value>Local branches</value>
-  </data>
-  <data name="changes.compareBranch.remote" feature="inspector" xml:space="preserve">
-    <value>Remote branches</value>
   </data>
   <data name="changes.compareBranch.none" feature="inspector" xml:space="preserve">
     <value>No comparison branch is available.</value>
@@ -3614,9 +3422,6 @@ Try again once it is idle.</value>
   <data name="session.strip.usage.context" feature="instruments" xml:space="preserve">
     <value>{0}/{1} · {2}%</value>
   </data>
-  <data name="session.strip.context.percent" feature="instruments" xml:space="preserve">
-    <value>{0}%</value>
-  </data>
   <data name="session.strip.context.tokens" feature="instruments" xml:space="preserve">
     <value>{0}</value>
   </data>
@@ -3640,9 +3445,6 @@ Try again once it is idle.</value>
   </data>
   <data name="session.strip.cacheRead" feature="instruments" xml:space="preserve">
     <value>RC {0}%</value>
-  </data>
-  <data name="session.strip.usage.none" feature="instruments" xml:space="preserve">
-    <value>No usage yet</value>
   </data>
   <data name="session.strip.quota.fiveHour" feature="instruments" xml:space="preserve">
     <value>5h</value>
@@ -3926,17 +3728,8 @@ Try again once it is idle.</value>
   <data name="language.section.title" feature="language" xml:space="preserve">
     <value>Language</value>
   </data>
-  <data name="language.system" feature="language" xml:space="preserve">
-    <value>Follow system</value>
-  </data>
   <data name="language.system.resolved" feature="language" xml:space="preserve">
     <value>Follow system (currently {0})</value>
-  </data>
-  <data name="language.chinese" feature="language" xml:space="preserve">
-    <value>Chinese</value>
-  </data>
-  <data name="language.english" feature="language" xml:space="preserve">
-    <value>English</value>
   </data>
   <data name="language.hint" feature="language" xml:space="preserve">
     <value>The language only affects interface text and applies immediately; conversations, your input and file contents are not translated.</value>
@@ -4082,9 +3875,6 @@ Try again once it is idle.</value>
   <data name="settings.mcp.row.failed" feature="mcpSettings" xml:space="preserve">
     <value>Failed</value>
   </data>
-  <data name="settings.mcp.row.enable" feature="mcpSettings" xml:space="preserve">
-    <value>Enable</value>
-  </data>
   <data name="settings.mcp.row.start" feature="mcpSettings" xml:space="preserve">
     <value>Start</value>
   </data>
@@ -4114,9 +3904,6 @@ Try again once it is idle.</value>
   </data>
   <data name="settings.mcp.row.collapse" feature="mcpSettings" xml:space="preserve">
     <value>Collapse</value>
-  </data>
-  <data name="settings.mcp.row.error" feature="mcpSettings" xml:space="preserve">
-    <value>Error</value>
   </data>
   <data name="settings.mcp.row.stderr" feature="mcpSettings" xml:space="preserve">
     <value>stderr tail</value>
@@ -5235,9 +5022,6 @@ Try again once it is idle.</value>
   <data name="prComments.read.reading" feature="prComments" xml:space="preserve">
     <value>Reading…</value>
   </data>
-  <data name="prComments.read.failed" feature="prComments" xml:space="preserve">
-    <value>Could not read the threads: {0}</value>
-  </data>
   <data name="prComments.read.at" feature="prComments" xml:space="preserve">
     <value>read at {0}</value>
   </data>
@@ -5463,12 +5247,6 @@ Try again once it is idle.</value>
   <data name="project.empty" feature="project" xml:space="preserve">
     <value>No projects yet. Use “+” to add a git repository.</value>
   </data>
-  <data name="project.count.one" feature="project" xml:space="preserve">
-    <value>{0} area</value>
-  </data>
-  <data name="project.count.other" feature="project" xml:space="preserve">
-    <value>{0} areas</value>
-  </data>
   <data name="project.history" feature="project" xml:space="preserve">
     <value>History ({0})</value>
   </data>
@@ -5529,26 +5307,8 @@ Try again once it is idle.</value>
   <data name="project.promotedToMain" feature="project" xml:space="preserve">
     <value>"{0}" is the main session of this workspace now.</value>
   </data>
-  <data name="project.remove" feature="project" xml:space="preserve">
-    <value>Remove project (unregisters only)</value>
-  </data>
-  <data name="project.open" feature="project" xml:space="preserve">
-    <value>Open</value>
-  </data>
-  <data name="project.openSessionName" feature="project" xml:space="preserve">
-    <value>Open session</value>
-  </data>
-  <data name="project.refresh" feature="project" xml:space="preserve">
-    <value>Refresh</value>
-  </data>
   <data name="project.refreshProjectsName" feature="project" xml:space="preserve">
     <value>Refresh projects</value>
-  </data>
-  <data name="project.addProject" feature="project" xml:space="preserve">
-    <value>+ Add project</value>
-  </data>
-  <data name="project.addProjectName" feature="project" xml:space="preserve">
-    <value>Add project</value>
   </data>
   <data name="project.addProjectTooltip" feature="project" xml:space="preserve">
     <value>Add a git repository as a project</value>
@@ -6237,9 +5997,6 @@ Try again once it is idle.</value>
   <data name="providers.editor.testPassedNoList" feature="provider" xml:space="preserve">
     <value>Connected</value>
   </data>
-  <data name="providers.editor.needsVariable" feature="provider" xml:space="preserve">
-    <value>Enter the environment variable name</value>
-  </data>
   <data name="providers.login.title" feature="provider" xml:space="preserve">
     <value>Sign in to {0}</value>
   </data>
@@ -6340,12 +6097,6 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.editor.deviceCodeWaiting" feature="provider" xml:space="preserve">
     <value>Waiting for authorization…</value>
-  </data>
-  <data name="providers.editor.needsName" feature="provider" xml:space="preserve">
-    <value>The name cannot be empty</value>
-  </data>
-  <data name="providers.editor.needsBaseUrl" feature="provider" xml:space="preserve">
-    <value>The base URL must be absolute</value>
   </data>
   <data name="providers.meta.title" feature="provider" xml:space="preserve">
     <value>Models · {0}</value>
@@ -6789,9 +6540,6 @@ Try again once it is idle.</value>
   <data name="resources.closeTooltip" feature="resourceInspector" xml:space="preserve">
     <value>Close the resource window</value>
   </data>
-  <data name="resources.noSession" feature="resourceInspector" xml:space="preserve">
-    <value>No session is open</value>
-  </data>
   <data name="resources.button.tooltip" feature="resourceInspector" xml:space="preserve">
     <value>Resources: automation agents, MCP servers and the context the tools and prompts take</value>
   </data>
@@ -6908,9 +6656,6 @@ Try again once it is idle.</value>
   </data>
   <data name="resources.tail" feature="resourceInspector" xml:space="preserve">
     <value>Output tail</value>
-  </data>
-  <data name="resources.tail.empty" feature="resourceInspector" xml:space="preserve">
-    <value>No output yet</value>
   </data>
   <data name="resources.agent.root" feature="resourceInspector" xml:space="preserve">
     <value>Main agent</value>
@@ -7170,9 +6915,6 @@ Try again once it is idle.</value>
   <data name="session.composer.command" feature="session" xml:space="preserve">
     <value>Command</value>
   </data>
-  <data name="session.composer.noMatches" feature="session" xml:space="preserve">
-    <value>No matches</value>
-  </data>
   <data name="session.stopped" feature="session" xml:space="preserve">
     <value>Stopped</value>
   </data>
@@ -7220,9 +6962,6 @@ Try again once it is idle.</value>
   </data>
   <data name="turn.toolResult" feature="session" xml:space="preserve">
     <value>Result</value>
-  </data>
-  <data name="turn.toolOpenFile" feature="session" xml:space="preserve">
-    <value>Open file</value>
   </data>
   <data name="turn.toolCopyResult" feature="session" xml:space="preserve">
     <value>Copy result</value>
@@ -7419,9 +7158,6 @@ Try again once it is idle.</value>
   <data name="subagent.waitingSlot" feature="session" xml:space="preserve">
     <value>Waiting for a run slot</value>
   </data>
-  <data name="subagent.steered" feature="session" xml:space="preserve">
-    <value>Steered</value>
-  </data>
   <data name="subagent.stop" feature="session" xml:space="preserve">
     <value>Stop</value>
   </data>
@@ -7443,9 +7179,6 @@ Try again once it is idle.</value>
   <data name="subagent.mainAgent" feature="session" xml:space="preserve">
     <value>Main agent</value>
   </data>
-  <data name="subagent.finished" feature="session" xml:space="preserve">
-    <value>SubAgents history</value>
-  </data>
   <data name="subagent.finishedHint" feature="session" xml:space="preserve">
     <value>The session's sub-agent sessions, ordered by their latest run; one handed a new task returns to the live tabs first. Pick one to see its read-only record.</value>
   </data>
@@ -7454,15 +7187,6 @@ Try again once it is idle.</value>
   </data>
   <data name="subagent.noTranscript" feature="session" xml:space="preserve">
     <value>This sub-agent stored no messages to replay.</value>
-  </data>
-  <data name="subagent.noModel" feature="session" xml:space="preserve">
-    <value>No model</value>
-  </data>
-  <data name="subagent.collapse" feature="session" xml:space="preserve">
-    <value>Collapse</value>
-  </data>
-  <data name="subagent.expand" feature="session" xml:space="preserve">
-    <value>Expand</value>
   </data>
   <data name="subagent.toggle" feature="session" xml:space="preserve">
     <value>SubAgents</value>
@@ -7505,9 +7229,6 @@ Try again once it is idle.</value>
   </data>
   <data name="shell.settings" feature="shell" xml:space="preserve">
     <value>Settings</value>
-  </data>
-  <data name="shell.closeSettings" feature="shell" xml:space="preserve">
-    <value>Close settings</value>
   </data>
   <data name="window.minimize" feature="shell" xml:space="preserve">
     <value>Minimize</value>
@@ -7637,24 +7358,6 @@ Try again once it is idle.</value>
   </data>
   <data name="status.processId" feature="shell" xml:space="preserve">
     <value>Process {0}</value>
-  </data>
-  <data name="provider.ready" feature="shell" xml:space="preserve">
-    <value>Ready: {0}</value>
-  </data>
-  <data name="provider.noKey" feature="shell" xml:space="preserve">
-    <value>Configured without an API key: {0}</value>
-  </data>
-  <data name="provider.settingsMissing" feature="shell" xml:space="preserve">
-    <value>No provider configured (settings.json not found)</value>
-  </data>
-  <data name="provider.settingsUnreadable" feature="shell" xml:space="preserve">
-    <value>No provider configured (settings.json cannot be read: {0})</value>
-  </data>
-  <data name="provider.sectionMissing" feature="shell" xml:space="preserve">
-    <value>No provider configured (the provider section is missing from settings.json)</value>
-  </data>
-  <data name="provider.invalid" feature="shell" xml:space="preserve">
-    <value>No provider configured ({0})</value>
   </data>
   <data name="provider.detail" feature="shell" xml:space="preserve">
     <value>{0} · API key: {1}</value>
@@ -8111,9 +7814,6 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="updates.settings.lastCheckNever" feature="updates" xml:space="preserve">
     <value>Not checked yet</value>
-  </data>
-  <data name="updates.settings.checking" feature="updates" xml:space="preserve">
-    <value>Checking…</value>
   </data>
   <data name="updates.settings.progress" feature="updates" xml:space="preserve">
     <value>Downloaded {0} / {1} bytes</value>

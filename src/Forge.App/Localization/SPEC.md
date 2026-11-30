@@ -58,15 +58,16 @@ src/Forge.App/Localization/<tag>.resx     其他语言;文件基名即 BCP-47 �
   `Keys.Length + groupId * 6 + (int)PluralCategory`。
 - **复数组 id**:基键单独编号。
 
-`Loc` 只有这三种读法(前三个是字符串数据通道):
+`Loc` 的读法:
 
-- `Loc.Instance[key]` / `Format(string, …)` / `Plural(string baseKey, long, …)`:key 作为数据流动时走这三条,唯一用到
+- `Loc.Instance[key]` / `Format(string, …)`:key 作为数据流动时走这两条(复数文案不作为数据流动),唯一用到
   key→id 字典的地方,字典借类型初始化器惰性建立且只建一次。
 - `Text(int)` / `Format(int, …)` / `Plural(int groupId, …)`:生成的访问器专用,一次数组索引。
 
 不变量:
 
 - 当前语言 = 一个 `string[]` 引用,`Volatile` 换、`Volatile` 读;切换是原子的,读者要么看到整张旧表要么看到整张新表。
+  格式化(`Format`/`Plural`)从同一份语言快照取表与格式包,不会把一种语言的文本配上另一种语言的分隔符。
 - 切换语言依次发 `PropertyChanged("Item[]")`、`PropertyChanged("Item")`、`PropertyChanged("NumberFormat")`,再发
   `LanguageChanged`。双通知的理由:Avalonia 的编译索引器绑定只认索引器属性名本身。
 - 订阅者逐个 try/catch:一个失败(关闭窗口的控件、消失的 dispatcher)不得阻断其余刷新,也不得让切换抛给调用方。
@@ -108,7 +109,8 @@ src/Forge.App/Localization/<tag>.resx     其他语言;文件基名即 BCP-47 �
 `english`/`en`/`en-us` → `en`(用户数据迁移,不是兼容层);其他匹配不到的填 `LoadProblem` 并按 `system` 处理。
 存储仍只在用户改动后才写。
 
-设置分区 `language` 与首启向导共用 `LanguagePicker`:第一项「跟随系统(当前:<自称>)」,其后 `Loc.Languages` 每种语言用它
+设置分区 `language` 与首启向导共用 `LanguagePicker`:第一项「跟随系统(当前:<自称>)」——自称取检测器此刻解析出的语言,
+与当前选中项无关,其后 `Loc.Languages` 每种语言用它
 的自称显示;单选,选中即写偏好。
 
 ## 诊断(FLOC)
@@ -118,9 +120,9 @@ src/Forge.App/Localization/<tag>.resx     其他语言;文件基名即 BCP-47 �
 | id | 级别 | 条件 |
 |---|---|---|
 | FLOC001 | error | 同一语言里 key 重复(跨文件也算) |
-| FLOC002 | error | 非中性语言出现了中性语言没有的 key |
-| FLOC003 | error | 占位符索引集合与中性文本不同(允许顺序不同) |
-| FLOC004 | error | key 语法非法,或同一功能里两个 key 生成同一个成员名 |
+| FLOC002 | error | 非中性语言出现了中性语言没有的 key;复数条目按基键算,中性语言不用的类别(如 `few`)不算 |
+| FLOC003 | error | 占位符索引集合与中性文本不同(允许顺序与重复不同);复数条目对照中性语言同类别,中性语言没有该类别时对照其 `other` |
+| FLOC004 | error | key 语法非法,非保留键缺 `feature`、`feature` 不合 `[a-z][A-Za-z0-9]*`,或同一功能里两个 key 生成同一个成员名 |
 | FLOC005 | error | XAML 的 `{Binding [key], Source={x:Static loc:Loc.Instance}}` 引用了未定义的 key |
 | FLOC006 | error | 格式串不合法:花括号不配对,或数字占位符写成非数字 |
 | FLOC007 | error | 复数组缺 `other`,或出现了该语言规则不允许的类别 |

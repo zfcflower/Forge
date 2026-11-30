@@ -47,20 +47,22 @@ internal readonly struct LocText : IEquatable<LocText>
     public LocText(string key, object?[]? args)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        // A key that arrived as data is resolved once, here: every later resolve is the same array index.
+        // A key that arrived as data is resolved once, here: every later resolve is the same array index, and the text
+        // equals the one a generated accessor builds for the same key.
         if (Loc.TryGetId(key, out var textId))
         {
             shape = Shape.Text;
             id = textId;
+            text = null;
         }
         else
         {
             shape = Shape.Keyed;
             id = -1;
+            text = key;
         }
 
         count = 0;
-        text = key;
         this.args = args is { Length: > 0 } ? args : null;
     }
 
@@ -97,31 +99,13 @@ internal readonly struct LocText : IEquatable<LocText>
     /// <summary>Untranslated text shown as is.</summary>
     public static LocText Literal(string text) => new(text ?? string.Empty, Shape.Literal);
 
-    /// <summary>A count-dependent text whose base key arrived as data; see <see cref="Loc.Plural(string, long, ReadOnlySpan{object?})"/>.</summary>
-    public static LocText Plural(string baseKey, long count, params object?[]? args)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(baseKey);
-        return new LocText(baseKey, count, args);
-    }
-
-    private LocText(string baseKey, long count, object?[]? inner)
-    {
-        shape = Shape.Plural;
-        id = -1;
-        this.count = count;
-        text = baseKey;
-        args = inner is { Length: > 0 } ? inner : null;
-    }
-
     /// <summary>The text in the current language; empty for <see cref="IsEmpty"/>.</summary>
     public string Resolve() => shape switch
     {
         Shape.Empty => string.Empty,
         Shape.Literal => text ?? string.Empty,
         Shape.Keyed => args is null ? Loc.Instance[text!] : Loc.Instance.Format(text!, args),
-        Shape.Plural => id >= 0
-            ? Loc.Instance.Plural(id, count, args ?? [])
-            : Loc.Instance.Plural(text!, count, args ?? []),
+        Shape.Plural => Loc.Instance.Plural(id, count, args),
         _ => args is null ? Loc.Instance.Text(id) : Loc.Instance.Format(id, args),
     };
 

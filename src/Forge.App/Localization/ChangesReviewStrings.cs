@@ -1,6 +1,4 @@
-#nullable enable
 using Forge.Workspace;
-using System.Runtime.CompilerServices;
 
 namespace Forge.App.Localization;
 
