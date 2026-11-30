@@ -42,6 +42,26 @@
 - 服务器状态、`window/logMessage` 与 stderr 写入应用日志（`editor` 类别，前缀 `lsp`；服务器日志与 stderr 另带 `[语言]`，stderr 每会话只记前 200 行，完整的近期行在崩溃报告里）。
 - 不使用 Pylance（许可只允许在 VS Code 内使用）。
 
+### 自己配置语言服务器
+
+在 `<Forge 主目录>/languages.json`（全局）或 `<工作区>/.forge/languages.json`（仅此工作区，覆盖全局）里按语言 id 写；后者按语言、按字段覆盖前者，坏文件只报错、不影响启动。顶层可直接写语言表，也可包在 `"languages": {…}` 里。
+
+```json
+{
+  "lua": {
+    "extensions": [".lua"],
+    "server": { "command": "lua-language-server", "args": [], "env": { "LUA_LOG": "warn" } },
+    "settings": { "Lua": { "diagnostics": { "globals": ["vim"] } } },
+    "initializationOptions": {}
+  },
+  "javascript": { "settings": { "implicitProjectConfiguration": { "checkJs": false } } },
+  "python": { "disabled": true }
+}
+```
+
+- 字段：`extensions`、`filenames`、`displayName`、`server`（`command`/`args`/`env`）、`settings`（经 `didChangeConfiguration` 与 `workspace/configuration` 交给服务器）、`initializationOptions`、`disabled`。
+- 优先级与回退见上文 6.3：写了 `server` 就先用它，起不来才回退到发现的服务器并弹 Toast；`"server": null` 表示不用服务器。
+
 ## 6.4 代码智能能力
 
 | 能力 | 入口 | 行为与限制 |
@@ -57,7 +77,7 @@
 | 签名提示 | 输入服务器声明的触发/重触发字符 | `textDocument/signatureHelp`（带触发上下文）；光标上方浮出当前重载，当前参数加粗加下划线，多个重载标 `n/m`；弹出期间每个字符与光标移动都重新请求（150 ms 防抖），答案为空或 Esc 关闭；不写状态行 |
 | 符号高亮 | 光标停住 | `documentHighlight`，250 ms 防抖，出现次数不足 2 时不画；范围随编辑漂移直到下一次答案 |
 | 格式化 | Shift+Alt+F / 编辑器菜单 | `textDocument/formatting`（有选区且服务器支持 `rangeFormatting` 时只格式化选区），缩进取编辑器设置；结果作为一次编辑应用；服务器不支持则状态行说明 |
-| 工作区符号 | Ctrl+T | 弹出搜索框，200 ms 防抖请求 `workspace/symbol`，最多 200 行；Enter 跳转，Esc 关闭；服务器不支持则状态行说明 |
+| 工作区符号 | Ctrl+T | 弹出搜索框，200 ms 防抖向本工作区所有在运行且支持的服务器请求 `workspace/symbol` 并合并（与当前文件的语言无关），最多 200 行；Enter 跳转，Esc 关闭；没有这样的服务器则状态行说明 |
 | 代码操作 | 灯泡 / Ctrl+. | 光标停 300 ms 后以零宽 range 请求；`data` 动作先 `codeAction/resolve` 再应用；`WorkspaceEdit` 只认文本编辑（同文件多处编辑必须互不重叠，打开中的文件走编辑器文档并合并成一个撤销步，其它文件线程池读—映射—原子写回）；文件资源操作与只带 `Command` 的动作不执行、只计数说明 |
 | 内联提示 | 编辑器菜单“显示 → 内联提示”（默认开） | `inlayHintProvider`；视图绑定、编辑防抖 500 ms、`workspace/inlayHint/refresh` 时按整文件 range 拉取，空 label 且 `resolveProvider` 时逐条 resolve（每次上限 32 条）；零文档长度元素，不改文本、不进光标与复制 |
 | 折叠 | 折叠边栏与命令 | 优先语言服务器 `textDocument/foldingRange`，否则结构启发式（括号族、缩进族、`#region`），XML/HTML 用库自带策略；文本变化 250 ms 防抖，结果按文档版本校验；超过 20000 行不折叠并在编辑器提示 |

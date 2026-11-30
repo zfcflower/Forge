@@ -18,7 +18,31 @@ internal sealed partial class FileDocumentViewModel
 
     internal bool SupportsFormatting => session?.Client?.Capabilities is { SupportsFormatting: true } or { SupportsRangeFormatting: true };
 
-    internal bool SupportsWorkspaceSymbol => session?.Client?.Capabilities is { SupportsWorkspaceSymbol: true };
+    internal bool SupportsWorkspaceSymbol => SymbolSessions().Count > 0;
+
+    /// <summary>
+    /// The running servers of this workspace that search symbols, whatever language this file is: a symbol is wanted from every
+    /// language of the project, so a <c>.json</c> tab still finds C# types once a C# file has started its server.
+    /// </summary>
+    private List<LanguageSession> SymbolSessions()
+    {
+        var found = new List<LanguageSession>();
+        if (openWorkspace is not { } workspace || sessions is not { } pool)
+        {
+            return found;
+        }
+
+        foreach (var candidate in pool.Sessions)
+        {
+            if (string.Equals(candidate.Options.WorkspacePath, workspace, StringComparison.OrdinalIgnoreCase) &&
+                candidate.Client?.Capabilities is { SupportsWorkspaceSymbol: true })
+            {
+                found.Add(candidate);
+            }
+        }
+
+        return found;
+    }
 
     /// <summary>
     /// The signature of the call the caret is inside, with the parameter it is on; null when there is none, no session, or the
@@ -210,18 +234,68 @@ internal sealed partial class FileDocumentViewModel
         }
     }
 
-    /// <summary>Workspace symbols matching <paramref name="query"/>; null when there is no answer (no session, cancelled, failure).</summary>
+    /// <summary>
+    /// Workspace symbols matching <paramref name="query"/> from every server that has them; null when there is no answer at all
+    /// (no server, cancelled, every one failed). A server that fails is left out of the list, not reported over the others.
+    /// </summary>
     internal async Task<IReadOnlyList<EditorLspSymbol>?> RequestWorkspaceSymbolsAsync(string query, CancellationToken ct)
     {
-        if (session is not { } active || active.Client?.Capabilities is not { SupportsWorkspaceSymbol: true })
+        var servers = SymbolSessions();
+        if (servers.Count == 0)
         {
             return null;
         }
 
-        IReadOnlyList<WorkspaceSymbolInfo>? symbols;
+        var answers = await Task.WhenAll(servers.Select(server => AskSymbolsAsync(server, query, ct))).ConfigureAwait(true);
+        if (ct.IsCancellationRequested || answers.All(static answer => answer is null))
+        {
+            return null;
+        }
+
+        var items = new List<EditorLspSymbol>(MaxSymbolRows);
+        foreach (var answer in answers)
+        {
+            if (answer is not { } symbols)
+            {
+                continue;
+            }
+
+            foreach (var symbol in symbols)
+            {
+                if (items.Count >= MaxSymbolRows)
+                {
+                    return items;
+                }
+
+                if (LspUri.ToPath(symbol.Info.Uri) is not { Length: > 0 } path)
+                {
+                    continue;
+                }
+
+                var detail = (symbol.Info.ContainerName, System.IO.Path.GetFileName(path)) switch
+                {
+                    ({ Length: > 0 } container, var file) => container + " · " + file,
+                    (_, var file) => file,
+                };
+                items.Add(new EditorLspSymbol(
+                    symbol.Info.Name, detail, symbol.Info.Kind, new EditorLspDefinitionTarget(path, symbol.Info.Range?.Start ?? default, symbol.Encoding)));
+            }
+        }
+
+        return items;
+    }
+
+    private async Task<List<(WorkspaceSymbolInfo Info, PositionEncoding Encoding)>?> AskSymbolsAsync(LanguageSession server, string query, CancellationToken ct)
+    {
         try
         {
-            symbols = await active.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(true);
+            if (await server.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(true) is not { } symbols)
+            {
+                return null;
+            }
+
+            var encoding = server.Client?.PositionEncoding ?? PositionEncoding.Utf16;
+            return [.. symbols.Select(symbol => (symbol, encoding))];
         }
         catch (OperationCanceledException)
         {
@@ -229,37 +303,9 @@ internal sealed partial class FileDocumentViewModel
         }
         catch (Exception exception) when (IsLspFailure(exception))
         {
-            ReportEditorLspFailure(exception);
+            AppLogs.File.ZLogWarning($"workspace symbols failed: {exception.Message}");
             return null;
         }
-
-        if (symbols is null || ct.IsCancellationRequested)
-        {
-            return null;
-        }
-
-        var encoding = active.Client?.PositionEncoding ?? PositionEncoding.Utf16;
-        var items = new List<EditorLspSymbol>(Math.Min(symbols.Count, MaxSymbolRows));
-        foreach (var symbol in symbols)
-        {
-            if (LspUri.ToPath(symbol.Uri) is not { Length: > 0 } path)
-            {
-                continue;
-            }
-
-            var detail = (symbol.ContainerName, System.IO.Path.GetFileName(path)) switch
-            {
-                ({ Length: > 0 } container, var file) => container + " · " + file,
-                (_, var file) => file,
-            };
-            items.Add(new EditorLspSymbol(symbol.Name, detail, symbol.Kind, new EditorLspDefinitionTarget(path, symbol.Range?.Start ?? default, encoding)));
-            if (items.Count >= MaxSymbolRows)
-            {
-                break;
-            }
-        }
-
-        return items;
     }
 
     /// <summary>The most symbol rows the list shows; a one-letter query matches half the workspace.</summary>

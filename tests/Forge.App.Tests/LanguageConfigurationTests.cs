@@ -177,6 +177,44 @@ public sealed class LanguageConfigurationTests : IDisposable
     });
 
     [Fact]
+    public Task Workspace_symbols_come_from_every_running_server_of_the_workspace_whatever_file_is_open() => SharedUi.RunAsync(async () =>
+    {
+        var code = Path.Combine(root, "a.js");
+        var notes = Path.Combine(root, "notes.txt");
+        File.WriteAllText(code, "let a;");
+        File.WriteAllText(notes, "hello");
+        var config = Path.Combine(root, "languages.json");
+        File.WriteAllText(config, """{"javascript":{"extensions":[".js"],"server":{"command":"js-ls"}}}""");
+        var registry = await LanguageRegistry.LoadAsync(null, config, CancellationToken.None);
+        var previous = LanguageServerProcess.DefaultFactory;
+        LanguageServerProcess.DefaultFactory = (_, _) => new ScriptedProcess(new ScriptedServer());
+        try
+        {
+            await using var pool = new LanguageSessionPool(registry);
+            var codeModel = FileDocumentViewModel.Create(sessions: pool);
+            codeModel.Workspace = root;
+            await codeModel.LoadAsync(code, CancellationToken.None);
+            await codeModel.LspOpening;
+            var notesModel = FileDocumentViewModel.Create(sessions: pool);
+            notesModel.Workspace = root;
+            await notesModel.LoadAsync(notes, CancellationToken.None);
+            await notesModel.LspOpening;
+
+            Assert.True(notesModel.SupportsWorkspaceSymbol);
+            var symbols = await notesModel.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
+
+            var symbol = Assert.Single(symbols!);
+            Assert.Equal(("Widget", "Ui · Widget.cs"), (symbol.Name, symbol.Detail));
+            await codeModel.ReleaseDocumentAsync();
+            await notesModel.ReleaseDocumentAsync();
+        }
+        finally
+        {
+            LanguageServerProcess.DefaultFactory = previous;
+        }
+    });
+
+    [Fact]
     public async Task The_watcher_reports_a_new_file_the_server_asked_about_and_ignores_the_rest()
     {
         var reported = new TaskCompletionSource<IReadOnlyList<WatchedFileChange>>(TaskCreationOptions.RunContinuationsAsynchronously);
