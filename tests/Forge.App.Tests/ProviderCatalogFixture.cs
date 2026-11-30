@@ -42,6 +42,9 @@ internal sealed class ProviderCatalogFixture : IDisposable
         if (snapshot is not null)
         {
             store = new ModelCatalogStore(root);
+            // The store reads its file on the pool from the constructor on: wait for that read to end before writing the snapshot
+            // and before the test deletes the directory, or the read can still hold the file the delete needs.
+            store.Loaded.GetAwaiter().GetResult();
             store.Apply(snapshot);
         }
 

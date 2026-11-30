@@ -284,6 +284,45 @@ public sealed class LanguageConfigurationTests : IDisposable
     });
 
     [Fact]
+    public Task A_server_that_cannot_be_restarted_after_the_file_was_opened_updates_the_banner_and_the_status_line() => SharedUi.RunAsync(async () =>
+    {
+        var script = Path.Combine(root, "a.js");
+        File.WriteAllText(script, "let a;");
+        var config = Path.Combine(root, "languages.json");
+        File.WriteAllText(config, """{"javascript":{"extensions":[".js"],"server":{"command":"js-ls"}}}""");
+        var registry = await LanguageRegistry.LoadAsync(null, config, CancellationToken.None);
+        var process = new ScriptedProcess(new ScriptedServer());
+        var previous = LanguageServerProcess.DefaultFactory;
+        LanguageServerProcess.DefaultFactory = (_, _) => process;
+        try
+        {
+            await using var pool = new LanguageSessionPool(registry);
+            var model = FileDocumentViewModel.Create(sessions: pool);
+            model.Workspace = root;
+            await model.LoadAsync(script, CancellationToken.None);
+            await model.LspOpening;
+            Assert.False(model.HasLspBanner);
+            Assert.False(model.HasLspStatus);
+
+            // The server cannot be started again after the file was opened: nothing about the file open changes, yet the banner and
+            // the status line must follow the session into "unavailable".
+            var session = pool.Sessions.Single();
+            process.FailStart = true;
+            await Assert.ThrowsAsync<LanguageServerNotFoundException>(() => session.RestartAsync(CancellationToken.None));
+            await session.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.True(model.HasLspBanner);
+            Assert.True(model.HasLspStatus);
+            await model.ReleaseDocumentAsync();
+        }
+        finally
+        {
+            LanguageServerProcess.DefaultFactory = previous;
+        }
+    });
+
+    [Fact]
     public async Task The_watcher_reports_a_new_file_the_server_asked_about_and_ignores_the_rest()
     {
         var reported = new TaskCompletionSource<IReadOnlyList<WatchedFileChange>>(TaskCreationOptions.RunContinuationsAsynchronously);

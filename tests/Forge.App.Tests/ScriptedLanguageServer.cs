@@ -13,11 +13,22 @@ internal sealed class ScriptedProcess(ScriptedServer server) : LanguageServerPro
 
     public override bool IsRunning => started;
 
+    /// <summary>When set, the next start fails like a missing executable (a server that was uninstalled while it ran).</summary>
+    public bool FailStart { get; set; }
+
     public override ProcessStreams Start()
     {
+        if (FailStart)
+        {
+            throw new LanguageServerNotFoundException(Launch.Command);
+        }
+
         started = true;
         return server.Connect();
     }
+
+    /// <summary>A restart is a start at once: the test does not wait for the backoff delay.</summary>
+    public override Task<ProcessStreams> RestartAsync(CancellationToken ct = default) => Task.FromResult(Start());
 
     public override ValueTask StopAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
 
