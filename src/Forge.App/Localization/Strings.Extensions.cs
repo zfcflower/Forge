@@ -23,6 +23,8 @@ internal static class ExtensionsStrings
     public const string ToolDeleteNote = "Extensions.Tool.DeleteNote";
     public const string ToolCommandTitle = "Extensions.Tool.CommandTitle";
     public const string ToolCommandNote = "Extensions.Tool.CommandNote";
+    public const string ToolFileAppNote = "Extensions.Tool.FileAppNote";
+    public const string ToolScript = "Extensions.Tool.Script";
     public const string ToolSession = "Extensions.Tool.Session";
     public const string ToolName = "Extensions.Tool.Name";
     public const string ToolSideEffect = "Extensions.Tool.SideEffect";
@@ -194,6 +196,8 @@ internal static class ExtensionsStrings
         Loc.Register(ToolDeleteNote, "删除扩展无法记住；每次删除都会单独确认。", "Deleting an extension cannot be remembered; every deletion asks again.");
         Loc.Register(ToolCommandTitle, "插件命令审批", "Plugin command approval");
         Loc.Register(ToolCommandNote, "插件命令每次都会单独确认，无法记住。", "A plugin command is confirmed on every call and cannot be remembered.");
+        Loc.Register(ToolFileAppNote, "这条命令运行一个 C# 应用：同意后它不受限制（任意路径、进程、联网），每次运行都会问，无法记住。", "This runs a C# app: once allowed it is not restricted (any path, process or the network). Every run asks and the answer is never remembered.");
+        Loc.Register(ToolScript, "脚本", "Script");
         Loc.Register(ToolSession, "会话", "Session");
         Loc.Register(ToolName, "工具", "Tool");
         Loc.Register(ToolSideEffect, "副作用", "Side effect");

@@ -250,12 +250,18 @@ public partial class FileDocumentView
         }
 
         // Above the line, so the call being typed stays in sight.
+        var caret = CaretRectInEditor();
+        popup.PlacementRect = new Rect(caret.X, caret.Y, 1, caret.Height);
+        popup.IsOpen = true;
+    }
+
+    /// <summary>The caret rectangle in the editor's own coordinates: it is measured in document coordinates, which the scroll offset moves.</summary>
+    private Rect CaretRectInEditor()
+    {
         var caret = Editor.TextArea.Caret.CalculateCaretRectangle();
         var textView = Editor.TextArea.TextView;
         var origin = textView.TranslatePoint(default, Editor) ?? default;
-        // The caret rectangle is in document coordinates; the popup is placed in view coordinates.
-        popup.PlacementRect = new Rect(origin.X + caret.X - textView.ScrollOffset.X, origin.Y + caret.Y - textView.ScrollOffset.Y, 1, caret.Height);
-        popup.IsOpen = true;
+        return new Rect(origin.X + caret.X - textView.ScrollOffset.X, origin.Y + caret.Y - textView.ScrollOffset.Y, caret.Width, caret.Height);
     }
 
     private void CloseSignature()

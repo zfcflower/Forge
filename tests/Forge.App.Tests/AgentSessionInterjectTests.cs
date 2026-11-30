@@ -73,6 +73,10 @@ public sealed class AgentSessionInterjectTests : IDisposable
                 }
             };
 
+            // The tab learns its child session id through the dispatcher, so it can still be null when the first request arrives.
+            var childCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.AgentSessionCreated += (_, _) => childCreated.TrySetResult();
+
             try
             {
                 tab.Draft = "first message";
@@ -80,6 +84,11 @@ public sealed class AgentSessionInterjectTests : IDisposable
 
                 // The first request is in flight: the turn is running on this tab's own child instance, so Enter can interject.
                 await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                if (tab.AgentChildSessionId is null)
+                {
+                    await childCreated.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                }
+
                 Assert.True(tab.IsRunning);
                 Assert.Equal("user", (await store.GetSessionAsync(tab.AgentChildSessionId!, CancellationToken.None))!.ChildDriver);
 

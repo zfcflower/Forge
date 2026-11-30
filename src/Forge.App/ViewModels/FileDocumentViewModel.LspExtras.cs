@@ -235,8 +235,9 @@ internal sealed partial class FileDocumentViewModel
     }
 
     /// <summary>
-    /// Workspace symbols matching <paramref name="query"/> from every server that has them; null when there is no answer at all
-    /// (no server, cancelled, every one failed). A server that fails is left out of the list, not reported over the others.
+    /// Workspace symbols matching <paramref name="query"/> from every server that has them, merged one row per server in turn so
+    /// a server with many matches cannot fill the list alone; null when there is no answer at all (no server, cancelled, every one
+    /// failed). A server that fails is left out of the list; when none answered and one failed, the user who asked is told.
     /// </summary>
     internal async Task<IReadOnlyList<EditorLspSymbol>?> RequestWorkspaceSymbolsAsync(string query, CancellationToken ct)
     {
@@ -246,51 +247,69 @@ internal sealed partial class FileDocumentViewModel
             return null;
         }
 
-        var answers = await Task.WhenAll(servers.Select(server => AskSymbolsAsync(server, query, ct))).ConfigureAwait(true);
-        if (ct.IsCancellationRequested || answers.All(static answer => answer is null))
+        var failures = new List<string>();
+        var answers = await Task.WhenAll(servers.Select(server => AskSymbolsAsync(server, query, failures, ct))).ConfigureAwait(true);
+        if (ct.IsCancellationRequested)
         {
             return null;
         }
 
-        var items = new List<EditorLspSymbol>(MaxSymbolRows);
-        foreach (var answer in answers)
+        var lists = answers.OfType<List<(WorkspaceSymbolInfo Info, PositionEncoding Encoding)>>().ToList();
+        if (lists.Count == 0)
         {
-            if (answer is not { } symbols)
+            if (failures.Count > 0)
             {
-                continue;
+                AppLogs.File.ZLogWarning($"workspace symbols: every server failed: {failures[0]}");
+                SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(failures[0])));
             }
 
-            foreach (var symbol in symbols)
+            return null;
+        }
+
+        var items = new List<EditorLspSymbol>(MaxSymbolRows);
+        for (var row = 0; items.Count < MaxSymbolRows && lists.Any(list => row < list.Count); row++)
+        {
+            foreach (var list in lists)
             {
-                if (items.Count >= MaxSymbolRows)
+                if (row < list.Count && items.Count < MaxSymbolRows && ToSymbol(list[row]) is { } item)
                 {
-                    return items;
+                    items.Add(item);
                 }
-
-                if (LspUri.ToPath(symbol.Info.Uri) is not { Length: > 0 } path)
-                {
-                    continue;
-                }
-
-                var detail = (symbol.Info.ContainerName, System.IO.Path.GetFileName(path)) switch
-                {
-                    ({ Length: > 0 } container, var file) => container + " · " + file,
-                    (_, var file) => file,
-                };
-                items.Add(new EditorLspSymbol(
-                    symbol.Info.Name, detail, symbol.Info.Kind, new EditorLspDefinitionTarget(path, symbol.Info.Range?.Start ?? default, symbol.Encoding)));
             }
         }
 
         return items;
     }
 
-    private async Task<List<(WorkspaceSymbolInfo Info, PositionEncoding Encoding)>?> AskSymbolsAsync(LanguageSession server, string query, CancellationToken ct)
+    private static EditorLspSymbol? ToSymbol((WorkspaceSymbolInfo Info, PositionEncoding Encoding) symbol)
+    {
+        if (LspUri.ToPath(symbol.Info.Uri) is not { Length: > 0 } path)
+        {
+            return null;
+        }
+
+        var detail = (symbol.Info.ContainerName, System.IO.Path.GetFileName(path)) switch
+        {
+            ({ Length: > 0 } container, var file) => container + " · " + file,
+            (_, var file) => file,
+        };
+        return new EditorLspSymbol(
+            symbol.Info.Name, detail, symbol.Info.Kind, new EditorLspDefinitionTarget(path, symbol.Info.Range?.Start ?? default, symbol.Encoding));
+    }
+
+    private async Task<List<(WorkspaceSymbolInfo Info, PositionEncoding Encoding)>?> AskSymbolsAsync(
+        LanguageSession server, string query, List<string> failures, CancellationToken ct)
     {
         try
         {
             if (await server.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(true) is not { } symbols)
             {
+                // The session answers a failed request with null and keeps the reason; a server that merely has nothing answers an empty list.
+                if (server.LastError is { Length: > 0 } reason)
+                {
+                    failures.Add(reason);
+                }
+
                 return null;
             }
 
@@ -304,6 +323,7 @@ internal sealed partial class FileDocumentViewModel
         catch (Exception exception) when (IsLspFailure(exception))
         {
             AppLogs.File.ZLogWarning($"workspace symbols failed: {exception.Message}");
+            failures.Add(exception.Message);
             return null;
         }
     }

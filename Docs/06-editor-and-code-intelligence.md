@@ -59,8 +59,7 @@
 }
 ```
 
-- 字段：`extensions`、`filenames`、`displayName`、`server`（`command`/`args`/`env`）、`settings`（经 `didChangeConfiguration` 与 `workspace/configuration` 交给服务器）、`initializationOptions`、`disabled`。
-- 优先级与回退见上文 6.3：写了 `server` 就先用它，起不来才回退到发现的服务器并弹 Toast；`"server": null` 表示不用服务器。
+- 字段、优先级与回退见 Forge.Editor SPEC「用户自己配置语言服务器」与上文 6.3。
 
 ## 6.4 代码智能能力
 

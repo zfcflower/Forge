@@ -5,6 +5,7 @@ using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Tools;
+using Forge.IO.Tools;
 using Forge.App.Logging;
 using ZLogger;
 
@@ -40,6 +41,11 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     private const int LongArgumentsLines = 24;
 
+    /// <summary>How much of a file app the card shows: enough to see what it does, bounded so a huge file cannot build an unbounded text block.</summary>
+    private const int ScriptPreviewLines = 60;
+
+    private const int ScriptPreviewChars = 6_000;
+
     /// <summary>Hard cap so a pathological argument cannot build an unbounded text block.</summary>
     private const int MaxArgumentsChars = 200_000;
 
@@ -50,7 +56,9 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     private readonly IApprovalDispatcher dispatcher;
     private readonly ApprovalRules? rules;
     private readonly McpApprovalServer? mcpServer;
+    private readonly string? fileAppPath;
     private string argumentsText = string.Empty;
+    private string scriptText = string.Empty;
     private string mcpCommandLine = string.Empty;
     private bool isArgumentsLong;
     private bool isArgumentsExpanded;
@@ -63,6 +71,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
         this.dispatcher = dispatcher ?? UiThreadDispatcher.Instance;
         this.rules = rules;
         mcpServer = request.McpServer;
+        fileAppPath = request.ToolName == "bash" ? FileApps.PathOf(CommandOf(request.ArgumentsJson)) : null;
 
         AllowCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Allow, remember: null), () => !IsDecided);
         DenyCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Deny, remember: null), () => !IsDecided);
@@ -151,9 +160,19 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     public string Note => IsDelete
         ? Loc.Instance[ExtensionsStrings.ToolDeleteNote]
-        : IsPluginCommand ? Loc.Instance[ExtensionsStrings.ToolCommandNote] : string.Empty;
+        : IsPluginCommand
+            ? Loc.Instance[ExtensionsStrings.ToolCommandNote]
+            : IsFileApp ? Loc.Instance[ExtensionsStrings.ToolFileAppNote] : string.Empty;
 
-    public bool HasNote => IsDelete || IsPluginCommand;
+    public bool HasNote => IsDelete || IsPluginCommand || IsFileApp;
+
+    /// <summary>True when the command runs a one-file C# app: allowing it allows everything the program does, and every run asks.</summary>
+    public bool IsFileApp => fileAppPath is not null;
+
+    /// <summary>The first lines of the program about to run, empty until read or when its file cannot be found.</summary>
+    public string ScriptText => scriptText;
+
+    public bool HasScript => scriptText.Length > 0;
 
     /// <summary>The indented JSON, empty until the background formatting finished.</summary>
     public string ArgumentsText => argumentsText;
@@ -385,13 +404,17 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     private async Task FormatArgumentsAsync()
     {
-        var formatted = await Task.Run(() => FormatArguments(request.ArgumentsJson)).ConfigureAwait(false);
+        var (formatted, script) = await Task.Run(() => (FormatArguments(request.ArgumentsJson), ReadScriptHead(fileAppPath, request.WorkingDirectory)))
+            .ConfigureAwait(false);
         try
         {
             await dispatcher
                 .InvokeAsync(
                     () =>
                     {
+                        scriptText = script;
+                        OnPropertyChanged(nameof(ScriptText));
+                        OnPropertyChanged(nameof(HasScript));
                         argumentsText = formatted;
                         isArgumentsLong = formatted.Length > LongArgumentsChars ||
                                           CountLines(formatted) > LongArgumentsLines;
@@ -407,6 +430,53 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
         {
             // The dispatcher went away while the card was being formatted (application shutdown): nothing to show.
             AppLogs.Approval.ZLogWarning($"the arguments could not be shown: {exception.Message}");
+        }
+    }
+
+    /// <summary>The <c>command</c> string of a <c>bash</c> call's arguments, empty when the JSON has none.</summary>
+    private static string CommandOf(string argumentsJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                   && document.RootElement.TryGetProperty("command", out var command)
+                   && command.ValueKind == JsonValueKind.String
+                ? command.GetString() ?? string.Empty
+                : string.Empty;
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// The first <see cref="ScriptPreviewLines"/> lines of the program a file-app run names, with a marker when more follow. The
+    /// card is the only place the user can see what they are about to allow without limit; a file that cannot be read shows nothing.
+    /// </summary>
+    private static string ReadScriptHead(string? path, string workingDirectory)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var lines = File.ReadLines(Path.GetFullPath(path, workingDirectory)).Take(ScriptPreviewLines + 1).ToList();
+            var text = string.Join('\n', lines.Take(ScriptPreviewLines));
+            if (text.Length > ScriptPreviewChars)
+            {
+                text = text[..ScriptPreviewChars];
+                return text + "\n…";
+            }
+
+            return lines.Count > ScriptPreviewLines ? text + "\n…" : text;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return string.Empty;
         }
     }
 

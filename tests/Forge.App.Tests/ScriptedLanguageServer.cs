@@ -51,6 +51,9 @@ internal sealed class ScriptedServer
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> firsts = new();
     private readonly TaskCompletionSource<JsonElement> configurationAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>The method this server answers with a JSON-RPC error instead of its fixed result.</summary>
+    public string? FailMethod { get; init; }
+
     public Task<JsonElement> ConfigurationAnswer => configurationAnswer.Task;
 
     public IEnumerable<string> Methods => received.Select(message => message.Method);
@@ -86,7 +89,11 @@ internal sealed class ScriptedServer
                     First(method).TrySetResult(parameters);
                     if (hasId)
                     {
-                        await WriteAsync(output, $$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{ResultFor(method)}}}""");
+                        await WriteAsync(
+                            output,
+                            method == FailMethod
+                                ? $$$"""{"jsonrpc":"2.0","id":{{{id.GetRawText()}}},"error":{"code":-32603,"message":"boom"}}"""
+                                : $$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{ResultFor(method)}}}""");
                     }
                     else if (method == "initialized")
                     {

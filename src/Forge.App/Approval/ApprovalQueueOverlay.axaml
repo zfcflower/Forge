@@ -91,6 +91,20 @@
 
           <TextBlock Classes="caption"
                      Margin="0,4,0,0"
+                     IsVisible="{Binding HasScript}"
+                     Text="{Binding [Extensions.Tool.Script], Source={x:Static loc:Loc.Instance}}" />
+          <ScrollViewer MaxHeight="220"
+                        IsVisible="{Binding HasScript}"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Auto">
+            <SelectableTextBlock Classes="mono"
+                                 Text="{Binding ScriptText}"
+                                 TextWrapping="Wrap"
+                                 AutomationProperties.AutomationId="approval-script" />
+          </ScrollViewer>
+
+          <TextBlock Classes="caption"
+                     Margin="0,4,0,0"
                      IsVisible="{Binding IsArgumentsVisible}"
                      Text="{Binding [Extensions.Tool.Arguments], Source={x:Static loc:Loc.Instance}}" />
           <ScrollViewer MaxHeight="220"

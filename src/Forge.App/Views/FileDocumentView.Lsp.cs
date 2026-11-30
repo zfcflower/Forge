@@ -1247,16 +1247,13 @@ public partial class FileDocumentView
             card.BorderBrush = border;
         }
 
-        // The caret rectangle is in document coordinates; the popup is placed in the editor's, which the scroll offset moves.
-        var caret = Editor.TextArea.Caret.CalculateCaretRectangle();
-        var textView = Editor.TextArea.TextView;
-        var origin = textView.TranslatePoint(default, Editor) ?? default;
+        var caret = CaretRectInEditor();
         var popup = new Popup
         {
             PlacementTarget = Editor,
             Placement = PlacementMode.AnchorAndGravity,
-            HorizontalOffset = origin.X + caret.X - textView.ScrollOffset.X,
-            VerticalOffset = origin.Y + caret.Bottom - textView.ScrollOffset.Y + 2,
+            HorizontalOffset = caret.X,
+            VerticalOffset = caret.Bottom + 2,
             Child = card,
             IsLightDismissEnabled = true,
         };

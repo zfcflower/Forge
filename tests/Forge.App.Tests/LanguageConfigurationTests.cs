@@ -177,7 +177,7 @@ public sealed class LanguageConfigurationTests : IDisposable
     });
 
     [Fact]
-    public Task Workspace_symbols_come_from_every_running_server_of_the_workspace_whatever_file_is_open() => SharedUi.RunAsync(async () =>
+    public Task Workspace_symbols_come_from_the_running_server_of_the_workspace_whatever_file_is_open() => SharedUi.RunAsync(async () =>
     {
         var code = Path.Combine(root, "a.js");
         var notes = Path.Combine(root, "notes.txt");
@@ -207,6 +207,75 @@ public sealed class LanguageConfigurationTests : IDisposable
             Assert.Equal(("Widget", "Ui · Widget.cs"), (symbol.Name, symbol.Detail));
             await codeModel.ReleaseDocumentAsync();
             await notesModel.ReleaseDocumentAsync();
+        }
+        finally
+        {
+            LanguageServerProcess.DefaultFactory = previous;
+        }
+    });
+
+    [Fact]
+    public Task Workspace_symbols_merge_every_running_server_one_row_in_turn() => SharedUi.RunAsync(async () =>
+    {
+        var script = Path.Combine(root, "a.js");
+        var ruby = Path.Combine(root, "b.rb");
+        File.WriteAllText(script, "let a;");
+        File.WriteAllText(ruby, "a = 1");
+        var config = Path.Combine(root, "languages.json");
+        File.WriteAllText(
+            config,
+            """{"javascript":{"extensions":[".js"],"server":{"command":"js-ls"}},"ruby":{"extensions":[".rb"],"server":{"command":"rb-ls"}}}""");
+        var registry = await LanguageRegistry.LoadAsync(null, config, CancellationToken.None);
+        var previous = LanguageServerProcess.DefaultFactory;
+        LanguageServerProcess.DefaultFactory = (_, _) => new ScriptedProcess(new ScriptedServer());
+        try
+        {
+            await using var pool = new LanguageSessionPool(registry);
+            var scriptModel = FileDocumentViewModel.Create(sessions: pool);
+            scriptModel.Workspace = root;
+            await scriptModel.LoadAsync(script, CancellationToken.None);
+            await scriptModel.LspOpening;
+            var rubyModel = FileDocumentViewModel.Create(sessions: pool);
+            rubyModel.Workspace = root;
+            await rubyModel.LoadAsync(ruby, CancellationToken.None);
+            await rubyModel.LspOpening;
+
+            var symbols = await scriptModel.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
+
+            Assert.Equal(2, symbols!.Count);
+            Assert.All(symbols, symbol => Assert.Equal("Widget", symbol.Name));
+            await scriptModel.ReleaseDocumentAsync();
+            await rubyModel.ReleaseDocumentAsync();
+        }
+        finally
+        {
+            LanguageServerProcess.DefaultFactory = previous;
+        }
+    });
+
+    [Fact]
+    public Task A_workspace_symbol_search_that_every_server_fails_tells_the_user() => SharedUi.RunAsync(async () =>
+    {
+        var script = Path.Combine(root, "a.js");
+        File.WriteAllText(script, "let a;");
+        var config = Path.Combine(root, "languages.json");
+        File.WriteAllText(config, """{"javascript":{"extensions":[".js"],"server":{"command":"js-ls"}}}""");
+        var registry = await LanguageRegistry.LoadAsync(null, config, CancellationToken.None);
+        var previous = LanguageServerProcess.DefaultFactory;
+        LanguageServerProcess.DefaultFactory = (_, _) => new ScriptedProcess(new ScriptedServer { FailMethod = "workspace/symbol" });
+        try
+        {
+            await using var pool = new LanguageSessionPool(registry);
+            var model = FileDocumentViewModel.Create(sessions: pool);
+            model.Workspace = root;
+            await model.LoadAsync(script, CancellationToken.None);
+            await model.LspOpening;
+
+            var symbols = await model.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
+
+            Assert.Null(symbols);
+            Assert.Contains("boom", model.LspStatus);
+            await model.ReleaseDocumentAsync();
         }
         finally
         {

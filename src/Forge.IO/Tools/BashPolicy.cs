@@ -166,13 +166,20 @@ internal static class BashPolicy
     /// approval policy therefore asks once for the run (see <c>CallScope.OfCommand</c>). A project run (<c>--project</c>), a build
     /// of the file and an argument after <c>--</c> that merely ends in <c>.cs</c> are not file apps.
     /// </summary>
-    public static bool RunsFileApp(IReadOnlyList<ShellCommand> commands)
+    public static bool RunsFileApp(IReadOnlyList<ShellCommand> commands) => FileAppPath(commands) is not null;
+
+    /// <summary>
+    /// The <c>.cs</c> word of the first file-app run in <paramref name="commands"/> as it was written (empty when the run names no
+    /// file the line can show, such as <c>./a.cs</c>, whose directory the analyzer drops), or null when none runs one. What follows
+    /// a redirection or <c>--</c> belongs to the shell or to the app, not to dotnet.
+    /// </summary>
+    public static string? FileAppPath(IReadOnlyList<ShellCommand> commands)
     {
         foreach (var command in commands)
         {
             if (command.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return string.Empty;
             }
 
             if (command.Name != "dotnet")
@@ -184,7 +191,7 @@ internal static class BashPolicy
             var first = arguments.Count > 0 ? arguments[0] : string.Empty;
             if (first.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return first;
             }
 
             if (first != "run")
@@ -192,17 +199,26 @@ internal static class BashPolicy
                 continue;
             }
 
-            for (var index = 1; index < arguments.Count && arguments[index] != "--"; index++)
+            for (var index = 1; index < arguments.Count && arguments[index] != "--" && !IsRedirection(arguments[index]); index++)
             {
-                if (arguments[index] == "--file" || arguments[index].EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                if (arguments[index] == "--file")
                 {
-                    return true;
+                    return index + 1 < arguments.Count ? arguments[index + 1] : string.Empty;
+                }
+
+                if (arguments[index].EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    return arguments[index];
                 }
             }
         }
 
-        return false;
+        return null;
     }
+
+    /// <summary>A redirection word (<c>&gt; out</c>, <c>2&gt;&amp;1</c>, <c>&lt; in</c>, <c>&amp;&gt;</c>): everything from it on is the shell's.</summary>
+    private static bool IsRedirection(string word) =>
+        word.Length > 0 && (word[0] is '>' or '<' or '&' || (char.IsAsciiDigit(word[0]) && word.Contains('>')));
 
     /// <summary>True when every command is on the short list of trivially cheap ones; an empty or unrecognised line is not.</summary>
     public static bool IsCheap(IReadOnlyList<ShellCommand> commands)
