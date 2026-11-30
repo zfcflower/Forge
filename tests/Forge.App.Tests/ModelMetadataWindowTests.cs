@@ -218,13 +218,27 @@ public sealed class ModelMetadataWindowTests : IDisposable
             var edge = RightEdge(header, win);
             var width = input.ActualWidth;
 
+            // A resizer the platform never moved leaves the width assert reporting a drag the thumb never saw.
+            var presses = 0;
+            var moves = 0;
+            void OnPressed(object? sender, PointerPressedEventArgs e) => presses++;
+            void OnMoved(object? sender, PointerEventArgs e) => moves++;
+            thumb.AddHandler(InputElement.PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+            thumb.AddHandler(InputElement.PointerMovedEvent, OnMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+
             win.MouseDown(grab, MouseButton.Left);
             win.MouseMove(grab + new Vector(30, 0));
             SharedUi.Settle(win);
             win.MouseUp(grab + new Vector(30, 0), MouseButton.Left);
             SharedUi.Settle(win);
+            thumb.RemoveHandler(InputElement.PointerPressedEvent, OnPressed);
+            thumb.RemoveHandler(InputElement.PointerMovedEvent, OnMoved);
 
-            Assert.Equal(width + 30, input.ActualWidth, 1);
+            Assert.True(
+                Math.Abs(width + 30 - input.ActualWidth) < 1,
+                $"a 30 px drag on the resizer of '{input.Header}' left the column at {input.ActualWidth} instead of "
+                + $"{width + 30}: the thumb saw {presses} press(es) and {moves} move(s); "
+                + Where(win, table, $"the resizer of '{input.Header}' sits at {grab} and draws {thumb.Bounds}", grab));
             Assert.Equal(edge + 30, RightEdge(header, win), 1);
             Assert.Equal(fillWidth, fill.ActualWidth, 1);
 
@@ -803,8 +817,22 @@ public sealed class ModelMetadataWindowTests : IDisposable
 
         Assert.True(
             presses > 0,
-            $"the click at {middle} on the cell {cell.Bounds} never reached the table; the hit test there finds "
-            + $"{window.InputHitTest(middle)?.GetType().Name ?? "nothing"}");
+            $"the click at {middle} on the cell {cell.Bounds} never reached the table: "
+            + Where(window, table!, $"the cell occupies {cell.Bounds} (visible {cell.IsVisible})", middle));
+    }
+
+    /// <summary>
+    /// What the platform saw around a point: the window, the table's place in it and in its viewport, the target inside the
+    /// table, and the visuals the hit test finds there. A gesture that never landed says which of those was wrong.
+    /// </summary>
+    private static string Where(Window window, TableView table, string target, Point point)
+    {
+        var viewport = table.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
+        var chain = string.Join(" > ", window.GetVisualsAt(point).Take(6).Select(visual => visual.GetType().Name));
+        return $"window {window.ClientSize} (bounds {window.Bounds}, scaling {window.RenderScaling}, visible {window.IsVisible}), "
+            + $"table at {table.TranslatePoint(new Point(0, 0), window)} in {table.Bounds} "
+            + $"(visible {table.IsVisible}), viewport {viewport?.Viewport} at offset {viewport?.Offset}, {target}; "
+            + $"under {point}: {(chain.Length > 0 ? chain : "nothing")}";
     }
 
     /// <summary>Sends one key to the window and lets the layout settle.</summary>
