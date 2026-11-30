@@ -4,9 +4,10 @@ description: >-
   Use when a fact has to be computed across many files or many tools — an inventory of something structural, a count, a
   grouping, a joined list, a drift check, a fan-out whose next path comes from the previous result — so that one
   run_code script replaces a dozen reads and only its answer reaches the conversation. Do not use it for reading one
-  file or running one search (the typed tools are cheaper), and not for anything that needs a shell, the network, the
-  environment, a process or a file write: a script cannot do those. If `run_code` is not in your tool list, this skill
-  does not apply.
+  file or running one search (the typed tools are cheaper), and not for work on the machine itself (a file write, a process,
+  the network, the environment): a script here cannot do those. Use write, edit and bash for them, and for a program of your
+  own (many files, converted data) a one-file C# app (skill csharp-file-apps).
+  If `run_code` is not in your tool list, this skill does not apply.
 ---
 
 # CodeMode: one script instead of a dozen calls
@@ -30,8 +31,9 @@ it is the way to save turns when the *shape* of the remaining work depends on wh
 
 - One file, one search, two or three independent calls: `read` takes `paths` and `pattern`, `grep` takes `files_only`,
   `max_per_file` and `total_chars` — they answer those in one cheap call, with no compile and no process.
-- Shell, network, environment, processes, file writes: the script surface refuses all of them at compile time. That is
-  the shell's job.
+- Shell, network, environment, processes, file writes: the script surface refuses all of them at compile time. Use `write`, `edit`
+  and `bash` for those; when the job needs a program of its own, it is a one-file C# app run through `bash` (skill
+  `csharp-file-apps`), the mirror image of this tool: the whole .NET library, no access to your other tools.
 - Large logs and binary formats: a script cannot open a file at all; it reads what the tools return, at most 20 000
   characters per inner call.
 

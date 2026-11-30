@@ -127,6 +127,46 @@ public sealed class BashPolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("python -c \"print(1)\"")]
+    [InlineData("python3.12 -c \"import json; print(json.dumps({}))\"")]
+    [InlineData("py -3 -c \"print(1)\"")]
+    [InlineData("node -e \"console.log(1)\"")]
+    [InlineData("cd src && node -p 1+1")]
+    [InlineData("python3 <<'EOF'")]
+    [InlineData("echo {} | python3 -")]
+    [InlineData("echo {} | python3")]
+    [InlineData("deno eval \"console.log(1)\"")]
+    [InlineData("bun -e \"console.log(1)\"")]
+    public async Task An_inline_python_or_node_script_still_runs_and_is_pointed_at_the_csharp_form(string command)
+    {
+        var (result, runner) = await RunAsync(command, WorkerTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.Contains("\nnote: throwaway scripts are C# here: ", result.Content, StringComparison.Ordinal);
+        Assert.Contains("`dotnet run --file <that path>`", result.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("python --version")]
+    [InlineData("python manage.py test")]
+    [InlineData("python -m pytest -p no:cacheprovider")]
+    [InlineData("python -m pip install -e .")]
+    [InlineData("python -m unittest discover -p \"*_t.py\"")]
+    [InlineData("node build.js -e prod")]
+    [InlineData("python tool.py -")]
+    [InlineData("node --version")]
+    [InlineData("dotnet build | python -m json.tool")]
+    public async Task A_project_own_python_or_node_tooling_gets_no_note(string command)
+    {
+        var (result, runner) = await RunAsync(command, WorkerTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.DoesNotContain("note:", result.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("git status")]
     [InlineData("git stash")]
     [InlineData("git show HEAD")]

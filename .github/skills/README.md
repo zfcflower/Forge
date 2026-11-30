@@ -42,7 +42,7 @@
 | `run-tests` | `dotnet/skills` `plugins/dotnet-test/skills/run-tests` | `dotnet test` 的框架/平台语法与过滤 |
 | `test-anti-patterns` | `dotnet/skills` `plugins/dotnet-test/skills/test-anti-patterns` | 测试套件诊断(空断言、吞异常、顺序依赖) |
 | `convert-to-cpm` | `dotnet/skills` `plugins/dotnet-nuget/skills/convert-to-cpm` | 中央包管理(Central Package Management)迁移 |
-| `csharp-scripts` | `dotnet/skills` `plugins/dotnet-advanced/skills/csharp-scripts` | .NET 10 文件式 C# 应用(`dotnet run app.cs`,`#:package`/`#:property`/`#:sdk`/`#:ref`/`#:include`/`#:exclude`);在 `architecture.md` 中对应 "T3" 可选执行能力,不是 codemode 前提 |
+| `csharp-scripts` | `dotnet/skills` `plugins/dotnet-advanced/skills/csharp-scripts` | .NET 10 文件式 C# 应用(`dotnet run app.cs`,`#:package`/`#:property`/`#:sdk`/`#:ref`/`#:include`/`#:exclude`) |
 | `avalonia-*`(34 份) | `linuxdevel/Avalonia-skills` | Avalonia 11.3/12.0/12.1 全套子 skill;引入范围与包依赖见下节 |
 | `blazing-fast-dotnet` | `EgorBo/BlazingFastDotnet` | .NET 10/11 性能技巧;**本地为裁剪版** |
 
@@ -56,7 +56,7 @@
 
 - `dotnet/skills` 的 `dotnet11`(net11-only)、`dotnet-upgrade`(已在 net11.0)、`dotnet-data`(EF Core,本项目直用 Microsoft.Data.Sqlite)、`dotnet-maui`/`dotnet-winforms`/`dotnet-aspnetcore`/`dotnet-blazor`/`dotnet-template-engine`、`dotnet-test-migration`、`dotnet-ai`(引导引 MEAI/MAF 包,与内化 agent-framework 源码的路线相反)。
 - `dotnet-advanced` 的其余三项:`vectorization`(SIMD 专用)、`dotnet-pinvoke`、`nuget-trusted-publishing`;只取了同 plugin 的 `csharp-scripts`。
-- `csharp-scripts` 的 `#:package` 指令能拉任意 NuGet 包。它在开发期用于原型无妨;一旦作为 codemode 的执行面,包来源、版本与离线可用性需要单独定规则,不能默认放行。
+- `csharp-scripts` 的 `#:package` 指令能拉任意 NuGet 包。它在开发期用于原型无妨;产品内置技能 `csharp-file-apps` 因此要求 `#:package` 须经用户同意;包来源、版本与离线可用性的统一规则尚未定。
 
 ## Avalonia(已引入 34 份)
 

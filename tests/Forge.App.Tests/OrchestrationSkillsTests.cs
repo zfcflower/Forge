@@ -32,9 +32,9 @@ public sealed class OrchestrationSkillsTests : IDisposable
         var skills = DiscoverBuiltIn();
 
         Assert.Equal(
-            ["brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos", "writing-specs"],
+            ["brainstorming", "choosing-a-workflow", "codemode", "csharp-file-apps", "hardening-tests", "shipping-a-pr", "todos", "writing-specs"],
             skills.Select(skill => skill.Name));
-        // codemode and writing-specs are techniques, not workflows: they must not show up in the orchestration chip or in the routing table.
+        // codemode, csharp-file-apps and writing-specs are techniques, not workflows: they must not show up in the orchestration chip or in the routing table.
         Assert.Equal(
             ["brainstorming", "hardening-tests", "shipping-a-pr"],
             skills.Where(skill => skill.IsWorkflow).Select(skill => skill.Name));
@@ -46,7 +46,7 @@ public sealed class OrchestrationSkillsTests : IDisposable
     {
         var text = OrchestrationPrompt.Build(DiscoverBuiltIn());
 
-        foreach (var name in new[] { "brainstorming", "choosing-a-workflow", "codemode", "hardening-tests", "shipping-a-pr", "todos", "writing-specs" })
+        foreach (var name in new[] { "brainstorming", "choosing-a-workflow", "codemode", "csharp-file-apps", "hardening-tests", "shipping-a-pr", "todos", "writing-specs" })
         {
             Assert.Contains("- " + name + " — ", text, StringComparison.Ordinal);
         }

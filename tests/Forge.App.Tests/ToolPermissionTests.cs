@@ -377,6 +377,59 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"dotnet build src/Forge.IO -c Release"}"""), workspace));
     }
 
+    [Theory]
+    [InlineData("dotnet run --file .forge/context/_work/scripts/a.cs")]
+    [InlineData("dotnet run -c Release --file a.cs")]
+    [InlineData("dotnet run .forge/context/_work/scripts/a.cs -- input.json")]
+    [InlineData("dotnet .forge/context/_work/scripts/a.cs")]
+    [InlineData("cd src && dotnet run --file a.cs")]
+    [InlineData("bash -c \"dotnet run --file a.cs\"")]
+    [InlineData("cmd /c dotnet run --file a.cs")]
+    [InlineData("pwsh -Command dotnet run --file a.cs")]
+    [InlineData("DOTNET_NOLOGO=1 dotnet run --file a.cs")]
+    [InlineData("DOTNET run --file A.CS")]
+    [InlineData("./a.cs")]
+    public void Running_a_one_file_csharp_app_is_an_outside_call_because_nothing_bounds_it(string command)
+    {
+        var bash = new BashTool(new NeverRuns());
+
+        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
+    }
+
+    [Theory]
+    [InlineData("dotnet run --project src/Forge.App")]
+    [InlineData("dotnet run --project src/Forge.App -- --input a.cs")]
+    [InlineData("dotnet run")]
+    [InlineData("dotnet build a.cs")]
+    [InlineData("dotnet test --filter Foo")]
+    [InlineData("echo a.cs")]
+    [InlineData("git commit -m \"dotnet run a.cs\"")]
+    public void Anything_else_with_dotnet_or_a_cs_name_stays_a_workspace_call(string command)
+    {
+        var bash = new BashTool(new NeverRuns());
+
+        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
+    }
+
+    [Fact]
+    public void A_directory_the_user_allowed_never_answers_a_later_bash_call_that_names_it()
+    {
+        // Allowing "D:\data" for one command line must not let the next one-file app run that merely names the folder skip the card:
+        // what such an app does is not in the command text, so a bash card offers no directory to allow and a grant never covers it.
+        var request = new ApprovalRequest(
+            "bash",
+            JsonSerializer.Serialize(new { command = "dotnet run --file a.cs -- " + Path.Combine(Path.GetTempPath(), "outside-data", "in.json") }),
+            ToolSideEffect.Execute,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
+        var grants = new OutsideDirectoryGrants();
+
+        Assert.Null(OutsideDirectoryGrants.Offer(request));
+        grants.Allow([Path.Combine(Path.GetTempPath(), "outside-data")]);
+        Assert.False(grants.Covers(request));
+    }
+
+
     [Fact]
     public async Task A_home_relative_path_is_refused_rather_than_treated_as_a_workspace_path()
     {
