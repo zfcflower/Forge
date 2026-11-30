@@ -775,6 +775,13 @@ public sealed class ModelMetadataWindowTests : IDisposable
     private static void Click(Window window, TableViewCell cell)
     {
         var middle = cell.TranslatePoint(new Point(cell.Bounds.Width / 2, cell.Bounds.Height / 2), window)!.Value;
+
+        // A cell the window cannot be clicked at (scrolled out, laid out past the client area, a shifted scale) makes the
+        // click a no-op and leaves the "no field" assert below saying nothing about why.
+        Assert.True(
+            window.Bounds.Contains(middle),
+            $"the click at {middle} lands outside the window {window.Bounds} "
+            + $"(client {window.ClientSize}, scaling {window.RenderScaling}); the cell occupies {cell.Bounds}");
         window.MouseDown(middle, MouseButton.Left);
         window.MouseUp(middle, MouseButton.Left);
         SharedUi.Settle(window);
@@ -795,7 +802,11 @@ public sealed class ModelMetadataWindowTests : IDisposable
         field.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "PART_TextBox");
 
     /// <summary>The field a cell opened, which exists only while that cell is being edited.</summary>
-    private static NumericUpDown Field(TableViewCell cell) => cell.GetVisualDescendants().OfType<NumericUpDown>().Single();
+    private static NumericUpDown Field(TableViewCell cell) =>
+        cell.GetVisualDescendants().OfType<NumericUpDown>().SingleOrDefault()
+        ?? throw new InvalidOperationException(
+            $"the click opened no field: the cell at {cell.Bounds} (classes {string.Join(' ', cell.Classes)}) holds "
+            + $"{cell.GetVisualDescendants().Count()} descendants and {cell.GetVisualDescendants().OfType<TextBox>().Count()} text boxes");
 
     /// <summary>The resting text of a number cell.</summary>
     private static TextBlock Display(TableViewCell cell) => cell.GetVisualDescendants().OfType<TextBlock>()

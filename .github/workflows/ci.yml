@@ -27,7 +27,7 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +43,9 @@ jobs:
       - name: Build
         run: dotnet build Forge.slnx -v m
       - name: Test
-        run: dotnet test Forge.slnx --no-build --output normal
+        # --long-running names the test that is still running instead of leaving a hung suite to the job timeout: the macOS
+        # runner's headless session has hung twice with the log ending mid-suite and no summary line to say on what.
+        run: dotnet test Forge.slnx --no-build --output normal -- --long-running 300
 
   publish-aot:
     name: aot publish (windows)

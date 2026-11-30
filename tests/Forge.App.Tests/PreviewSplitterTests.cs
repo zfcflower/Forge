@@ -40,7 +40,7 @@ public sealed class PreviewSplitterTests
 
         // A 60 px drag to the right widens the preview column by 60: the preview sits on the left in this window.
         var start = layout.PreviewWidth;
-        var from = CenterOf(splitter, floating);
+        var from = StartOf(floating, splitter);
         floating.MouseDown(from, MouseButton.Left);
         floating.MouseMove(from + new Vector(60, 0));
         floating.MouseUp(from + new Vector(60, 0), MouseButton.Left);
@@ -75,7 +75,7 @@ public sealed class PreviewSplitterTests
             .OfType<PanelChrome>()
             .Single(chrome => ReferenceEquals(chrome.Model, layout.PreviewTabs))
             .Bounds.Width;
-        var from = CenterOf(splitter, window);
+        var from = StartOf(window, splitter);
         window.MouseDown(from, MouseButton.Left);
         window.MouseMove(from + new Vector(40, 0));
         window.MouseUp(from + new Vector(40, 0), MouseButton.Left);
@@ -101,4 +101,19 @@ public sealed class PreviewSplitterTests
 
     private static Point CenterOf(Visual splitter, Visual host) =>
         splitter.TranslatePoint(new Point(splitter.Bounds.Width / 2, splitter.Bounds.Height / 2), host)!.Value;
+
+    /// <summary>
+    /// The point a drag starts from, checked against the window it lands in: a splitter laid out where the window cannot be
+    /// clicked (a stashed column, a shifted scale) turns the drag into a no-op, and the bare width assert that follows says
+    /// nothing about why.
+    /// </summary>
+    private static Point StartOf(TopLevel window, Visual splitter)
+    {
+        var from = CenterOf(splitter, window);
+        Assert.True(
+            window.Bounds.Contains(from),
+            $"the drag starts at {from}, outside the window {window.Bounds} "
+            + $"(client {window.ClientSize}, scaling {window.RenderScaling}); the splitter occupies {splitter.Bounds}");
+        return from;
+    }
 }
