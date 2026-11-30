@@ -364,6 +364,42 @@ public sealed class ToolPermissionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_card_for_a_one_file_csharp_app_shows_the_program_and_says_it_is_unrestricted()
+    {
+        await File.WriteAllTextAsync(Path.Combine(workspace, "a.cs"), "Console.WriteLine(\"hi\");\n", TestContext.Current.CancellationToken);
+        using var app = new ToolApprovalCardViewModel(
+            new ToolApprovalCardRequest(
+                "session", "Title", null, "bash", ToolSideEffect.Execute, workspace,
+                JsonSerializer.Serialize(new { command = "dotnet run --file a.cs" }), OutsideWorkspace: true),
+            new InlineDispatcher());
+        using var build = new ToolApprovalCardViewModel(
+            new ToolApprovalCardRequest(
+                "session", "Title", null, "bash", ToolSideEffect.Execute, workspace,
+                JsonSerializer.Serialize(new { command = "dotnet build" })),
+            new InlineDispatcher());
+        var shown = new TaskCompletionSource();
+        app.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ToolApprovalCardViewModel.ScriptText))
+            {
+                shown.TrySetResult();
+            }
+        };
+        if (app.HasScript)
+        {
+            shown.TrySetResult();
+        }
+
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.True(app.IsFileApp);
+        Assert.True(app.HasNote);
+        Assert.Equal("Console.WriteLine(\"hi\");", app.ScriptText);
+        Assert.False(build.IsFileApp);
+        Assert.False(build.HasNote);
+    }
+
+    [Fact]
     public void The_bash_boundary_sees_paths_inside_the_arguments()
     {
         var bash = new BashTool(new NeverRuns());
@@ -404,6 +440,8 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("dotnet test --filter Foo")]
     [InlineData("echo a.cs")]
     [InlineData("git commit -m \"dotnet run a.cs\"")]
+    [InlineData("dotnet run --project gen > out.cs")]
+    [InlineData("dotnet run --project gen 2>&1 | tee build.cs")]
     public void Anything_else_with_dotnet_or_a_cs_name_stays_a_workspace_call(string command)
     {
         var bash = new BashTool(new NeverRuns());

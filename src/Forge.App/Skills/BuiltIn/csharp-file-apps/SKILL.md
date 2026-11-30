@@ -42,8 +42,8 @@ cannot write files, start processes or open connections itself: when the job nee
 4. **Check the SDK once**: `dotnet --version` run in the workspace must print 10 or higher (`global.json` can pin an older one). If it
    does not, use the typed tools if they are enough; otherwise tell the user the .NET SDK 10+ is missing. Do not fall back to
    python or node.
-5. **Each run asks the user once, unless they allow everything in settings.** The card shows only the command line, and the answer
-   is never remembered. Once allowed, the app is not restricted: any path, any process, the network. So say in one or two lines
+5. **Each run asks the user once, unless they allow everything in settings.** The card shows the command line and the first lines of
+   the script, and the answer is never remembered. Once allowed, the app is not restricted: any path, any process, the network. So say in one or two lines
    what the script reads, writes, deletes and calls before you run it, do nothing the task did not ask for, and if the user
    declines, stop and ask instead of doing the same work another way.
 6. **Prefer the library to packages.** `#:package Name@1.2.3` downloads from NuGet: name the package and version in your
