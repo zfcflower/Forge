@@ -316,7 +316,9 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,Auto,Auto,*" Background="Transparent" Margin="4,4,4,0">
+  <!-- The body's 8 px is the panel's padding (SPEC「面板内边距」): the pinned field, the divider and the list sit inside it and
+       the list adds none of its own, so nothing stacks into 12 or 16. -->
+  <Grid RowDefinitions="Auto,Auto,Auto,*" Background="Transparent" Margin="8">
     <!-- The queue row is pinned: adding a task never scrolls away with the list below it. -->
     <Grid Grid.Row="0" ColumnDefinitions="30,*" Margin="0,0,0,3">
       <wc:FluentIcon Grid.Column="0"
@@ -326,7 +328,6 @@
                      Foreground="{DynamicResource TextMutedBrush}" />
       <TextBox Grid.Column="1"
                Classes="todo-input"
-               Margin="0,0,8,0"
                Text="{Binding NewTitle, Mode=TwoWay}"
                PlaceholderText="{Binding [todo.addPlaceholder], Source={x:Static loc:Loc.Instance}}"
                AutomationProperties.AutomationId="new-task"
@@ -338,19 +339,19 @@
     <!-- One line of small text only when there is nothing to list or the store failed; a panel with rows has no summary. -->
     <TextBlock Grid.Row="2"
                Classes="caption"
-               Margin="8,6,8,0"
+               Margin="0,6,0,0"
                IsVisible="{Binding HasStatus}"
                Text="{Binding StatusText}"
                AutomationProperties.AutomationId="todo-status" />
 
-    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0">
       <StackPanel>
         <ItemsControl ItemsSource="{Binding Groups}" ItemTemplate="{StaticResource TodoGroupTemplate}" />
         <ItemsControl ItemsSource="{Binding Loose}" ItemTemplate="{StaticResource TodoRowTemplate}" />
 
         <StackPanel IsVisible="{Binding HasDone}">
           <TextBlock Classes="caption"
-                     Margin="8,10,8,2"
+                     Margin="0,10,0,2"
                      Text="{Binding [todo.doneSection], Source={x:Static loc:Loc.Instance}}"
                      AutomationProperties.AutomationId="todo-done-section" />
           <ItemsControl ItemsSource="{Binding DoneGroups}" ItemTemplate="{StaticResource TodoDoneGroupTemplate}" />

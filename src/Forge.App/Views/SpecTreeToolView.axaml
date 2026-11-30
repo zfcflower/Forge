@@ -73,7 +73,9 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <Grid RowDefinitions="Auto,*" Background="Transparent" Margin="8,6">
+  <!-- The body's 8 px is the panel's padding (SPEC「面板内边距」) and the tree adds none of its own: with a margin here and a
+       padding there the rows used to start 16 px in while the summary above them started at 8. -->
+  <Grid RowDefinitions="Auto,*" Background="Transparent" Margin="8">
     <Grid ColumnDefinitions="*,Auto">
       <TextBlock Classes="caption" Text="{Binding Summary}" VerticalAlignment="Center" />
       <Button Grid.Column="1"
@@ -90,7 +92,7 @@
              Grid.Row="1"
              ItemsSource="{Binding Rows}"
              ItemTemplate="{StaticResource SpecNodeTemplate}"
-             Padding="8"
+             Padding="0"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              AutomationProperties.AutomationId="spec-tree"
              AutomationProperties.Name="{Binding [spec.tree.name], Source={x:Static loc:Loc.Instance}}">

@@ -60,13 +60,13 @@ public partial class ProblemsPanelView : UserControl
         }
     }
 
-    private static ProblemRowViewModel? RowOf(object? source)
+    private static ListBoxItem? ItemOf(object? source)
     {
         for (var node = source as Visual; node is not null; node = node.GetVisualParent())
         {
-            if (node is ListBoxItem { DataContext: ProblemRowViewModel row })
+            if (node is ListBoxItem { DataContext: ProblemRowViewModel } item)
             {
-                return row;
+                return item;
             }
         }
 
@@ -76,7 +76,7 @@ public partial class ProblemsPanelView : UserControl
     private void OnRowPressed(object? sender, PointerPressedEventArgs e)
     {
         if (DataContext is not ProblemsPanelViewModel model
-            || RowOf(e.Source) is not { } row
+            || ItemOf(e.Source) is not { DataContext: ProblemRowViewModel row } item
             || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
             return;
@@ -86,11 +86,13 @@ public partial class ProblemsPanelView : UserControl
         if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
             model.Extend(row);
+            item.Focus();
             e.Handled = true;
         }
         else if (e.KeyModifiers.HasFlag(command))
         {
             model.Toggle(row);
+            item.Focus();
             e.Handled = true;
         }
     }
@@ -98,7 +100,9 @@ public partial class ProblemsPanelView : UserControl
     /// <summary>The keyboard's way to pick: Ctrl/Cmd+Space toggles the focused row, Shift+Space extends to it.</summary>
     private void OnRowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (DataContext is not ProblemsPanelViewModel model || e.Key != Key.Space || RowOf(e.Source) is not { } row)
+        if (DataContext is not ProblemsPanelViewModel model
+            || e.Key != Key.Space
+            || ItemOf(e.Source) is not { DataContext: ProblemRowViewModel row })
         {
             return;
         }
