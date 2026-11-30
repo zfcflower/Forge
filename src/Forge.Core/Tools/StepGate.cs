@@ -48,7 +48,8 @@ public interface IStepChangeProbe
 }
 
 /// <summary>
-/// One step's last review verdict, kept per host (never persisted, never shown in the plan panel). <see cref="Tree"/> is the
+/// One step's last review verdict, kept per host and persisted through <see cref="IStepReviewStore"/>; the plan panel shows it
+/// read-only beside the step. <see cref="Tree"/> is the
 /// content fingerprint of the worktree the reviewer was shown; null when it could not be taken, which no later check accepts.
 /// </summary>
 public sealed record StepReviewRecord(ReviewVerdict Verdict, string? CommitId, DateTimeOffset At, string? Tree = null);

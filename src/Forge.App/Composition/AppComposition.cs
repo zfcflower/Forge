@@ -264,6 +264,9 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public IArtifactStore? Artifacts { get; private set; }
 
+    /// <summary>Each checklist step's last review verdict (<c>reviews.db</c>); the plan panel shows it beside the step. Set by <see cref="Create"/>.</summary>
+    public Forge.Core.Tools.IStepReviewStore? StepReviews { get; private set; }
+
     /// <summary>
     /// The one turn-metrics writer of the process: a bounded queue and a background task, handed to every session so a turn
     /// end only ever does one struct channel write. Best effort by contract — see <see cref="TurnMetricsRecorder"/>.
@@ -664,7 +667,8 @@ internal sealed class AppComposition : IAsyncDisposable
                 gitToolSettings,
                 reviewLedger,
                 todos,
-                (phase, directory) => promptTemplates.PrWorkflowOverride(phase, directory)).All,
+                (phase, directory) => promptTemplates.PrWorkflowOverride(phase, directory),
+                () => preferences.Current.PlanApprovalRequired).All,
             .. new ScreenshotTools(git, prPlatform, gitToolSettings).All,
             .. new PrCheckTools(prPlatform, prChecksPoller, checksOptions).All,
             .. new PrCommentTools(git, prPlatform, gitToolSettings, new PrReplyLedger(), workspace?.Reviews, gh.UserResolver).All,
@@ -761,6 +765,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // no worktree of its own (general scratch) and a sub-agent session are not gated, because they never commit a step.
         runtimeServices.StepChanges = new GitStepChangeProbe(git, StepCommitter.WorktreeOf(sessions));
         runtimeServices.StepReviewRequired = () => preferences.Current.StepReviewRequired;
+        runtimeServices.PlanApprovalRequired = () => preferences.Current.PlanApprovalRequired;
         runtimeServices.ReviewToolEnabled = () => preferences.Current.ReviewToolEnabled;
         runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixMaxRounds);
         // The default orchestration is a prompt snapshot taken when a host is built, like the prompt templates above.
@@ -824,6 +829,7 @@ internal sealed class AppComposition : IAsyncDisposable
             initialization);
         composition.Approvals = approvals;
         composition.Artifacts = artifacts;
+        composition.StepReviews = runtimeServices.StepReviewStore;
         composition.Network = network;
         composition.NetworkProblem = networkSettings.LoadProblem;
         composition.Updates = updates;

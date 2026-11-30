@@ -1,0 +1,92 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Forge.Abstractions;
+
+/// <summary>Where a session's plan stands for the approval gate; see <see cref="PlanApproval.Evaluate"/>.</summary>
+public enum PlanApprovalState
+{
+    /// <summary>The session has no plan summary, so there is nothing the user could approve yet.</summary>
+    NoSummary,
+
+    /// <summary>A plan summary exists but the user has not approved what it and its steps say now.</summary>
+    Pending,
+
+    /// <summary>The user approved exactly the summary text and step set the session holds now.</summary>
+    Approved,
+}
+
+/// <summary>
+/// The plan approval contract: an approval is valid only while the plan summary text and the set of plan steps are both
+/// the ones the user approved. Validity is computed from the stored approval each time it is asked, never switched off by
+/// the writers of the plan, so no write path can forget to invalidate it. One definition shared by the <c>todo</c> tool,
+/// <c>pr_create</c> and the plan panel.
+/// </summary>
+public static class PlanApproval
+{
+    private const char FieldSeparator = '\u001F';
+
+    /// <summary>The SHA-256 of the plan summary text (UTF-8), upper-case hex.</summary>
+    public static string TextHash(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    }
+
+    /// <summary>
+    /// The SHA-256 of the plan's step set: every item that belongs to a group, as (group id, item id, title), sorted
+    /// ordinally so neither the store's mixed layer order nor a user's drag changes it. Status, notes, summaries,
+    /// verification and commit fields are left out: an agent's progress updates must not invalidate an approval. Loose
+    /// items are left out too: they are not part of the plan until promoted.
+    /// </summary>
+    public static string StepsFingerprint(IEnumerable<TodoItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var keys = new List<string>();
+        foreach (var item in items)
+        {
+            if (item.GroupId is not null)
+            {
+                keys.Add(string.Concat(item.GroupId, FieldSeparator.ToString(), item.Id, FieldSeparator.ToString(), item.Title));
+            }
+        }
+
+        keys.Sort(StringComparer.Ordinal);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', keys))));
+    }
+
+    /// <summary>
+    /// <see cref="PlanApprovalState.Approved"/> when the stored approval matches the current text and step set;
+    /// <see cref="PlanApprovalState.NoSummary"/> without a summary; otherwise <see cref="PlanApprovalState.Pending"/>.
+    /// </summary>
+    public static PlanApprovalState Evaluate(PlanSummary? summary, IEnumerable<TodoItem> items)
+    {
+        if (summary is null)
+        {
+            return PlanApprovalState.NoSummary;
+        }
+
+        return summary.ApprovedTextHash is not null
+               && summary.ApprovedStepsFingerprint is not null
+               && string.Equals(summary.ApprovedTextHash, TextHash(summary.Text), StringComparison.Ordinal)
+               && string.Equals(summary.ApprovedStepsFingerprint, StepsFingerprint(items), StringComparison.Ordinal)
+            ? PlanApprovalState.Approved
+            : PlanApprovalState.Pending;
+    }
+
+    /// <summary>
+    /// The model-facing refusal for a state that is not <see cref="PlanApprovalState.Approved"/>: what is missing, then
+    /// what to do instead. Shared by the <c>todo</c> tool and <c>pr_create</c> so the two never tell the model different
+    /// stories. The pending text forbids <c>ask_user</c>: the approval is a button in the plan panel, and a question left
+    /// unanswered would queue the user's approval message behind it.
+    /// </summary>
+    public static string Refusal(PlanApprovalState state) => state switch
+    {
+        PlanApprovalState.NoSummary =>
+            "The plan has no summary yet, so there is nothing for the user to approve.\n"
+            + "Write it with todo plan_summary_set (Summary, Changes and Testing sections), add every step of the plan to its group, then ask the user to approve the plan and end your turn.",
+        _ =>
+            "The plan is waiting for the user's approval: the plan summary or its steps changed since the last approval, or it was never approved.\n"
+            + "Tell the user the plan is waiting for approval in the plan panel and end your turn. Do not use ask_user to ask for it; the user's approval or rejection reaches you as their next message.",
+    };
+}

@@ -300,7 +300,8 @@ public sealed class SqliteTodoStore : ITodoStore, IAsyncDisposable, IDisposable
             async connection =>
             {
                 await using var command = StorageDb.Command(
-                    connection, "SELECT session_id, text, updated_at FROM plan_summaries WHERE session_id = $session");
+                    connection,
+                    "SELECT session_id, text, updated_at, approved_text_hash, approved_steps_fp, approved_at FROM plan_summaries WHERE session_id = $session");
                 command.Parameters.AddWithValue("$session", sessionId);
                 await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -309,6 +310,7 @@ public sealed class SqliteTodoStore : ITodoStore, IAsyncDisposable, IDisposable
                 }
 
                 var row = $"plan summary of session {sessionId}";
+                var approvedAt = StorageDb.ReadOptionalText(reader, 5, "approved_at", _databasePath, row);
                 return new PlanSummary(
                     StorageDb.ReadText(reader, 0, "session_id", _databasePath, row),
                     StorageDb.ReadText(reader, 1, "text", _databasePath, row),
@@ -316,9 +318,104 @@ public sealed class SqliteTodoStore : ITodoStore, IAsyncDisposable, IDisposable
                         StorageDb.ReadText(reader, 2, "updated_at", _databasePath, row),
                         "updated_at",
                         _databasePath,
-                        row));
+                        row),
+                    StorageDb.ReadOptionalText(reader, 3, "approved_text_hash", _databasePath, row),
+                    StorageDb.ReadOptionalText(reader, 4, "approved_steps_fp", _databasePath, row),
+                    approvedAt is null
+                        ? null
+                        : StorageDb.ParseCanonicalTimestamp(approvedAt, "approved_at", _databasePath, row));
             },
             ct);
+    }
+
+    /// <summary>
+    /// Stores the approval only when the summary text and the plan's step set still hash to what the caller saw; the check
+    /// and the write share one transaction, so a plan that changed a moment ago is refused instead of approved unseen.
+    /// <c>updated_at</c> is left alone: an approval is not an edit of the summary.
+    /// </summary>
+    public async Task<bool> SetPlanApprovalAsync(
+        string sessionId,
+        string expectedTextHash,
+        string expectedStepsFingerprint,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentException.ThrowIfNullOrEmpty(expectedTextHash);
+        ArgumentException.ThrowIfNullOrEmpty(expectedStepsFingerprint);
+        var approved = await _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                string? text;
+                await using (var read = StorageDb.Command(
+                    connection,
+                    transaction,
+                    "SELECT text FROM plan_summaries WHERE session_id = $session"))
+                {
+                    read.Parameters.AddWithValue("$session", sessionId);
+                    text = await read.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+                }
+
+                if (text is null || !string.Equals(PlanApproval.TextHash(text), expectedTextHash, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                var steps = new List<TodoItem>();
+                await using (var list = StorageDb.Command(
+                    connection,
+                    transaction,
+                    $"SELECT {Columns} FROM todos WHERE session_id = $session AND group_id IS NOT NULL"))
+                {
+                    list.Parameters.AddWithValue("$session", sessionId);
+                    await using var reader = await list.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        steps.Add(ReadItem(reader));
+                    }
+                }
+
+                if (!string.Equals(PlanApproval.StepsFingerprint(steps), expectedStepsFingerprint, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                await ExecuteAsync(
+                    connection,
+                    transaction,
+                    "UPDATE plan_summaries SET approved_text_hash = $text, approved_steps_fp = $steps, approved_at = $at WHERE session_id = $session",
+                    ct,
+                    ("$session", sessionId),
+                    ("$text", expectedTextHash),
+                    ("$steps", expectedStepsFingerprint),
+                    ("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow))).ConfigureAwait(false);
+                return true;
+            },
+            ct);
+
+        if (approved)
+        {
+            RaiseChanged(sessionId);
+        }
+
+        return approved;
+    }
+
+    public async Task ClearPlanApprovalAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        await _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                await ExecuteAsync(
+                    connection,
+                    transaction,
+                    "UPDATE plan_summaries SET approved_text_hash = NULL, approved_steps_fp = NULL, approved_at = NULL WHERE session_id = $session",
+                    ct,
+                    ("$session", sessionId)).ConfigureAwait(false);
+                return true;
+            },
+            ct).ConfigureAwait(false);
+        RaiseChanged(sessionId);
     }
 
     /// <summary>

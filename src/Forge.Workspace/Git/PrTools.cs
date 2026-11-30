@@ -28,7 +28,8 @@ public sealed class PrTools
         GitToolSettings settings,
         GitReviewLedger ledger,
         ITodoStore todos,
-        Func<string, string, string?>? workflowText = null)
+        Func<string, string, string?>? workflowText = null,
+        Func<bool>? planApprovalRequired = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(platform);
@@ -37,7 +38,7 @@ public sealed class PrTools
         ArgumentNullException.ThrowIfNull(todos);
 
         View = new PrViewTool(git, platform);
-        Create = new PrCreateTool(git, platform, settings, ledger, todos);
+        Create = new PrCreateTool(git, platform, settings, ledger, todos, planApprovalRequired);
         Sync = new PrSyncTool(git, platform, settings);
         Edit = new PrEditTool(git, platform);
         Workflow = new PrWorkflowTool(git, workflowText);

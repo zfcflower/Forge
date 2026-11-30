@@ -57,7 +57,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 - (4) 正文 `## Testing` 非空且非空话(最小长度 + 禁用词)。
 - (5) **本会话计划的分组步骤全部 done**——只算 `GroupId` 非空的条目,待排散项(`GroupId` 为 null)是用户排队的原始输入、不是本次计划的步骤,所以不拦;拒绝时列出未完成步骤的 id 与标题(最多 10 条,超出写 `... and N more`,标题压平换行并截到 120 字符),并告诉模型去做完或 `todo remove`。
 
-第五道是编排的机械节点之一(另一个是步骤完成门禁,见 forge-core)。五道闸门都是固定行为,不可配置(原 `gatesEnabled` 参数已删除)。
+第五道是编排的机械节点之一(另一个是步骤完成门禁,见 forge-core)。五道闸门都是固定行为,不可配置(原 `gatesEnabled` 参数已删除);**唯一的追加**是计划批准:偏好 `planApprovalRequired` 开启时,第五道还要求用户对当前计划摘要与步骤集合的批准有效(`PlanApproval`,契约与拒绝文案见 forge-core「计划批准」「批准闸门」),**即使会话从没写过步骤**;偏好经 `PrTools` 构造时注入的 `Func<bool>` 每次调用读取,关闭时第五道与此前一致。
 
 闸门通过后重读 HEAD 与工作树,再把推送钉死到被审阅的提交:`GitPushOptions.SourceCommit` 把 refspec 写成 `<sha>:refs/heads/<branch>` 并在 push 前再核一次 HEAD,闸门之后落到 HEAD 的新提交不可能被发布——即 gate-to-push 竞态被拒绝而非静默发布;`-u` 对 sha refspec 不生效,由 `WriteUpstreamAsync` 成功后补写 `branch.<n>.remote`/`branch.<n>.merge`。`pr_sync` 拒绝没有 PR 的分支,按分支既有历史选 rebase 或 merge,冲突停下交 Agent 解,成功后带 lease 推送。
 
