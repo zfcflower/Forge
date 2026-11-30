@@ -46,10 +46,10 @@ internal sealed class ExtensionFileViewModel : ObservableObject
     public bool HasRows => Rows.Count > 0;
 
     public string Badge => Loc.Instance[isNew
-        ? ExtensionsStrings.ExtensionFileAdded
+        ? ExtensionsStrings.Keys.ExtensionsExtensionFileAdded
         : isChanged
-            ? ExtensionsStrings.ExtensionFileChanged
-            : ExtensionsStrings.ExtensionFileUnchanged];
+            ? ExtensionsStrings.Keys.ExtensionsExtensionFileChanged
+            : ExtensionsStrings.Keys.ExtensionsExtensionFileUnchanged];
 
     public string AddedLines => "+" + Rows.Count(static row => row.IsAdd).ToString(CultureInfo.InvariantCulture);
 
@@ -208,10 +208,10 @@ internal sealed class ExtensionApprovalCardViewModel : ApprovalCardViewModel
 
     public string Title => Loc.Instance[(IsUpdate, fromPreviousRun) switch
     {
-        (true, true) => ExtensionsStrings.ExtensionTitleUpdatePreviousRun,
-        (true, false) => ExtensionsStrings.ExtensionTitleUpdate,
-        (false, true) => ExtensionsStrings.ExtensionTitleNewPreviousRun,
-        _ => ExtensionsStrings.ExtensionTitleNew,
+        (true, true) => ExtensionsStrings.Keys.ExtensionsExtensionTitleUpdatePreviousRun,
+        (true, false) => ExtensionsStrings.Keys.ExtensionsExtensionTitleUpdate,
+        (false, true) => ExtensionsStrings.Keys.ExtensionsExtensionTitleNewPreviousRun,
+        _ => ExtensionsStrings.Keys.ExtensionsExtensionTitleNew,
     }];
 
     public string KindText => ApprovalText.Kind(staged.Kind);
@@ -220,11 +220,11 @@ internal sealed class ExtensionApprovalCardViewModel : ApprovalCardViewModel
     public bool HasSession => !string.IsNullOrWhiteSpace(SessionId);
 
     public string PermissionsText => staged.Permissions.Count == 0
-        ? Loc.Instance[ExtensionsStrings.ExtensionNone]
+        ? ExtensionsStrings.ExtensionsExtensionNone
         : string.Join(", ", staged.Permissions.Select(PermissionText));
 
     public string DependenciesText => staged.Dependencies.Count == 0
-        ? Loc.Instance[ExtensionsStrings.ExtensionNone]
+        ? ExtensionsStrings.ExtensionsExtensionNone
         : string.Join(", ", staged.Dependencies.Select(static dependency => dependency.Name + " " + dependency.Version));
 
     /// <summary>Whether the draft declares the one tool a workflow exposes; the user must see what the model will be able to call.</summary>
@@ -234,7 +234,7 @@ internal sealed class ExtensionApprovalCardViewModel : ApprovalCardViewModel
 
     public string ToolDescription => staged.Tool is { } tool && !string.IsNullOrWhiteSpace(tool.Description)
         ? tool.Description
-        : Loc.Instance[ExtensionsStrings.ExtensionToolNoDescription];
+        : ExtensionsStrings.ExtensionsExtensionToolNoDescription;
 
     /// <summary>The declared input schema (JSON text) as the author wrote it.</summary>
     public string ToolSchema => staged.Tool?.InputSchemaJson ?? string.Empty;
@@ -289,12 +289,12 @@ internal sealed class ExtensionApprovalCardViewModel : ApprovalCardViewModel
     private static string PermissionText(Permission permission) =>
         Loc.Instance[permission.Kind switch
         {
-            PermissionKind.ReadFile => ExtensionsStrings.PermissionReadFile,
-            PermissionKind.WriteFile => ExtensionsStrings.PermissionWriteFile,
-            PermissionKind.ExecuteCommand => ExtensionsStrings.PermissionExecuteCommand,
-            PermissionKind.Network => ExtensionsStrings.PermissionNetwork,
-            PermissionKind.Database => ExtensionsStrings.PermissionDatabase,
-            _ => ExtensionsStrings.PermissionUnknown,
+            PermissionKind.ReadFile => ExtensionsStrings.Keys.ExtensionsPermissionReadFile,
+            PermissionKind.WriteFile => ExtensionsStrings.Keys.ExtensionsPermissionWriteFile,
+            PermissionKind.ExecuteCommand => ExtensionsStrings.Keys.ExtensionsPermissionExecuteCommand,
+            PermissionKind.Network => ExtensionsStrings.Keys.ExtensionsPermissionNetwork,
+            PermissionKind.Database => ExtensionsStrings.Keys.ExtensionsPermissionDatabase,
+            _ => ExtensionsStrings.Keys.ExtensionsPermissionUnknown,
         }] + (string.IsNullOrWhiteSpace(permission.Scope) ? string.Empty : " · " + permission.Scope);
 
     private async Task BuildDiffAsync()

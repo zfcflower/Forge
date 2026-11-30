@@ -24,72 +24,72 @@ internal sealed class EditorMenuBuilder(FileDocumentView view)
     {
         var settings = EditorSettings.Current;
         var items = new List<object>(24);
-        items.Add(Command("editor-undo", EditorStrings.MenuUndo, KeymapApplier.Gesture(KeymapActionIds.EditorUndo), view.UndoFromMenu));
-        items.Add(Command("editor-redo", EditorStrings.MenuRedo, KeymapApplier.Gesture(KeymapActionIds.EditorRedo), view.RedoFromMenu));
+        items.Add(Command("editor-undo", EditorStrings.Keys.EditorMenuUndo, KeymapApplier.Gesture(KeymapActionIds.EditorUndo), view.UndoFromMenu));
+        items.Add(Command("editor-redo", EditorStrings.Keys.EditorMenuRedo, KeymapApplier.Gesture(KeymapActionIds.EditorRedo), view.RedoFromMenu));
         items.Add(new Separator());
-        items.Add(Command("editor-cut", EditorStrings.MenuCut, KeymapApplier.Gesture(KeymapActionIds.EditorCut), view.CutFromMenu));
-        items.Add(Command("editor-copy", EditorStrings.MenuCopy, KeymapApplier.Gesture(KeymapActionIds.EditorCopy), view.CopyFromMenu));
-        items.Add(Command("editor-paste", EditorStrings.MenuPaste, KeymapApplier.Gesture(KeymapActionIds.EditorPaste), view.PasteFromMenu));
-        items.Add(Command("editor-select-all", EditorStrings.MenuSelectAll, KeymapApplier.Gesture(KeymapActionIds.EditorSelectAll), view.SelectAllFromMenu));
+        items.Add(Command("editor-cut", EditorStrings.Keys.EditorMenuCut, KeymapApplier.Gesture(KeymapActionIds.EditorCut), view.CutFromMenu));
+        items.Add(Command("editor-copy", EditorStrings.Keys.EditorMenuCopy, KeymapApplier.Gesture(KeymapActionIds.EditorCopy), view.CopyFromMenu));
+        items.Add(Command("editor-paste", EditorStrings.Keys.EditorMenuPaste, KeymapApplier.Gesture(KeymapActionIds.EditorPaste), view.PasteFromMenu));
+        items.Add(Command("editor-select-all", EditorStrings.Keys.EditorMenuSelectAll, KeymapApplier.Gesture(KeymapActionIds.EditorSelectAll), view.SelectAllFromMenu));
         items.Add(new Separator());
 
-        var display = Submenu("editor-menu-display", EditorStrings.MenuDisplay);
-        display.Items.Add(Toggle("editor-toggle-line-numbers", EditorStrings.ShowLineNumbers,
+        var display = Submenu("editor-menu-display", EditorStrings.Keys.EditorMenuDisplay);
+        display.Items.Add(Toggle("editor-toggle-line-numbers", EditorStrings.Keys.EditorSettingsLineNumbers,
             () => settings.ShowLineNumbers, value => settings.ShowLineNumbers = value));
-        display.Items.Add(Toggle("editor-toggle-wrap", EditorStrings.WordWrap,
+        display.Items.Add(Toggle("editor-toggle-wrap", EditorStrings.Keys.EditorSettingsWordWrap,
             () => view.WrapLines, value => view.WrapLines = value));
-        display.Items.Add(Toggle("editor-toggle-spaces", EditorStrings.ShowSpaces,
+        display.Items.Add(Toggle("editor-toggle-spaces", EditorStrings.Keys.EditorSettingsSpaces,
             () => settings.ShowSpaces, value => settings.ShowSpaces = value));
-        display.Items.Add(Toggle("editor-toggle-tabs", EditorStrings.ShowTabs,
+        display.Items.Add(Toggle("editor-toggle-tabs", EditorStrings.Keys.EditorSettingsTabs,
             () => settings.ShowTabs, value => settings.ShowTabs = value));
-        display.Items.Add(Toggle("editor-toggle-eol", EditorStrings.ShowEndOfLine,
+        display.Items.Add(Toggle("editor-toggle-eol", EditorStrings.Keys.EditorSettingsEndOfLine,
             () => settings.ShowEndOfLine, value => settings.ShowEndOfLine = value));
-        display.Items.Add(Toggle("editor-toggle-control", EditorStrings.ShowControlCharacters,
+        display.Items.Add(Toggle("editor-toggle-control", EditorStrings.Keys.EditorSettingsControlCharacters,
             () => settings.ShowControlCharacters, value => settings.ShowControlCharacters = value));
-        display.Items.Add(Toggle("editor-toggle-current-line", EditorStrings.HighlightCurrentLine,
+        display.Items.Add(Toggle("editor-toggle-current-line", EditorStrings.Keys.EditorSettingsCurrentLine,
             () => settings.HighlightCurrentLine, value => settings.HighlightCurrentLine = value));
-        display.Items.Add(Toggle("editor-toggle-scroll-below", EditorStrings.ScrollBelowDocument,
+        display.Items.Add(Toggle("editor-toggle-scroll-below", EditorStrings.Keys.EditorSettingsScrollBelow,
             () => settings.ScrollBelowDocument, value => settings.ScrollBelowDocument = value));
-        display.Items.Add(Toggle("editor-toggle-hyperlinks", EditorStrings.Hyperlinks,
+        display.Items.Add(Toggle("editor-toggle-hyperlinks", EditorStrings.Keys.EditorSettingsHyperlinks,
             () => settings.Hyperlinks, value => settings.Hyperlinks = value));
-        display.Items.Add(Toggle("editor-toggle-folding", EditorStrings.AutoFolding,
+        display.Items.Add(Toggle("editor-toggle-folding", EditorStrings.Keys.EditorSettingsFolding,
             () => settings.AutoFolding, value => settings.AutoFolding = value));
-        display.Items.Add(Toggle("editor-toggle-inlay-hints", EditorStrings.InlayHints,
+        display.Items.Add(Toggle("editor-toggle-inlay-hints", EditorStrings.Keys.EditorSettingsInlayHints,
             () => settings.ShowInlayHints, value => settings.ShowInlayHints = value));
         items.Add(display);
 
-        var folding = Submenu("editor-menu-folding", EditorStrings.MenuFolding);
-        folding.Items.Add(Command("editor-fold-toggle", EditorStrings.MenuToggleFold,
+        var folding = Submenu("editor-menu-folding", EditorStrings.Keys.EditorMenuFolding);
+        folding.Items.Add(Command("editor-fold-toggle", EditorStrings.Keys.EditorMenuToggleFold,
             KeymapApplier.Gesture(KeymapActionIds.EditorToggleFold), view.ToggleFoldFromMenu));
-        folding.Items.Add(Command("editor-fold-all", EditorStrings.MenuFoldAll,
+        folding.Items.Add(Command("editor-fold-all", EditorStrings.Keys.EditorMenuFoldAll,
             KeymapApplier.Gesture(KeymapActionIds.EditorFoldAll), view.FoldAllFromMenu));
-        folding.Items.Add(Command("editor-fold-none", EditorStrings.MenuUnfoldAll,
+        folding.Items.Add(Command("editor-fold-none", EditorStrings.Keys.EditorMenuUnfoldAll,
             KeymapApplier.Gesture(KeymapActionIds.EditorUnfoldAll), view.UnfoldAllFromMenu));
         items.Add(folding);
 
-        var transform = Submenu("editor-menu-transform", EditorStrings.MenuCommands);
-        transform.Items.Add(Item("editor-transform-upper", Text(EditorStrings.MenuToUpper), view.ToUpperFromMenu));
-        transform.Items.Add(Item("editor-transform-lower", Text(EditorStrings.MenuToLower), view.ToLowerFromMenu));
-        transform.Items.Add(Item("editor-transform-title", Text(EditorStrings.MenuToTitle), view.ToTitleFromMenu));
-        transform.Items.Add(Item("editor-transform-invert", Text(EditorStrings.MenuInvertCase), view.InvertCaseFromMenu));
+        var transform = Submenu("editor-menu-transform", EditorStrings.Keys.EditorMenuCommands);
+        transform.Items.Add(Item("editor-transform-upper", Text(EditorStrings.Keys.EditorMenuUpper), view.ToUpperFromMenu));
+        transform.Items.Add(Item("editor-transform-lower", Text(EditorStrings.Keys.EditorMenuLower), view.ToLowerFromMenu));
+        transform.Items.Add(Item("editor-transform-title", Text(EditorStrings.Keys.EditorMenuTitleCase), view.ToTitleFromMenu));
+        transform.Items.Add(Item("editor-transform-invert", Text(EditorStrings.Keys.EditorMenuInvertCase), view.InvertCaseFromMenu));
         transform.Items.Add(new Separator());
-        transform.Items.Add(Item("editor-transform-tabs-to-spaces", Text(EditorStrings.MenuLeadingTabsToSpaces), view.LeadingTabsToSpacesFromMenu));
-        transform.Items.Add(Item("editor-transform-spaces-to-tabs", Text(EditorStrings.MenuLeadingSpacesToTabs), view.LeadingSpacesToTabsFromMenu));
-        transform.Items.Add(Item("editor-transform-indent", Text(EditorStrings.MenuIndentSelection), view.IndentSelectionFromMenu));
-        transform.Items.Add(Item("editor-transform-delete-line", Text(EditorStrings.MenuDeleteLine), view.DeleteLineFromMenu));
+        transform.Items.Add(Item("editor-transform-tabs-to-spaces", Text(EditorStrings.Keys.EditorMenuTabsToSpaces), view.LeadingTabsToSpacesFromMenu));
+        transform.Items.Add(Item("editor-transform-spaces-to-tabs", Text(EditorStrings.Keys.EditorMenuSpacesToTabs), view.LeadingSpacesToTabsFromMenu));
+        transform.Items.Add(Item("editor-transform-indent", Text(EditorStrings.Keys.EditorMenuIndent), view.IndentSelectionFromMenu));
+        transform.Items.Add(Item("editor-transform-delete-line", Text(EditorStrings.Keys.EditorMenuDeleteLine), view.DeleteLineFromMenu));
         items.Add(transform);
 
         if (view.CanFormatFromMenu)
         {
             items.Add(new Separator());
-            items.Add(Command("editor-format", EditorStrings.MenuFormat, KeymapApplier.Gesture(KeymapActionIds.EditorFormat), view.FormatFromMenu));
+            items.Add(Command("editor-format", EditorStrings.Keys.EditorMenuFormat, KeymapApplier.Gesture(KeymapActionIds.EditorFormat), view.FormatFromMenu));
         }
 
         items.Add(new Separator());
-        items.Add(Command("editor-menu-find", EditorStrings.MenuFind, KeymapApplier.Gesture(KeymapActionIds.EditorFind), view.FindFromMenu));
-        items.Add(Command("editor-menu-replace", EditorStrings.MenuReplace, KeymapApplier.Gesture(KeymapActionIds.EditorReplace), view.ReplaceFromMenu));
+        items.Add(Command("editor-menu-find", EditorStrings.Keys.EditorMenuFind, KeymapApplier.Gesture(KeymapActionIds.EditorFind), view.FindFromMenu));
+        items.Add(Command("editor-menu-replace", EditorStrings.Keys.EditorMenuReplace, KeymapApplier.Gesture(KeymapActionIds.EditorReplace), view.ReplaceFromMenu));
         items.Add(new Separator());
-        var columnSelection = Item("editor-menu-column-selection", Text(EditorStrings.MenuColumnSelection), null);
+        var columnSelection = Item("editor-menu-column-selection", Text(EditorStrings.Keys.EditorMenuColumnSelection), null);
         columnSelection.IsEnabled = false;
         items.Add(columnSelection);
         return items;

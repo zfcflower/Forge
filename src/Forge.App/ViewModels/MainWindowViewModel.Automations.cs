@@ -28,7 +28,7 @@ internal sealed partial class MainWindowViewModel : IAutomationHost
 
     public string AutomationsRunningText => AutomationsRunning.ToString(CultureInfo.CurrentCulture);
 
-    public string AutomationsTooltip => AutomationStrings.TitleBarTooltip(AutomationsRunningText);
+    public string AutomationsTooltip => AutomationStrings.AutomationsTitleBarTooltip(AutomationsRunningText);
 
     public RelayCommand OpenAutomationsCommand =>
         openAutomationsCommand ??= new RelayCommand(() => OpenSettingsSection(SettingsSectionIds.Automations));
@@ -261,10 +261,10 @@ internal sealed partial class MainWindowViewModel : IAutomationHost
         dialogs is null
             ? Task.FromResult(true)
             : dialogs.ConfirmAsync(
-                Loc.Instance[AutomationSettingsStrings.SectionTitleKey],
-                Loc.Instance.Format(AutomationSettingsStrings.DeleteConfirmKey, name),
-                Loc.Instance[AutomationSettingsStrings.DeleteKey],
-                Loc.Instance[ShellStrings.CancelKey]);
+                AutomationSettingsStrings.AutomationsSettingsSectionTitle,
+                AutomationSettingsStrings.AutomationsSettingsListDeleteConfirm(name),
+                AutomationSettingsStrings.AutomationsSettingsListDelete,
+                ShellStrings.DialogCancel);
 
     private static void ShowMainWindow()
     {

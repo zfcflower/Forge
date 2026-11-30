@@ -207,7 +207,7 @@ internal sealed class ProviderServices
         ArgumentNullException.ThrowIfNull(provider);
         if (string.IsNullOrWhiteSpace(provider.DefaultModel))
         {
-            throw new ProviderException(ProviderStrings.NoModelForTestText().Resolve(), retryable: false);
+            throw new ProviderException(ProviderStrings.ProvidersStatusNoModelForTestText().Resolve(), retryable: false);
         }
 
         var chat = provider.CreateProvider(http);

@@ -146,7 +146,7 @@ internal static class PaletteSources
                 Kind = PaletteItemKind.Session,
                 Title = session.Title,
                 Detail = session.DetailText,
-                Badge = session.IsArchived ? Loc.Instance[PaletteStrings.SessionArchived] : string.Empty,
+                Badge = session.IsArchived ? PaletteStrings.PaletteBadgeArchived : string.Empty,
                 SessionId = session.Id,
             };
         }
@@ -303,12 +303,12 @@ internal static class PaletteSources
     public static string SymbolKindBadge(SymbolKind kind) => kind switch
     {
         SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum or SymbolKind.Struct or SymbolKind.TypeParameter or
-            SymbolKind.Namespace or SymbolKind.Module or SymbolKind.Package or SymbolKind.File => Loc.Instance[PaletteStrings.SymbolKindType],
+            SymbolKind.Namespace or SymbolKind.Module or SymbolKind.Package or SymbolKind.File => PaletteStrings.PaletteSymbolType,
         SymbolKind.Method or SymbolKind.Function or SymbolKind.Constructor or SymbolKind.Operator or SymbolKind.Event =>
-            Loc.Instance[PaletteStrings.SymbolKindFunction],
+            PaletteStrings.PaletteSymbolFunction,
         SymbolKind.Property or SymbolKind.Field or SymbolKind.EnumMember or SymbolKind.Constant =>
-            Loc.Instance[PaletteStrings.SymbolKindMember],
-        SymbolKind.Variable or SymbolKind.Key => Loc.Instance[PaletteStrings.SymbolKindVariable],
-        _ => Loc.Instance[PaletteStrings.SymbolKindOther],
+            PaletteStrings.PaletteSymbolMember,
+        SymbolKind.Variable or SymbolKind.Key => PaletteStrings.PaletteSymbolVariable,
+        _ => PaletteStrings.PaletteSymbolUnknown,
     };
 }

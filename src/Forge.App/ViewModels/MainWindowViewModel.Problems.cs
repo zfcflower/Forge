@@ -58,20 +58,20 @@ internal sealed partial class MainWindowViewModel
                                               or ArgumentException
                                               or Microsoft.Data.Sqlite.SqliteException)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.OpenFailed(exception.Message)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionOpenFailed(exception.Message)));
             AppLogs.Session.ZLogWarning($"problems hand-off refused: {exception.Message}");
             return;
         }
 
         if (root is null || root.Status != SessionStatus.Active)
         {
-            Status.SetWorkspaceProblem(new LocText(InspectorStrings.ProblemsFixNoSession));
+            Status.SetWorkspaceProblem(InspectorStrings.ProblemsFixNoSessionText());
             return;
         }
 
         if (kind is null)
         {
-            Status.SetWorkspaceProblem(new LocText(InspectorStrings.ProblemsFixNoWorker));
+            Status.SetWorkspaceProblem(InspectorStrings.ProblemsFixNoWorkerText());
             return;
         }
 
@@ -146,7 +146,7 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception)
         {
-            Status.SetWorkspaceProblem(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+            Status.SetWorkspaceProblem(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
         }
     }
 

@@ -110,7 +110,7 @@ internal sealed partial class TerminalControl : Control
         ClipToBounds = true;
         Cursor = new Cursor(StandardCursorType.Ibeam);
         AutomationProperties.SetAutomationId(this, "terminal-surface");
-        AutomationProperties.SetName(this, Loc.Instance[TerminalStrings.AutomationSurface]);
+        AutomationProperties.SetName(this, TerminalStrings.TerminalAutomationSurface);
 
         resizeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = ResizeDebounce };
         resizeTimer.Tick += OnResizeTick;
@@ -120,11 +120,11 @@ internal sealed partial class TerminalControl : Control
         LostFocus += (_, _) => InvalidateVisual();
 
         var menu = new ContextMenu();
-        copyItem = new MenuItem { Header = Loc.Instance[TerminalStrings.MenuCopy] };
+        copyItem = new MenuItem { Header = TerminalStrings.TerminalMenuCopy };
         copyItem.Click += (_, _) => CopySelection();
-        pasteItem = new MenuItem { Header = Loc.Instance[TerminalStrings.MenuPaste] };
+        pasteItem = new MenuItem { Header = TerminalStrings.TerminalMenuPaste };
         pasteItem.Click += (_, _) => _ = PasteAsync();
-        clearItem = new MenuItem { Header = Loc.Instance[TerminalStrings.MenuClear] };
+        clearItem = new MenuItem { Header = TerminalStrings.TerminalMenuClear };
         clearItem.Click += (_, _) => ClearScreen();
         menu.Items.Add(copyItem);
         menu.Items.Add(pasteItem);
@@ -308,7 +308,7 @@ internal sealed partial class TerminalControl : Control
             return;
         }
 
-        AutomationProperties.SetName(this, Loc.Instance[TerminalStrings.AutomationSurface]);
+        AutomationProperties.SetName(this, TerminalStrings.TerminalAutomationSurface);
         RefreshMenuText();
     }
 
@@ -316,17 +316,17 @@ internal sealed partial class TerminalControl : Control
     {
         if (copyItem is not null)
         {
-            copyItem.Header = Loc.Instance[TerminalStrings.MenuCopy];
+            copyItem.Header = TerminalStrings.TerminalMenuCopy;
         }
 
         if (pasteItem is not null)
         {
-            pasteItem.Header = Loc.Instance[TerminalStrings.MenuPaste];
+            pasteItem.Header = TerminalStrings.TerminalMenuPaste;
         }
 
         if (clearItem is not null)
         {
-            clearItem.Header = Loc.Instance[TerminalStrings.MenuClear];
+            clearItem.Header = TerminalStrings.TerminalMenuClear;
         }
     }
 

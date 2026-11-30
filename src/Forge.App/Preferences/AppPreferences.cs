@@ -15,16 +15,6 @@ using ZLogger;
 namespace Forge.App.Preferences;
 
 /// <summary>
-/// UI language choice; <see cref="System"/> follows the OS UI culture (Chinese when it is zh-*, otherwise English).
-/// </summary>
-internal enum UiLanguage
-{
-    System,
-    Chinese,
-    English,
-}
-
-/// <summary>
 /// Light/dark choice of the whole window; <see cref="System"/> follows the OS theme (Avalonia's
 /// <c>ThemeVariant.Default</c>), the other two pin it.
 /// </summary>
@@ -281,7 +271,7 @@ internal sealed class AppPreferences : ObservableObject
     private double codeFontSize = DefaultCodeFontSize;
     private bool reduceMotion = DefaultReduceMotion;
     private ThemeMode theme = DefaultTheme;
-    private UiLanguage language = UiLanguage.System;
+    private string language = Loc.System;
     private string terminalShell = string.Empty;
     private string terminalArguments = string.Empty;
     private int terminalScrollbackLines = DefaultScrollbackLines;
@@ -383,7 +373,11 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Light/dark variant of the whole app; see <see cref="DefaultTheme"/>.</summary>
     public ThemeMode Theme { get => theme; set => Set(ref theme, value); }
 
-    public UiLanguage Language { get => language; set => Set(ref language, value); }
+    /// <summary>
+    /// <see cref="Loc.System"/>, or a BCP-47 tag this build ships (<c>en</c>, <c>zh-Hans</c>, …). Stored as the tag itself so
+    /// adding a language never needs a new enum member and an old file keeps meaning what it said.
+    /// </summary>
+    public string Language { get => language; set => Set(ref language, string.IsNullOrWhiteSpace(value) ? Loc.System : value.Trim()); }
 
     /// <summary>Shell executable for new terminals; empty means the platform default (pwsh/powershell on Windows, $SHELL or /bin/sh elsewhere).</summary>
     public string TerminalShell { get => terminalShell; set => Set(ref terminalShell, (value ?? string.Empty).Trim()); }
@@ -977,7 +971,7 @@ internal sealed class AppPreferences : ObservableObject
     /// before the first window is bound, and the composition root pushes <see cref="Language"/> into <c>Loc</c> itself.
     /// Values go through the same validation as the setters.
     /// </summary>
-    internal void ApplyLoaded(PreferencesSection section, UiLanguage loadedLanguage)
+    internal void ApplyLoaded(PreferencesSection section, string loadedLanguage)
     {
         uiFontFamily = Family(section.UiFontFamily, DefaultUiFontFamily);
         uiFontSize = Size(section.UiFontSize, DefaultUiFontSize);
@@ -1163,7 +1157,7 @@ internal sealed class AppPreferences : ObservableObject
             CodeFontSize = codeFontSize,
             ReduceMotion = reduceMotion,
             Theme = ThemeToken(theme),
-            Language = LanguageToken(language),
+            Language = language,
             TerminalShell = terminalShell,
             TerminalArguments = terminalArguments,
             TerminalScrollbackLines = terminalScrollbackLines,
@@ -1291,36 +1285,41 @@ internal sealed class AppPreferences : ObservableObject
         return [.. byAction.Values.Order(StringComparer.Ordinal)];
     }
 
-    /// <summary>Reads a <c>language</c> token; an empty value means <see cref="UiLanguage.System"/>.</summary>
-    internal static bool TryParseLanguage(string? text, out UiLanguage parsed)
+    /// <summary>
+    /// Reads the stored <c>language</c> value into <see cref="Loc.System"/> or a shipped tag. The three values older
+    /// versions wrote (<c>chinese</c>, <c>english</c>, <c>system</c>) are user data, not a compatibility layer: they are
+    /// translated once on read and written back as tags. A value that matches no shipped language is reported so the
+    /// settings page can say so, and the preference behaves as <see cref="Loc.System"/>.
+    /// </summary>
+    internal static bool TryParseLanguage(string? text, out string parsed)
     {
-        parsed = UiLanguage.System;
+        parsed = Loc.System;
         if (string.IsNullOrWhiteSpace(text))
         {
             return true;
         }
 
-        switch (text.Trim().ToLowerInvariant())
+        var trimmed = text.Trim();
+        switch (trimmed.ToLowerInvariant())
         {
-            case "system":
+            case "system" or "":
                 return true;
             case "chinese" or "zh" or "zh-cn" or "zh-hans":
-                parsed = UiLanguage.Chinese;
+                parsed = "zh-Hans";
                 return true;
             case "english" or "en" or "en-us":
-                parsed = UiLanguage.English;
+                parsed = "en";
                 return true;
-            default:
-                return false;
         }
-    }
 
-    private static string LanguageToken(UiLanguage language) => language switch
-    {
-        UiLanguage.Chinese => "chinese",
-        UiLanguage.English => "english",
-        _ => "system",
-    };
+        if (LanguageMatcher.Match(trimmed, LocTable.Languages) is { } tag)
+        {
+            parsed = tag;
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>Reads a <c>theme</c> token; empty or unknown text means <see cref="ThemeMode.System"/>.</summary>
     internal static ThemeMode ParseTheme(string? text) => text?.Trim().ToLowerInvariant() switch
@@ -1878,7 +1877,7 @@ internal sealed class PreferencesStore : IAsyncDisposable
             dirty = false;
         }
 
-        current.ApplyLoaded(outcome.Section ?? new PreferencesSection(), outcome.Language ?? UiLanguage.System);
+        current.ApplyLoaded(outcome.Section ?? new PreferencesSection(), outcome.Language ?? Loc.System);
     }
 
     /// <summary>Writes immediately (atomic replace via Forge.IO); normally called by the debounce, and once on dispose.</summary>
@@ -2030,7 +2029,7 @@ internal sealed class PreferencesStore : IAsyncDisposable
         }
         catch (Exception exception) when (IsFileFailure(exception))
         {
-            return new LoadOutcome(null, null, ShellStrings.PreferencesReadFailed(exception.Message), null, false);
+            return new LoadOutcome(null, null, ShellStrings.DiagPreferencesReadText(exception.Message), null, false);
         }
 
         if (bytes is null || bytes.Length == 0)
@@ -2045,12 +2044,12 @@ internal sealed class PreferencesStore : IAsyncDisposable
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
-            return new LoadOutcome(null, null, ShellStrings.PreferencesInvalidJson(exception.Message), bytes, true);
+            return new LoadOutcome(null, null, ShellStrings.DiagPreferencesInvalidJsonText(exception.Message), bytes, true);
         }
 
         if (parsed is not JsonObject document)
         {
-            return new LoadOutcome(null, null, ShellStrings.PreferencesNotObject(), bytes, true);
+            return new LoadOutcome(null, null, ShellStrings.DiagPreferencesNotObjectText(), bytes, true);
         }
 
         if (document[SectionName] is not { } node)
@@ -2060,7 +2059,7 @@ internal sealed class PreferencesStore : IAsyncDisposable
 
         if (node is not JsonObject)
         {
-            return new LoadOutcome(null, null, ShellStrings.PreferencesSectionNotObject(), bytes, true);
+            return new LoadOutcome(null, null, ShellStrings.DiagPreferencesSectionNotObjectText(), bytes, true);
         }
 
         PreferencesSection? section;
@@ -2070,7 +2069,7 @@ internal sealed class PreferencesStore : IAsyncDisposable
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException)
         {
-            return new LoadOutcome(null, null, ShellStrings.PreferencesSectionInvalid(exception.Message), bytes, true);
+            return new LoadOutcome(null, null, ShellStrings.DiagPreferencesSectionInvalidText(exception.Message), bytes, true);
         }
 
         if (section is null)
@@ -2080,7 +2079,7 @@ internal sealed class PreferencesStore : IAsyncDisposable
 
         if (!AppPreferences.TryParseLanguage(section.Language, out var language))
         {
-            return new LoadOutcome(section, UiLanguage.System, ShellStrings.PreferencesLanguageUnknown(section.Language), bytes, true);
+            return new LoadOutcome(section, Loc.System, ShellStrings.DiagPreferencesLanguageUnknownText(section.Language), bytes, true);
         }
 
         return new LoadOutcome(section, language, default, null, false);
@@ -2129,7 +2128,7 @@ internal sealed class PreferencesStore : IAsyncDisposable
     /// <summary>What one read of <c>settings.json</c> produced: values, the resolved language, and whether the file must survive.</summary>
     private readonly record struct LoadOutcome(
         PreferencesSection? Section,
-        UiLanguage? Language,
+        string? Language,
         LocText Problem,
         byte[]? Raw,
         bool Protect);

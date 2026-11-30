@@ -24,7 +24,7 @@ internal static class UpdatesComposition
         SectionViewTemplate.Register<UpdatesSettingsSectionViewModel>(static () => new UpdatesSettingsSectionView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.Updates,
-            UpdatesStrings.SettingsTitleKey,
+            UpdatesStrings.Keys.UpdatesSettingsTitle,
             SettingsSectionIds.UpdatesOrder,
             new UpdatesSettingsSectionViewModel(composition.Preferences, composition.Updates),
             SettingsGroups.System,

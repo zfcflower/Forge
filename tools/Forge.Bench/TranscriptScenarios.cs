@@ -147,7 +147,6 @@ internal static partial class TranscriptScenarios
                 try
                 {
                     Forge.App.Program.BuildAvaloniaApp().SetupWithoutStarting();
-                    Loc.EnsureRegistered();
                     var rig = new Rig();
                     rig.window = new Window { Width = 900, Height = 900, ShowInTaskbar = false, Title = "forge-bench transcript" };
                     rig.window.Show();

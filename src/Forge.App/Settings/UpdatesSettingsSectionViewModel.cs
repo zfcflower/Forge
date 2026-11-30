@@ -146,7 +146,7 @@ internal sealed class UpdatesSettingsSectionViewModel : ObservableObject, IReloa
     public string ProgressText => progress.Resolve();
 
     /// <summary>When the last check ran, in the current language's short stamp; "not yet" before the first.</summary>
-    public string LastCheckText => lastCheckAt is { } at ? TextFormat.ShortStamp(at) : UpdatesStrings.SettingsLastCheckNever;
+    public string LastCheckText => lastCheckAt is { } at ? TextFormat.ShortStamp(at) : UpdatesStrings.UpdatesSettingsLastCheckNever;
 
     public AsyncRelayCommand CheckNowCommand { get; }
 
@@ -238,7 +238,7 @@ internal sealed class UpdatesSettingsSectionViewModel : ObservableObject, IReloa
         }
         catch (OperationCanceledException)
         {
-            result = UpdatesStrings.ResultCancelled;
+            result = UpdatesStrings.UpdatesResultCancelledText();
             notes = string.Empty;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -283,7 +283,7 @@ internal sealed class UpdatesSettingsSectionViewModel : ObservableObject, IReloa
         }
 
         SetInstalling(true);
-        installResult = UpdatesStrings.InstallStarting;
+        installResult = UpdatesStrings.UpdatesInstallStartingText();
         NotifyInstall();
         try
         {
@@ -296,7 +296,7 @@ internal sealed class UpdatesSettingsSectionViewModel : ObservableObject, IReloa
         }
         catch (OperationCanceledException)
         {
-            installResult = UpdatesStrings.ResultCancelled;
+            installResult = UpdatesStrings.UpdatesResultCancelledText();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -386,15 +386,15 @@ internal sealed class UpdatesSettingsSectionViewModel : ObservableObject, IReloa
 
     private static UpdatesChoiceOption[] CreateFrequencyOptions() =>
     [
-        new(UpdateSchedule.Daily, UpdatesStrings.SettingsFrequencyDailyKey),
-        new(UpdateSchedule.Weekly, UpdatesStrings.SettingsFrequencyWeeklyKey),
-        new(UpdateSchedule.Never, UpdatesStrings.SettingsFrequencyNeverKey),
+        new(UpdateSchedule.Daily, UpdatesStrings.Keys.UpdatesSettingsFrequencyDaily),
+        new(UpdateSchedule.Weekly, UpdatesStrings.Keys.UpdatesSettingsFrequencyWeekly),
+        new(UpdateSchedule.Never, UpdatesStrings.Keys.UpdatesSettingsFrequencyNever),
     ];
 
     private static UpdatesChoiceOption[] CreateChannelOptions() =>
     [
-        new(AppPreferences.DefaultUpdatesChannel, UpdatesStrings.SettingsChannelStableKey),
-        new("beta", UpdatesStrings.SettingsChannelBetaKey),
+        new(AppPreferences.DefaultUpdatesChannel, UpdatesStrings.Keys.UpdatesSettingsChannelStable),
+        new("beta", UpdatesStrings.Keys.UpdatesSettingsChannelBeta),
     ];
 
     private void OnLanguageChanged(object? sender, EventArgs e)

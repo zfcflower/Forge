@@ -56,7 +56,7 @@ internal sealed partial class ComposerViewModel
     public bool AcceptsImages => acceptsImages;
 
     /// <summary>The hint under the input while the current model rejects images; empty otherwise.</summary>
-    public string ImageGateHint => acceptsImages ? string.Empty : ImageStrings.ModelRejects;
+    public string ImageGateHint => acceptsImages ? string.Empty : ImageStrings.SessionImagesModelRejects;
 
     /// <summary>
     /// True while something attached is of a kind the current model is known not to take, or that its provider cannot carry
@@ -87,7 +87,7 @@ internal sealed partial class ComposerViewModel
     public async Task<AttachmentRejection> AddImageAsync(byte[] data, string displayName)
     {
         ArgumentNullException.ThrowIfNull(data);
-        displayName = string.IsNullOrWhiteSpace(displayName) ? ImageStrings.ClipboardName : displayName;
+        displayName = string.IsNullOrWhiteSpace(displayName) ? ImageStrings.SessionImagesClipboardName : displayName;
         if (!acceptsImages)
         {
             return RefuseImageByModel();
@@ -101,7 +101,7 @@ internal sealed partial class ComposerViewModel
         var mediaType = ImageAttachmentRules.SniffMediaType(data);
         if (mediaType is null)
         {
-            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.Unsupported(displayName));
+            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesUnsupportedText(displayName));
         }
 
         if (!WireCarries(mediaType))
@@ -141,7 +141,7 @@ internal sealed partial class ComposerViewModel
 
         if (prepared is null)
         {
-            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.Unsupported(displayName));
+            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesUnsupportedText(displayName));
         }
 
         if (base64 is null)
@@ -173,7 +173,7 @@ internal sealed partial class ComposerViewModel
         if (!ImageAttachmentRules.HasImageExtension(path))
         {
             // Not read at all: a dropped archive or document is refused by its name before any bytes are loaded.
-            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.Unsupported(name));
+            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesUnsupportedText(name));
         }
 
         byte[] data;
@@ -191,7 +191,7 @@ internal sealed partial class ComposerViewModel
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.ReadFailed(name, exception.Message));
+            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesReadFailedText(name, exception.Message));
         }
 
         return await AddImageAsync(data, name).ConfigureAwait(true);
@@ -241,7 +241,7 @@ internal sealed partial class ComposerViewModel
         {
             // The bytes never arrived, so there is nothing to classify: the read failure itself is the refusal, and it is
             // announced like the ones the classifier makes.
-            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.ReadFailed(name, exception.Message));
+            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesReadFailedText(name, exception.Message));
         }
         finally
         {
@@ -329,7 +329,7 @@ internal sealed partial class ComposerViewModel
     private async Task<AttachmentRejection> AddFileAsync(byte[] data, string name, AttachmentKind? claimed)
     {
         ArgumentNullException.ThrowIfNull(data);
-        name = string.IsNullOrWhiteSpace(name) ? ImageStrings.ClipboardName : name;
+        name = string.IsNullOrWhiteSpace(name) ? ImageStrings.SessionImagesClipboardName : name;
         var type = FileAttachmentRules.Classify(data, name);
         if (type is null)
         {
@@ -338,8 +338,8 @@ internal sealed partial class ComposerViewModel
             // text" for a file that claimed to be and "not a supported attachment" for one that claimed nothing — are shown
             // under the input and raised as a warning toast.
             return claimed == AttachmentKind.Text
-                ? RefuseWithToast(AttachmentRejection.NotText, AttachmentStrings.NotText(name))
-                : RefuseWithToast(AttachmentRejection.Unsupported, AttachmentStrings.Unsupported(name));
+                ? RefuseWithToast(AttachmentRejection.NotText, AttachmentStrings.SessionAttachmentsNotTextText(name))
+                : RefuseWithToast(AttachmentRejection.Unsupported, AttachmentStrings.SessionAttachmentsUnsupportedText(name));
         }
 
         var (kind, mediaType) = type.Value;
@@ -387,7 +387,7 @@ internal sealed partial class ComposerViewModel
 
         if (block is null)
         {
-            return RefuseWithToast(AttachmentRejection.NotText, AttachmentStrings.NotText(name));
+            return RefuseWithToast(AttachmentRejection.NotText, AttachmentStrings.SessionAttachmentsNotTextText(name));
         }
 
         Files.Add(new PendingFileViewModel(block, name, kind, mediaType, data.LongLength, RemoveFile) { Workspace = workspace });
@@ -421,7 +421,7 @@ internal sealed partial class ComposerViewModel
     }
 
     private AttachmentRejection RefuseImageByModel() =>
-        RefuseWithToast(AttachmentRejection.ModelRejects, new LocText(ImageStrings.ModelRejectsKey));
+        RefuseWithToast(AttachmentRejection.ModelRejects, ImageStrings.SessionImagesModelRejectsText());
 
     private void RemoveAttachment(PendingImageViewModel image)
     {
@@ -452,7 +452,7 @@ internal sealed partial class ComposerViewModel
         AttachmentError = message.Resolve();
         notifications.Notify(
             NotificationLevel.Warning,
-            AttachmentStrings.RefusedTitle,
+            AttachmentStrings.SessionAttachmentsRefusedTitleText(),
             message,
             "attachment-refused:" + notificationScope + ":" + reason);
         return reason;
@@ -552,7 +552,7 @@ internal sealed partial class ComposerViewModel
         {
             notifications.Notify(
                 NotificationLevel.Warning,
-                AttachmentStrings.BlockedTitle,
+                AttachmentStrings.SessionAttachmentsBlockedTitleText(),
                 AttachmentStrings.Blocked(blocked),
                 "attachments-blocked:" + notificationScope);
         }

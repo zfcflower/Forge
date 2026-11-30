@@ -175,7 +175,7 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
                 var attempt = Interlocked.Increment(ref failures);
                 if (attempt >= MaxStartAttempts)
                 {
-                    Report(HostStatus.Failed, ShellStrings.HostStartFailed(FirstLine(exception.Message)));
+                    Report(HostStatus.Failed, ShellStrings.DiagHostStartFailedText(FirstLine(exception.Message)));
                     return;
                 }
 
@@ -205,20 +205,14 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
     {
         LocText body = problem.Code switch
         {
-            "workflow-terminated" => new LocText(
-                NotificationsStrings.PluginWorkflowTerminatedBody,
-                problem.PluginId,
-                TextFormat.Number(problem.Count)),
-            "worker-disabled" => new LocText(
-                NotificationsStrings.PluginWorkerDisabledBody,
-                problem.PluginId,
-                TextFormat.Number(problem.Count)),
+            "workflow-terminated" => NotificationsStrings.NotificationsBodyPluginWorkflowTerminatedText(                problem.PluginId,                 TextFormat.Number(problem.Count)),
+            "worker-disabled" => NotificationsStrings.NotificationsBodyPluginWorkerDisabledText(                problem.PluginId,                 TextFormat.Number(problem.Count)),
             _ => LocText.Literal(problem.Message),
         };
 
         notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.PluginProblemTitle,
+            NotificationsStrings.NotificationsTitlePluginProblemText(),
             body,
             "plugin:problem:" + problem.PluginId);
     }
@@ -245,8 +239,8 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
         {
             notifications.Notify(
                 NotificationLevel.Error,
-                NotificationsStrings.HostUnavailableTitle,
-                StatusDetail ?? ShellStrings.HostStartFailed(string.Empty),
+                NotificationsStrings.NotificationsTitleHostUnavailableText(),
+                StatusDetail ?? ShellStrings.DiagHostStartFailedText(string.Empty),
                 "host:failed");
             ScheduleRestart();
         }
@@ -285,8 +279,8 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
         {
             notifications.Notify(
                 NotificationLevel.Error,
-                NotificationsStrings.HostUnavailableTitle,
-                detail ?? ShellStrings.HostStartFailed(string.Empty),
+                NotificationsStrings.NotificationsTitleHostUnavailableText(),
+                detail ?? ShellStrings.DiagHostStartFailedText(string.Empty),
                 "host:failed");
         }
     }

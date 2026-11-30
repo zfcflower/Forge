@@ -79,15 +79,15 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     public AsyncRelayCommand BrowseRepositoryCommand { get; }
 
-    public string InstalledTitle => Loc.Instance[ExtensionsStrings.SettingsInstalled];
+    public string InstalledTitle => ExtensionsStrings.ExtensionsSettingsInstalled;
 
-    public string PendingTitle => Loc.Instance[ExtensionsStrings.SettingsPending];
+    public string PendingTitle => ExtensionsStrings.ExtensionsSettingsPending;
 
-    public string RulesTitle => Loc.Instance[ExtensionsStrings.SettingsRules];
+    public string RulesTitle => ExtensionsStrings.ExtensionsSettingsRules;
 
-    public string RepositoryTitle => Loc.Instance[ExtensionsStrings.SettingsRepository];
+    public string RepositoryTitle => ExtensionsStrings.ExtensionsSettingsRepository;
 
-    public string RefreshText => Loc.Instance[IsRefreshing ? ExtensionsStrings.SettingsLoading : ExtensionsStrings.SettingsRefresh];
+    public string RefreshText => IsRefreshing ? ExtensionsStrings.ExtensionsSettingsLoading : ExtensionsStrings.ExtensionsSettingsRefresh;
 
     public bool IsRefreshing
     {
@@ -143,9 +143,9 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
     }
 
-    public string RepositoryBrowseText => Loc.Instance[IsBrowsingRepository
-        ? ExtensionsStrings.SettingsRepositoryLoading
-        : ExtensionsStrings.SettingsRepositoryBrowse];
+    public string RepositoryBrowseText => IsBrowsingRepository
+        ? ExtensionsStrings.ExtensionsSettingsRepositoryLoading
+        : ExtensionsStrings.ExtensionsSettingsRepositoryBrowse;
 
     /// <summary>Why the repository index could not be shown; null while browsing or after a successful read.</summary>
     public string? RepositoryProblem => repositoryProblem;
@@ -165,17 +165,17 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             if (admin is null)
             {
                 var reason = host.HostProblem;
-                return Loc.Instance[ExtensionsStrings.SettingsNoHost] +
+                return ExtensionsStrings.ExtensionsSettingsNoHost +
                        (string.IsNullOrWhiteSpace(reason) ? string.Empty : " " + reason);
             }
 
             if (host.Status != HostStatus.Running)
             {
                 var detail = string.IsNullOrWhiteSpace(host.StatusDetail) ? host.Status.ToString() : host.StatusDetail;
-                return Loc.Instance.Format(ExtensionsStrings.SettingsUnavailable, detail);
+                return ExtensionsStrings.ExtensionsSettingsUnavailable(detail);
             }
 
-            return problem is null ? null : Loc.Instance.Format(ExtensionsStrings.SettingsUnavailable, problem);
+            return problem is null ? null : ExtensionsStrings.ExtensionsSettingsUnavailable(problem);
         }
     }
 
@@ -197,11 +197,11 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         {
             if (rules.LoadProblem is { Length: > 0 } loadProblem)
             {
-                return Loc.Instance.Format(ExtensionsStrings.SettingsLoadProblem, loadProblem);
+                return ExtensionsStrings.ExtensionsSettingsLoadProblem(loadProblem);
             }
 
             return rules.SaveProblem is { Length: > 0 } saveProblem
-                ? Loc.Instance.Format(ExtensionsStrings.SettingsLoadProblem, saveProblem)
+                ? ExtensionsStrings.ExtensionsSettingsLoadProblem(saveProblem)
                 : null;
         }
     }
@@ -306,7 +306,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             await dispatcher.InvokeAsync(
                     () =>
                     {
-                        repositoryProblem = Loc.Instance.Format(ExtensionsStrings.SettingsRepositoryFailed, exception.Message);
+                        repositoryProblem = ExtensionsStrings.ExtensionsSettingsRepositoryFailed(exception.Message);
                         Repository.Clear();
                     })
                 .ConfigureAwait(false);
@@ -569,7 +569,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     .InvokeAsync(
                         () =>
                         {
-                            SetActionProblem(Loc.Instance[ExtensionsStrings.SettingsOpenCardFailed]);
+                            SetActionProblem(ExtensionsStrings.ExtensionsSettingsOpenCardFailed);
                             _ = RefreshAsync(CancellationToken.None);
                         })
                     .ConfigureAwait(false);
@@ -624,7 +624,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     private void SetActionProblem(string message)
     {
-        actionProblem = Loc.Instance.Format(ExtensionsStrings.SettingsActionFailed, message);
+        actionProblem = ExtensionsStrings.ExtensionsSettingsActionFailed(message);
         OnPropertyChanged(nameof(ActionProblem));
         OnPropertyChanged(nameof(HasActionProblem));
     }
@@ -741,16 +741,16 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
     /// <summary>Where this extension came from (Installed, Bundled, BuiltIn), shown as a badge.</summary>
     public string OriginText => Loc.Instance[row.Origin switch
     {
-        PluginOrigin.Bundled => ExtensionsStrings.SettingsOriginBundled,
-        PluginOrigin.BuiltIn => ExtensionsStrings.SettingsOriginBuiltIn,
-        _ => ExtensionsStrings.SettingsOriginInstalled,
+        PluginOrigin.Bundled => ExtensionsStrings.Keys.ExtensionsSettingsOriginBundled,
+        PluginOrigin.BuiltIn => ExtensionsStrings.Keys.ExtensionsSettingsOriginBuiltIn,
+        _ => ExtensionsStrings.Keys.ExtensionsSettingsOriginInstalled,
     }];
 
     public bool IsBuiltIn => row.Origin == PluginOrigin.BuiltIn;
 
     public string ToolsText => row.ToolNames.Count == 0
         ? string.Empty
-        : Loc.Instance.Format(ExtensionsStrings.SettingsToolsLine, string.Join(", ", row.ToolNames));
+        : ExtensionsStrings.ExtensionsSettingsToolsLine(string.Join(", ", row.ToolNames));
 
     public bool HasTools => row.ToolNames.Count > 0;
 
@@ -845,10 +845,7 @@ internal sealed class RememberedRuleViewModel
         ArgumentNullException.ThrowIfNull(revoke);
         Rule = rule;
         RevokeCommand = new RelayCommand(() => revoke(rule));
-        var head = Loc.Instance.Format(
-            ExtensionsStrings.SettingsRuleLine,
-            rule.Key.ToolName,
-            ApprovalText.SideEffect(rule.Key.SideEffect));
+        var head = ExtensionsStrings.ExtensionsSettingsRuleLine(            rule.Key.ToolName,             ApprovalText.SideEffect(rule.Key.SideEffect));
         Text = rule.Key.Scope == ApprovalScope.Global ? head : head + " · " + ShortScope(rule.Key.ScopeId);
     }
 
@@ -909,13 +906,13 @@ internal sealed class RepositoryPackageViewModel : ObservableObject, IDisposable
 
     public string InstalledText => InstalledVersion is null
         ? string.Empty
-        : Loc.Instance.Format(ExtensionsStrings.SettingsRepositoryInstalled, InstalledVersion);
+        : ExtensionsStrings.ExtensionsSettingsRepositoryInstalled(InstalledVersion);
 
     public bool CanInstall => Comparison is VersionComparison.Older or VersionComparison.Incomparable;
 
-    public string InstallText => Loc.Instance[IsUpdate
-        ? ExtensionsStrings.SettingsRepositoryUpdate
-        : ExtensionsStrings.SettingsRepositoryInstall];
+    public string InstallText => IsUpdate
+        ? ExtensionsStrings.ExtensionsSettingsRepositoryUpdate
+        : ExtensionsStrings.ExtensionsSettingsRepositoryInstall;
 
     public bool IsInstalling => isInstalling;
 
@@ -930,8 +927,8 @@ internal sealed class RepositoryPackageViewModel : ObservableObject, IDisposable
             }
 
             return totalBytes is { } total
-                ? Loc.Instance.Format(ExtensionsStrings.SettingsRepositoryProgress, receivedBytes, total)
-                : Loc.Instance.Format(ExtensionsStrings.SettingsRepositoryProgressBytes, receivedBytes);
+                ? ExtensionsStrings.ExtensionsSettingsRepositoryProgress(receivedBytes, total)
+                : ExtensionsStrings.ExtensionsSettingsRepositoryProgressBytes(receivedBytes);
         }
     }
 

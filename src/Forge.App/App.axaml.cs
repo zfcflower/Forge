@@ -42,7 +42,6 @@ public partial class App : Application
         {
             // One Forge per data root, decided before forge.db is opened: a second instance would race the first on
             // the database and on every workspace. No hand-over to the running instance and no IPC (section 9).
-            Loc.EnsureRegistered();
             var dataRoot = AppPaths.Create().UserDataDirectory;
             instanceLock = SingleInstanceLock.TryAcquire(dataRoot);
             if (instanceLock is null)
@@ -127,13 +126,13 @@ public partial class App : Application
     /// <summary>The whole UI of a second instance: one line and an OK button; closing it ends the process.</summary>
     private static Window AlreadyRunningWindow()
     {
-        var ok = DialogFrame.Action(ShellStrings.Ok);
+        var ok = DialogFrame.Action(ShellStrings.DialogOk);
         ok.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
 
         // There is nothing to cancel: the close box ends the notice exactly like the button does.
         ok.IsCancel = true;
         var window = DialogFrame.Create(
-            LifecycleStrings.AlreadyRunningTitle,
+            LifecycleStrings.LifecycleAlreadyRunningTitle,
             360,
             new StackPanel
             {
@@ -141,7 +140,7 @@ public partial class App : Application
                 Spacing = 14,
                 Children =
                 {
-                    new TextBlock { Text = LifecycleStrings.AlreadyRunningMessage, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new TextBlock { Text = LifecycleStrings.LifecycleAlreadyRunningMessage, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                     ok,
                 },
             },

@@ -129,7 +129,7 @@ internal sealed class ForkFlow
             var commit = await git.HeadAsync(source.Directory, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(commit))
             {
-                return ForkPreparation.Refused(ForkStrings.Unborn);
+                return ForkPreparation.Refused(ForkStrings.LifecycleForkUnborn);
             }
 
             var changes = await git.UncommittedAsync(source.Directory, ct).ConfigureAwait(false) ?? [];
@@ -138,7 +138,7 @@ internal sealed class ForkFlow
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return ForkPreparation.Refused(ForkStrings.ReadFailed(exception.Message));
+            return ForkPreparation.Refused(ForkStrings.LifecycleForkReadFailed(exception.Message));
         }
     }
 
@@ -156,7 +156,7 @@ internal sealed class ForkFlow
         {
             if (branchName.Length == 0 || !await git.IsValidBranchNameAsync(repository, branchName, ct).ConfigureAwait(false))
             {
-                return ForkAttempt.Failed(ForkStrings.BranchRequired);
+                return ForkAttempt.Failed(ForkStrings.LifecycleForkBranchRequired);
             }
 
             // The dialog may have stayed open while the source session was taken over or archived (5.4 rule 4).
@@ -174,7 +174,7 @@ internal sealed class ForkFlow
             var start = await git.HeadAsync(source.Directory, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(start))
             {
-                return ForkAttempt.Failed(ForkStrings.Unborn);
+                return ForkAttempt.Failed(ForkStrings.LifecycleForkUnborn);
             }
 
             var sparse = await git.SparseAsync(source.Directory, ct).ConfigureAwait(false);
@@ -193,18 +193,18 @@ internal sealed class ForkFlow
             }
             catch (Exception exception) when (IsExpected(exception))
             {
-                return ForkAttempt.Failed(ForkStrings.CreateFailed(exception.Message));
+                return ForkAttempt.Failed(ForkStrings.LifecycleForkCreateFailed(exception.Message));
             }
 
             return new ForkAttempt(worktree.Path, null);
         }
         catch (OperationCanceledException)
         {
-            return ForkAttempt.Failed(ForkStrings.Cancelled);
+            return ForkAttempt.Failed(ForkStrings.LifecycleForkCancelled);
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return ForkAttempt.Failed(ForkStrings.ReadFailed(exception.Message));
+            return ForkAttempt.Failed(ForkStrings.LifecycleForkReadFailed(exception.Message));
         }
     }
 
@@ -224,15 +224,15 @@ internal sealed class ForkFlow
         }
 
         var current = await store.GetSessionAsync(session.Id, ct).ConfigureAwait(false);
-        return current is { Status: SessionStatus.Active } ? null : ForkStrings.SourceChanged(session.Title);
+        return current is { Status: SessionStatus.Active } ? null : ForkStrings.LifecycleForkSourceChanged(session.Title);
     }
 
     private static string? Refusal(GitHead head) => head.Kind switch
     {
-        GitHeadKind.NotRepository => ForkStrings.NotRepository,
-        GitHeadKind.Detached => ForkStrings.Detached,
-        GitHeadKind.UnbornBranch => ForkStrings.Unborn,
-        _ => string.IsNullOrWhiteSpace(head.Branch) ? ForkStrings.Detached : null,
+        GitHeadKind.NotRepository => ForkStrings.LifecycleForkNotRepository,
+        GitHeadKind.Detached => ForkStrings.LifecycleForkDetached,
+        GitHeadKind.UnbornBranch => ForkStrings.LifecycleForkUnborn,
+        _ => string.IsNullOrWhiteSpace(head.Branch) ? ForkStrings.LifecycleForkDetached : null,
     };
 
     private static bool IsExpected(Exception exception) =>
@@ -318,7 +318,7 @@ internal sealed class ForkDialogModel : INotifyPropertyChanged
         }
         catch (OperationCanceledException)
         {
-            Error = ForkStrings.Cancelled;
+            Error = ForkStrings.LifecycleForkCancelled;
             return false;
         }
         finally

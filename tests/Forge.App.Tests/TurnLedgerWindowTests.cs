@@ -145,7 +145,7 @@ public sealed class TurnLedgerWindowTests
         var empty = Assert.Single(
             window.GetVisualDescendants().OfType<TextBlock>(),
             block => AutomationProperties.GetAutomationId(block) == "session-ledger-empty");
-        Assert.Equal(SessionStrings.SessionLedgerEmpty.Resolve(), empty.Text);
+        Assert.Equal(SessionStrings.SessionLedgerEmptyText().Resolve(), empty.Text);
         // The footer counts turns and has nothing to say about a session that recorded none.
         Assert.False(model.ShowsFooter);
         var footer = Assert.Single(

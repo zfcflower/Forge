@@ -113,20 +113,20 @@ public partial class FilesToolView : UserControl
         tree.EnsurePicked(node);
         var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
         var partial = git.IsPartial;
-        menu.Items.Add(PickEntry("changed-menu-pick-viewed", Loc.Instance[GitStrings.PickViewed], tree, viewed: true, panel.CanPickByViewed));
-        menu.Items.Add(PickEntry("changed-menu-pick-unviewed", Loc.Instance[GitStrings.PickUnviewed], tree, viewed: false, panel.CanPickByViewed));
+        menu.Items.Add(PickEntry("changed-menu-pick-viewed", GitStrings.GitDockPickViewed, tree, viewed: true, panel.CanPickByViewed));
+        menu.Items.Add(PickEntry("changed-menu-pick-unviewed", GitStrings.GitDockPickUnviewed, tree, viewed: false, panel.CanPickByViewed));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry(
             "changed-menu-commit",
-            partial ? Loc.Instance.Format(GitStrings.CommitPrimarySelected, git.ScopeCount) : Loc.Instance[GitStrings.CommitPrimary],
+            partial ? GitStrings.GitDockCommitSelected(git.ScopeCount) : GitStrings.GitDockCommit,
             git.BeginCommitCommand));
         menu.Items.Add(MenuEntry(
             "changed-menu-stash",
-            partial ? Loc.Instance.Format(GitStrings.StashSelected, git.ScopeCount) : Loc.Instance[GitStrings.Stash],
+            partial ? GitStrings.GitDockStashSelected(git.ScopeCount) : GitStrings.GitDockStash,
             git.StashCommand));
         menu.Items.Add(MenuEntry(
             "changed-menu-discard",
-            partial ? Loc.Instance.Format(GitStrings.DiscardSelected, git.ScopeCount) : Loc.Instance[GitStrings.Discard],
+            partial ? GitStrings.GitDockDiscardSelected(git.ScopeCount) : GitStrings.GitDockDiscard,
             git.BeginDiscardCommand));
         menu.ShowAt(ChangedDiffList, true);
         e.Handled = true;

@@ -367,11 +367,7 @@ internal sealed class AppComposition : IAsyncDisposable
     {
         // 0. Preferences own the `preferences` section of the same settings.json the provider reads. Constructed
         //    before everything else so the debounced write is the last thing flushed on shutdown. The settings registry
-        //    is created here too: a feature adds its section below, once the service it edits exists. The live string
-        //    table is touched first of all: every table registers from its own [ModuleInitializer], and this is the
-        //    explicit order point before any view model asks for a text.
-        Loc.EnsureRegistered();
-
+        //    is created here too: a feature adds its section below, once the service it edits exists.
         var paths = AppPaths.Create();
         var preferences = new PreferencesStore(paths.SettingsPath);
 
@@ -386,7 +382,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // the store's debounce. The section's body is the settings object itself (App.axaml has its data template).
         settings.Add(new SettingsSection(
             SettingsSectionIds.Editor,
-            EditorStrings.SectionTitle,
+            EditorStrings.Keys.EditorSettingsTitle,
             SettingsSectionIds.EditorOrder,
             EditorSettings.Current,
             SettingsGroups.Interface,
@@ -396,7 +392,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // PreferencesStore persists it, so it needs nothing but the preferences.
         settings.Add(new SettingsSection(
             SettingsSectionIds.Language,
-            LanguageStrings.SectionTitle,
+            LanguageStrings.Keys.LanguageSectionTitle,
             SettingsSectionIds.LanguageOrder,
             new LanguageSettingsViewModel(preferences.Current),
             SettingsGroups.Interface,
@@ -407,7 +403,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var gitSettings = new GitSettingsSectionViewModel(preferences.Current);
         settings.Add(new SettingsSection(
             SettingsSectionIds.Git,
-            GitStrings.SettingsSectionTitle,
+            GitStrings.Keys.GitSettingsSection,
             SettingsSectionIds.GitOrder,
             gitSettings,
             SettingsGroups.Interface,
@@ -425,7 +421,7 @@ internal sealed class AppComposition : IAsyncDisposable
             systemNotifier);
         settings.Add(new SettingsSection(
             SettingsSectionIds.Notifications,
-            NotificationsStrings.SectionTitle,
+            NotificationsStrings.Keys.NotificationsSection,
             SettingsSectionIds.NotificationsOrder,
             new NotificationsSettingsViewModel(preferences.Current),
             SettingsGroups.System,
@@ -438,7 +434,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var network = new NetworkStack(networkSettings.Current);
         settings.Add(new SettingsSection(
             SettingsSectionIds.Network,
-            NetworkStrings.SectionTitle,
+            NetworkStrings.Keys.NetworkSection,
             SettingsSectionIds.NetworkOrder,
             new NetworkSettingsSectionViewModel(
                 networkSettings,
@@ -502,7 +498,7 @@ internal sealed class AppComposition : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            workspaceProblem = ShellStrings.WorkspaceServiceProblem(exception.Message);
+            workspaceProblem = ShellStrings.DiagWorkspaceServiceText(exception.Message);
         }
 
         // 4. MCP.
@@ -526,7 +522,7 @@ internal sealed class AppComposition : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            mcpProblem = ShellStrings.McpServiceProblem(exception.Message);
+            mcpProblem = ShellStrings.DiagMcpServiceText(exception.Message);
         }
         finally
         {
@@ -549,7 +545,7 @@ internal sealed class AppComposition : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            editorProblem = ShellStrings.EditorServiceProblem(exception.Message);
+            editorProblem = ShellStrings.DiagEditorServiceText(exception.Message);
         }
 
         // 6. Providers: the stored definitions, the encrypted secret store behind them and the credential resolvers.
@@ -578,7 +574,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var promptTemplates = new PromptTemplateService(AgentRuntimeServices.UserDirectory());
         settings.Add(new SettingsSection(
             SettingsSectionIds.Provider,
-            ProviderStrings.SectionTitleKey,
+            ProviderStrings.Keys.ProvidersSectionTitle,
             SettingsSectionIds.ProviderOrder,
             // The catalog notifications come from pool threads (the background read, the daily refresh), so they are
             // posted to the UI thread exactly like the automations page's.
@@ -602,7 +598,7 @@ internal sealed class AppComposition : IAsyncDisposable
             () => providers.Catalog.DeepSeekApiKey());
         settings.Add(new SettingsSection(
             Forge.App.Web.WebSettingsSectionViewModel.SectionId,
-            WebStrings.SectionTitle,
+            WebStrings.Keys.WebSection,
             Forge.App.Web.WebSettingsSectionViewModel.SectionOrder,
             new Forge.App.Web.WebSettingsSectionViewModel(webServices),
             SettingsGroups.Agent,
@@ -790,7 +786,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // The extensions settings section: installed extensions, staged drafts and the remembered approval rules.
         settings.Add(new SettingsSection(
             SettingsSectionIds.Extensions,
-            ExtensionsStrings.SettingsSectionTitle,
+            ExtensionsStrings.Keys.ExtensionsSettingsSection,
             SettingsSectionIds.ExtensionsOrder,
             approvals.SettingsSection,
             SettingsGroups.System,
@@ -887,14 +883,14 @@ internal sealed class AppComposition : IAsyncDisposable
         // instance they read exists.
         settings.Add(new SettingsSection(
             SettingsSectionIds.Approvals,
-            InstrumentsStrings.ApprovalsSectionTitleKey,
+            InstrumentsStrings.Keys.SettingsApprovalsTitle,
             SettingsSectionIds.ApprovalsOrder,
             new ApprovalsSettingsSectionViewModel(composition),
             SettingsGroups.Agent,
             "IconShieldCheck"));
         settings.Add(new SettingsSection(
             SettingsSectionIds.Skills,
-            InstrumentsStrings.SkillsSectionTitleKey,
+            InstrumentsStrings.Keys.SettingsSkillsTitle,
             SettingsSectionIds.SkillsOrder,
             new SkillsSettingsSectionViewModel(composition),
             SettingsGroups.Agent,
@@ -906,14 +902,14 @@ internal sealed class AppComposition : IAsyncDisposable
             () => composition.ActiveSessionWorkspace() is { Length: > 0 } directory ? directory : null));
         settings.Add(new SettingsSection(
             SettingsSectionIds.Mcp,
-            InstrumentsStrings.McpSectionTitleKey,
+            InstrumentsStrings.Keys.SettingsMcpTitle,
             SettingsSectionIds.McpOrder,
             new McpSettingsSectionViewModel(composition),
             SettingsGroups.Agent,
             "IconServer"));
         settings.Add(new SettingsSection(
             SettingsSectionIds.Tools,
-            InstrumentsStrings.ToolsSectionTitleKey,
+            InstrumentsStrings.Keys.SettingsToolsTitle,
             SettingsSectionIds.ToolsOrder,
             new ToolsSettingsSectionViewModel(composition),
             SettingsGroups.Agent,
@@ -1047,16 +1043,16 @@ internal sealed class AppComposition : IAsyncDisposable
     /// is only ever set on the UI thread. The pool thread of a host without a dispatcher loop posts and never runs it,
     /// which is the one case where nothing is bound anyway.
     /// </summary>
-    private static void ApplyLanguage(UiLanguage language)
+    private static void ApplyLanguage(string language)
     {
         var dispatcher = Dispatcher.UIThread;
         if (dispatcher.CheckAccess())
         {
-            Loc.Instance.Language = language;
+            Loc.Instance.Apply(language);
             return;
         }
 
-        dispatcher.Post(() => Loc.Instance.Language = language);
+        dispatcher.Post(() => Loc.Instance.Apply(language));
     }
 
     private void OnPreferencesChanged(object? sender, PropertyChangedEventArgs e)
@@ -1217,7 +1213,7 @@ internal sealed class AppComposition : IAsyncDisposable
             var section = new AppearanceSettingsViewModel(preferences, SystemFontCatalog.CreateDefault());
             settings.Add(new SettingsSection(
                 SettingsSectionIds.Appearance,
-                AppearanceStrings.SectionTitle,
+                AppearanceStrings.Keys.AppearanceSection,
                 SettingsSectionIds.AppearanceOrder,
                 section,
                 SettingsGroups.Interface,

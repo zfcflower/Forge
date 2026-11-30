@@ -186,9 +186,9 @@ internal sealed class FloatingPanelWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTip.SetTip(dock, ShellStrings.DockBack);
+        ToolTip.SetTip(dock, ShellStrings.WorkbenchDockBack);
         AutomationProperties.SetAutomationId(dock, "floating-" + item.Id + "-dock");
-        AutomationProperties.SetName(dock, ShellStrings.DockBack);
+        AutomationProperties.SetName(dock, ShellStrings.WorkbenchDockBack);
         dock.Click += OnDockClick;
         dockButton = dock;
 
@@ -348,8 +348,8 @@ internal sealed class FloatingPanelWindow : Window
 
         if (dockButton is { } button)
         {
-            ToolTip.SetTip(button, ShellStrings.DockBack);
-            AutomationProperties.SetName(button, ShellStrings.DockBack);
+            ToolTip.SetTip(button, ShellStrings.WorkbenchDockBack);
+            AutomationProperties.SetName(button, ShellStrings.WorkbenchDockBack);
         }
 
         if (titleLabel is not null)

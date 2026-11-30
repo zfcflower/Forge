@@ -35,23 +35,23 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    public string Title => CompactionStrings.SettingsTitle;
+    public string Title => CompactionStrings.CompactionSettingsTitle;
 
-    public string EnabledLabel => CompactionStrings.SettingsEnabled;
+    public string EnabledLabel => CompactionStrings.CompactionSettingsEnabled;
 
-    public string TriggerLabel => CompactionStrings.SettingsTrigger;
+    public string TriggerLabel => CompactionStrings.CompactionSettingsTrigger;
 
-    public string TriggerHint => CompactionStrings.SettingsTriggerHint;
+    public string TriggerHint => CompactionStrings.CompactionSettingsTriggerHint;
 
-    public string Hint => CompactionStrings.SettingsHint;
+    public string Hint => CompactionStrings.CompactionSettingsHint;
 
-    public string KeepRecentTurnsLabel => CompactionStrings.SettingsKeepRecentTurns;
+    public string KeepRecentTurnsLabel => CompactionStrings.CompactionSettingsKeepRecentTurns;
 
     public string KeepRecentTurnsHint => CompactionStrings.SettingsKeepRecentTurnsHint;
 
-    public string EmergencyLabel => CompactionStrings.SettingsEmergency;
+    public string EmergencyLabel => CompactionStrings.CompactionSettingsEmergency;
 
-    public string EmergencyHint => CompactionStrings.SettingsEmergencyHint;
+    public string EmergencyHint => CompactionStrings.CompactionSettingsEmergencyHint;
 
     /// <summary>The line a running turn compacts at, in percent of the usable input; empty is never valid.</summary>
     public string EmergencyText
@@ -197,7 +197,7 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            SaveError = CompactionStrings.SettingsSaveFailed(exception.Message);
+            SaveError = CompactionStrings.CompactionSettingsSaveFailed(exception.Message);
             return false;
         }
     }
@@ -217,7 +217,7 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         // The emergency line has to sit above the typed trigger (or the saved one when the trigger is invalid).
         var emergencyOk = int.TryParse(emergencyText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out emergency)
                           && CompactionSettings.IsValidEmergency(emergency, against);
-        EmergencyError = emergencyOk ? null : CompactionStrings.SettingsEmergencyInvalid;
+        EmergencyError = emergencyOk ? null : CompactionStrings.CompactionSettingsEmergencyInvalid;
         return triggerOk && keepRecentTurnsOk && emergencyOk;
     }
 

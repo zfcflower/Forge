@@ -55,7 +55,7 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception)
         {
-            Status.SetWorkspaceProblem(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+            Status.SetWorkspaceProblem(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
         }
     }
 }

@@ -54,22 +54,22 @@ internal sealed class PromptRowViewModel : ObservableObject
     /// <summary>A custom entry that has a built-in of the same kind and id: saving it replaces (or extends) that built-in.</summary>
     public bool Overrides => !IsBuiltIn && Entry.HasBuiltIn;
 
-    public string OverridesText => Loc.Instance[PromptsStrings.BadgeOverridesKey];
+    public string OverridesText => PromptsStrings.PromptsBadgeOverrides;
 
     public bool IsAppend => !IsBuiltIn && Entry.Mode == PromptTemplateMode.Append;
 
-    public string AppendText => Loc.Instance[PromptsStrings.BadgeAppendKey];
+    public string AppendText => PromptsStrings.PromptsBadgeAppend;
 
     public bool IsShadowed => Entry.IsShadowed;
 
-    public string ShadowedText => Loc.Instance[PromptsStrings.BadgeShadowedKey];
+    public string ShadowedText => PromptsStrings.PromptsBadgeShadowed;
 
     /// <summary>A shadowed row is dimmed; it is still listed so it can be opened and edited.</summary>
     public double RowOpacity => IsShadowed ? 0.55 : 1.0;
 
     public bool IsInvalid => !Entry.IsValid;
 
-    public string InvalidText => Loc.Instance[PromptsStrings.BadgeInvalidKey];
+    public string InvalidText => PromptsStrings.PromptsBadgeInvalid;
 
     /// <summary>The problems of an invalid file, one per line, for the badge tooltip.</summary>
     public string ProblemsText => string.Join('\n', Entry.Problems.Select(PromptsStrings.Problem));
@@ -87,16 +87,16 @@ internal sealed class PromptRowViewModel : ObservableObject
 
     internal static string ScopeName(PromptTemplateScope scope) => Loc.Instance[scope switch
     {
-        PromptTemplateScope.BuiltIn => PromptsStrings.ScopeBuiltInKey,
-        PromptTemplateScope.Global => PromptsStrings.ScopeGlobalKey,
-        _ => PromptsStrings.ScopeProjectKey,
+        PromptTemplateScope.BuiltIn => PromptsStrings.Keys.PromptsScopeBuiltIn,
+        PromptTemplateScope.Global => PromptsStrings.Keys.PromptsScopeGlobal,
+        _ => PromptsStrings.Keys.PromptsScopeProject,
     }];
 
     internal static string KindName(PromptTemplateKind kind) => Loc.Instance[kind switch
     {
-        PromptTemplateKind.Command => PromptsStrings.KindCommandKey,
-        PromptTemplateKind.Agent => PromptsStrings.KindAgentKey,
-        _ => PromptsStrings.KindSlotKey,
+        PromptTemplateKind.Command => PromptsStrings.Keys.PromptsKindCommand,
+        PromptTemplateKind.Agent => PromptsStrings.Keys.PromptsKindAgent,
+        _ => PromptsStrings.Keys.PromptsKindSlot,
     }];
 }
 

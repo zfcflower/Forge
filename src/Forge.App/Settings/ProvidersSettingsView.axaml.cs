@@ -174,5 +174,5 @@ internal sealed partial class ProvidersSettingsView : UserControl
     private static async Task<string?> PersistAsync(ProvidersSettingsViewModel page, ProviderDefinition definition) =>
         await page.SaveAsync(definition).ConfigureAwait(true)
             ? null
-            : page.Problem ?? ProviderStrings.SaveFailedText().Resolve();
+            : page.Problem ?? ProviderStrings.ProvidersStoreSaveFailedText().Resolve();
 }

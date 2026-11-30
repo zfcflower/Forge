@@ -154,7 +154,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// hover line uses. Always present, zeros included, so the strip's right end keeps its shape before the first turn.
     /// </summary>
     public string UsageChipText =>
-        InstrumentsStrings.UsageTokens(Scale(usage.InputTokens), Scale(usage.OutputTokens)) + " · " + CacheReadText;
+        InstrumentsStrings.SessionStripUsageTokens(Scale(usage.InputTokens), Scale(usage.OutputTokens)) + " · " + CacheReadText;
 
     public bool HasUsage => usage.InputTokens > 0 || usage.OutputTokens > 0;
 
@@ -181,8 +181,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     public IReadOnlyList<ContextSegment> ContextSegments { get; private set; } = BuildSegments(0);
 
     /// <summary>"RC 98.5": the cache-read hit rate of the session, one decimal, 0.0 before any usage.</summary>
-    public string CacheReadText => InstrumentsStrings.CacheRead(
-        (SessionUsageMath.CacheHitRatio(usage) * 100).ToString("0.0", CultureInfo.InvariantCulture));
+    public string CacheReadText => InstrumentsStrings.SessionStripCacheRead(        (SessionUsageMath.CacheHitRatio(usage) * 100).ToString("0.0", CultureInfo.InvariantCulture));
 
     // ---------------------------------------------------------------- account windows
 
@@ -225,10 +224,10 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private bool cacheTtlMeasured;
 
     /// <summary>"缓存 1h" — the lifetime in force, empty before the first measured request.</summary>
-    public string CacheTtlText => HasCacheTtl ? InstrumentsStrings.CacheTtlLabel(cacheTtl!) : string.Empty;
+    public string CacheTtlText => HasCacheTtl ? InstrumentsStrings.SessionStripCacheTtl(cacheTtl!) : string.Empty;
 
     /// <summary>The hover line: which lifetime, and the one sentence that says what changing it saves.</summary>
-    public string CacheTtlTooltip => HasCacheTtl ? InstrumentsStrings.CacheTtlTooltip(cacheTtl!) : string.Empty;
+    public string CacheTtlTooltip => HasCacheTtl ? InstrumentsStrings.SessionStripCacheTtlTooltip(cacheTtl!) : string.Empty;
 
     /// <summary>
     /// The provider's configured lifetime, shown until a request reports the one that really went out. The composer's
@@ -298,16 +297,16 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             return ThrottleLabel(limit.Throttle, now);
         }
 
-        var fiveHour = QuotaPart(InstrumentsStrings.QuotaFiveHour, limit.FiveHourUtilization, limit.FiveHourResetAt, now);
-        var weekly = QuotaPart(InstrumentsStrings.QuotaWeekly, limit.WeeklyUtilization, limit.WeeklyResetAt, now);
+        var fiveHour = QuotaPart(InstrumentsStrings.SessionStripQuotaFiveHour, limit.FiveHourUtilization, limit.FiveHourResetAt, now);
+        var weekly = QuotaPart(InstrumentsStrings.SessionStripQuotaWeekly, limit.WeeklyUtilization, limit.WeeklyResetAt, now);
         var parts = (fiveHour, weekly) switch
         {
-            ({ } five, { } week) => InstrumentsStrings.QuotaUsage(five, week),
+            ({ } five, { } week) => InstrumentsStrings.SessionStripQuotaUsage(five, week),
             ({ } five, null) => five,
             (null, { } week) => week,
             _ => string.Empty,
         };
-        return parts.Length == 0 ? string.Empty : InstrumentsStrings.QuotaWindowsPrefix + " " + parts;
+        return parts.Length == 0 ? string.Empty : InstrumentsStrings.SessionStripQuotaWindows + " " + parts;
     }
 
     /// <summary>"限流 每分钟请求 43/50 · 12s 后重置" — the API key's ceiling, never confused with a spending window.</summary>
@@ -321,16 +320,12 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         var parts = new List<string>(3);
         if (throttle.HasRequests)
         {
-            parts.Add(InstrumentsStrings.QuotaThrottleRequests(
-                throttle.RequestRemaining?.ToString(CultureInfo.InvariantCulture) ?? "—",
-                throttle.RequestLimit?.ToString(CultureInfo.InvariantCulture) ?? "—"));
+            parts.Add(InstrumentsStrings.SessionStripQuotaThrottleRequests(                throttle.RequestRemaining?.ToString(CultureInfo.InvariantCulture) ?? "—",                 throttle.RequestLimit?.ToString(CultureInfo.InvariantCulture) ?? "—"));
         }
 
         if (throttle.HasTokens)
         {
-            parts.Add(InstrumentsStrings.QuotaThrottleTokens(
-                throttle.TokenRemaining is { } remaining ? Scale(remaining) : "—",
-                throttle.TokenLimit is { } limit ? Scale(limit) : "—"));
+            parts.Add(InstrumentsStrings.SessionStripQuotaThrottleTokens(                throttle.TokenRemaining is { } remaining ? Scale(remaining) : "—",                 throttle.TokenLimit is { } limit ? Scale(limit) : "—"));
         }
 
         if (parts.Count == 0)
@@ -338,10 +333,10 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             return string.Empty;
         }
 
-        var text = InstrumentsStrings.QuotaThrottlePrefix + " " + string.Join(" · ", parts);
+        var text = InstrumentsStrings.SessionStripQuotaThrottle + " " + string.Join(" · ", parts);
         var reset = throttle.RequestResetAt ?? throttle.TokenResetAt;
         return reset is { } at && at > now
-            ? text + " · " + InstrumentsStrings.QuotaReset(InstrumentsStrings.QuotaCountdown(at - now))
+            ? text + " · " + InstrumentsStrings.SessionStripQuotaReset(InstrumentsStrings.QuotaCountdown(at - now))
             : text;
     }
 
@@ -358,8 +353,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         var reset = throttle.RequestResetAt ?? throttle.TokenResetAt;
         var resetText = reset is { } at
             ? TextFormat.ShortStamp(at) + " (" + InstrumentsStrings.QuotaCountdown(at - now) + ")"
-            : InstrumentsStrings.QuotaNoReset;
-        return InstrumentsStrings.QuotaThrottleTooltip(requests, tokens, resetText);
+            : InstrumentsStrings.SessionStripQuotaNoReset;
+        return InstrumentsStrings.SessionStripQuotaThrottleTooltip(requests, tokens, resetText);
     }
 
     private static string? QuotaPart(string label, double? utilization, DateTimeOffset? resetAt, DateTimeOffset now)
@@ -370,10 +365,10 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         }
 
         var window = utilization is { } value
-            ? InstrumentsStrings.QuotaWindow(label, QuotaPercent(value, "0"))
-            : InstrumentsStrings.QuotaWindowUnknown(label);
+            ? InstrumentsStrings.SessionStripQuotaWindow(label, QuotaPercent(value, "0"))
+            : InstrumentsStrings.SessionStripQuotaWindowUnknown(label);
         return resetAt is { } at && at > now
-            ? window + " · " + InstrumentsStrings.QuotaReset(InstrumentsStrings.QuotaCountdown(at - now))
+            ? window + " · " + InstrumentsStrings.SessionStripQuotaReset(InstrumentsStrings.QuotaCountdown(at - now))
             : window;
     }
 
@@ -385,13 +380,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         }
 
         var binding = limit.BindingWindow is { } window
-            ? InstrumentsStrings.QuotaBinding(InstrumentsStrings.QuotaWindowName(window))
-            : InstrumentsStrings.QuotaBindingUnknown;
-        return InstrumentsStrings.QuotaTooltip(
-            QuotaDetail(limit.FiveHourUtilization, limit.FiveHourResetAt, RateLimitWindow.FiveHour, now),
-            QuotaDetail(limit.WeeklyUtilization, limit.WeeklyResetAt, RateLimitWindow.Weekly, now),
-            binding,
-            InstrumentsStrings.QuotaOverage(InstrumentsStrings.QuotaOverageState(limit.Overage)));
+            ? InstrumentsStrings.SessionStripQuotaBinding(InstrumentsStrings.QuotaWindowName(window))
+            : InstrumentsStrings.SessionStripQuotaBindingUnknown;
+        return InstrumentsStrings.SessionStripQuotaTooltip(            QuotaDetail(limit.FiveHourUtilization, limit.FiveHourResetAt, RateLimitWindow.FiveHour, now),             QuotaDetail(limit.WeeklyUtilization, limit.WeeklyResetAt, RateLimitWindow.Weekly, now),             binding,             InstrumentsStrings.SessionStripQuotaOverage(InstrumentsStrings.QuotaOverageState(limit.Overage)));
     }
 
     private static string QuotaDetail(double? utilization, DateTimeOffset? resetAt, RateLimitWindow window, DateTimeOffset now)
@@ -400,8 +391,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         var percent = utilization is { } value ? QuotaPercent(value, "0.0") : "—";
         var reset = resetAt is { } at
             ? TextFormat.ShortStamp(at) + " (" + InstrumentsStrings.QuotaCountdown(at - now) + ")"
-            : InstrumentsStrings.QuotaNoReset;
-        return InstrumentsStrings.QuotaTooltipWindow(label, percent, reset);
+            : InstrumentsStrings.SessionStripQuotaNoReset;
+        return InstrumentsStrings.SessionStripQuotaTooltipWindow(label, percent, reset);
     }
 
     /// <summary>
@@ -443,8 +434,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             }
 
             return usableTokens is > 0
-                ? InstrumentsStrings.UsageContext(Scale(used), Scale(usableTokens.Value), PercentText())
-                : InstrumentsStrings.ContextTokens(Scale(used));
+                ? InstrumentsStrings.SessionStripUsageContext(Scale(used), Scale(usableTokens.Value), PercentText())
+                : InstrumentsStrings.SessionStripContextTokens(Scale(used));
         }
     }
 
@@ -456,17 +447,17 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         {
             if (contextTokens is not { } used)
             {
-                return InstrumentsStrings.ContextTooltipPending;
+                return InstrumentsStrings.SessionStripContextTooltipPending;
             }
 
             if (usableTokens is not > 0)
             {
-                return InstrumentsStrings.ContextTooltipUnknown(Scale(used));
+                return InstrumentsStrings.SessionStripContextTooltipUnknown(Scale(used));
             }
 
             var trigger = triggerTokens ?? usableTokens.Value;
             var triggerPercent = Math.Round((double)trigger / usableTokens.Value * 100, 0).ToString("0", CultureInfo.InvariantCulture);
-            return InstrumentsStrings.ContextTooltip(Scale(used), Scale(usableTokens.Value), PercentText(), Scale(trigger), triggerPercent);
+            return InstrumentsStrings.SessionStripContextTooltip(Scale(used), Scale(usableTokens.Value), PercentText(), Scale(trigger), triggerPercent);
         }
     }
 
@@ -485,19 +476,15 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             var cost = SessionUsageMath.Cost(usage, metadata.Pricing) ?? 0;
             return string.Join(
                 " · ",
-                InstrumentsStrings.UsageTokens(Scale(usage.InputTokens), Scale(usage.OutputTokens)),
-                InstrumentsStrings.UsageCacheRead(Scale(usage.CacheReadTokens)),
+                InstrumentsStrings.SessionStripUsageTokens(Scale(usage.InputTokens), Scale(usage.OutputTokens)),
+                InstrumentsStrings.SessionStripUsageCacheRead(Scale(usage.CacheReadTokens)),
                 usage.CacheWrite1hTokens > 0
-                    ? InstrumentsStrings.UsageCacheWriteSplit(
-                        Scale(usage.CacheWriteTokens),
-                        Scale(usage.CacheWriteTokens - usage.CacheWrite1hTokens),
-                        Scale(usage.CacheWrite1hTokens))
-                    : InstrumentsStrings.UsageCacheWrite(Scale(usage.CacheWriteTokens)),
-                InstrumentsStrings.UsageCache(
-                    (SessionUsageMath.CacheHitRatio(usage) * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%"),
+                    ? InstrumentsStrings.SessionStripUsageCacheWriteSplit(                        Scale(usage.CacheWriteTokens),                         Scale(usage.CacheWriteTokens - usage.CacheWrite1hTokens),                         Scale(usage.CacheWrite1hTokens))
+                    : InstrumentsStrings.SessionStripUsageCacheWrite(Scale(usage.CacheWriteTokens)),
+                InstrumentsStrings.SessionStripUsageCache(                    (SessionUsageMath.CacheHitRatio(usage) * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%"),
                 Price(cost),
                 // The window is the one model constant rather than a session number, so it sits last.
-                InstrumentsStrings.UsageWindow(Scale(metadata.ContextWindow ?? 0)));
+                InstrumentsStrings.SessionStripUsageWindow(Scale(metadata.ContextWindow ?? 0)));
         }
     }
 
@@ -668,33 +655,33 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// </summary>
     public IReadOnlyList<UsageStatRow> UsageSummaryRows =>
     [
-        new(UsageStrings.InputLabel, UsageInputText),
-        new(UsageStrings.OutputLabel, UsageOutputText),
-        new(UsageStrings.CacheReadLabel, UsageCacheReadText),
-        new(UsageStrings.CacheWriteLabel, UsageCacheWriteText),
-        new(UsageStrings.CacheHitLabel, UsageCacheHitText),
-        new(UsageStrings.CostLabel, UsageCostText),
+        new(UsageStrings.UsageSummaryInput, UsageInputText),
+        new(UsageStrings.UsageSummaryOutput, UsageOutputText),
+        new(UsageStrings.UsageSummaryCacheRead, UsageCacheReadText),
+        new(UsageStrings.UsageSummaryCacheWrite, UsageCacheWriteText),
+        new(UsageStrings.UsageSummaryCacheHit, UsageCacheHitText),
+        new(UsageStrings.UsageSummaryCost, UsageCostText),
         // The one model constant the hover carries ("C …"), so the popover answers everything the hover does.
-        new(UsageStrings.WindowLabel, UsageWindowText),
-        new(UsageStrings.TurnsLabel, UsageTurnsText),
-        new(UsageStrings.DurationLabel, UsageDurationText),
-        new(UsageStrings.AverageInputLabel, UsageAverageInputText),
-        new(UsageStrings.AverageOutputLabel, UsageAverageOutputText),
-        new(UsageStrings.AverageCostLabel, UsageAverageCostText),
+        new(UsageStrings.UsageSummaryWindow, UsageWindowText),
+        new(UsageStrings.UsageSummaryTurns, UsageTurnsText),
+        new(UsageStrings.UsageSummaryDuration, UsageDurationText),
+        new(UsageStrings.UsageSummaryAvgInput, UsageAverageInputText),
+        new(UsageStrings.UsageSummaryAvgOutput, UsageAverageOutputText),
+        new(UsageStrings.UsageSummaryAvgCost, UsageAverageCostText),
         // What the context paid for tool output: the spill count is the only figure that says whether a per-turn output budget
         // is a real problem or a hypothetical one, and the read-back count says whether the model can recover what was moved.
-        new(UsageStrings.ToolOutputLabel, ToolOutputText),
+        new(UsageStrings.UsageSummaryToolOutput, ToolOutputText),
     ];
 
-    public string UsageSummaryTitle => UsageStrings.Title;
+    public string UsageSummaryTitle => UsageStrings.UsageSummaryTitle;
 
     /// <summary>Where the numbers come from, and which of them a session without checkpoints cannot report.</summary>
-    public string UsageSummaryHint => UsageStrings.HintText;
+    public string UsageSummaryHint => UsageStrings.UsageSummaryHint;
 
     /// <summary>True when the session has spent nothing yet: the popover then says so instead of drawing zeros.</summary>
     public bool IsUsageSummaryEmpty => !HasUsageSummary;
 
-    public string UsageSummaryEmptyText => UsageStrings.EmptyText;
+    public string UsageSummaryEmptyText => UsageStrings.UsageSummaryEmpty;
 
     public string UsageInputText => Scale(usage.InputTokens);
 
@@ -705,22 +692,19 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>Carries the hour-lived share when there is one, the way the hover line splits it: the hour is priced at
     /// twice the input rate, and a sum without the split would hide why a pause made the next write dearer.</summary>
     public string UsageCacheWriteText => usage.CacheWrite1hTokens > 0
-        ? UsageStrings.CacheWriteSplitText(
-            Scale(usage.CacheWriteTokens),
-            Scale(usage.CacheWriteTokens - usage.CacheWrite1hTokens),
-            Scale(usage.CacheWrite1hTokens))
+        ? UsageStrings.UsageSummaryCacheWriteSplit(            Scale(usage.CacheWriteTokens),             Scale(usage.CacheWriteTokens - usage.CacheWrite1hTokens),             Scale(usage.CacheWrite1hTokens))
         : Scale(usage.CacheWriteTokens);
 
     /// <summary>The model's context window, the one constant among the session's numbers; "—" when the model is unknown.</summary>
     public string UsageWindowText =>
-        Metadata.ContextWindow is { } window ? Scale(window) : UsageStrings.UnknownText;
+        Metadata.ContextWindow is { } window ? Scale(window) : UsageStrings.UsageSummaryUnknown;
 
     /// <summary>"98.5%": the share of the input that came from the prompt cache, one decimal.</summary>
     public string UsageCacheHitText => Ratio(SessionUsageMath.CacheHitRatio(usage));
 
     /// <summary>The session's spend at the selected model's prices; "—" while the model has no price.</summary>
     public string UsageCostText =>
-        SessionUsageMath.Cost(usage, Metadata.Pricing) is { } cost ? Price(cost) : UsageStrings.UnknownText;
+        SessionUsageMath.Cost(usage, Metadata.Pricing) is { } cost ? Price(cost) : UsageStrings.UsageSummaryUnknown;
 
     /// <summary>
     /// "5 已记录 · 2 本次": the turns of the stored history (checkpoints) and the turns this window watched complete, or the
@@ -730,7 +714,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         ? Turns(liveTurns)
         : liveTurns == 0
             ? Turns(turnHistory.Turns)
-            : UsageStrings.TurnsValueText(Turns(turnHistory.Turns), Turns(liveTurns));
+            : UsageStrings.UsageSummaryTurnsValue(Turns(turnHistory.Turns), Turns(liveTurns));
 
     /// <summary>"4.2 秒" / "3 分 05 秒": the wall clock of the recorded turns plus the ones this window watched end;
     /// "—" when neither side has a second.</summary>
@@ -739,7 +723,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         get
         {
             var total = turnHistory.Duration + liveDuration;
-            return total > TimeSpan.Zero ? TextFormat.Elapsed(total) : UsageStrings.UnknownText;
+            return total > TimeSpan.Zero ? TextFormat.Elapsed(total) : UsageStrings.UsageSummaryUnknown;
         }
     }
 
@@ -753,17 +737,14 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     public string UsageAverageCostText =>
         SessionUsageMath.Cost(usage, Metadata.Pricing) is { } cost && UsageTurnCount > 0
             ? Price(cost / UsageTurnCount)
-            : UsageStrings.UnknownText;
+            : UsageStrings.UsageSummaryUnknown;
 
     /// <summary>
     /// What this session's tool output cost the context: how many results the loop had to move into a stored artifact, the
     /// text it moved, and how often the model came back for part of it. Counted from the tool-finished events themselves - a
     /// result's own text says it was spilled - so no new event field carries a second copy of the same fact.
     /// </summary>
-    public string ToolOutputText => UsageStrings.ToolOutputText(
-        spilledResults,
-        Scale(spilledCharacters),
-        retrievedArtifacts);
+    public string ToolOutputText => UsageStrings.UsageSummaryToolOutputValue(        spilledResults,         Scale(spilledCharacters),         retrievedArtifacts);
 
     /// <summary>
     /// One finished tool call, as the reading sees it. A read back is counted by tool name; a spill is recognised by the note a
@@ -850,7 +831,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>One token total divided by the turns it took, scaled the way the totals are; no turns reads "—".</summary>
     private string Average(int total) =>
-        UsageTurnCount > 0 ? Scale(total / UsageTurnCount) : UsageStrings.UnknownText;
+        UsageTurnCount > 0 ? Scale(total / UsageTurnCount) : UsageStrings.UsageSummaryUnknown;
 
     private void RaiseUsageSummary()
     {
@@ -874,14 +855,14 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     }    // ---------------------------------------------------------------- the resource button
 
     /// <summary>The resource button's label; the window it opens has the detail.</summary>
-    public string ResourcesLabel => InstrumentsStrings.Resources;
+    public string ResourcesLabel => InstrumentsStrings.SessionStripResources;
 
     /// <summary>The button's tooltip: how many automation agents run, or that a server failed, otherwise what the window is.</summary>
     public string ResourcesTooltip => runningResources > 0
         ? ResourceInspectorStrings.ButtonRunningTooltip(runningResources)
         : mcpFailed
-            ? ResourceInspectorStrings.ButtonFailedTooltip
-            : ResourceInspectorStrings.ButtonTooltip;
+            ? ResourceInspectorStrings.ResourcesButtonFailedTooltip
+            : ResourceInspectorStrings.ResourcesButtonTooltip;
 
     /// <summary>False only when no window wired the overlay (a standalone view); the button is then disabled.</summary>
     public bool CanOpenInspector => openInspector is not null;

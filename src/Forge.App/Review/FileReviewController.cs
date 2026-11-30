@@ -38,10 +38,10 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         {
             if (owner is null || services is null || (model.Path.Length > 0 && RelativePath() is null))
             {
-                return new LocText(ReviewStrings.NoOwner);
+                return ReviewStrings.ReviewEditorNoOwnerText();
             }
 
-            return model.IsEditorFaulted ? new LocText(ReviewStrings.Faulted) : message;
+            return model.IsEditorFaulted ? ReviewStrings.ReviewEditorFaultedText() : message;
         }
     }
 
@@ -93,7 +93,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         var targets = drafts.Where(static draft => !draft.IsSent).ToArray();
         if (targets.Length == 0 && !drafts.Any(static draft => draft.IsSent))
         {
-            SetMessage(new LocText(ReviewStrings.NoDrafts));
+            SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
             return Task.FromResult(false);
         }
 
@@ -135,25 +135,25 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
             var version = model.ReviewVersion;
             if (targets.Any(target => IsBlocked(svc.Store, target)))
             {
-                SetMessage(new LocText(ReviewStrings.SentNotMarked, LocText.Literal(string.Empty)));
+                SetMessage(ReviewStrings.ReviewEditorSentNotMarkedText(LocText.Literal(string.Empty)));
                 return false;
             }
 
             if (targets.Count == 0)
             {
-                SetMessage(new LocText(ReviewStrings.NoDrafts));
+                SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
                 return false;
             }
 
             if (targets.Any(target => target.IsLost(doc)))
             {
-                SetMessage(new LocText(ReviewStrings.Lost));
+                SetMessage(ReviewStrings.ReviewEditorLostText());
                 return false;
             }
 
             if (!single && drafts.Any(draft => !draft.IsSent && draft.IsLost(doc)))
             {
-                SetMessage(new LocText(ReviewStrings.LostInFile));
+                SetMessage(ReviewStrings.ReviewEditorLostInFileText());
                 return false;
             }
 
@@ -167,7 +167,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
 
             if (!await model.ReviewSaveAsync().ConfigureAwait(true))
             {
-                SetMessage(new LocText(ReviewStrings.SaveFailed, LocText.Literal(model.SaveError ?? string.Empty)));
+                SetMessage(ReviewStrings.ReviewEditorSaveFailedText(LocText.Literal(model.SaveError ?? string.Empty)));
                 return false;
             }
 
@@ -184,7 +184,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                 : await dispatcher.BuildFileAsync(scope.WorkspacePath, scope.SessionId, path, Quote).ConfigureAwait(true);
             if (dispatch is null)
             {
-                SetMessage(new LocText(ReviewStrings.NoDrafts));
+                SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
                 return false;
             }
 
@@ -212,7 +212,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
             }
             if (!svc.Send(scope.SessionId, dispatch.Text, OnWithdrawn))
             {
-                SetMessage(new LocText(ReviewStrings.SessionGone));
+                SetMessage(ReviewStrings.ReviewEditorSessionGoneText());
                 return false;
             }
 
@@ -236,7 +236,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
 
             if (!targets.Any(target => unmarked.Contains(target.Id)))
             {
-                SetMessage(new LocText(ReviewStrings.Sent));
+                SetMessage(ReviewStrings.ReviewEditorSentText());
             }
 
             Raise();
@@ -254,19 +254,19 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         var text = (body ?? draft.Body).Trim();
         if (IsBlocked(svc.Store, draft))
         {
-            SetMessage(new LocText(ReviewStrings.SentNotMarked, LocText.Literal(string.Empty)));
+            SetMessage(ReviewStrings.ReviewEditorSentNotMarkedText(LocText.Literal(string.Empty)));
             return false;
         }
 
         if (text.Length == 0)
         {
-            SetMessage(new LocText(ReviewStrings.BodyEmpty));
+            SetMessage(ReviewStrings.ReviewEditorBodyEmptyText());
             return false;
         }
 
         if (!draft.TryGetLines(out var start, out var end) || draft.IsLost(doc))
         {
-            SetMessage(new LocText(ReviewStrings.Lost));
+            SetMessage(ReviewStrings.ReviewEditorLostText());
             return false;
         }
 

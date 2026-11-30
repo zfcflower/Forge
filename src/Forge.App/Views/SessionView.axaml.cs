@@ -76,7 +76,7 @@ public partial class SessionView : UserControl
         var flyout = new MenuFlyout { Placement = PlacementMode.TopEdgeAlignedLeft };
         var resources = new MenuItem
         {
-            Header = InstrumentsStrings.ResourcesCurrent,
+            Header = InstrumentsStrings.SessionStripResourcesCurrent,
             Command = instruments.OpenInspectorCommand,
         };
         AutomationProperties.SetAutomationId(resources, "strip-resources-current");
@@ -84,7 +84,7 @@ public partial class SessionView : UserControl
 
         if (instruments.SessionLedger is { } read)
         {
-            var ledger = new MenuItem { Header = SessionStrings.SessionLedger.Resolve() };
+            var ledger = new MenuItem { Header = SessionStrings.SessionLedgerText().Resolve() };
             AutomationProperties.SetAutomationId(ledger, "strip-resources-ledger");
             ledger.Click += (_, _) => showLedger(read);
             flyout.Items.Add(ledger);

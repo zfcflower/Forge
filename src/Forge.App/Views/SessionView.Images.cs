@@ -72,7 +72,7 @@ public partial class SessionView
             {
                 attached = true;
                 var bytes = await Task.Run(() => EncodePng(bitmap)).ConfigureAwait(true);
-                await composer.AddImageAsync(bytes, ImageStrings.ClipboardName).ConfigureAwait(true);
+                await composer.AddImageAsync(bytes, ImageStrings.SessionImagesClipboardName).ConfigureAwait(true);
             }
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or NotSupportedException or
@@ -156,7 +156,7 @@ public partial class SessionView
         {
             picked = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = AttachmentStrings.PickerTitle,
+                Title = AttachmentStrings.SessionAttachmentsPickerTitle,
                 AllowMultiple = true,
                 FileTypeFilter = PickerFilters(),
             }).ConfigureAwait(true);
@@ -186,16 +186,16 @@ public partial class SessionView
     private static List<FilePickerFileType> PickerFilters() =>
     [
         Filter(
-            AttachmentStrings.AllTypes,
+            AttachmentStrings.SessionAttachmentsFileTypeAll,
             [
                 .. ImageExtensions, .. FileAttachmentRules.PdfExtensions, .. FileAttachmentRules.AudioExtensions,
                 .. FileAttachmentRules.VideoExtensions, .. FileAttachmentRules.TextExtensions,
             ]),
-        Filter(ImageStrings.FileType, ImageExtensions),
-        Filter(AttachmentStrings.PdfType, FileAttachmentRules.PdfExtensions),
-        Filter(AttachmentStrings.AudioType, FileAttachmentRules.AudioExtensions),
-        Filter(AttachmentStrings.VideoType, FileAttachmentRules.VideoExtensions),
-        Filter(AttachmentStrings.TextType, FileAttachmentRules.TextExtensions),
+        Filter(ImageStrings.SessionImagesFileType, ImageExtensions),
+        Filter(AttachmentStrings.SessionAttachmentsFileTypePdf, FileAttachmentRules.PdfExtensions),
+        Filter(AttachmentStrings.SessionAttachmentsFileTypeAudio, FileAttachmentRules.AudioExtensions),
+        Filter(AttachmentStrings.SessionAttachmentsFileTypeVideo, FileAttachmentRules.VideoExtensions),
+        Filter(AttachmentStrings.SessionAttachmentsFileTypeText, FileAttachmentRules.TextExtensions),
     ];
 
     private static FilePickerFileType Filter(string title, IEnumerable<string> extensions) =>

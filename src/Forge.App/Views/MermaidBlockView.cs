@@ -110,7 +110,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         viewButton.Classes.Add("ghost");
         viewButton.Classes.Add("icon");
         viewButton.Click += (_, _) => OpenViewer();
-        ToolTip.SetTip(viewButton, Loc.Instance[ViewerStrings.OpenLarge]);
+        ToolTip.SetTip(viewButton, ViewerStrings.ViewerOpenLarge);
         AutomationProperties.SetAutomationId(viewButton, "mermaid-open-viewer");
         viewButton.Bind(IsVisibleProperty, diagramView.GetObservable(IsVisibleProperty));
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal };
@@ -135,8 +135,8 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         detailText = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
         detailText.Classes.Add("mermaid-detail");
 
-        retryButton = ActionButton("mermaid-retry", MermaidStrings.Retry, OnRetry);
-        fixButton = ActionButton("mermaid-fix", MermaidStrings.Fix, OnFix);
+        retryButton = ActionButton("mermaid-retry", MermaidStrings.Keys.MermaidRetry, OnRetry);
+        fixButton = ActionButton("mermaid-fix", MermaidStrings.Keys.MermaidFix, OnFix);
         fixStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         fixStatus.Classes.Add("mermaid-fix-status");
         fixStatus.IsVisible = false;
@@ -367,7 +367,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
                 break;
 
             case State.Rendering:
-                statusText.Text = Loc.Instance[MermaidStrings.Rendering];
+                statusText.Text = MermaidStrings.MermaidRendering;
                 detailText.IsVisible = false;
                 sourceView.IsVisible = true;
                 diagramView.IsVisible = false;
@@ -401,8 +401,8 @@ internal sealed class MermaidBlockView : Border, ICopyableText
     /// <summary>The retry button is always offered; the hand-off only when a session can take it, which is decided by the tree.</summary>
     private void UpdateActions()
     {
-        var retry = Loc.Instance[MermaidStrings.Retry];
-        var fix = Loc.Instance[MermaidStrings.Fix];
+        var retry = MermaidStrings.MermaidRetry;
+        var fix = MermaidStrings.MermaidFix;
         retryButton.Content = retry;
         AutomationProperties.SetName(retryButton, retry);
         fixButton.Content = fix;
@@ -424,7 +424,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         toggleIconData = toggleIcon.Bind(
             PathIcon.DataProperty,
             this.GetResourceObservable(showing ? "IconEye" : "IconChangesDocument"));
-        var label = Loc.Instance[showing ? MermaidStrings.ShowDiagram : MermaidStrings.ShowSource];
+        var label = showing ? MermaidStrings.MermaidShowDiagram : MermaidStrings.MermaidShowSource;
         ToolTip.SetTip(toggleButton, label);
         AutomationProperties.SetName(toggleButton, label);
     }
@@ -498,35 +498,35 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         var host = MermaidFixHost.Resolve(this);
         if (host is not { CanHandOff: true })
         {
-            fixStatusText = new LocText(MermaidStrings.RenderFailed);
+            fixStatusText = MermaidStrings.MermaidRenderFailedText();
             fixStatus.Text = fixStatusText.Resolve();
             fixStatus.IsVisible = true;
             return;
         }
 
         handingOff = true;
-        fixStatusText = new LocText(MermaidStrings.FixSending);
+        fixStatusText = MermaidStrings.MermaidFixSendingText();
         fixStatus.Text = fixStatusText.Resolve();
         fixStatus.IsVisible = true;
         UpdateActions();
         try
         {
             var ran = await host
-                .HandMessageAsync(MermaidFixMessage.Build(source, FailureForModel()), new LocText(MermaidStrings.FixOrigin))
+                .HandMessageAsync(MermaidFixMessage.Build(source, FailureForModel()), MermaidStrings.MermaidOriginText())
                 .ConfigureAwait(true);
             if (!attached)
             {
                 return;
             }
 
-            fixStatusText = new LocText(ran ? MermaidStrings.FixSent : MermaidStrings.FixQueued);
+            fixStatusText = new LocText(ran ? MermaidStrings.Keys.MermaidFixSent : MermaidStrings.Keys.MermaidFixQueued);
             fixStatus.Text = fixStatusText.Resolve();
             fixStatus.IsVisible = true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             AppLogs.Markdown.ZLogWarning($"mermaid hand-off failed: {exception.Message}");
-            fixStatusText = new LocText(MermaidStrings.RenderFailed);
+            fixStatusText = MermaidStrings.MermaidRenderFailedText();
             fixStatus.Text = fixStatusText.Resolve();
             fixStatus.IsVisible = true;
         }
@@ -585,12 +585,10 @@ internal sealed class MermaidBlockView : Border, ICopyableText
 
     private string FailureTitle(MermaidRenderResult result) => result.Failure switch
     {
-        MermaidRenderFailure.Timeout => Loc.Instance.Format(
-            MermaidStrings.Timeout,
-            TextFormat.Number((long)requestTimeout.TotalMilliseconds)),
-        MermaidRenderFailure.TooLarge => Loc.Instance[MermaidStrings.TooLarge],
-        MermaidRenderFailure.Parse => Loc.Instance[MermaidStrings.RenderFailed],
-        _ => Loc.Instance[MermaidStrings.Internal],
+        MermaidRenderFailure.Timeout => MermaidStrings.MermaidTimeout(            TextFormat.Number((long)requestTimeout.TotalMilliseconds)),
+        MermaidRenderFailure.TooLarge => MermaidStrings.MermaidTooLarge,
+        MermaidRenderFailure.Parse => MermaidStrings.MermaidRenderFailed,
+        _ => MermaidStrings.MermaidInternal,
     };
 
     /// <summary>The renderer's own message, with the line it points at when one is known.</summary>
@@ -603,7 +601,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         }
 
         return result.ErrorLine is { } line && line > 0
-            ? error.Trim() + " (" + Loc.Instance.Format(MermaidStrings.Line, TextFormat.Number(line)) + ")"
+            ? error.Trim() + " (" + MermaidStrings.MermaidLine(TextFormat.Number(line)) + ")"
             : error.Trim();
     }
 
@@ -618,7 +616,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
     private void ApplyName()
     {
         AutomationProperties.SetName(this, info.Length > 0 ? "mermaid" : null);
-        AutomationProperties.SetName(diagramView, Loc.Instance[MermaidStrings.Diagram]);
+        AutomationProperties.SetName(diagramView, MermaidStrings.MermaidDiagram);
     }
 
     private static Button ActionButton(string automationId, string textKey, EventHandler<Avalonia.Interactivity.RoutedEventArgs> click)

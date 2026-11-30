@@ -86,11 +86,6 @@ public sealed class SpecContractTests
         var hits = new List<string>();
         foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.cs"]))
         {
-            if (relative.StartsWith("src/Forge.App/Localization/Strings.", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             var ct = TestContext.Current.CancellationToken;
             foreach (var token in CSharpSyntaxTree.ParseText(File.ReadAllText(full), cancellationToken: ct).GetRoot(ct).DescendantTokens())
             {
@@ -110,6 +105,92 @@ public sealed class SpecContractTests
         }
 
         Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// forge-app-localization 「数据文件与目录」: the neutral language is the one file that must stay CJK-free, and every
+    /// other language file is where the translations live.
+    /// </summary>
+    [Fact]
+    public void Only_a_non_neutral_language_file_carries_cjk()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App/Localization", ["*.resx"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            var shown = document.Descendants("value").Where(static value => HasCjk(value.Value));
+            var neutral = relative.EndsWith("/en.resx", StringComparison.Ordinal);
+            hits.AddRange(shown
+                .Where(_ => neutral)
+                .Select(value => $"{relative}:{((IXmlLineInfo)value).LineNumber}: {value.Value}"));
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+        Assert.True(File.Exists(Path.Combine(RepositoryRoot, "src/Forge.App/Localization/zh-Hans.resx")));
+    }
+
+    /// <summary>forge-app-localization 「注册」: the tables are built at compile time, so nothing registers at run time.</summary>
+    [Fact]
+    public void The_localization_tables_are_not_registered_at_run_time()
+    {
+        string[] forbidden = ["Loc.Register", "[ModuleInitializer]", "EnsureRegistered"];
+
+        Assert.Empty(Occurrences("src/Forge.App/Localization", ["*.cs"], forbidden));
+    }
+
+    /// <summary>
+    /// forge-app-localization 「key 与生成成员」: a key reaches the table through a generated constant or accessor, never as
+    /// a literal at the call site — a mistyped literal would only show up as <c>[key]</c> on screen.
+    /// </summary>
+    [Fact]
+    public void A_key_passed_to_the_table_is_never_a_string_literal()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.cs"]))
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var root = CSharpSyntaxTree.ParseText(File.ReadAllText(full), cancellationToken: ct).GetRoot(ct);
+            foreach (var node in root.DescendantNodes())
+            {
+                var text = node switch
+                {
+                    ElementAccessExpressionSyntax { Expression: var target, ArgumentList.Arguments: [var index] }
+                        when target.ToString() == "Loc.Instance" => index.Expression,
+                    InvocationExpressionSyntax
+                        {
+                            Expression: MemberAccessExpressionSyntax
+                            {
+                                Expression: var target,
+                                Name.Identifier.Text: "Format" or "Plural" or "PluralKey",
+                            },
+                            ArgumentList.Arguments: [var first, ..],
+                        } when target.ToString() == "Loc.Instance" => first.Expression,
+                    ObjectCreationExpressionSyntax { Type: var type, ArgumentList.Arguments: [var first, ..] }
+                        when type.ToString() == "LocText" => first.Expression,
+                    _ => null,
+                };
+
+                if (text is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression))
+                {
+                    hits.Add($"{relative}:{literal.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {literal}");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// forge-app-localization 「产物」: the tables are compiled into the assembly as strings, so no satellite resource
+    /// payload ships — a <c>.resources</c> entry would mean something still reads a resource manager, which is exactly the
+    /// path that silently fell back to English under Native AOT.
+    /// </summary>
+    [Fact]
+    public void The_app_ships_no_resource_payload()
+    {
+        Assert.DoesNotContain(
+            typeof(Forge.App.Localization.Loc).Assembly.GetManifestResourceNames(),
+            static name => name.EndsWith(".resources", StringComparison.Ordinal));
     }
 
     /// <summary>forge-app 「风格与配色 · 硬规矩」: a key missing from one theme only shows up after switching to it.</summary>
@@ -201,7 +282,7 @@ public sealed class SpecContractTests
 
     /// <summary>
     /// The rule's exact-match exceptions, file + literal. <c>SessionTitles</c>: the full-width marks a title is trimmed and
-    /// split at - parsing data for Chinese input, never shown.
+    /// split at — parsing data for Chinese input, never shown.
     /// </summary>
     private static readonly HashSet<string> CjkExceptions =
         [.. "，。、：；！？（）「」".Select(static mark => $"src/Forge.App/Agents/SessionTitles.cs: '{mark}'")];

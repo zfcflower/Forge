@@ -43,7 +43,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         this.owner = owner;
         Entry = entry;
         SourcePath = sourcePath;
-        ScopeText = isProject ? McpSettingsStrings.ScopeProject : McpSettingsStrings.ScopeGlobal;
+        ScopeText = isProject ? McpSettingsStrings.SettingsMcpScopeProject : McpSettingsStrings.SettingsMcpScopeGlobal;
         Name = entry.Name;
         IsHttp = entry.IsHttp;
 
@@ -136,9 +136,9 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         }
     }
 
-    public string ExpandText => expanded ? McpSettingsStrings.RowCollapse : McpSettingsStrings.RowExpand;
+    public string ExpandText => expanded ? McpSettingsStrings.SettingsMcpRowCollapse : McpSettingsStrings.SettingsMcpRowExpand;
 
-    public string RunningToggleText => IsReady ? McpSettingsStrings.RowStop : McpSettingsStrings.RowStart;
+    public string RunningToggleText => IsReady ? McpSettingsStrings.SettingsMcpRowStop : McpSettingsStrings.SettingsMcpRowStart;
 
     public bool HasError { get; private set; }
 
@@ -224,8 +224,8 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         Name = entry.Name;
         var moved = !string.Equals(SourcePath, sourcePath, StringComparison.Ordinal);
         SourcePath = sourcePath;
-        ScopeText = isProject ? McpSettingsStrings.ScopeProject : McpSettingsStrings.ScopeGlobal;
-        TransportText = entry.IsHttp ? McpSettingsStrings.TransportHttp : McpSettingsStrings.TransportStdio;
+        ScopeText = isProject ? McpSettingsStrings.SettingsMcpScopeProject : McpSettingsStrings.SettingsMcpScopeGlobal;
+        TransportText = entry.IsHttp ? McpSettingsStrings.SettingsMcpTransportHttp : McpSettingsStrings.SettingsMcpTransportStdio;
         IsHttp = entry.IsHttp;
         var current = state ?? new McpServerState(entry.Name, McpServerStatus.Stopped, !entry.Disabled);
         IsReady = current.IsReady;
@@ -235,7 +235,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         signedIn = owner.Services?.IsSignedIn(entry.Name) == true;
         RunningToggleTextValue();
         HasError = current.LastError is { Length: > 0 };
-        ErrorText = needsSignIn ? McpSettingsStrings.NeedsSignIn : current.LastError ?? string.Empty;
+        ErrorText = needsSignIn ? McpSettingsStrings.SettingsMcpRowNeedsSignIn : current.LastError ?? string.Empty;
         StderrTailText = McpServices.Tail(current.StderrTail, owner.StderrTailLines);
         HasStderr = StderrTailText is { Length: > 0 };
         OnPropertyChanged(nameof(Entry));
@@ -301,7 +301,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        ResourceUpdatedText = McpSettingsStrings.ResourceUpdated(update.Uri);
+        ResourceUpdatedText = McpSettingsStrings.SettingsMcpResourceUpdated(update.Uri);
         OnPropertyChanged(nameof(ResourceUpdatedText));
         OnPropertyChanged(nameof(HasResourceUpdated));
         if (!resourcesLoaded || actionRunning || Interlocked.CompareExchange(ref resourceRefreshPending, 1, 0) != 0)
@@ -471,7 +471,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
                 .ConfigureAwait(true);
             if (!disposed && owner.CanApply)
             {
-                owner.ShowStatus(McpSettingsStrings.StatusDeleted(Name), isError: false);
+                owner.ShowStatus(McpSettingsStrings.SettingsMcpStatusDeleted(Name), isError: false);
                 owner.Reload();
             }
         }
@@ -501,7 +501,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
 
         if (owner.CanApply)
         {
-            TestResultText = McpSettingsStrings.RowTesting;
+            TestResultText = McpSettingsStrings.SettingsMcpRowTesting;
             OnPropertyChanged(nameof(HasTestResult));
         }
 
@@ -522,7 +522,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
                     TextFormat.Elapsed(probe.Elapsed),
                     probe.Tools.Count,
                     McpSettingsStrings.Capabilities(probe.Capabilities))
-                : McpSettingsStrings.TestFailed(TextFormat.Elapsed(probe.Elapsed), probe.Error ?? "-");
+                : McpSettingsStrings.SettingsMcpRowTestFailed(TextFormat.Elapsed(probe.Elapsed), probe.Error ?? "-");
             OnPropertyChanged(nameof(HasTestResult));
         }
         catch (OperationCanceledException)
@@ -532,7 +532,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         {
             if (!disposed && owner.CanApply)
             {
-                TestResultText = McpSettingsStrings.TestFailed("-", exception.Message);
+                TestResultText = McpSettingsStrings.SettingsMcpRowTestFailed("-", exception.Message);
                 OnPropertyChanged(nameof(HasTestResult));
                 owner.ShowError(exception.Message);
             }
@@ -788,7 +788,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
                 return;
             }
 
-            ResourceReadResultText = McpSettingsStrings.ResourceReadResult(resource.Uri, TruncateResourceText(result.Text));
+            ResourceReadResultText = McpSettingsStrings.SettingsMcpResourceReadResult(resource.Uri, TruncateResourceText(result.Text));
             OnPropertyChanged(nameof(ResourceReadResultText));
             OnPropertyChanged(nameof(HasResourceReadResult));
         }
@@ -854,7 +854,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
     /// sign-in, which the row's own action already offers, so the status bar says that in the current language instead.
     /// </summary>
     private void ShowResourceError(Exception exception) =>
-        owner.ShowError(exception is McpOAuthRequiredException ? McpSettingsStrings.NeedsSignIn : exception.Message);
+        owner.ShowError(exception is McpOAuthRequiredException ? McpSettingsStrings.SettingsMcpRowNeedsSignIn : exception.Message);
 
     private static string TruncateResourceText(string text)
     {
@@ -932,7 +932,7 @@ internal sealed class McpResourceRowViewModel : NotifyingObject
         }
     }
 
-    public string SubscribeText => IsSubscribed ? McpSettingsStrings.ResourceUnsubscribe : McpSettingsStrings.ResourceSubscribe;
+    public string SubscribeText => IsSubscribed ? McpSettingsStrings.SettingsMcpResourceUnsubscribe : McpSettingsStrings.SettingsMcpResourceSubscribe;
 
     public bool IsSubscribedBadge => IsSubscribed;
 

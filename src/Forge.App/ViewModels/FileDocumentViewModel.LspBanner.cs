@@ -49,19 +49,19 @@ internal sealed partial class FileDocumentViewModel
         {
             // The server is named (the built-in C# one, or the user's) but is not on this machine: say how to get it.
             key = "missing:" + hint.LanguageId;
-            banner = new LocText(InspectorStrings.LspBannerMissing, LocText.Literal(hint.DisplayName), LocText.Literal(hint.Install));
+            banner = InspectorStrings.FilesLspBannerMissingText(LocText.Literal(hint.DisplayName), LocText.Literal(hint.Install));
         }
         else if (language?.Server is { } configured)
         {
             // A server is named for this file and it did not come up (session unavailable, or none could be created).
             var reason = opened?.LastError is { Length: > 0 } error ? FirstLine(error) : System.IO.Path.GetFileName(configured.Command);
             key = "stopped:" + language.Id;
-            banner = new LocText(InspectorStrings.LspBannerStopped, LocText.Literal(language.DisplayName ?? language.Id), LocText.Literal(reason));
+            banner = InspectorStrings.FilesLspBannerStoppedText(LocText.Literal(language.DisplayName ?? language.Id), LocText.Literal(reason));
         }
         else if (language is null && hint is not null)
         {
             key = "missing:" + hint.LanguageId;
-            banner = new LocText(InspectorStrings.LspBannerMissing, LocText.Literal(hint.DisplayName), LocText.Literal(hint.Install));
+            banner = InspectorStrings.FilesLspBannerMissingText(LocText.Literal(hint.DisplayName), LocText.Literal(hint.Install));
         }
 
         SetLspBanner(key is null || DismissedLspBanners.Contains(key) ? default : banner, key);

@@ -148,7 +148,7 @@ internal sealed class MergeFlow(IMergeGit git)
             if (string.IsNullOrWhiteSpace(forkBranch)
                 || await git.BranchCommitAsync(repository, forkBranch, ct).ConfigureAwait(false) is null)
             {
-                return MergePreview.Failed(direction, relation, ForkStrings.ForkMissing(forkBranch ?? relation.ForkDirectory));
+                return MergePreview.Failed(direction, relation, ForkStrings.LifecycleMergeForkMissing(forkBranch ?? relation.ForkDirectory));
             }
 
             var source = relation.SourceBranch;
@@ -175,12 +175,12 @@ internal sealed class MergeFlow(IMergeGit git)
 
             if (!sourceExists)
             {
-                return MergePreview.Failed(direction, relation, ForkStrings.SourceMissing(source));
+                return MergePreview.Failed(direction, relation, ForkStrings.LifecycleMergeSourceMissing(source));
             }
 
             if (forkEntry is null)
             {
-                return MergePreview.Failed(direction, relation, ForkStrings.ForkMissing(forkBranch));
+                return MergePreview.Failed(direction, relation, ForkStrings.LifecycleMergeForkMissing(forkBranch));
             }
 
             if (await git.IsAncestorAsync(repository, source, forkBranch, ct).ConfigureAwait(false))
@@ -194,7 +194,7 @@ internal sealed class MergeFlow(IMergeGit git)
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return MergePreview.Failed(direction, relation, ForkStrings.PreviewFailed(exception.Message));
+            return MergePreview.Failed(direction, relation, ForkStrings.LifecycleMergePreviewFailed(exception.Message));
         }
     }
 
@@ -219,30 +219,30 @@ internal sealed class MergeFlow(IMergeGit git)
             var entry = worktrees.FirstOrDefault(w => !w.IsPrunable && OccupancyKey.Compute(null, w.Path) == targetKey);
             if (entry is null || !string.Equals(entry.Branch, preview.TargetBranch, StringComparison.Ordinal))
             {
-                return new MergeOutcome(MergeOutcomeKind.Failed, ForkStrings.TargetMoved(target, preview.TargetBranch));
+                return new MergeOutcome(MergeOutcomeKind.Failed, ForkStrings.LifecycleMergeTargetMoved(target, preview.TargetBranch));
             }
 
             var result = await git.MergeAsync(target, preview.Revision, CancellationToken.None).ConfigureAwait(false);
             if (result.Success)
             {
-                return new MergeOutcome(MergeOutcomeKind.Merged, ForkStrings.Merged(preview.Revision, preview.TargetBranch));
+                return new MergeOutcome(MergeOutcomeKind.Merged, ForkStrings.LifecycleMergeMerged(preview.Revision, preview.TargetBranch));
             }
 
             // A conflict is what MERGE_HEAD says, whatever git's wording was.
             if (result.Failure == GitRemoteFailureKind.Conflict
                 || await git.HasMergeInProgressAsync(target, CancellationToken.None).ConfigureAwait(false))
             {
-                return new MergeOutcome(MergeOutcomeKind.Conflict, ForkStrings.Conflict(target));
+                return new MergeOutcome(MergeOutcomeKind.Conflict, ForkStrings.LifecycleMergeConflict(target));
             }
 
             var detail = string.IsNullOrWhiteSpace(result.StandardError) ? result.Message : result.StandardError.Trim();
             return new MergeOutcome(
                 MergeOutcomeKind.Failed,
-                result.Failure == GitRemoteFailureKind.DirtyWorkTree ? ForkStrings.DirtyRefused(detail) : ForkStrings.Failed(detail));
+                result.Failure == GitRemoteFailureKind.DirtyWorkTree ? ForkStrings.LifecycleMergeDirtyRefused(detail) : ForkStrings.LifecycleMergeFailed(detail));
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return new MergeOutcome(MergeOutcomeKind.Failed, ForkStrings.Failed(exception.Message));
+            return new MergeOutcome(MergeOutcomeKind.Failed, ForkStrings.LifecycleMergeFailed(exception.Message));
         }
     }
 
@@ -256,7 +256,7 @@ internal sealed class MergeFlow(IMergeGit git)
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return ForkStrings.AbortFailed(exception.Message);
+            return ForkStrings.LifecycleMergeAbortFailed(exception.Message);
         }
     }
 
@@ -269,11 +269,11 @@ internal sealed class MergeFlow(IMergeGit git)
             var result = await git.PushBranchAsync(relation.Project.RootPath, forkBranch, ct).ConfigureAwait(false);
             return result.Success
                 ? null
-                : ForkStrings.PushFailed(string.IsNullOrWhiteSpace(result.StandardError) ? result.Message : result.StandardError.Trim());
+                : ForkStrings.LifecycleMergePushFailed(string.IsNullOrWhiteSpace(result.StandardError) ? result.Message : result.StandardError.Trim());
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return ForkStrings.PushFailed(exception.Message);
+            return ForkStrings.LifecycleMergePushFailed(exception.Message);
         }
     }
 

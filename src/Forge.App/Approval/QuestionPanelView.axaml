@@ -278,7 +278,7 @@
                     <TextBlock Grid.Column="1"
                                Margin="0,0,8,0"
                                VerticalAlignment="Center"
-                               Text="{Binding [questions.card.other], Source={x:Static loc:Loc.Instance}}" />
+                               Text="{Binding [questions.card.otherLabel], Source={x:Static loc:Loc.Instance}}" />
                     <TextBox Grid.Column="2"
                              VerticalAlignment="Center"
                              Text="{Binding FreeText, Mode=TwoWay}"

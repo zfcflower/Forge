@@ -109,7 +109,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     public string SummaryStamp => viewingRevision is null ? summaryStamp : string.Empty;
 
     /// <summary>The stamp with the wording the panel shows beside the summary's heading; empty when there is nothing to say.</summary>
-    public string SummaryUpdatedText => SummaryStamp is { Length: > 0 } stamp ? PlanStrings.SummaryUpdated(stamp).Resolve() : string.Empty;
+    public string SummaryUpdatedText => SummaryStamp is { Length: > 0 } stamp ? PlanStrings.PlanSummaryUpdatedText(stamp).Resolve() : string.Empty;
 
     public bool HasSummaryStamp => SummaryUpdatedText.Length > 0;
 
@@ -117,7 +117,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     public bool IsViewingRevision => viewingRevision is not null;
 
     /// <summary>The banner above the summary while a revision is previewed.</summary>
-    public string RevisionBanner => viewingRevision is null ? string.Empty : PlanStrings.RevisionBanner(viewingRevision.TimeText).Resolve();
+    public string RevisionBanner => viewingRevision is null ? string.Empty : PlanStrings.PlanRevisionBannerText(viewingRevision.TimeText).Resolve();
 
     /// <summary>"3/7 done" of the whole plan; empty when it has no steps.</summary>
     public string ProgressText => progressTotal == 0 ? string.Empty : PlanStrings.Progress(progressDone, progressTotal).Resolve();
@@ -150,7 +150,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         {
             if (statusText.IsEmpty && isLoading && !HasSummary && Rows.Count == 0)
             {
-                return Loc.Instance[PlanStrings.Loading];
+                return PlanStrings.PlanStatusLoading;
             }
 
             return statusText.Resolve();
@@ -236,7 +236,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         if (host.PlanSession is not { } current || current.IsReadOnly)
         {
-            SetStatus(new LocText(PlanStrings.HandoffReadOnly), failure: true);
+            SetStatus(PlanStrings.PlanHandoffReadOnlyText(), failure: true);
             return;
         }
 
@@ -244,10 +244,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         SetStatus(
             outcome switch
             {
-                PlanHandoff.Sent => PlanStrings.HandoffSent(step.Title),
-                PlanHandoff.Queued => PlanStrings.HandoffQueued(step.Title),
-                PlanHandoff.BlockedByDraft => new LocText(PlanStrings.HandoffBlocked),
-                _ => new LocText(PlanStrings.HandoffUnavailable),
+                PlanHandoff.Sent => PlanStrings.PlanHandoffSentText(step.Title),
+                PlanHandoff.Queued => PlanStrings.PlanHandoffQueuedText(step.Title),
+                PlanHandoff.BlockedByDraft => PlanStrings.PlanHandoffBlockedText(),
+                _ => PlanStrings.PlanHandoffUnavailableText(),
             },
             failure: outcome is not (PlanHandoff.Sent or PlanHandoff.Queued));
     }
@@ -259,7 +259,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         try
         {
             await File.WriteAllTextAsync(path, planMarkdown, ct).ConfigureAwait(true);
-            SetStatus(PlanStrings.ExportDone(path));
+            SetStatus(PlanStrings.PlanExportDoneText(path));
         }
         catch (OperationCanceledException)
         {
@@ -267,7 +267,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             AppLogs.Session.ZLogWarning($"could not export the plan to '{path}': {exception.Message}");
-            SetStatus(PlanStrings.ExportFailed(exception.Message), failure: true);
+            SetStatus(PlanStrings.PlanExportFailedText(exception.Message), failure: true);
         }
     }
 
@@ -334,7 +334,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             AppLogs.Session.ZLogWarning($"could not read the plan of session '{current.Id}': {exception.Message}");
-            SetStatus(PlanStrings.Failed(exception.Message), failure: true);
+            SetStatus(PlanStrings.PlanStatusFailedText(exception.Message), failure: true);
             statusIsReadFailure = true;
         }
         finally
@@ -534,7 +534,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         if (loose.Count > 0)
         {
-            rows.Add(BuildGroupRow(LooseSectionKey, Loc.Instance[PlanStrings.OtherSteps], isLooseSection: true, loose));
+            rows.Add(BuildGroupRow(LooseSectionKey, PlanStrings.PlanOtherSteps, isLooseSection: true, loose));
             foreach (var step in loose)
             {
                 rows.Add(new PlanRowViewModel(this, step, null));

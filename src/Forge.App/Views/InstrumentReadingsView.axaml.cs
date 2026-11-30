@@ -47,8 +47,8 @@ public partial class InstrumentReadingsView : UserControl
 
     /// <summary>The gauge's whole hover line: the reading's own numbers, then what a click does on this host.</summary>
     private string ComposeGaugeTip() => (DataContext as SessionInstrumentsViewModel) is { } gauge
-        ? gauge.ContextTooltip + "\n" + (CompactCommand is null ? InstrumentsStrings.ContextAutoHint : InstrumentsStrings.ContextCompactHint)
-        : CompactCommand is null ? InstrumentsStrings.ContextAutoHint : InstrumentsStrings.ContextCompactHint;
+        ? gauge.ContextTooltip + "\n" + (CompactCommand is null ? InstrumentsStrings.SessionStripContextAutoHint : InstrumentsStrings.SessionStripContextCompactHint)
+        : CompactCommand is null ? InstrumentsStrings.SessionStripContextAutoHint : InstrumentsStrings.SessionStripContextCompactHint;
 
     /// <summary>Rewrites the line from the current reading and host; the open tip re-renders with it.</summary>
     private void SyncGaugeTip() => gaugeTip.Text = ComposeGaugeTip();

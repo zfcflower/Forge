@@ -42,10 +42,10 @@ internal sealed partial class MainWindowViewModel
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(project);
-        var title = RemovalStrings.RemoveSessionTitle;
+        var title = RemovalStrings.LifecycleRemoveSessionTitle;
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.LifecycleRemoveUnavailable));
             return;
         }
 
@@ -53,7 +53,7 @@ internal sealed partial class MainWindowViewModel
         var current = await BackgroundRead.RunAsync(token => store.GetSessionAsync(snapshot.Id, token), ct).ConfigureAwait(true);
         if (current is null || current.Status == SessionStatus.Active)
         {
-            await dialogs.NotifyAsync(title, current is null ? RemovalStrings.Changed : RemovalStrings.ArchiveFirst).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, current is null ? RemovalStrings.LifecycleRemoveChanged : RemovalStrings.LifecycleRemoveArchiveFirst).ConfigureAwait(true);
             await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
             return;
         }
@@ -72,17 +72,17 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            await dialogs.NotifyAsync(title, RemovalStrings.CheckFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, RemovalStrings.LifecycleRemoveCheckFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
-        var message = new List<string> { RemovalStrings.SessionQuestion(current.Title), RemovalStrings.SessionRemoveBody };
+        var message = new List<string> { RemovalStrings.LifecycleRemoveSessionQuestion(current.Title), RemovalStrings.SessionRemoveBody };
         if (childCount > 0)
         {
-            message.Add(RemovalStrings.Children(childCount));
+            message.Add(RemovalStrings.LifecycleRemoveChildren(childCount));
         }
 
-        if (await dialogs.ChooseAsync(title, string.Join("\n\n", message), [RemovalStrings.Remove, ShellStrings.Cancel]).ConfigureAwait(true) != 0)
+        if (await dialogs.ChooseAsync(title, string.Join("\n\n", message), [RemovalStrings.LifecycleRemoveRemove, ShellStrings.DialogCancel]).ConfigureAwait(true) != 0)
         {
             return;
         }
@@ -102,7 +102,7 @@ internal sealed partial class MainWindowViewModel
 
         if (outcome.Error is { } error)
         {
-            await dialogs.NotifyAsync(RemovalStrings.RemoveFailedTitle, error).ConfigureAwait(true);
+            await dialogs.NotifyAsync(RemovalStrings.LifecycleRemoveFailedTitle, error).ConfigureAwait(true);
         }
 
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
@@ -117,18 +117,18 @@ internal sealed partial class MainWindowViewModel
     private async Task<string?> RemoveWorkspaceAsync(WorkspaceTarget target, string? baseBranch, bool report, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var title = RemovalStrings.RemoveWorkspaceTitle;
+        var title = RemovalStrings.LifecycleRemoveWorkspaceTitle;
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.Unavailable));
-            return report ? null : RemovalStrings.Unavailable;
+            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.LifecycleRemoveUnavailable));
+            return report ? null : RemovalStrings.LifecycleRemoveUnavailable;
         }
 
         async Task<string?> FailAsync(string error)
         {
             if (report)
             {
-                await dialogs.NotifyAsync(RemovalStrings.RemoveFailedTitle, error).ConfigureAwait(true);
+                await dialogs.NotifyAsync(RemovalStrings.LifecycleRemoveFailedTitle, error).ConfigureAwait(true);
                 return null;
             }
 
@@ -146,29 +146,29 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return await FailAsync(RemovalStrings.CheckFailed(exception.Message)).ConfigureAwait(true);
+            return await FailAsync(RemovalStrings.LifecycleRemoveCheckFailed(exception.Message)).ConfigureAwait(true);
         }
 
         if (WorkspaceBusy(target.Directory, plan.Sessions) is { } busyBefore)
         {
-            return await FailAsync(RemovalStrings.Busy(busyBefore)).ConfigureAwait(true);
+            return await FailAsync(RemovalStrings.LifecycleRemoveBusy(busyBefore)).ConfigureAwait(true);
         }
 
         var message = new List<string>
         {
-            plan.Missing ? RemovalStrings.WorkspaceMissing : RemovalStrings.WorkspaceTrash(plan.Directory),
+            plan.Missing ? RemovalStrings.LifecycleRemoveWorkspaceMissing : RemovalStrings.WorkspaceTrash(plan.Directory),
         };
         if (plan.Active is { } activeShown)
         {
-            message.Add(RemovalStrings.WorkspaceActive(activeShown.Title));
+            message.Add(RemovalStrings.LifecycleRemoveWorkspaceActive(activeShown.Title));
         }
 
         AppendGuardLines(message, plan.Reasons, plan.UnmergedForks);
         var anyway = plan.Reasons.Count > 0;
         var confirm = plan.Active is { } active
-            ? anyway ? RemovalStrings.ArchiveAndRemoveAnyway(active.Title) : RemovalStrings.ArchiveAndRemove(active.Title)
-            : anyway ? RemovalStrings.RemoveAnyway : RemovalStrings.Remove;
-        if (await dialogs.ChooseAsync(title, string.Join("\n\n", message), [confirm, ShellStrings.Cancel]).ConfigureAwait(true) != 0)
+            ? anyway ? RemovalStrings.LifecycleRemoveArchiveAndRemoveAnyway(active.Title) : RemovalStrings.LifecycleRemoveArchiveAndRemove(active.Title)
+            : anyway ? RemovalStrings.LifecycleRemoveRemoveAnyway : RemovalStrings.LifecycleRemoveRemove;
+        if (await dialogs.ChooseAsync(title, string.Join("\n\n", message), [confirm, ShellStrings.DialogCancel]).ConfigureAwait(true) != 0)
         {
             return null;
         }
@@ -183,12 +183,12 @@ internal sealed partial class MainWindowViewModel
 
         if (WorkspaceBusy(target.Directory, plan.Sessions) is { } busyAfter)
         {
-            return await FailAsync(RemovalStrings.Busy(busyAfter)).ConfigureAwait(true);
+            return await FailAsync(RemovalStrings.LifecycleRemoveBusy(busyAfter)).ConfigureAwait(true);
         }
 
         if (!TryHoldForRemoval(target.Directory, out var held))
         {
-            return await FailAsync(RemovalStrings.Busy(HandoverStrings.BusyWorkspaceOperating)).ConfigureAwait(true);
+            return await FailAsync(RemovalStrings.LifecycleRemoveBusy(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating)).ConfigureAwait(true);
         }
 
         RemovalOutcome outcome;
@@ -199,7 +199,7 @@ internal sealed partial class MainWindowViewModel
             archived = archivedSessions;
             if (archiveError is not null)
             {
-                return await FailAsync(RemovalStrings.ArchiveFailed(archiveError)).ConfigureAwait(true);
+                return await FailAsync(RemovalStrings.LifecycleRemoveArchiveFailed(archiveError)).ConfigureAwait(true);
             }
 
             if (!plan.Missing)
@@ -223,7 +223,7 @@ internal sealed partial class MainWindowViewModel
             // one after it is about the sessions only, and the flow's own text names them.
             notes.Add(outcome.DirectoryGone || archived.Count == 0
                 ? error
-                : RemovalStrings.ArchivedNotRemoved(archived[0].Title, error));
+                : RemovalStrings.LifecycleRemoveArchivedNotRemoved(archived[0].Title, error));
         }
 
         if (outcome.Warning is { } warning)
@@ -234,7 +234,7 @@ internal sealed partial class MainWindowViewModel
         string? failure = notes.Count == 0 ? null : string.Join("\n\n", notes);
         if (failure is not null && report)
         {
-            await dialogs.NotifyAsync(RemovalStrings.RemoveFailedTitle, failure).ConfigureAwait(true);
+            await dialogs.NotifyAsync(RemovalStrings.LifecycleRemoveFailedTitle, failure).ConfigureAwait(true);
             failure = null;
         }
 
@@ -315,12 +315,12 @@ internal sealed partial class MainWindowViewModel
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(project);
-        var title = RemovalStrings.RestoreTitle;
+        var title = RemovalStrings.LifecycleRestoreTitle;
         var store = composition.Sessions;
         var current = await BackgroundRead.RunAsync(token => store.GetSessionAsync(snapshot.Id, token), ct).ConfigureAwait(true);
         if (current is null)
         {
-            await NotifyOrReportAsync(title, RemovalStrings.Changed).ConfigureAwait(true);
+            await NotifyOrReportAsync(title, RemovalStrings.LifecycleRemoveChanged).ConfigureAwait(true);
             await RefreshTreesAfterLifecycleAsync(gitChanged: false).ConfigureAwait(true);
             return;
         }
@@ -338,7 +338,7 @@ internal sealed partial class MainWindowViewModel
         var (rebuilt, rebuildError) = await RebuildHeldAsync(current, project, directory).ConfigureAwait(true);
         if (rebuildError is not null)
         {
-            await NotifyOrReportAsync(RemovalStrings.RestoreFailedTitle, rebuildError).ConfigureAwait(true);
+            await NotifyOrReportAsync(RemovalStrings.LifecycleRestoreFailedTitle, rebuildError).ConfigureAwait(true);
             await RefreshTreesAfterLifecycleAsync(gitChanged: false).ConfigureAwait(true);
             return;
         }
@@ -346,7 +346,7 @@ internal sealed partial class MainWindowViewModel
         // A freshly rebuilt worktree is attached to its branch already; only an existing directory can be stale.
         if (!rebuilt && await RestoreBlockAsync(current, ct).ConfigureAwait(true) is { } block)
         {
-            await NotifyOrReportAsync(RemovalStrings.RestoreFailedTitle, block).ConfigureAwait(true);
+            await NotifyOrReportAsync(RemovalStrings.LifecycleRestoreFailedTitle, block).ConfigureAwait(true);
             await RefreshTreesAfterLifecycleAsync(gitChanged: false).ConfigureAwait(true);
             return;
         }
@@ -357,7 +357,7 @@ internal sealed partial class MainWindowViewModel
         {
             if (!await BackgroundRead.RunAsync(token => catalog.ActivateAsync(current.Id, token), CancellationToken.None).ConfigureAwait(true))
             {
-                reason = RemovalStrings.Changed;
+                reason = RemovalStrings.LifecycleRemoveChanged;
             }
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
@@ -394,19 +394,19 @@ internal sealed partial class MainWindowViewModel
 
             if (rebuilt && project.Kind == ProjectKind.Repository)
             {
-                await NotifyOrReportAsync(title, RemovalStrings.RebuiltWorktree(directory)).ConfigureAwait(true);
+                await NotifyOrReportAsync(title, RemovalStrings.LifecycleRestoreRebuiltWorktree(directory)).ConfigureAwait(true);
             }
         }
         else if (rebuilt)
         {
             await NotifyOrReportAsync(
-                    RemovalStrings.RestoreFailedTitle,
-                    reason is null ? RemovalStrings.NotActivatedCancelled : RemovalStrings.NotActivated(reason))
+                    RemovalStrings.LifecycleRestoreFailedTitle,
+                    reason is null ? RemovalStrings.LifecycleRestoreNotActivatedCancelled : RemovalStrings.LifecycleRestoreNotActivated(reason))
                 .ConfigureAwait(true);
         }
         else if (reason is not null)
         {
-            await NotifyOrReportAsync(RemovalStrings.RestoreFailedTitle, reason).ConfigureAwait(true);
+            await NotifyOrReportAsync(RemovalStrings.LifecycleRestoreFailedTitle, reason).ConfigureAwait(true);
         }
 
         // Only a rebuilt directory changed git (a worktree came back); a restore into an existing one changes rows only.
@@ -421,15 +421,15 @@ internal sealed partial class MainWindowViewModel
         var probe = removed.FirstOrDefault();
         if (probe is null)
         {
-            await NotifyOrReportAsync(RemovalStrings.RestoreFailedTitle, RemovalStrings.Changed).ConfigureAwait(true);
+            await NotifyOrReportAsync(RemovalStrings.LifecycleRestoreFailedTitle, RemovalStrings.LifecycleRemoveChanged).ConfigureAwait(true);
             await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
             return;
         }
 
         var (rebuilt, error) = await RebuildHeldAsync(probe, target.Project, target.Directory).ConfigureAwait(true);
         await NotifyOrReportAsync(
-                error is null ? RemovalStrings.RestoreTitle : RemovalStrings.RestoreFailedTitle,
-                error ?? (rebuilt ? RemovalStrings.WorkspaceRestored(target.Directory) : RemovalStrings.WorkspacePresent(target.Directory)))
+                error is null ? RemovalStrings.LifecycleRestoreTitle : RemovalStrings.LifecycleRestoreFailedTitle,
+                error ?? (rebuilt ? RemovalStrings.LifecycleRestoreWorkspaceRestored(target.Directory) : RemovalStrings.LifecycleRestoreWorkspacePresent(target.Directory)))
             .ConfigureAwait(true);
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
     }
@@ -442,14 +442,14 @@ internal sealed partial class MainWindowViewModel
     internal async Task CloseProjectAsync(ProjectInfo project, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(project);
-        var title = RemovalStrings.CloseTitle;
+        var title = RemovalStrings.LifecycleCloseTitle;
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.LifecycleRemoveUnavailable));
             return;
         }
 
-        if (!await dialogs.ConfirmAsync(title, RemovalStrings.CloseQuestion(project.Name), RemovalStrings.CloseConfirm, ShellStrings.Cancel)
+        if (!await dialogs.ConfirmAsync(title, RemovalStrings.LifecycleCloseQuestion(project.Name), RemovalStrings.LifecycleCloseConfirm, ShellStrings.DialogCancel)
                 .ConfigureAwait(true))
         {
             return;
@@ -466,13 +466,13 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
-            await dialogs.NotifyAsync(title, RemovalStrings.CloseFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, RemovalStrings.LifecycleCloseFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
         if (SessionsBusy(members) is { } busy)
         {
-            await dialogs.NotifyAsync(title, RemovalStrings.CloseBusy(busy)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, RemovalStrings.LifecycleCloseBusy(busy)).ConfigureAwait(true);
             return;
         }
 
@@ -487,7 +487,7 @@ internal sealed partial class MainWindowViewModel
         // The buffer guards awaited dialogs: check again on the UI thread, which owns every busy source.
         if (SessionsBusy(members) is { } busyAfter)
         {
-            await dialogs.NotifyAsync(title, RemovalStrings.CloseBusy(busyAfter)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, RemovalStrings.LifecycleCloseBusy(busyAfter)).ConfigureAwait(true);
             return;
         }
 
@@ -509,12 +509,12 @@ internal sealed partial class MainWindowViewModel
         {
             if (!await Task.Run(() => projects.CloseAsync(project.Id, CancellationToken.None), CancellationToken.None).ConfigureAwait(true))
             {
-                failure = RemovalStrings.CloseFailed(RemovalStrings.Changed);
+                failure = RemovalStrings.LifecycleCloseFailed(RemovalStrings.LifecycleRemoveChanged);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            failure = RemovalStrings.CloseFailed(exception.Message);
+            failure = RemovalStrings.LifecycleCloseFailed(exception.Message);
         }
         finally
         {
@@ -548,7 +548,7 @@ internal sealed partial class MainWindowViewModel
     {
         if (reasons.Count > 0)
         {
-            message.Add(RemovalStrings.Reasons + "\n" + string.Join("\n", reasons.Select(static r => "• " + r)));
+            message.Add(RemovalStrings.LifecycleRemoveReasons + "\n" + string.Join("\n", reasons.Select(static r => "• " + r)));
         }
 
         if (unmergedForks.Count > 0)
@@ -565,7 +565,7 @@ internal sealed partial class MainWindowViewModel
             return false;
         }
 
-        await dialogs!.NotifyAsync(title, RemovalStrings.Busy(busy)).ConfigureAwait(true);
+        await dialogs!.NotifyAsync(title, RemovalStrings.LifecycleRemoveBusy(busy)).ConfigureAwait(true);
         return true;
     }
 
@@ -596,10 +596,10 @@ internal sealed partial class MainWindowViewModel
         var states = composition.WorkspaceStates;
         if (states.IsOperating(directory))
         {
-            return HandoverStrings.BusyWorkspaceOperating;
+            return HandoverStrings.LifecycleHandoverBusyWorkspaceOperating;
         }
 
-        return states.IsConflicted(directory) ? HandoverStrings.BusyMergeConflict : null;
+        return states.IsConflicted(directory) ? HandoverStrings.LifecycleHandoverBusyMergeConflict : null;
     }
 
     /// <summary>
@@ -660,7 +660,7 @@ internal sealed partial class MainWindowViewModel
         var states = composition.WorkspaceStates;
         if (!states.TryBeginOperation(directory))
         {
-            return (false, RemovalStrings.Busy(HandoverStrings.BusyWorkspaceOperating));
+            return (false, RemovalStrings.LifecycleRemoveBusy(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating));
         }
 
         NotifyTreeCommandStates();
@@ -697,7 +697,7 @@ internal sealed partial class MainWindowViewModel
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             AppLogs.Lifecycle.ZLogWarning($"could not list the removed sessions: {exception.Message}");
-            await NotifyOrReportAsync(RemovalStrings.RestoreTitle, exception.Message).ConfigureAwait(true);
+            await NotifyOrReportAsync(RemovalStrings.LifecycleRestoreTitle, exception.Message).ConfigureAwait(true);
             return [];
         }
     }

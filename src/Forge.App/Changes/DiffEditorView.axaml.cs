@@ -1094,7 +1094,7 @@ internal sealed partial class DiffEditorView : UserControl
                 var header = headerPool.Count > 0 ? headerPool.Pop() : new DiffFileHeader();
                 header.DataContext = item;
                 AutomationProperties.SetAutomationId(header, "diff-file-header");
-                AutomationProperties.SetName(header, Loc.Instance.Format(DiffStrings.FileHeader, item.Path));
+                AutomationProperties.SetName(header, DiffStrings.ChangesDiffFileHeader(item.Path));
                 return header;
             }
 

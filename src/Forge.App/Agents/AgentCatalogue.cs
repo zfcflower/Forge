@@ -82,7 +82,7 @@ internal static class AgentCatalogue
 
     /// <summary>Why the kind cannot drive an agent session, in the user's language; null when it can.</summary>
     public static string? UnavailableReason(AgentDefinition definition) =>
-        definition.ToolNames is not { Count: > 0 } ? AgentSessionStrings.AgentNoTools
-        : definition.ToolNames.Any(IsRootOnlyTool) ? AgentSessionStrings.AgentRootOnlyTools
+        definition.ToolNames is not { Count: > 0 } ? AgentSessionStrings.AgentSessionAgentNoTools
+        : definition.ToolNames.Any(IsRootOnlyTool) ? AgentSessionStrings.AgentSessionAgentRootOnlyTools
         : null;
 }

@@ -73,7 +73,7 @@ internal sealed class ProviderCredentials
     /// </summary>
     public bool HasClaudeLogin() => ClaudeSubscriptionCredentials.LooksSignedIn(claudeCredentialsPath);
 
-    public LocText ClaudeLoginSummary() => ProviderStrings.ClaudeSignedInText();
+    public LocText ClaudeLoginSummary() => ProviderStrings.ProvidersStatusClaudeText();
 
     /// <summary>Reads (and, when close to expiry, refreshes) the Claude access token.</summary>
     public Task<ClaudeSubscription> ReadClaudeAsync(CancellationToken ct) => claude.ReadAsync(ct);
@@ -98,7 +98,7 @@ internal sealed class ProviderCredentials
         var userToken = secrets.Get(CopilotUserTokenReference(providerId));
         if (string.IsNullOrWhiteSpace(userToken))
         {
-            throw new ProviderException(ProviderStrings.CopilotSignInRequiredText().Resolve(), retryable: false);
+            throw new ProviderException(ProviderStrings.ProvidersStatusCopilotSignInText().Resolve(), retryable: false);
         }
 
         var session = await copilot.ExchangeAsync(userToken, ct).ConfigureAwait(false);
@@ -204,7 +204,7 @@ internal sealed class ProviderCredentials
             var bundle = CachedKimiBundle(providerId) ?? ReadStoredKimiBundle(providerId);
             if (bundle is null)
             {
-                throw new ProviderException(ProviderStrings.KimiSignInRequiredText().Resolve(), retryable: false);
+                throw new ProviderException(ProviderStrings.ProvidersStatusKimiSignInText().Resolve(), retryable: false);
             }
 
             if (bundle.IsValidAt(time.GetUtcNow()))
@@ -221,7 +221,7 @@ internal sealed class ProviderCredentials
             {
                 await ForgetRejectedKimiBundleAsync(providerId, bundle.RefreshToken, ct).ConfigureAwait(false);
                 throw new ProviderException(
-                    ProviderStrings.KimiSignInRequiredText().Resolve(),
+                    ProviderStrings.ProvidersStatusKimiSignInText().Resolve(),
                     retryable: false,
                     statusCode: 401);
             }
@@ -406,7 +406,7 @@ internal sealed class ProviderCredentials
             var bundle = CachedXAiBundle(providerId) ?? ReadStoredXAiBundle(providerId);
             if (bundle is null)
             {
-                throw new ProviderException(ProviderStrings.XAiSignInRequiredText().Resolve(), retryable: false);
+                throw new ProviderException(ProviderStrings.ProvidersStatusXaiSignInText().Resolve(), retryable: false);
             }
 
             if (bundle.IsValidAt(time.GetUtcNow()))
@@ -423,7 +423,7 @@ internal sealed class ProviderCredentials
             {
                 await ForgetRejectedXAiBundleAsync(providerId, bundle.RefreshToken, ct).ConfigureAwait(false);
                 throw new ProviderException(
-                    ProviderStrings.XAiSignInRequiredText().Resolve(),
+                    ProviderStrings.ProvidersStatusXaiSignInText().Resolve(),
                     retryable: false,
                     statusCode: 401);
             }
@@ -612,7 +612,7 @@ internal sealed class ProviderCredentials
             var bundle = CachedMetaBundle(providerId) ?? ReadStoredMetaBundle(providerId);
             if (bundle is null)
             {
-                throw new ProviderException(ProviderStrings.MetaSignInRequiredText().Resolve(), retryable: false);
+                throw new ProviderException(ProviderStrings.ProvidersStatusMetaSignInText().Resolve(), retryable: false);
             }
 
             if (bundle.IsValidAt(time.GetUtcNow()))
@@ -629,7 +629,7 @@ internal sealed class ProviderCredentials
             {
                 await ForgetRejectedMetaBundleAsync(providerId, bundle.IdentityToken, ct).ConfigureAwait(false);
                 throw new ProviderException(
-                    ProviderStrings.MetaSignInRequiredText().Resolve(),
+                    ProviderStrings.ProvidersStatusMetaSignInText().Resolve(),
                     retryable: false,
                     statusCode: 401);
             }
@@ -819,7 +819,7 @@ internal sealed class ProviderCredentials
             var bundle = CachedChatGptBundle(providerId) ?? ReadStoredChatGptBundle(providerId);
             if (bundle is null)
             {
-                throw new ProviderException(ProviderStrings.ChatGptSignInRequiredText().Resolve(), retryable: false);
+                throw new ProviderException(ProviderStrings.ProvidersStatusChatGptSignInText().Resolve(), retryable: false);
             }
 
             if (bundle.IsValidAt(time.GetUtcNow()))
@@ -836,7 +836,7 @@ internal sealed class ProviderCredentials
             {
                 await ForgetRejectedChatGptBundleAsync(providerId, bundle.RefreshToken, ct).ConfigureAwait(false);
                 throw new ProviderException(
-                    ProviderStrings.ChatGptSignInRequiredText().Resolve(),
+                    ProviderStrings.ProvidersStatusChatGptSignInText().Resolve(),
                     retryable: false,
                     statusCode: 401);
             }
@@ -1089,7 +1089,7 @@ internal sealed class CredentialedChatProvider : IChatProvider
                 var subscription = await credentials.ReadClaudeAsync(ct).ConfigureAwait(false);
                 if (!subscription.IsSignedIn)
                 {
-                    throw new ProviderException(ProviderStrings.ClaudeSignInRequiredText().Resolve(), retryable: false);
+                    throw new ProviderException(ProviderStrings.ProvidersStatusClaudeSignInText().Resolve(), retryable: false);
                 }
 
                 inner = build(
@@ -1135,7 +1135,7 @@ internal sealed class CredentialedChatProvider : IChatProvider
                 break;
 
             default:
-                throw new ProviderException(ProviderStrings.NoCredentialText().Resolve(), retryable: false);
+                throw new ProviderException(ProviderStrings.ProvidersStatusNoCredentialText().Resolve(), retryable: false);
         }
 
         return inner;

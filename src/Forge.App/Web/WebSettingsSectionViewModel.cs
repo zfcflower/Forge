@@ -142,7 +142,7 @@ internal sealed class WebSettingsSectionViewModel : ObservableObject, IDisposabl
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            StatusText = Loc.Instance[WebStrings.StatusSaveFailed] + ": " + exception.Message;
+            StatusText = WebStrings.WebStatusSaveFailed + ": " + exception.Message;
             return false;
         }
     }
@@ -165,12 +165,12 @@ internal sealed class WebSettingsSectionViewModel : ObservableObject, IDisposabl
             }
 
             OnPropertyChanged(nameof(HasStoredKey));
-            StatusText = Loc.Instance[WebStrings.StatusSaved];
+            StatusText = WebStrings.WebStatusSaved;
             Reload();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            StatusText = Loc.Instance[WebStrings.StatusSaveFailed] + ": " + exception.Message;
+            StatusText = WebStrings.WebStatusSaveFailed + ": " + exception.Message;
         }
     }
 
@@ -180,21 +180,21 @@ internal sealed class WebSettingsSectionViewModel : ObservableObject, IDisposabl
         var backend = services.CreateBackend(settings, apiKeyText);
         if (backend is null)
         {
-            StatusText = Loc.Instance[WebStrings.StatusNotConfigured];
+            StatusText = WebStrings.WebStatusNotConfigured;
             return;
         }
 
-        StatusText = Loc.Instance[WebStrings.StatusTesting];
+        StatusText = WebStrings.WebStatusTesting;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
             var results = await backend.SearchAsync("forge", 1, timeout.Token).ConfigureAwait(true);
-            StatusText = Loc.Instance[WebStrings.StatusTestOk] + ": " + results.Count;
+            StatusText = WebStrings.WebStatusTestOk + ": " + results.Count;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            StatusText = Loc.Instance[WebStrings.StatusTestFailed] + ": " + exception.Message;
+            StatusText = WebStrings.WebStatusTestFailed + ": " + exception.Message;
         }
     }
 
@@ -212,7 +212,7 @@ internal sealed class WebSettingsSectionViewModel : ObservableObject, IDisposabl
 
     private WebBackendOption[] CreateOptions() =>
     [
-        new(null, Loc.Instance[WebStrings.BackendNone], false),
+        new(null, WebStrings.WebBackendNone, false),
         new(WebSettings.Exa, "Exa", services.IsUsable(WebSettings.Exa)),
         new(WebSettings.Tavily, "Tavily", services.IsUsable(WebSettings.Tavily)),
         new(WebSettings.Deepseek, "DeepSeek", services.IsUsable(WebSettings.Deepseek)),

@@ -140,7 +140,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (request.Session.Client?.Capabilities is not ({ SupportsFormatting: true } or { SupportsRangeFormatting: true }))
         {
-            ReportUnsupported(InspectorStrings.EditorLspFeatureFormat);
+            ReportUnsupported(InspectorStrings.Keys.FilesEditorLspFeatureFormat);
             return;
         }
 
@@ -172,13 +172,13 @@ internal sealed partial class FileDocumentViewModel
 
         if (edits is null)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspNoResponse));
+            SetLspStatus(InspectorStrings.FilesEditorLspNoResponseText());
             return;
         }
 
         if (edits.Count == 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspFormatNone));
+            SetLspStatus(InspectorStrings.FilesEditorLspFormatNoneText());
             return;
         }
 
@@ -189,7 +189,7 @@ internal sealed partial class FileDocumentViewModel
             ct).ConfigureAwait(true);
         if (result.Error is null && result.Dropped == 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspFormatApplied, TextFormat.Number(edits.Count)));
+            SetLspStatus(InspectorStrings.FilesEditorLspFormatAppliedText(TextFormat.Number(edits.Count)));
         }
     }
 
@@ -260,7 +260,7 @@ internal sealed partial class FileDocumentViewModel
             if (failures.Count > 0)
             {
                 AppLogs.File.ZLogWarning($"workspace symbols: every server failed: {failures[0]}");
-                SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(failures[0])));
+                SetLspStatus(InspectorStrings.FilesLspUnavailableText(LocText.Literal(failures[0])));
             }
 
             return null;

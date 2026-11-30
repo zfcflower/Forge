@@ -66,10 +66,10 @@ internal sealed partial class ChangesViewModel
 
     public string ScopeLabel => scope switch
     {
-        ChangeScope.All => Loc.Instance[InspectorStrings.ChangesAll],
-        ChangeScope.ByTurn => selectedTurn?.Title ?? Loc.Instance[InspectorStrings.ChangesByTurn],
-        ChangeScope.Commit => selectedCommit?.Subject ?? Loc.Instance[ChangesPickerStrings.CommitsGroup],
-        _ => Loc.Instance[InspectorStrings.ChangesUncommitted],
+        ChangeScope.All => InspectorStrings.ChangesAll,
+        ChangeScope.ByTurn => selectedTurn?.Title ?? InspectorStrings.ChangesByTurn,
+        ChangeScope.Commit => selectedCommit?.Subject ?? ChangesPickerStrings.ChangesPickerCommits,
+        _ => InspectorStrings.ChangesUncommitted,
     };
 
     public string CompareBranchLabel => picker.CompareBranchLabel;

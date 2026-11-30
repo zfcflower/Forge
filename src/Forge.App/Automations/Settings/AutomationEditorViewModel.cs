@@ -90,7 +90,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
     public bool IsNew => original is null;
 
-    public string Title => Loc.Instance[IsNew ? AutomationSettingsStrings.EditorNewTitleKey : AutomationSettingsStrings.EditorEditTitleKey];
+    public string Title => IsNew ? AutomationSettingsStrings.AutomationsSettingsEditorTitleNew : AutomationSettingsStrings.AutomationsSettingsEditorTitleEdit;
 
     public RelayCommand AddTriggerCommand { get; }
 
@@ -109,15 +109,15 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
     public IReadOnlyList<string> ActionOptions { get; } =
     [
-        Loc.Instance[AutomationSettingsStrings.EditorActionPromptKey],
-        Loc.Instance[AutomationSettingsStrings.EditorActionRemindKey],
+        AutomationSettingsStrings.AutomationsSettingsEditorActionPrompt,
+        AutomationSettingsStrings.AutomationsSettingsEditorActionRemind,
     ];
 
     public IReadOnlyList<string> PlacementOptions { get; } =
     [
-        Loc.Instance[AutomationSettingsStrings.EditorPlacementScratchKey],
-        Loc.Instance[AutomationSettingsStrings.EditorPlacementForkKey],
-        Loc.Instance[AutomationSettingsStrings.EditorPlacementScoutKey],
+        AutomationSettingsStrings.AutomationsSettingsEditorPlacementScratch,
+        AutomationSettingsStrings.AutomationsSettingsEditorPlacementFork,
+        AutomationSettingsStrings.AutomationsSettingsEditorPlacementScout,
     ];
 
     public string Name
@@ -218,7 +218,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
     public bool ShowsSession => ShowsPlacement && placementIndex == 2;
 
-    public string PromptLabel => Loc.Instance[actionIndex == 1 ? AutomationSettingsStrings.EditorRemindTextKey : AutomationSettingsStrings.EditorPromptKey];
+    public string PromptLabel => actionIndex == 1 ? AutomationSettingsStrings.AutomationsSettingsEditorRemindText : AutomationSettingsStrings.AutomationsSettingsEditorPrompt;
 
     public bool HasNoTriggers => Triggers.Count == 0;
 
@@ -241,53 +241,53 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
     public bool HasError => Error is { Length: > 0 };
 
-    public string NameLabel => Loc.Instance[AutomationSettingsStrings.EditorNameKey];
+    public string NameLabel => AutomationSettingsStrings.AutomationsSettingsEditorName;
 
-    public string EnabledText => Loc.Instance[AutomationSettingsStrings.EditorEnabledKey];
+    public string EnabledText => AutomationSettingsStrings.AutomationsSettingsEditorEnabled;
 
-    public string ActionLabel => Loc.Instance[AutomationSettingsStrings.EditorActionKey];
+    public string ActionLabel => AutomationSettingsStrings.AutomationsSettingsEditorAction;
 
-    public string TriggersLabel => Loc.Instance[AutomationSettingsStrings.EditorTriggersKey];
+    public string TriggersLabel => AutomationSettingsStrings.AutomationsSettingsEditorTriggers;
 
-    public string AddTriggerText => Loc.Instance[AutomationSettingsStrings.EditorAddTriggerKey];
+    public string AddTriggerText => AutomationSettingsStrings.AutomationsSettingsEditorAddTrigger;
 
-    public string NoTriggersText => Loc.Instance[AutomationSettingsStrings.EditorNoTriggersKey];
+    public string NoTriggersText => AutomationSettingsStrings.AutomationsSettingsEditorNoTriggers;
 
-    public string IntervalLabel => Loc.Instance[AutomationSettingsStrings.EditorIntervalKey];
+    public string IntervalLabel => AutomationSettingsStrings.AutomationsSettingsEditorInterval;
 
-    public string MinuteLabel => Loc.Instance[AutomationSettingsStrings.EditorMinuteKey];
+    public string MinuteLabel => AutomationSettingsStrings.AutomationsSettingsEditorMinute;
 
-    public string TimesLabel => Loc.Instance[AutomationSettingsStrings.EditorTimesKey];
+    public string TimesLabel => AutomationSettingsStrings.AutomationsSettingsEditorTimes;
 
-    public string TimesHint => Loc.Instance[AutomationSettingsStrings.EditorTimesHintKey];
+    public string TimesHint => AutomationSettingsStrings.AutomationsSettingsEditorTimesHint;
 
-    public string DaysLabel => Loc.Instance[AutomationSettingsStrings.EditorDaysKey];
+    public string DaysLabel => AutomationSettingsStrings.AutomationsSettingsEditorDays;
 
-    public string CronLabel => Loc.Instance[AutomationSettingsStrings.EditorCronKey];
+    public string CronLabel => AutomationSettingsStrings.AutomationsSettingsEditorCron;
 
-    public string CronHint => Loc.Instance[AutomationSettingsStrings.EditorCronHintKey];
+    public string CronHint => AutomationSettingsStrings.AutomationsSettingsEditorCronHint;
 
-    public string PreviewLabel => Loc.Instance[AutomationSettingsStrings.EditorPreviewKey];
+    public string PreviewLabel => AutomationSettingsStrings.AutomationsSettingsEditorPreview;
 
-    public string PreviewNoneText => Loc.Instance[AutomationSettingsStrings.EditorPreviewNoneKey];
+    public string PreviewNoneText => AutomationSettingsStrings.AutomationsSettingsEditorPreviewNone;
 
-    public string PlacementLabel => Loc.Instance[AutomationSettingsStrings.EditorPlacementKey];
+    public string PlacementLabel => AutomationSettingsStrings.AutomationsSettingsEditorPlacement;
 
-    public string ReadOnlyToolsText => Loc.Instance[AutomationSettingsStrings.EditorReadOnlyToolsKey];
+    public string ReadOnlyToolsText => AutomationSettingsStrings.AutomationsSettingsEditorReadOnlyTools;
 
-    public string ProjectLabel => Loc.Instance[AutomationSettingsStrings.EditorProjectKey];
+    public string ProjectLabel => AutomationSettingsStrings.AutomationsSettingsEditorProject;
 
-    public string SessionLabel => Loc.Instance[AutomationSettingsStrings.EditorSessionKey];
+    public string SessionLabel => AutomationSettingsStrings.AutomationsSettingsEditorSession;
 
-    public string ModelLabel => Loc.Instance[AutomationSettingsStrings.EditorModelKey];
+    public string ModelLabel => AutomationSettingsStrings.AutomationsSettingsEditorModel;
 
-    public string ProviderLabel => Loc.Instance[AutomationSettingsStrings.EditorProviderKey];
+    public string ProviderLabel => AutomationSettingsStrings.AutomationsSettingsEditorProvider;
 
-    public string CatchUpText => Loc.Instance[AutomationSettingsStrings.EditorCatchUpKey];
+    public string CatchUpText => AutomationSettingsStrings.AutomationsSettingsEditorCatchUp;
 
-    public string SaveText => Loc.Instance[AutomationSettingsStrings.EditorSaveKey];
+    public string SaveText => AutomationSettingsStrings.AutomationsSettingsEditorSave;
 
-    public string CancelText => Loc.Instance[AutomationSettingsStrings.EditorCancelKey];
+    public string CancelText => AutomationSettingsStrings.AutomationsSettingsEditorCancel;
 
     /// <summary>Adds an empty daily trigger row.</summary>
     public void AddTrigger()
@@ -349,7 +349,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
         var trimmedName = Name.Trim();
         if (trimmedName.Length == 0)
         {
-            Error = loc[AutomationSettingsStrings.ErrNeedNameKey];
+            Error = loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedName];
             return null;
         }
 
@@ -359,14 +359,14 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
             var (trigger, triggerError) = Triggers[i].TryBuild();
             if (trigger is null)
             {
-                Error = loc.Format(AutomationSettingsStrings.ErrTriggerKey, (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), triggerError);
+                Error = loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsErrorTrigger, (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), triggerError);
                 return null;
             }
 
             var checkedPreview = preview(trigger, 1);
             if (checkedPreview.Error is { Length: > 0 })
             {
-                Error = loc.Format(AutomationSettingsStrings.ErrTriggerKey, (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), checkedPreview.Error);
+                Error = loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsErrorTrigger, (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), checkedPreview.Error);
                 return null;
             }
 
@@ -376,7 +376,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
         var remind = ActionIndex == 1;
         if (Prompt.Trim().Length == 0)
         {
-            Error = loc[AutomationSettingsStrings.ErrNeedPromptKey];
+            Error = loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedPrompt];
             return null;
         }
 
@@ -388,13 +388,13 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
         };
         if (placement == AutomationPlacement.FixedFork && SelectedProject is null)
         {
-            Error = loc[AutomationSettingsStrings.ErrNeedProjectKey];
+            Error = loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedProject];
             return null;
         }
 
         if (placement == AutomationPlacement.Scout && SelectedSession is null)
         {
-            Error = loc[AutomationSettingsStrings.ErrNeedSessionKey];
+            Error = loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedSession];
             return null;
         }
 
@@ -447,7 +447,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
         }
         catch (Exception exception)
         {
-            Error = Loc.Instance.Format(AutomationSettingsStrings.EditorSaveFailedKey, exception.Message);
+            Error = AutomationSettingsStrings.AutomationsSettingsEditorSaveFailed(exception.Message);
             return false;
         }
         finally

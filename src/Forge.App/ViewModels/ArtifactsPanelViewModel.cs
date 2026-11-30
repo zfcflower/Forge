@@ -119,15 +119,15 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
 
     public bool IsThisSession => !AllSessions;
 
-    public string ThisSessionName => InspectorStrings.ArtifactsThisSession;
+    public string ThisSessionName => InspectorStrings.ArtifactsScopeThis;
 
-    public string AllSessionsName => InspectorStrings.ArtifactsAllSessions;
+    public string AllSessionsName => InspectorStrings.ArtifactsScopeAll;
 
     /// <summary>The icon's name is the contract: <c>Eye Tracking On</c> while the unnamed files are hidden, <c>Eye Tracking Off</c>
     /// while they show — the same two strings in either language.</summary>
     public string EyeName => HideUnnamed ? InspectorStrings.ArtifactsEyeOn : InspectorStrings.ArtifactsEyeOff;
 
-    public string EyeTip => HideUnnamed ? InspectorStrings.ArtifactsShowUnnamed : InspectorStrings.ArtifactsHideUnnamed;
+    public string EyeTip => HideUnnamed ? InspectorStrings.ArtifactsEyeShow : InspectorStrings.ArtifactsEyeHide;
 
     /// <summary>The 本次会话 badge: the files this worktree's context folder holds, with the eye applied like the tree.</summary>
     public int ThisSessionCount => thisSessionCount;

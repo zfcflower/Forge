@@ -22,9 +22,6 @@ internal enum OnboardingStep
     Notifications = 2,
 }
 
-/// <summary>One choice of the language step: the stored value plus its label in both languages (never translated twice).</summary>
-internal sealed record OnboardingLanguageOption(UiLanguage Language, string Label);
-
 /// <summary>
 /// The first-run wizard: language, provider, notification permission. It edits the live preferences directly (so a language
 /// choice applies at once and survives a skip), reads the provider catalogue for its status line and asks
@@ -45,8 +42,8 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     /// <summary>The thread the wizard was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
 
-    /// <summary>The language choices, rebuilt on a language switch because the labels (and the system resolution) follow it.</summary>
-    private OnboardingLanguageOption[] languages = BuildLanguages();
+    /// <summary>The language choices, shared with the settings section so the two lists cannot drift.</summary>
+    private readonly LanguagePicker languagePicker;
 
     private OnboardingStep step = OnboardingStep.Language;
 
@@ -88,11 +85,11 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         providers.Changed += OnProvidersChanged;
 
         // The wizard's own texts are resolved per access, so a switch only needs the properties re-raised.
+        languagePicker = new LanguagePicker(preferences);
         Loc.Instance.LanguageChanged += OnLanguageChanged;
 
         // The selection itself can change without a language switch ("follow the system" while the system already
         // resolves to the language on screen), so the radio group refreshes from the preference, not from Loc.
-        preferences.PropertyChanged += OnPreferencesChanged;
     }
 
     /// <summary>Raised once: the wizard was finished or skipped; the shell records that and closes the overlay.</summary>
@@ -118,86 +115,27 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     /// <summary>The heading of the current step, in the current language.</summary>
     public string StepTitle => step switch
     {
-        OnboardingStep.Language => OnboardingStrings.LanguageTitle,
-        OnboardingStep.Provider => OnboardingStrings.ProviderTitle,
-        _ => OnboardingStrings.NotificationsTitle,
+        OnboardingStep.Language => OnboardingStrings.OnboardingLanguageTitle,
+        OnboardingStep.Provider => OnboardingStrings.OnboardingProviderTitle,
+        _ => OnboardingStrings.OnboardingNotificationsTitle,
     };
 
     /// <summary>The one sentence under the heading that says what the step is for.</summary>
     public string StepIntro => step switch
     {
-        OnboardingStep.Language => OnboardingStrings.LanguageIntro,
-        OnboardingStep.Provider => OnboardingStrings.ProviderIntro,
-        _ => OnboardingStrings.NotificationsIntro,
+        OnboardingStep.Language => OnboardingStrings.OnboardingLanguageIntro,
+        OnboardingStep.Provider => OnboardingStrings.OnboardingProviderIntro,
+        _ => OnboardingStrings.OnboardingNotificationsIntro,
     };
 
     /// <summary>The counter above the heading, "step 2 of 3"; re-read on every access so a switch re-renders it.</summary>
     public string StepCaption => OnboardingStrings.StepCaption(StepNumber, StepCount);
 
-    /// <summary>The language choices, in a fixed order; the first label says which language "follow the system" resolves to.</summary>
-    public IReadOnlyList<OnboardingLanguageOption> Languages => languages;
-
-    /// <summary>The chosen language; writes the live preference, so the wizard itself re-renders in it.</summary>
-    public OnboardingLanguageOption SelectedLanguage
-    {
-        get
-        {
-            foreach (var option in languages)
-            {
-                if (option.Language == preferences.Language)
-                {
-                    return option;
-                }
-            }
-
-            // Unreachable while the three choices cover the enum; a value the table does not know falls back to "system",
-            // which is also what an unreadable preference means.
-            return languages[0];
-        }
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            if (preferences.Language == value.Language)
-            {
-                return;
-            }
-
-            // UI thread only: the setter raises PropertyChanged, which the composition root turns into a Loc update and
-            // the store turns into a debounced file write. Loc is not touched here — the root pushes the preference.
-            preferences.Language = value.Language;
-            RaiseSelection();
-        }
-    }
-
-    /// <summary>True when the UI follows the system language; checking it selects <see cref="UiLanguage.System"/>.</summary>
-    public bool IsSystemLanguage
-    {
-        get => preferences.Language == UiLanguage.System;
-        set => Select(UiLanguage.System, value);
-    }
-
-    /// <summary>True when the UI is Chinese; checking it selects <see cref="UiLanguage.Chinese"/>.</summary>
-    public bool IsChineseLanguage
-    {
-        get => preferences.Language == UiLanguage.Chinese;
-        set => Select(UiLanguage.Chinese, value);
-    }
-
-    /// <summary>True when the UI is English; checking it selects <see cref="UiLanguage.English"/>.</summary>
-    public bool IsEnglishLanguage
-    {
-        get => preferences.Language == UiLanguage.English;
-        set => Select(UiLanguage.English, value);
-    }
-
-    /// <summary>The "follow system" choice as the wizard words it: the choice plus the language it currently resolves to.</summary>
-    public string SystemLanguageText => languages[0].Label;
-
-    /// <summary>The name of the Chinese language, the way the language section names it.</summary>
-    public string ChineseLanguageText => languages[1].Label;
-
-    /// <summary>The name of the English language, the way the language section names it.</summary>
-    public string EnglishLanguageText => languages[2].Label;
+    /// <summary>
+    /// "Follow the system" first, then every shipped language. Checking one writes the live preference, so the wizard
+    /// itself re-renders in the chosen language.
+    /// </summary>
+    public IReadOnlyList<LanguageChoice> Languages => languagePicker.Choices;
 
     /// <summary>One sentence about the provider catalogue: connected (with the default model) or not yet.</summary>
     public string ProviderStatus => providers.Catalog.StatusText.Resolve();
@@ -209,7 +147,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
 
     /// <summary>One sentence about the OS notification permission, in the current language.</summary>
     public string NotificationState => guide is null
-        ? OnboardingStrings.NotificationsNoGuide
+        ? OnboardingStrings.OnboardingNotificationsNoGuide
         : NotificationPermissionTexts.StateText(permission);
 
     /// <summary>Whether the platform has a notification switch to open at all.</summary>
@@ -241,7 +179,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     public bool IsLastStep => step == OnboardingStep.Notifications;
 
     /// <summary>The primary button's text: "Next" or, on the last step, "Done".</summary>
-    public string NextText => IsLastStep ? OnboardingStrings.Done : OnboardingStrings.Next;
+    public string NextText => IsLastStep ? OnboardingStrings.OnboardingDone : OnboardingStrings.OnboardingNext;
 
     /// <summary>
     /// Re-reads what the current step shows (the permission, the provider catalogue); never throws for a failed read. The
@@ -293,7 +231,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         disposed = true;
         providers.Changed -= OnProvidersChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        preferences.PropertyChanged -= OnPreferencesChanged;
+        languagePicker.Dispose();
         refresh.Cancel();
         refresh.Dispose();
     }
@@ -334,29 +272,6 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         refresh.Dispose();
         refresh = new CancellationTokenSource();
         _ = RefreshAsync(refresh.Token);
-    }
-
-    /// <summary>
-    /// A radio button that became unchecked must not write the preference — only the checked one is the choice. The
-    /// labels stay <see cref="Languages"/>'s own, so the group and the list cannot drift apart.
-    /// </summary>
-    private void Select(UiLanguage language, bool isChecked)
-    {
-        if (!isChecked || preferences.Language == language)
-        {
-            return;
-        }
-
-        preferences.Language = language;
-        RaiseSelection();
-    }
-
-    private void RaiseSelection()
-    {
-        OnPropertyChanged(nameof(SelectedLanguage));
-        OnPropertyChanged(nameof(IsSystemLanguage));
-        OnPropertyChanged(nameof(IsChineseLanguage));
-        OnPropertyChanged(nameof(IsEnglishLanguage));
     }
 
     private void RaiseStep()
@@ -416,7 +331,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
 
         if (!opened)
         {
-            SetNotificationHint(OnboardingStrings.NotificationsHint);
+            SetNotificationHint(OnboardingStrings.OnboardingNotificationsHint);
         }
 
         await RefreshAsync(ct).ConfigureAwait(true);
@@ -470,12 +385,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        languages = BuildLanguages();
         OnPropertyChanged(nameof(Languages));
-        OnPropertyChanged(nameof(SelectedLanguage));
-        OnPropertyChanged(nameof(SystemLanguageText));
-        OnPropertyChanged(nameof(ChineseLanguageText));
-        OnPropertyChanged(nameof(EnglishLanguageText));
         OnPropertyChanged(nameof(StepTitle));
         OnPropertyChanged(nameof(StepIntro));
         OnPropertyChanged(nameof(StepCaption));
@@ -483,31 +393,6 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(ProviderStatus));
         OnPropertyChanged(nameof(NotificationState));
         OnPropertyChanged(nameof(NotificationHint));
-    }
-
-    /// <summary>The preference changed without the language switching (or while this view model was not the writer).</summary>
-    private void OnPreferencesChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (string.Equals(e.PropertyName, nameof(AppPreferences.Language), StringComparison.Ordinal))
-        {
-            RaiseSelection();
-        }
-    }
-
-    /// <summary>
-    /// The three choices: "follow the system" (with the language it currently resolves to, taken from
-    /// <see cref="Loc.SystemLanguage"/> — the single place that resolves it), then Chinese and English named the way the
-    /// language section names them, so somebody who cannot read the current UI language can still find their own.
-    /// </summary>
-    private static OnboardingLanguageOption[] BuildLanguages()
-    {
-        var resolved = Loc.SystemLanguage == UiLanguage.Chinese ? LanguageStrings.ChineseName : LanguageStrings.EnglishName;
-        return
-        [
-            new(UiLanguage.System, LanguageStrings.SystemResolvedText(resolved)),
-            new(UiLanguage.Chinese, LanguageStrings.ChineseName),
-            new(UiLanguage.English, LanguageStrings.EnglishName),
-        ];
     }
 
     private static void ReportFailure(Exception exception) =>

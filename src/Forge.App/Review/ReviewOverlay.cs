@@ -474,14 +474,14 @@ internal sealed class ReviewOverlay : IDisposable
     private void RefreshTexts()
     {
         var loc = Loc.Instance;
-        ui.SaveButton.Content = loc[ReviewStrings.Save];
-        ui.SendButton.Content = loc[ReviewStrings.Send];
-        ui.CancelButton.Content = loc[ReviewStrings.Cancel];
-        ui.DeleteButton.Content = loc[ReviewStrings.Delete];
-        ui.BodyBox.PlaceholderText = loc[ReviewStrings.Placeholder];
-        ToolTip.SetTip(ui.Icon, loc[ReviewStrings.AddComment]);
-        AutomationProperties.SetName(ui.Icon, loc[ReviewStrings.AddComment]);
-        var send = loc.Format(ReviewStrings.SendFile, TextFormat.Number(controller?.Drafts.Count ?? 0));
+        ui.SaveButton.Content = loc[ReviewStrings.Keys.ReviewEditorSave];
+        ui.SendButton.Content = loc[ReviewStrings.Keys.ReviewEditorSend];
+        ui.CancelButton.Content = loc[ReviewStrings.Keys.ReviewEditorCancel];
+        ui.DeleteButton.Content = loc[ReviewStrings.Keys.ReviewEditorDelete];
+        ui.BodyBox.PlaceholderText = loc[ReviewStrings.Keys.ReviewEditorPlaceholder];
+        ToolTip.SetTip(ui.Icon, loc[ReviewStrings.Keys.ReviewEditorAdd]);
+        AutomationProperties.SetName(ui.Icon, loc[ReviewStrings.Keys.ReviewEditorAdd]);
+        var send = loc.Format(ReviewStrings.Keys.ReviewEditorSendFile, TextFormat.Number(controller?.Drafts.Count ?? 0));
         ToolTip.SetTip(ui.SendAllButton, send);
         AutomationProperties.SetName(ui.SendAllButton, send);
     }
@@ -501,7 +501,7 @@ internal sealed class ReviewOverlay : IDisposable
         ui.DeleteButton.IsVisible = draft.Id != 0;
         ui.DeleteButton.IsEnabled = controller is { CanCompose: true, IsBusy: false };
         ui.CancelButton.IsEnabled = !controller.IsBusy;
-        var status = lost ? Loc.Instance[ReviewStrings.Lost] : controller.Status.Resolve();
+        var status = lost ? ReviewStrings.ReviewEditorLost : controller.Status.Resolve();
         ui.ComposerStatus.Text = status;
         ui.ComposerStatus.IsVisible = !string.IsNullOrEmpty(status);
         var (start, end) = draft.TryGetLines(out var s, out var e) ? (s, e) : (draft.StoredStart, draft.StoredEnd);

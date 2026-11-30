@@ -117,7 +117,7 @@ internal static class AutomationComposition
         AutomationUiBridge bridge) =>
         new(
             SettingsSectionIds.Automations,
-            AutomationSettingsStrings.SectionTitleKey,
+            AutomationSettingsStrings.Keys.AutomationsSettingsSectionTitle,
             SettingsSectionIds.AutomationsOrder,
             new AutomationsSettingsViewModel(
                 service.Engine,

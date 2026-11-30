@@ -47,7 +47,7 @@ public sealed class BottomGroupChromeTests
         layout.ToggleMinimize(layout.BottomTabs);
         SharedUi.Settle(window);
         Assert.True(EmptyText(chrome).IsVisible);
-        Assert.Equal(ShellStrings.BottomGroupEmpty, EmptyText(chrome).Text);
+        Assert.Equal(ShellStrings.WorkbenchBottomGroupEmpty, EmptyText(chrome).Text);
 
         // Minimizing again puts the body away with its text.
         layout.ToggleMinimize(layout.BottomTabs);

@@ -21,7 +21,7 @@ internal sealed class PaletteSettingsSectionViewModel : NotifyingObject
     }
 
     /// <summary>The section's heading; the settings page reads it as a <see cref="Loc"/> key.</summary>
-    public static string SectionTitle => PaletteStrings.SettingsTitle;
+    public static string SectionTitle => PaletteStrings.Keys.PaletteSettingsTitle;
 
     /// <summary>Rows one source may list; the preference clamps it, and the bounds are what the editor allows.</summary>
     public int ResultLimit

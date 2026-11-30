@@ -19,13 +19,13 @@ internal sealed class MergePullRequestDialogViewModel : ObservableObject
 
     public PullRequestMergeRequest Request { get; }
 
-    public string Title => Loc.Instance.Format(GitStrings.ShipMergeDialogTitle, Request.BaseBranch);
+    public string Title => GitStrings.GitShipMergeDialogTitle(Request.BaseBranch);
 
-    public string Body => Loc.Instance.Format(GitStrings.ShipMergeDialogBody, Request.HeadBranch);
+    public string Body => GitStrings.GitShipMergeDialogBody(Request.HeadBranch);
 
-    public string DeleteLabel => Loc.Instance.Format(GitStrings.ShipMergeDialogDelete, Request.HeadBranch);
+    public string DeleteLabel => GitStrings.GitShipMergeDialogDelete(Request.HeadBranch);
 
-    public string GoLabel => Loc.Instance[GitStrings.ShipMergeDialogGo];
+    public string GoLabel => GitStrings.GitShipMergeDialogGo;
 
     /// <summary>
     /// Three radio rows over one backing value: the picked one is the strategy the merge will use. Setting a row to true

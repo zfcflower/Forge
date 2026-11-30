@@ -105,13 +105,13 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
     /// <summary>Opens the artifact the receipt points at in the preview tab.</summary>
     public RelayCommand OpenReportCommand { get; }
 
-    public string OpenReportLabel => AgentSessionStrings.ReplyOpenReport;
+    public string OpenReportLabel => AgentSessionStrings.AgentSessionReplyOpenReport;
 
     public DateTimeOffset At { get; }
 
     public string Time => At.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
-    public string CopyLabel => AgentSessionStrings.ReplyCopy;
+    public string CopyLabel => AgentSessionStrings.AgentSessionReplyCopy;
 
     /// <summary>Whether <paramref name="text"/> is a receipt (the fixed marker is the only test).</summary>
     public static bool IsReply(string? text) =>

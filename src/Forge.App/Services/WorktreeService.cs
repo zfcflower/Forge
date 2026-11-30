@@ -153,7 +153,7 @@ internal sealed class WorktreeService
         if (!init.Success)
         {
             throw new GitException(
-                ShellStrings.GitInitFailed(init.StandardError.Trim()).Resolve(),
+                ShellStrings.DiagGitInitFailedText(init.StandardError.Trim()).Resolve(),
                 ["init"],
                 init.ExitCode,
                 init.StandardError);

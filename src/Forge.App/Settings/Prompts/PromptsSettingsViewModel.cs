@@ -121,21 +121,21 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
         set => SetFilter(value, PromptFilter.Custom);
     }
 
-    public string Title => Loc.Instance[PromptsStrings.SectionTitleKey];
+    public string Title => PromptsStrings.PromptsSectionTitle;
 
-    public string Hint => Loc.Instance[PromptsStrings.HintKey];
+    public string Hint => PromptsStrings.PromptsHint;
 
-    public string FilterAllText => Loc.Instance[PromptsStrings.FilterAllKey];
+    public string FilterAllText => PromptsStrings.PromptsFilterAll;
 
-    public string FilterBuiltInText => Loc.Instance[PromptsStrings.FilterBuiltInKey];
+    public string FilterBuiltInText => PromptsStrings.PromptsFilterBuiltIn;
 
-    public string FilterCustomText => Loc.Instance[PromptsStrings.FilterCustomKey];
+    public string FilterCustomText => PromptsStrings.PromptsFilterCustom;
 
-    public string NewText => Loc.Instance[PromptsStrings.NewKey];
+    public string NewText => PromptsStrings.PromptsEditorNew;
 
-    public string EmptyText => Loc.Instance[PromptsStrings.EmptyKey];
+    public string EmptyText => PromptsStrings.PromptsListEmpty;
 
-    public string SelectHint => Loc.Instance[PromptsStrings.SelectHintKey];
+    public string SelectHint => PromptsStrings.PromptsEditorSelectHint;
 
     /// <summary>Re-reads the listing when the section is shown; fire-and-forget (see <see cref="ReloadAsync"/>).</summary>
     public void Reload() => _ = ReloadAsync();
@@ -155,7 +155,7 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
         {
             AppLogs.Prompts.ZLogWarning($"list failed: {exception.Message}");
             found = [];
-            problem = Loc.Instance.Format(PromptsStrings.MsgFailedKey, exception.Message);
+            problem = PromptsStrings.PromptsMessageFailed(exception.Message);
         }
 
         if (disposed || version != reloadVersion)
@@ -203,7 +203,7 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
 
         discardArmed = true;
         discardTarget = target;
-        editor.ShowWarning(Loc.Instance[PromptsStrings.MsgUnsavedKey]);
+        editor.ShowWarning(PromptsStrings.PromptsMessageUnsaved);
         return false;
     }
 
@@ -270,7 +270,7 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
         {
             if (!disposed && version == openVersion)
             {
-                ListProblem = Loc.Instance.Format(PromptsStrings.MsgFailedKey, exception.Message);
+                ListProblem = PromptsStrings.PromptsMessageFailed(exception.Message);
             }
 
             return;
@@ -286,7 +286,7 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
             // Deleted between the listing and now.
             SetSelection(null);
             Editor = null;
-            ListProblem = Loc.Instance[PromptsStrings.MsgGoneKey];
+            ListProblem = PromptsStrings.PromptsMessageGone;
             await ReloadAsync().ConfigureAwait(true);
             return;
         }
@@ -367,9 +367,9 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
         }
 
         Groups.Clear();
-        AddGroup(PromptTemplateKind.Command, PromptsStrings.GroupCommandsKey);
-        AddGroup(PromptTemplateKind.Agent, PromptsStrings.GroupAgentsKey);
-        AddGroup(PromptTemplateKind.Slot, PromptsStrings.GroupSlotsKey);
+        AddGroup(PromptTemplateKind.Command, PromptsStrings.Keys.PromptsGroupCommands);
+        AddGroup(PromptTemplateKind.Agent, PromptsStrings.Keys.PromptsGroupAgents);
+        AddGroup(PromptTemplateKind.Slot, PromptsStrings.Keys.PromptsGroupSlots);
         OnPropertyChanged(nameof(HasRows));
         OnPropertyChanged(nameof(IsEmpty));
     }

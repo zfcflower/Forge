@@ -129,9 +129,9 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
     public bool HasServers => Servers.Count > 0;
 
     /// <summary>Resolved in the current language at bind time; refreshed on a language switch.</summary>
-    public string Hint => McpSettingsStrings.PageHint;
+    public string Hint => McpSettingsStrings.SettingsMcpPageHint;
 
-    public string EmptyText => McpSettingsStrings.PageEmpty;
+    public string EmptyText => McpSettingsStrings.SettingsMcpPageEmpty;
 
     /// <summary>The last action's result; empty means nothing to report.</summary>
     public string StatusText => statusText;
@@ -277,7 +277,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
     {
         if (disposed || !CanApply || this.services is not { } services)
         {
-            ShowError(McpSettingsStrings.StatusUnavailable);
+            ShowError(McpSettingsStrings.SettingsMcpStatusUnavailable);
             return;
         }
 
@@ -304,7 +304,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        ShowStatus(McpSettingsStrings.StatusReloaded, isError: false);
+        ShowStatus(McpSettingsStrings.SettingsMcpStatusReloaded, isError: false);
         QueueRefresh();
     }
 
@@ -365,7 +365,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(StatusIsError));
     }
 
-    internal void ShowError(string message) => ShowStatus(McpSettingsStrings.StatusError(message), isError: true);
+    internal void ShowError(string message) => ShowStatus(McpSettingsStrings.SettingsMcpStatusError(message), isError: true);
 
     internal void ClearStatus()
     {
@@ -492,7 +492,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
         if (services is null)
         {
             var problem = this.problem.Resolve();
-            ShowStatus(problem.Length > 0 ? problem : McpSettingsStrings.StatusUnavailable, isError: true);
+            ShowStatus(problem.Length > 0 ? problem : McpSettingsStrings.SettingsMcpStatusUnavailable, isError: true);
             return false;
         }
 
@@ -586,7 +586,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
 
         foreach (var (name, source) in keptServers)
         {
-            diagnostics.Add(McpSettingsStrings.DiagnosticKeptServer(name, source));
+            diagnostics.Add(McpSettingsStrings.SettingsMcpDiagKeptServer(name, source));
         }
 
         var globals = new HashSet<string>(StringComparer.Ordinal);
@@ -664,7 +664,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
     {
         if (this.services is not { } services)
         {
-            ShowError(McpSettingsStrings.StatusUnavailable);
+            ShowError(McpSettingsStrings.SettingsMcpStatusUnavailable);
             return;
         }
 
@@ -705,13 +705,13 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
         current.RefreshIssues();
         if (entry.Validate().Count > 0 || current.HasIssues)
         {
-            ShowError(McpSettingsStrings.EditorInvalid);
+            ShowError(McpSettingsStrings.SettingsMcpEditorInvalid);
             return;
         }
 
         if (this.services is not { } services)
         {
-            ShowError(McpSettingsStrings.StatusUnavailable);
+            ShowError(McpSettingsStrings.SettingsMcpStatusUnavailable);
             return;
         }
 
@@ -745,7 +745,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
         }
 
         CloseEditor();
-        ShowStatus(McpSettingsStrings.StatusSaved, isError: false);
+        ShowStatus(McpSettingsStrings.SettingsMcpStatusSaved, isError: false);
         QueueRefresh();
     }
 
@@ -829,7 +829,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
 
         if (this.services is not { } services)
         {
-            ShowError(McpSettingsStrings.StatusUnavailable);
+            ShowError(McpSettingsStrings.SettingsMcpStatusUnavailable);
             return;
         }
 
@@ -874,10 +874,9 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
         importCandidates = candidates;
         AttachImportCandidates();
         importProblemText = scan.Missing.Count == ImportSources.Length
-            ? McpSettingsStrings.ImportSourceMissing(
-                string.Join(Environment.NewLine, ImportSources.Select(static source => source.FilePath)))
+            ? McpSettingsStrings.SettingsMcpImportSourceMissing(                string.Join(Environment.NewLine, ImportSources.Select(static source => source.FilePath)))
             : scan.Problem is { Length: > 0 } problem
-                ? McpSettingsStrings.ImportSourceError(problem)
+                ? McpSettingsStrings.SettingsMcpImportSourceError(problem)
                 : null;
         importToProject = false;
         importOpen = true;
@@ -953,7 +952,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
 
         if (selected.Count == 0)
         {
-            ShowError(McpSettingsStrings.ImportNoneSelected);
+            ShowError(McpSettingsStrings.SettingsMcpImportNoneSelected);
             return;
         }
 

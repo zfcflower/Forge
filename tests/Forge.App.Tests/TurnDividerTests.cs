@@ -254,7 +254,7 @@ public sealed class TurnDividerTests
     }
 
     private static Forge.App.Localization.LocText Stopped() =>
-        Forge.App.Localization.SessionStrings.Stopped;
+        SessionStrings.SessionStoppedText();
 
     // ---------------------------------------------------------------- replay seeding
 

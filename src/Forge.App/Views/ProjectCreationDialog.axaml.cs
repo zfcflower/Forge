@@ -84,7 +84,7 @@ internal partial class ProjectCreationDialog : Window
         try
         {
             var folders = await top.StorageProvider.OpenFolderPickerAsync(
-                new FolderPickerOpenOptions { Title = ProjectCreationStrings.PickerTitle, AllowMultiple = false });
+                new FolderPickerOpenOptions { Title = ProjectCreationStrings.ProjectCreatePickerTitle, AllowMultiple = false });
             if (folders.Count > 0)
             {
                 model.ParentDirectory = folders[0].Path.LocalPath;
