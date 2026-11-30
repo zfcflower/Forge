@@ -1,4 +1,5 @@
 using Forge.Core.Storage;
+using Forge.IO;
 using Microsoft.Data.Sqlite;
 
 namespace Forge.App.Tests;
@@ -17,8 +18,13 @@ internal static class TempDirectories
     private static readonly Lock Gate = new();
     private static readonly Dictionary<string, List<IDisposable>> Owned = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Creates a scratch directory named <paramref name="prefix"/> plus a random suffix.</summary>
-    internal static string Create(string prefix) => Directory.CreateTempSubdirectory(prefix).FullName;
+    /// <summary>
+    /// Creates a scratch directory named <paramref name="prefix"/> plus a random suffix, and hands back its real path: the
+    /// tools resolve links before they report or key a path (on macOS the temp root is <c>/var</c>, a link to <c>/private/var</c>),
+    /// so a test that compares against what a tool produced has to hold the path the tool would.
+    /// </summary>
+    internal static string Create(string prefix) =>
+        WorkspacePath.ResolveRealPath(Directory.CreateTempSubdirectory(prefix).FullName);
 
     /// <summary>A session store on <paramref name="directory"/>, closed by <see cref="Delete"/>.</summary>
     internal static SqliteSessionStore Sessions(string directory) => Own(directory, new SqliteSessionStore(directory));

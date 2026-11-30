@@ -54,7 +54,7 @@ public sealed class LanguageServerSetupTests : IDisposable
     public void Only_the_Roslyn_server_is_recognised_as_needing_a_workspace_to_be_opened()
     {
         Assert.True(RoslynWorkspace.IsRoslyn(new LanguageServerLaunch("dotnet", [@"C:\x\.roslyn\Microsoft.CodeAnalysis.LanguageServer.dll", "--stdio"])));
-        Assert.True(RoslynWorkspace.IsRoslyn(new LanguageServerLaunch(@"C:\tools\roslyn-language-server.exe", ["--stdio"])));
+        Assert.True(RoslynWorkspace.IsRoslyn(new LanguageServerLaunch(Path.Combine("tools", "roslyn-language-server.exe"), ["--stdio"])));
         Assert.False(RoslynWorkspace.IsRoslyn(new LanguageServerLaunch("csharp-ls")));
         Assert.False(RoslynWorkspace.IsRoslyn(new LanguageServerLaunch("node", ["jsonServerMain.js"])));
     }
