@@ -61,8 +61,13 @@ public sealed class FindToolOutputTests : IDisposable
         Make("b.md");
         Make("c.md");
 
-        Assert.Equal(
-            "a.md\nb.md\n… (truncated: showing 2 of 3 entries; raise limit or narrow pattern)",
-            await FindAsync(("pattern", "*.md"), ("limit", 2)));
+        var lines = (await FindAsync(("pattern", "*.md"), ("limit", 2))).Split('\n');
+
+        // Which two of the three come first is the file system's walk order, not the tool's promise (its description says
+        // "in walk order"): the truncated listing showing two of them, naming the total and telling how to see the rest is.
+        Assert.Equal(3, lines.Length);
+        Assert.Equal(2, lines[..2].Distinct(StringComparer.Ordinal).Count());
+        Assert.All(lines[..2], line => Assert.Contains(line, new[] { "a.md", "b.md", "c.md" }));
+        Assert.Equal("… (truncated: showing 2 of 3 entries; raise limit or narrow pattern)", lines[2]);
     }
 }

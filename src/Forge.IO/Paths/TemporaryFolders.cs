@@ -96,9 +96,22 @@ internal static class TemporaryFolders
             try
             {
                 var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
-                if (full.Length > 0 && !found.Contains(full, StringComparer.Ordinal))
+                if (full.Length == 0)
                 {
-                    found.Add(full);
+                    return;
+                }
+
+                // The resolved form is the one a write is compared against: a tool resolves the target before it asks, and
+                // on macOS the temp root is a link (/var -> /private/var) whose two spellings only meet once resolved. The
+                // ambient form stays listed because a command text is matched against what the caller typed.
+                var real = Path.TrimEndingDirectorySeparator(WorkspacePath.ResolveRealPath(full));
+                var roots = real == full ? new[] { full } : new[] { full, real };
+                foreach (var root in roots)
+                {
+                    if (!found.Contains(root, StringComparer.Ordinal))
+                    {
+                        found.Add(root);
+                    }
                 }
             }
             catch (Exception exception) when (exception is ArgumentException or NotSupportedException
