@@ -1,0 +1,121 @@
+---
+name: csharp-file-apps
+description: >-
+  Use when a task needs a throwaway program of your own, the jobs where you would reach for python or node: reshape or convert
+  data (JSON, CSV, logs), generate or rewrite many files, drive other command-line tools, or parse a file too large or binary
+  for read. Write a one-file C# app and run it with `dotnet run --file`. Not for reading or searching (read, grep), not for a
+  fact computed from the results of many tool calls (that is `run_code`, skill codemode), and not for the project's own build
+  or tests.
+---
+
+# One-file C# apps for throwaway work
+
+A throwaway program is C#, never python or node. A one-file C# app has the whole .NET library: files, processes, JSON,
+regex, parallelism. `run_code` computes over your tool results; a file app works on the machine. Use the table:
+
+| You need | Use |
+|---|---|
+| read, list, search files | the typed tools (`read`, `grep`, `find`, `ls`) |
+| a fact computed from the results of many tool calls | `run_code` (skill `codemode`) |
+| your own work on the machine: transform data, generate or rewrite many files, run other CLIs | a one-file C# app, run through `bash` (this skill) |
+| the project's build, tests, git, package manager | `bash` directly |
+
+The file app cannot call your other tools: do the tool calls first and write what you found into the script. `run_code`
+cannot write files, start processes or open connections itself: when the job needs those, it is a file app.
+
+## Rules
+
+1. **Write the file with `write`**, not through shell quoting: `.forge/context/_work/scripts/<name>.cs`. That is git-ignored
+   scratch, and the SDK's default globs skip dot directories, so a project above it does not compile it. `bash` refuses temp
+   folders.
+2. **Start every file with these two lines**, then the code:
+   ```csharp
+   #:property PublishAot=false
+   #:property TreatWarningsAsErrors=false
+   ```
+   File apps are AOT-compatible by default, and `JsonSerializer.Serialize(new { a = 1 })` then throws "Reflection-based
+   serialization has been disabled". They also inherit the workspace's `Directory.Build.props` (`Nullable`,
+   `TreatWarningsAsErrors`, `LangVersion`, target framework), so one nullable warning in a throwaway script would otherwise
+   fail the build; if it still fails on an inherited setting, override that property the same way (`ImplicitUsings=enable`, `Nullable=disable`).
+3. **Run it with `--file`**: `dotnet run --file .forge/context/_work/scripts/<name>.cs`, arguments after `--`. Without
+   `--file`, a `.csproj` in the working directory makes dotnet run the project and treat your file as an argument.
+4. **Check the SDK once**: `dotnet --version` run in the workspace must print 10 or higher (`global.json` can pin an older one). If it
+   does not, use the typed tools if they are enough; otherwise tell the user the .NET SDK 10+ is missing. Do not fall back to
+   python or node.
+5. **Each run asks the user once, unless they allow everything in settings.** The card shows only the command line, and the answer
+   is never remembered. Once allowed, the app is not restricted: any path, any process, the network. So say in one or two lines
+   what the script reads, writes, deletes and calls before you run it, do nothing the task did not ask for, and if the user
+   declines, stop and ask instead of doing the same work another way.
+6. **Prefer the library to packages.** `#:package Name@1.2.3` downloads from NuGet: name the package and version in your
+   message before the run, so the one answer covers it.
+7. **Make side effects visible.** Print every path the script writes or deletes, and return a non-zero exit code on failure
+   (`return 1;`).
+8. **Print only the answer.** Output is bounded; a script exists so that the conversation pays for the result, not the scan.
+9. **Remove the script when it was one-off**; keep it and say where when the user may run it again.
+
+## Directives
+
+`#:property Name=Value` sets any MSBuild property (no spaces, no quotes). The other directives go before any code too:
+
+```csharp
+#:package Humanizer@2.14.1
+#:sdk Microsoft.NET.Sdk.Web
+#:project ../../../../src/Lib/Lib.csproj
+```
+
+Directive paths are relative to the script file, not to the workspace root.
+
+## Recipes
+
+**Reshape data**: read, transform, write one result, print the count:
+
+```csharp
+#:property PublishAot=false
+#:property TreatWarningsAsErrors=false
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+var kept = rows.Where(r => (int)r!["score"]! >= 50).Select(r => new { id = (string)r!["id"]!, score = (int)r!["score"]! }).ToList();
+var kept = rows.Where(r => (int)r!["score"]! >= 50).Select(r => new { id = (string)r!["id"]!, score = (int)r!["score"]! });
+File.WriteAllText("data/out.json", JsonSerializer.Serialize(kept, new JsonSerializerOptions { WriteIndented = true }));
+Console.WriteLine($"kept {kept.Count} of {rows.Count}");
+```
+
+**Rewrite many files**: change only what differs, print every path:
+
+```csharp
+#:property PublishAot=false
+#:property TreatWarningsAsErrors=false
+using System.Text.RegularExpressions;
+
+var changed = 0;
+foreach (var path in Directory.EnumerateFiles("src", "*.cs", SearchOption.AllDirectories))
+{
+    var text = File.ReadAllText(path);
+    var next = Regex.Replace(text, @"\bOldName\b", "NewName");
+    if (next == text) continue;
+    File.WriteAllText(path, next);
+    Console.WriteLine(path);
+    changed++;
+}
+Console.WriteLine($"{changed} files changed");
+```
+
+**Call an API**: top-level `await` works:
+
+```csharp
+#:property PublishAot=false
+#:property TreatWarningsAsErrors=false
+
+using var http = new HttpClient();
+var json = await http.GetStringAsync("https://api.example.com/items");
+Console.WriteLine(json.Length);
+```
+
+## Landmines
+
+- A new script takes about a second to compile when warm; the first run on a machine and any `#:package` restore take longer.
+  An unchanged script reruns from cache.
+- `bash` runs one non-trivial command per workspace at a time, so a long script holds the workspace: set `timeout_seconds`.
+- Runtime paths are relative to the workspace root, the directory `bash` starts in; directive paths are not.
+- Do not print secrets or whole files; print the lines that answer the question.

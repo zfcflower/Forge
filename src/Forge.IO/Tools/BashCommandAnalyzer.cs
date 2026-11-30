@@ -213,7 +213,10 @@ internal static class BashCommandAnalyzer
             };
             if (matches)
             {
-                return arguments[index + 1];
+                // cmd /c and pwsh -Command run everything after the switch, quoted or not; the sh family runs only the next word.
+                return interpreter is "cmd" or "pwsh" or "powershell"
+                    ? string.Join(' ', arguments.Skip(index + 1))
+                    : arguments[index + 1];
             }
         }
 

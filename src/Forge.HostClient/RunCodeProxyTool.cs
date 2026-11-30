@@ -327,7 +327,8 @@ internal static class RunCodeDescription
             .Append("answer, each with its path and line number\n");
         text.Append("  - bulk that should not reach the conversation at all: the script reads everything, you receive what it ")
             .Append("returns\n");
-        text.Append("Not worth a script: one file, one search, or a handful of independent calls.\n\n");
+        text.Append("Not worth a script: one file, one search, or a handful of independent calls. ")
+            .Append("A script cannot write files, start processes or open connections: use write/edit and bash for those, and a one-file C# app through bash when the job needs a program of its own.\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {

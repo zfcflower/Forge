@@ -350,7 +350,7 @@ originals: read_history(from_seq=1, to_seq=18640)
   - 这与公开报告的方向相反(报告称 SDK 标签更贵),因此这条实测、连同 haiku 上三臂无差别的结果,都写在这里作为默认值的证据,而不是把报告当成结论。
   - **分类不是加权轴**:`cli`(`claude_code_cli`)与 `claude-vscode`(`claude_code_vscode`)分类不同却成本相同,说明起作用的是标签取值本身;`cc_entrypoint` 是唯一发出去的标签,`claude_code_*` 是官方客户端内部映射的分类,任何客户端都不会把它写在线上。
   - **此处修正本 spec 先前的一句判断**:身份块并**不是**必须在 `system` 的第一块——真实顺序是 billing 块在前、身份块在后,实测带着 billing 首块的请求被正常受理(429 而不是 400)。
-  - **身份与提示词必须说同一件事(`BuiltInPrompts`)。** 索取官方身份时,系统提示用 `BuiltInPrompts.System`(首句 `You are a coding agent…`,不自报产品名);用户在 `claudeWire` 里关掉后改用 `SystemNamed`(首句 `You are Forge, a coding agent…`),因为那时自称 Forge 才是诚实的而不是自相矛盾的。
+  - **身份与提示词必须说同一件事(`BuiltInPrompts`)。** 索取官方身份时,系统提示用 `BuiltInPrompts.System`(首句 `You are a coding agent…`,不自报产品名);用户在 `claudeWire` 里关掉后改用 `SystemNamed`(首句 `You are Forge, a coding agent…`),因为那时自称 Forge 才是诚实的而不是自相矛盾的。 Ground rules 里的脚本条(C#、不留“项目语言”例外;有 `run_code` 才点它的名)属 system 层,全树共享,改它清一次前缀缓存;`PromptAndToolSetTests` 断言它不含 `bash`/`shell` 与 `unless the project`。
   - 两份文本**除首句那个名字外逐字符相同**(由测试钉住),否则切换开关会顺带改掉 Agent 的规则。
   - 哪一份生效由 `AgentRuntimeServices.ClaimsOfficialIdentity` 给出(App 从 `ProviderCatalog.ClaimsOfficialIdentity` 取:**`claudeWire` 生效且确实连着一个 `claude-subscription` 提供商**,两条件同时成立才声称;只有 API 密钥的安装不声称);用户自己给了 system 模板文本时两者都不参与。
   - **beta 被拒时降级一次,不失败**(`HttpChatProvider.CanDegrade`/`Degrade`)。

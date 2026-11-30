@@ -66,6 +66,10 @@ public sealed class BashTool : ToolBase, IToolCallScope
             "Commands a built-in tool already does are refused and say which tool owns them: listing (ls, dir, Get-ChildItem, gci), " +
             "reading (cat, head, tail, Get-Content, gc, type), searching (grep, rg, findstr, Select-String, find, fd), writing files " +
             "(tee, Set-Content, Out-File), and 'sed -i' (use edit). " +
+            "A throwaway program (reshaping data, generating or rewriting many files, scripting other CLIs) is a one-file C# app, not python or node: " +
+            "`write` it as .forge/context/_work/scripts/<name>.cs beginning with the lines `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, " +
+            "then run `dotnet run --file <path>` (SDK 10+; app arguments after `--`; skill csharp-file-apps if you can load skills). " +
+            "The user approves each such run, and the approved app is not held to this tool's limits (network, paths). " +
             "Piping a command's output through grep, head or tail is fine. Commands that are not trivially cheap run one at a time per workspace; " +
             "that wait does not count against timeout_seconds.",
             Schema,
@@ -165,7 +169,7 @@ public sealed class BashTool : ToolBase, IToolCallScope
             return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"bash: '{request.FileName}' did not start.", IsError: true);
         }
 
-        return new ToolResult(Format(command, mode, lease?.QueuedNote, result, seconds));
+        return new ToolResult(Format(command, mode, lease?.QueuedNote, BashPolicy.ScriptingHint(commands), result, seconds));
     }
 
     /// <summary>
@@ -266,7 +270,7 @@ public sealed class BashTool : ToolBase, IToolCallScope
         return tail;
     }
 
-    private static string Format(string command, string mode, string? queuedNote, ProcessResult result, int timeoutSeconds)
+    private static string Format(string command, string mode, string? queuedNote, string? scriptingNote, ProcessResult result, int timeoutSeconds)
     {
         var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 128);
         text.Append("$ ").Append(command).Append('\n');
@@ -274,6 +278,11 @@ public sealed class BashTool : ToolBase, IToolCallScope
         if (queuedNote is not null)
         {
             text.Append(queuedNote).Append('\n');
+        }
+
+        if (scriptingNote is not null)
+        {
+            text.Append("note: ").Append(scriptingNote).Append('\n');
         }
 
 

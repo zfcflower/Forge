@@ -63,10 +63,17 @@ public sealed class PromptAndToolSetTests
     {
         // The scout holds read/grep/find/ls only; a prompt telling it to reach for bash (which it once did) cost a production
         // run three turns and its first collapse. The shared layer is composed before the kind is known, so it must stay
-        // generic: it names no tool at all.
+        // generic: it names no tool except run_code, and only as "if run_code is in your tools".
         Assert.DoesNotContain("bash", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("shell", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("read/ls/find/grep", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void The_scripting_rule_leaves_no_exception_for_the_projects_own_language()
+    {
+        Assert.Contains("never python or node", BuiltInPrompts.System, StringComparison.Ordinal);
+        Assert.DoesNotContain("unless the project", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

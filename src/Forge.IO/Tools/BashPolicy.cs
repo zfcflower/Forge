@@ -99,6 +99,111 @@ internal static class BashPolicy
         return null;
     }
 
+    /// <summary>The arguments that hand an interpreter its script on the command line or on stdin.</summary>
+    private static readonly HashSet<string> InlineScriptFlags = new(StringComparer.Ordinal)
+    {
+        "-c", "-e", "-p", "--eval", "--print", "-",
+    };
+
+    private const string ScriptingNote =
+        "throwaway scripts are C# here: write <name>.cs under " + WorkspaceLayout.ContextDirectory + "/" + WorkspaceLayout.ScratchFolder
+        + "/scripts/ beginning with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, "
+        + "and run `dotnet run --file <that path>` (SDK 10+).";
+
+    /// <summary>
+    /// A note to put in a result when the line ran a throwaway python or node script inline (<c>python -c</c>, <c>node -e</c>,
+    /// a script fed on stdin, <c>deno eval</c>), or null. It steers and never refuses: a Python or JavaScript project has every
+    /// right to run its own tooling. Only the interpreter's own options are read: a module (<c>-m</c>) or the first script file
+    /// is the project's code, and what follows belongs to it (<c>python -m pytest -p no:cache</c>, <c>node build.js -e prod</c>).
+    /// </summary>
+    public static string? ScriptingHint(IReadOnlyList<ShellCommand> commands)
+    {
+        foreach (var command in commands)
+        {
+            var name = command.Name;
+            if (name == "deno")
+            {
+                if (command.Arguments.Count > 0 && command.Arguments[0] == "eval")
+                {
+                    return ScriptingNote;
+                }
+
+                continue;
+            }
+
+            if (name is not ("py" or "node" or "nodejs" or "bun") && !name.StartsWith("python", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var ownCode = false;
+            foreach (var argument in command.Arguments)
+            {
+                if (InlineScriptFlags.Contains(argument) || argument.StartsWith("<<", StringComparison.Ordinal))
+                {
+                    return ScriptingNote;
+                }
+
+                if (argument == "-m" || !argument.StartsWith('-'))
+                {
+                    ownCode = true;
+                    break;
+                }
+            }
+
+            if (!ownCode && command.FromPipe)
+            {
+                return ScriptingNote;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True when a command runs a one-file C# app (<c>dotnet run --file x.cs</c>, <c>dotnet run x.cs</c>, <c>dotnet x.cs</c>, or the
+    /// <c>.cs</c> file itself): a program that can reach anything the user can, which no reading of the command line bounds. The
+    /// approval policy therefore asks once for the run (see <c>CallScope.OfCommand</c>). A project run (<c>--project</c>), a build
+    /// of the file and an argument after <c>--</c> that merely ends in <c>.cs</c> are not file apps.
+    /// </summary>
+    public static bool RunsFileApp(IReadOnlyList<ShellCommand> commands)
+    {
+        foreach (var command in commands)
+        {
+            if (command.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (command.Name != "dotnet")
+            {
+                continue;
+            }
+
+            var arguments = command.Arguments;
+            var first = arguments.Count > 0 ? arguments[0] : string.Empty;
+            if (first.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (first != "run")
+            {
+                continue;
+            }
+
+            for (var index = 1; index < arguments.Count && arguments[index] != "--"; index++)
+            {
+                if (arguments[index] == "--file" || arguments[index].EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True when every command is on the short list of trivially cheap ones; an empty or unrecognised line is not.</summary>
     public static bool IsCheap(IReadOnlyList<ShellCommand> commands)
     {

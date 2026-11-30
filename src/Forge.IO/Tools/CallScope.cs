@@ -57,6 +57,14 @@ internal static class CallScope
 
             if (Text(document.RootElement, "command") is { Length: > 0 } command)
             {
+                // A one-file C# app can do anything once it runs, so no path in the command line bounds it: the run is an outside
+                // call, which asks the user once and is never remembered. After that one answer the app is not restricted further.
+                if ((command.Contains("dotnet", StringComparison.OrdinalIgnoreCase) || command.Contains(".cs", StringComparison.OrdinalIgnoreCase))
+                    && BashPolicy.RunsFileApp(BashCommandAnalyzer.Analyze(command)))
+                {
+                    return ToolCallScope.OutsideWorkspace;
+                }
+
                 ToolScopes.AddShellFragments(command, values);
             }
 

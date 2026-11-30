@@ -18,6 +18,13 @@ internal sealed class OutsideDirectoryGrants
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {
+        // A shell line names places only in its text, and what a one-file C# app run does is not in the text: a directory the
+        // user allowed for a path in a command must never answer the next run that merely names it. A bash call asks every time.
+        if (request.ToolName == "bash")
+        {
+            return null;
+        }
+
         var paths = ToolScopes.OutsidePaths(request.ArgumentsJson, request.WorkingDirectory);
         if (paths.Count == 0 || paths.Any(path => path.StartsWith('~')))
         {
