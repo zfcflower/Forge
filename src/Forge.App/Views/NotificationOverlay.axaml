@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:notif="using:Forge.App.Notifications"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             xmlns:loc="using:Forge.App.Localization"
              x:Class="Forge.App.Views.NotificationOverlay"
              x:DataType="notif:NotificationCenter"
              Width="380"
@@ -8,15 +10,15 @@
              VerticalAlignment="Top"
              Margin="0,12,0,0"
              IsVisible="False"
-             IsHitTestVisible="False"
              AutomationProperties.AutomationId="notification-overlay">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ToastStyles.axaml" />
   </UserControl.Styles>
 
   <!-- The toasts of the shell: a fixed-width card per notification, stacked by ToastStackPanel (which animates a toast to
-       its new place when the ones above it come and go). The cards are pure display: the overlay does not take a pointer,
-       and everything the user needs to act on lives in the workbench. -->
+       its new place when the ones above it come and go). Nothing here has a background of its own, so the overlay and the
+       stack never take a pointer: only a card that waits for its own × is hit-testable, and everything the user needs to
+       act on still lives in the workbench. -->
   <ItemsControl x:Name="Toasts"
                 ItemsSource="{Binding Items}"
                 AutomationProperties.AutomationId="notification-toasts">
@@ -29,7 +31,9 @@
       <DataTemplate x:DataType="notif:NotificationItemViewModel">
 
         <!-- One toast. The level classes colour the bar and the level word; `entering`/`leaving` carry the two animations
-             (a toast that is claimed back by a repeat of its notification enters again). -->
+             (a toast that is claimed back by a repeat of its notification enters again). Only a toast with no stay takes the
+             pointer: it is the one that waits for its own ×, and making every card hit-testable would put a 380 px band
+             between the pointer and the panel under it for the four to eight seconds each of them lives. -->
         <Border Classes="toast"
                 Classes.info="{Binding IsInfo}"
                 Classes.success="{Binding IsSuccess}"
@@ -37,13 +41,14 @@
                 Classes.error="{Binding IsError}"
                 Classes.entering="{Binding !IsLeaving}"
                 Classes.leaving="{Binding IsLeaving}"
+                IsHitTestVisible="{Binding IsSticky}"
                 AutomationProperties.AutomationId="notification-toast">
           <Grid ColumnDefinitions="3,*">
             <!-- The level bar: full height of the card, so the severity reads before the text does. -->
             <Border Classes="toast-level" AutomationProperties.AutomationId="notification-level-bar" />
 
             <StackPanel Grid.Column="1" Margin="10,8" Spacing="2">
-              <Grid ColumnDefinitions="*,Auto">
+              <Grid ColumnDefinitions="*,Auto,Auto">
                 <TextBlock Classes="toast-level-text"
                            Text="{Binding LevelText}"
                            AutomationProperties.AutomationId="notification-level" />
@@ -56,13 +61,29 @@
                              HorizontalAlignment="Center"
                              AutomationProperties.AutomationId="notification-count-text" />
                 </Border>
+                <!-- The only way a toast without a stay ever goes away. -->
+                <Button Grid.Column="2"
+                        Classes="toast-dismiss"
+                        Margin="6,0,0,0"
+                        IsVisible="{Binding IsSticky}"
+                        Command="{Binding DismissCommand}"
+                        ToolTip.Tip="{Binding [notifications.dismiss], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="notification-dismiss"
+                        AutomationProperties.Name="{Binding [notifications.dismiss], Source={x:Static loc:Loc.Instance}}">
+                  <wc:FluentIcon Data="{StaticResource IconClose}"
+                                 Width="9"
+                                 Height="9"
+                                 AutomationProperties.AccessibilityView="Raw" />
+                </Button>
               </Grid>
 
               <TextBlock Classes="toast-title"
                          Text="{Binding Title}"
                          AutomationProperties.AutomationId="notification-title" />
+              <!-- The body is cut at four lines, so the full text of a long stderr is one hover away. -->
               <TextBlock Classes="toast-body"
                          Text="{Binding Body}"
+                         ToolTip.Tip="{Binding Body}"
                          MaxLines="4"
                          TextTrimming="CharacterEllipsis"
                          AutomationProperties.AutomationId="notification-body" />

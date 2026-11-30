@@ -49,18 +49,6 @@
     <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
-  <Style Selector="Button.git-row-details">
-    <Setter Property="MinHeight" Value="20" />
-    <Setter Property="MinWidth" Value="0" />
-    <Setter Property="Padding" Value="2,0" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />    
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-
   <Style Selector="Button.git-row-action">
     <Setter Property="MinWidth" Value="22" />
     <Setter Property="Height" Value="20" />

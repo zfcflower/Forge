@@ -72,6 +72,36 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
+  <!-- The × of a toast that never leaves by itself: the quiet icon tier in the small geometry, so it reads as part of the
+       header row and not as a second action of the notification. -->
+  <Style Selector="Button.toast-dismiss">
+    <Setter Property="Width" Value="16" />
+    <Setter Property="Height" Value="16" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.toast-dismiss:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.toast-dismiss:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.toast-dismiss:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+  </Style>
+
   <!-- The ×N badge of a notification that arrived again while it was already on screen. -->
   <Style Selector="Border.toast-count">
     <Setter Property="MinWidth" Value="18" />

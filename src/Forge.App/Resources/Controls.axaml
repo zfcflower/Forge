@@ -197,8 +197,8 @@
        names its fill, edge and ink again for the disabled state: that is the "disabled" look of the SPEC's button table,
        the tier itself at 45 %, not a fifth, disabled-grey tier. -->
   <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandFillBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
   </Style>
 
   <Style Selector="Button.ghost:disabled /template/ ContentPresenter#PART_ContentPresenter">

@@ -83,11 +83,11 @@ public sealed class GitDockTests : IDisposable
 
     private sealed class RecordingNotifications : INotifications
     {
-        public List<(NotificationLevel Level, string Body)> Shown { get; } = [];
+        public List<(NotificationLevel Level, string Body, string? Key)> Shown { get; } = [];
 
         public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, CancellationToken ct = default)
         {
-            Shown.Add((level, body.Resolve()));
+            Shown.Add((level, body.Resolve(), key));
             return Task.CompletedTask;
         }
     }
@@ -149,7 +149,7 @@ public sealed class GitDockTests : IDisposable
 
         var log = await git.RunAsync(repo, ["log", "-1", "--format=%s"], TestContext.Current.CancellationToken);
         Assert.Equal("feat: change a", log.StandardOutput.Trim());
-        Assert.Equal([(NotificationLevel.Success, "feat: change a")], toasts.Shown);
+        Assert.Equal([(NotificationLevel.Success, "feat: change a", "git-commit:" + repo)], toasts.Shown);
         Assert.Equal(string.Empty, (await git.RunAsync(repo, ["status", "--porcelain"], TestContext.Current.CancellationToken)).StandardOutput.Trim());
         window.Close();
     });
@@ -558,6 +558,53 @@ public sealed class GitDockTests : IDisposable
         var pushFace = push.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
         Assert.Equal(Color(Brushes.Transparent), Color(pushFace.Background));
         window.Close();
+    });
+
+    [Fact]
+    public Task A_failed_fetch_goes_to_a_toast_and_leaves_the_row_without_a_message() => SharedUi.RunAsync(async () =>
+    {
+        // A real remote for the first fetch, so the row's line has something to say: a success keeps its line.
+        var origin = TempDirectories.Create("forge-dock-origin-");
+        try
+        {
+            var init = await git.RunAsync(origin, ["init", "--bare", "-q"], TestContext.Current.CancellationToken);
+            Assert.True(init.Success, $"git init --bare failed: {init.StandardError}");
+            Run("remote", "add", "origin", origin);
+            Run("push", "-q", "--set-upstream", "origin", "HEAD");
+
+            var toasts = new RecordingNotifications();
+            using var sync = NewSync([], notifications: toasts);
+            sync.Attach(new PanelContext("session", repo, null));
+            await UntilAsync(sync, () => sync.FetchCommand.CanExecute(null));
+
+            sync.FetchCommand.Execute(null);
+            await UntilAsync(sync, () => sync.HasMessage && !sync.IsBusy);
+            Assert.Empty(toasts.Shown);
+
+            // The same verb against a remote that is not there: git's own words go to the notification center, and the row
+            // stays empty - that line used to print the error a second time, over the branch name it needed.
+            Run("remote", "set-url", "origin", Path.Combine(repo, "not-a-repository"));
+            sync.FetchCommand.Execute(null);
+            await UntilAsync(sync, () => toasts.Shown.Count > 0 && !sync.IsBusy);
+
+            var shown = Assert.Single(toasts.Shown);
+            Assert.Equal(NotificationLevel.Error, shown.Level);
+            Assert.Equal("git-op:" + repo, shown.Key);
+
+            // The body is the explanation first, git's own words second: the hint names the cause (here: no such remote, or
+            // an unclassified failure) so the toast says something even when stderr is a wall of text.
+            Assert.True(
+                shown.Body.StartsWith(GitStrings.GitHintRemoteNotFound + "\n", StringComparison.Ordinal) ||
+                shown.Body.StartsWith(GitStrings.GitHintUnclassified + "\n", StringComparison.Ordinal),
+                shown.Body);
+            Assert.Contains("fatal", shown.Body);
+            Assert.False(sync.HasMessage);
+            Assert.False(sync.MessageIsError);
+        }
+        finally
+        {
+            TempDirectories.Delete(origin);
+        }
     });
 
     private static IBrush? Resource(string key)

@@ -2601,38 +2601,35 @@
   <data name="git.row.automationName" feature="git" xml:space="preserve">
     <value>分支 {0}，上游 {1}，领先 {2}，落后 {3}</value>
   </data>
-  <data name="git.row.details" feature="git" xml:space="preserve">
-    <value>详情</value>
-  </data>
   <data name="git.push.detached" feature="git" xml:space="preserve">
     <value>分离 HEAD 上不能推送</value>
   </data>
   <data name="git.hint.authentication" feature="git" xml:space="preserve">
-    <value>凭据缺失或被拒绝：先在终端完成 Git 登录，或改用 SSH 密钥。</value>
+    <value>远端不认这份凭据：重新登录 Git，或改用 SSH 密钥。</value>
   </data>
   <data name="git.hint.nonFastForward" feature="git" xml:space="preserve">
-    <value>远程有本地没有的提交：先拉取，或在设置里改用变基/合并后再推送。</value>
+    <value>远端有你没有的提交，推送被拒：先拉取（或改成变基/合并）再推。</value>
   </data>
   <data name="git.hint.conflict" feature="git" xml:space="preserve">
-    <value>有冲突：解决冲突文件并暂存后点“继续”，或点“中止”放弃本次操作。</value>
+    <value>合并留下了冲突文件：解决并暂存后点“继续”，或点“中止”。</value>
   </data>
   <data name="git.hint.remoteNotFound" feature="git" xml:space="preserve">
-    <value>远程不存在：检查远程地址，或先添加远程。</value>
+    <value>找不到这个远端：检查地址，或先添加远端。</value>
   </data>
   <data name="git.hint.noUpstream" feature="git" xml:space="preserve">
-    <value>当前分支没有上游：推送一次即可建立跟踪（首次推送会自动设置上游）。</value>
+    <value>分支还没有上游：推送一次就会自动建立跟踪。</value>
   </data>
   <data name="git.hint.dirtyWorkTree" feature="git" xml:space="preserve">
-    <value>工作树有未提交改动：先提交或暂存。</value>
+    <value>工作树有未提交改动，被 git 拦下：先提交或暂存。</value>
   </data>
   <data name="git.hint.network" feature="git" xml:space="preserve">
-    <value>网络不可达：检查连接或代理后重试。</value>
+    <value>连不上远端（网络或代理）：检查后重试。</value>
   </data>
   <data name="git.hint.timedOut" feature="git" xml:space="preserve">
-    <value>操作超时：可在 Git 设置分区加大网络超时。</value>
+    <value>git 在规定时间内没跑完：可在 Git 设置里加大网络超时。</value>
   </data>
   <data name="git.hint.unclassified" feature="git" xml:space="preserve">
-    <value>查看下方的 Git 输出。</value>
+    <value>不是已知的错误类别：原因看下面的 git 原文。</value>
   </data>
   <data name="git.handOff.reviewOrigin" feature="git" xml:space="preserve">
     <value>步骤提交后自动评审</value>
@@ -4458,6 +4455,9 @@
   </data>
   <data name="notifications.level.error" feature="notifications" xml:space="preserve">
     <value>错误</value>
+  </data>
+  <data name="notifications.dismiss" feature="notifications" xml:space="preserve">
+    <value>关闭这条通知</value>
   </data>
   <data name="notifications.title.approval" feature="notifications" xml:space="preserve">
     <value>等待你的审批</value>

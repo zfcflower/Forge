@@ -14,7 +14,7 @@ namespace Forge.App.Notifications;
 /// </summary>
 internal interface INotifications
 {
-    /// <param name="level">Severity: colour, and how long a toast stays.</param>
+    /// <param name="level">Severity: colour, and how long a toast stays (an error stays until dismissed).</param>
     /// <param name="title">The bold first line. Resolved when shown, so a language switch re-renders it.</param>
     /// <param name="body">The text under the title.</param>
     /// <param name="key">

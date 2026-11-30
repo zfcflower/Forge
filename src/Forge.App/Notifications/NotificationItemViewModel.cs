@@ -23,17 +23,34 @@ internal sealed class NotificationItemViewModel : ObservableObject
     /// <param name="title">Bold first line.</param>
     /// <param name="body">Text under the title.</param>
     /// <param name="key">De-duplication identity, already resolved by the center.</param>
-    public NotificationItemViewModel(NotificationLevel level, LocText title, LocText body, string key)
+    /// <param name="dismiss">Closes this toast; called by the × on a toast that never leaves by itself.</param>
+    public NotificationItemViewModel(
+        NotificationLevel level,
+        LocText title,
+        LocText body,
+        string key,
+        Action<NotificationItemViewModel> dismiss)
     {
         ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(dismiss);
 
         Level = level;
         this.title = title;
         this.body = body;
         Key = key;
+        DismissCommand = new RelayCommand(() => dismiss(this));
     }
 
     public NotificationLevel Level { get; }
+
+    /// <summary>
+    /// True when this toast has no stay at all and waits for the user: only such a card takes the pointer, so the other
+    /// toasts never stand between the pointer and the workbench under them.
+    /// </summary>
+    public bool IsSticky => NotificationCenter.StayOf(Level) is null;
+
+    /// <summary>Closes this toast; bound by the × the sticky card shows.</summary>
+    public RelayCommand DismissCommand { get; }
 
     /// <summary>The identity two notifications were merged by; never changes for the lifetime of the item.</summary>
     public string Key { get; }

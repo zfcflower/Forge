@@ -16,7 +16,8 @@ namespace Forge.App.Notifications;
 /// <item>the app in the background (minimized, or no Forge window is the active one): one desktop notification through
 /// <see cref="ISystemNotifier"/>, unchanged text;</item>
 /// <item>otherwise a toast in the window: newest on top, at most <see cref="MaxItems"/> of them, each with its own timer,
-/// repeats of the same notification collapsed into one item that counts them (<c>×N</c>) and restarts its timer.</item>
+/// repeats of the same notification collapsed into one item that counts them (<c>×N</c>) and restarts its timer; an
+/// <see cref="NotificationLevel.Error"/> has no timer and waits for the × on its card.</item>
 /// </list>
 /// <para>Threading: <see cref="NotifyAsync"/> is callable from any thread; the toast list and every timer callback are
 /// marshalled onto the UI thread through <c>post</c> (the app passes <see cref="UiThreadDispatcher.Instance"/>), so the
@@ -30,12 +31,11 @@ internal sealed class NotificationCenter : INotifications, IDisposable
     /// <summary>Toasts on screen at once. A new one past this evicts the oldest (it still animates out).</summary>
     internal const int MaxItems = 5;
 
-    /// <summary>How long a toast stays, per level; a repeat restarts the same span.</summary>
+    /// <summary>How long a toast stays, per level; a repeat restarts the same span. <c>null</c> stays until dismissed.</summary>
     internal static readonly TimeSpan InfoDuration = TimeSpan.FromSeconds(4);
 
     internal static readonly TimeSpan SuccessDuration = TimeSpan.FromSeconds(4);
     internal static readonly TimeSpan WarningDuration = TimeSpan.FromSeconds(6);
-    internal static readonly TimeSpan ErrorDuration = TimeSpan.FromSeconds(8);
 
     /// <summary>Time an item is faded and slid out by the view before it is removed; also the reflow window of the rest.</summary>
     internal static readonly TimeSpan ExitDelay = TimeSpan.FromMilliseconds(180);
@@ -98,12 +98,15 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         set => background = value;
     }
 
-    /// <summary>How long a toast of this level stays on screen.</summary>
-    internal static TimeSpan DurationOf(NotificationLevel level) => level switch
+    /// <summary>
+    /// How long a toast of this level stays on screen; <c>null</c> means it never leaves by itself — an error waits for the
+    /// user to close it, because it is often the only record of a failure that nothing else on screen shows.
+    /// </summary>
+    internal static TimeSpan? StayOf(NotificationLevel level) => level switch
     {
         NotificationLevel.Success => SuccessDuration,
         NotificationLevel.Warning => WarningDuration,
-        NotificationLevel.Error => ErrorDuration,
+        NotificationLevel.Error => null,
         _ => InfoDuration,
     };
 
@@ -172,7 +175,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
             return;
         }
 
-        var entry = new Entry(new NotificationItemViewModel(level, title, body, identity));
+        var entry = new Entry(new NotificationItemViewModel(level, title, body, identity, Dismiss));
         entries.Add(identity, entry);
 
         // Newest on top: the items below are pushed down by the stack, which animates the move.
@@ -202,11 +205,20 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         StartVisibilityTimer(entry);
     }
 
-    /// <summary>UI thread: (re)starts the stay of an item; any timer of an earlier stay or of a pending removal is dropped.</summary>
+    /// <summary>
+    /// UI thread: (re)starts the stay of an item; any timer of an earlier stay or of a pending removal is dropped. A level
+    /// that stays until dismissed gets no timer at all, so a repeat only counts.
+    /// </summary>
     private void StartVisibilityTimer(Entry entry)
     {
         var version = ++entry.Version;
         entry.Timer?.Dispose();
+        entry.Timer = null;
+        if (StayOf(entry.Item.Level) is not { } stay)
+        {
+            return;
+        }
+
         entry.Timer = time.CreateTimer(
             _ => post(() =>
             {
@@ -216,8 +228,17 @@ internal sealed class NotificationCenter : INotifications, IDisposable
                 }
             }),
             null,
-            DurationOf(entry.Item.Level),
+            stay,
             Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>UI thread: the user closed a toast; it fades out like one whose stay ran out.</summary>
+    private void Dismiss(NotificationItemViewModel item)
+    {
+        if (entries.TryGetValue(item.Key, out var entry) && ReferenceEquals(entry.Item, item))
+        {
+            BeginLeave(entry, ExitDelay);
+        }
     }
 
     /// <summary>UI thread: starts fading an item out; it is removed <paramref name="delay"/> later unless a repeat claims it.</summary>

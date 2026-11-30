@@ -2634,38 +2634,35 @@ Try again once it is idle.</value>
   <data name="git.row.automationName" feature="git" xml:space="preserve">
     <value>Branch {0}, upstream {1}, {2} ahead, {3} behind</value>
   </data>
-  <data name="git.row.details" feature="git" xml:space="preserve">
-    <value>Details</value>
-  </data>
   <data name="git.push.detached" feature="git" xml:space="preserve">
     <value>A detached head cannot be pushed</value>
   </data>
   <data name="git.hint.authentication" feature="git" xml:space="preserve">
-    <value>Credentials are missing or rejected: sign in to Git in a terminal, or use an SSH key.</value>
+    <value>The remote rejected these credentials: sign in to Git again, or use an SSH key.</value>
   </data>
   <data name="git.hint.nonFastForward" feature="git" xml:space="preserve">
-    <value>The remote has commits you do not: pull first, or switch the pull strategy to rebase/merge and push again.</value>
+    <value>The remote has commits you do not, so the push was refused: pull (or rebase/merge) first.</value>
   </data>
   <data name="git.hint.conflict" feature="git" xml:space="preserve">
-    <value>There are conflicts: resolve and stage the files, then Continue, or Abort the operation.</value>
+    <value>The merge left conflicts: resolve and stage them, then Continue - or Abort.</value>
   </data>
   <data name="git.hint.remoteNotFound" feature="git" xml:space="preserve">
-    <value>The remote does not exist: check its URL or add a remote first.</value>
+    <value>That remote does not exist: check its URL, or add a remote first.</value>
   </data>
   <data name="git.hint.noUpstream" feature="git" xml:space="preserve">
-    <value>The branch has no upstream: push once and tracking is created (the first push sets it).</value>
+    <value>The branch has no upstream yet: one push creates the tracking branch.</value>
   </data>
   <data name="git.hint.dirtyWorkTree" feature="git" xml:space="preserve">
-    <value>The working tree has uncommitted changes: commit or stash them first.</value>
+    <value>Uncommitted changes are in the way: commit or stash them first.</value>
   </data>
   <data name="git.hint.network" feature="git" xml:space="preserve">
-    <value>The network is unreachable: check the connection or proxy and retry.</value>
+    <value>The remote is unreachable (network or proxy): check it and retry.</value>
   </data>
   <data name="git.hint.timedOut" feature="git" xml:space="preserve">
-    <value>The operation timed out: raise the network timeout in the Git settings.</value>
+    <value>git did not finish in time: raise the network timeout in the Git settings.</value>
   </data>
   <data name="git.hint.unclassified" feature="git" xml:space="preserve">
-    <value>See the Git output below.</value>
+    <value>Not a known failure class: git's own words below say why.</value>
   </data>
   <data name="git.handOff.reviewOrigin" feature="git" xml:space="preserve">
     <value>Automatic review after a step commit</value>
@@ -4527,6 +4524,9 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.level.error" feature="notifications" xml:space="preserve">
     <value>Error</value>
+  </data>
+  <data name="notifications.dismiss" feature="notifications" xml:space="preserve">
+    <value>Dismiss notification</value>
   </data>
   <data name="notifications.title.approval" feature="notifications" xml:space="preserve">
     <value>Waiting for your approval</value>
