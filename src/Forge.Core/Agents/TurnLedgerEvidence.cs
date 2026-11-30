@@ -11,8 +11,8 @@ namespace Forge.Core.Agents;
 /// it - the seq range lives on the completion record instead - which is also why no line numbers appear here: a seq
 /// points at a stored message forever, a line number drifts with the next edit.
 /// <para>Nothing here reads a file: the paths come out of the calls' own arguments, and a spec id comes either from
-/// <c>spec_get</c>'s <c>id</c> argument or out of the <c>read</c> result text already in memory - the collection is pure
-/// in-memory work on the loop thread, so it opens nothing, blocks nothing and cancels nothing.</para>
+/// <c>spec_get</c>'s <c>id</c> argument (or, for a lookup by path, its JSON result) or out of the <c>read</c> result text
+/// already in memory - the collection is pure in-memory work on the loop thread, so it opens nothing, blocks nothing and cancels nothing.</para>
 /// </summary>
 internal sealed class TurnLedgerEvidence
 {
@@ -62,7 +62,11 @@ internal sealed class TurnLedgerEvidence
             var call = calls[index];
             if (string.Equals(call.Name, "spec_get", StringComparison.Ordinal))
             {
-                AddSpecs(StringArguments(call.ArgumentsJson, "id"));
+                // A lookup by path names no id; the spec it answered with is the top-level id of its JSON result.
+                var asked = StringArguments(call.ArgumentsJson, "id");
+                AddSpecs(asked.Count > 0 || index >= results.Length || results[index] is not ToolResultBlock { IsError: false } answer
+                    ? asked
+                    : StringArguments(answer.Content, "id"));
                 continue;
             }
 

@@ -212,6 +212,19 @@ public sealed class TurnLedgerLoopTests : IDisposable
         }
     }
 
+    /// <summary>A <c>spec_get</c> whose every answer is the JSON of one owning spec.</summary>
+    private sealed class ScriptedSpecGetTool : ToolBase
+    {
+        public const string OwnerId = "owner-spec";
+
+        public ScriptedSpecGetTool() : base("spec_get", "answers with one spec in this test", "{}", ToolSideEffect.ReadOnly)
+        {
+        }
+
+        protected override ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult($"{{\"id\":\"{OwnerId}\",\"rules\":\"r\"}}"));
+    }
+
     private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
 
     private static string RequestText(ChatRequest request) => string.Concat(
@@ -513,10 +526,11 @@ public sealed class TurnLedgerLoopTests : IDisposable
                 new ToolCallBlock("c1", "read", "{\"path\":\"missing/spec.md\"}"),
                 new ToolCallBlock("c2", "read", "{\"paths\":[\"a/x.md\",\"a/y.md\"]}"),
                 new ToolCallBlock("c3", "spec_get", "{\"id\":\"forge-core\"}"),
+                new ToolCallBlock("c4", "spec_get", "{\"path\":\"src/a.cs\"}"),
             ]);
         var (host, root, provider, ledger) = Host(
             index => index == 1 ? firstAnswer : Says(ReceivedAnswer),
-            tools: [read]);
+            tools: [read, new ScriptedSpecGetTool()]);
 
         await RunTurnAsync(host, root, provider, "read the specs", TestContext.Current.CancellationToken);
 
@@ -531,8 +545,9 @@ public sealed class TurnLedgerLoopTests : IDisposable
         // A turn that only read files changed none.
         Assert.Empty(completion.Evidence.ChangedFiles);
         // The single-file read's own result text carries the spec id; the multi-file result is not frontmatter-scanned,
-        // so it contributes paths but no id; spec_get's argument is pinned as given.
-        Assert.Equal(["forge-core", ScriptedReadTool.SpecId], completion.Evidence.Specs);
+        // so it contributes paths but no id; spec_get's id argument is pinned as given, and a lookup by path pins the spec
+        // its answer names.
+        Assert.Equal(["forge-core", ScriptedReadTool.SpecId, ScriptedSpecGetTool.OwnerId], completion.Evidence.Specs);
         Assert.False(File.Exists(Path.Combine(workspace, "a/x.md")));
     }
     [Fact]

@@ -15,7 +15,8 @@ internal sealed class PrCreateTool(
     IPrPlatform platform,
     GitToolSettings settings,
     GitReviewLedger ledger,
-    ITodoStore todos) : PrLifecycleToolBase(
+    ITodoStore todos,
+    Func<bool>? planApprovalRequired = null) : PrLifecycleToolBase(
     git,
     platform,
     PrTools.CreateName,
@@ -28,7 +29,8 @@ internal sealed class PrCreateTool(
     "and not a platitude such as 'tests pass', so say what you ran and what it showed (code cannot verify that it " +
     "happened - be honest); (5) every step of the session's plan (todo items with a group) is done - finish the " +
     "unfinished steps or remove the ones you will not do; loose queue items without a group are the user's queued " +
-    "input, not plan steps, and do not block. body defaults to the plan summary plus a generated '## Plan' section; " +
+    "input, not plan steps, and do not block; where the user requires plan approval the same gate also needs the user's " +
+    "approval of the current plan summary and steps (the refusal says what to do). body defaults to the plan summary plus a generated '## Plan' section; " +
     "base defaults to the repository's default branch; draft only when true. After the gates the state is read once " +
     "more, an existing pull request for the branch is reported instead of creating another, the branch is pushed with " +
     "a lease read fresh from the remote (the refspec names the audited HEAD, so a commit that lands while the checks " +
@@ -167,6 +169,11 @@ internal sealed class PrCreateTool(
         if (await CheckPlanStepsDoneAsync(context.SessionId, ct).ConfigureAwait(false) is { } unfinishedPlan)
         {
             return unfinishedPlan;
+        }
+
+        if (await CheckPlanApprovedAsync(context.SessionId, ct).ConfigureAwait(false) is { } unapprovedPlan)
+        {
+            return unapprovedPlan;
         }
 
         if (body.Length > PrBodyEditor.MaxBodyLength)
@@ -310,8 +317,7 @@ internal sealed class PrCreateTool(
 
     /// <summary>
     /// Gate 5: every grouped step of the session's plan is done. Loose items (<see cref="TodoItem.GroupId"/> null) are
-    /// the user's queued raw input, not steps of this plan, so they never block. Skipped when the gates preference
-    /// (the constructor's <c>gatesEnabled</c>) returns false; null keeps the gate enabled.
+    /// the user's queued raw input, not steps of this plan, so they never block.
     /// </summary>
     private async Task<ToolResult?> CheckPlanStepsDoneAsync(string sessionId, CancellationToken ct)
     {
@@ -337,6 +343,32 @@ internal sealed class PrCreateTool(
             "Finish these steps (todo update with status=done; for a step that changed code, first get an approve from " +
             "request_review and write its verification), or todo remove the steps that will genuinely not be done, " +
             "then call pr_create again.");
+    }
+
+    /// <summary>
+    /// Also gate 5, when the user requires plan approval (the constructor's <c>planApprovalRequired</c> returns true): the
+    /// plan summary and its steps must be the ones the user approved, even for a session that never wrote a step. The
+    /// refusal is <see cref="PlanApproval.Refusal"/>, the same text the <c>todo</c> tool gives.
+    /// </summary>
+    private async Task<ToolResult?> CheckPlanApprovedAsync(string sessionId, CancellationToken ct)
+    {
+        if (planApprovalRequired is not { } required || !required())
+        {
+            return null;
+        }
+
+        var summary = await todos.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        var state = PlanApproval.Evaluate(summary, items);
+        if (state == PlanApprovalState.Approved)
+        {
+            return null;
+        }
+
+        // The shared refusal is "what is missing", a line break, "what to do instead": the same split Refuse prints.
+        var refusal = PlanApproval.Refusal(state);
+        var cut = refusal.IndexOf('\n', StringComparison.Ordinal);
+        return PrLifecycleFailure.Refuse(Tool, "gate 5: plan approval", refusal[..cut], refusal[(cut + 1)..]);
     }
 
     /// <summary>Up to ten unfinished steps, one per line (id and title), with a count of the rest.</summary>

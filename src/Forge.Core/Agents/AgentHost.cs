@@ -81,6 +81,13 @@ public sealed record AgentHostOptions
     /// </summary>
     public Func<bool>? StepGatesEnabled { get; init; }
 
+    /// <summary>
+    /// Reads the <c>planApprovalRequired</c> preference before every update that starts or finishes a step: true makes the
+    /// <c>todo</c> tool require the user's approval of the plan (<see cref="PlanApproval"/>). Null means no approval gate.
+    /// Only used together with <see cref="Todos"/>.
+    /// </summary>
+    public Func<bool>? PlanApprovalRequired { get; init; }
+
     /// <summary>The auto-fix loop settings <c>request_review</c> reads on every result; null = defaults. Only used together with <see cref="Reviews"/>.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; init; }
 
@@ -256,7 +263,7 @@ public sealed class AgentHost
             var gate = options.Reviews is null
                 ? new StepGate(stepReviews)
                 : new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled);
-            builtIns.Add(new TodoTool(todos, options.StepCommitter, gate));
+            builtIns.Add(new TodoTool(todos, options.StepCommitter, gate, options.PlanApprovalRequired));
         }
 
         if (options.QuestionHandler is { } questionHandler)

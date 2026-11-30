@@ -112,21 +112,87 @@ public sealed class SpecTools
     private sealed class SpecGetTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_get",
-        "Read one spec by id with its frontmatter, resolved forward links and the specs that link back to it.",
-        """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from the frontmatter."},"refresh":{"type":"boolean","description":"Re-read every spec file instead of trusting size and write time; default false."}},"required":["id"],"additionalProperties":false}""",
+        "Read a spec by id, or by a code path to get the specs that own it, nearest first. Returns the frontmatter, the links, "
+        + "the outline of its sections and its '## Rules' section; pass section to read one section's text. Before changing code, "
+        + "call it with that path and read only the sections you need, not the whole spec file.",
+        """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from the frontmatter."},"path":{"type":"string","description":"A file or directory, absolute or relative to the workspace; answers with the specs that own it. Give id or path, not both."},"section":{"type":"string","description":"A heading of the spec (the nearest owner for path); returns that section's text, its subsections included, instead of the outline."},"refresh":{"type":"boolean","description":"Re-read every spec file instead of trusting size and write time; default false."}},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
+        /// <summary>How many owners beyond the nearest one a path lookup lists.</summary>
+        private const int MaxOuterOwners = 8;
+
         protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
         {
-            var id = RequiredString(arguments, "id")!;
-            await RefreshAsync(arguments, graph, ct).ConfigureAwait(false);
-            var view = await graph.GetAsync(id, ct).ConfigureAwait(false);
-            if (view is null)
+            var id = SpecToolJson.String(arguments, "id");
+            var path = SpecToolJson.String(arguments, "path");
+            if ((id is null) == (path is null))
             {
-                return new ToolResult($"No spec with id '{id}' exists in '{graph.WorkspaceRoot}'.", IsError: true);
+                return new ToolResult("spec_get needs exactly one of 'id' or 'path'.", IsError: true);
             }
 
-            return Success(SpecToolJson.Describe(view));
+            await RefreshAsync(arguments, graph, ct).ConfigureAwait(false);
+            IReadOnlyList<SpecNodeView> owners = [];
+            SpecNodeView? view;
+            if (id is not null)
+            {
+                view = await graph.GetAsync(id, ct).ConfigureAwait(false);
+                if (view is null)
+                {
+                    return new ToolResult($"No spec with id '{id}' exists in '{graph.WorkspaceRoot}'.", IsError: true);
+                }
+            }
+            else
+            {
+                owners = await graph.FindOwnersAsync(path!, ct).ConfigureAwait(false);
+                if (owners.Count == 0)
+                {
+                    return new ToolResult(
+                        $"No spec owns '{path}': none sits in its directory or above it, and none lists it under 'paths'.");
+                }
+
+                view = owners[0];
+            }
+
+            var payload = SpecToolJson.Describe(view);
+            var section = SpecToolJson.String(arguments, "section");
+            if (section is not null)
+            {
+                if (SpecSections.Read(view.Body, section) is not { } text)
+                {
+                    return new ToolResult(
+                        $"Spec '{view.Node.Id}' has no section '{section}'. Its sections: "
+                        + string.Join(", ", SpecSections.Outline(view.Body).Select(static heading => heading.Title)) + ".",
+                        IsError: true);
+                }
+
+                payload["section"] = text;
+            }
+            else
+            {
+                payload["outline"] = SpecSections.Outline(view.Body)
+                    .Select(static heading => (object?)$"{new string('#', heading.Level)} {heading.Title} ({heading.LineCount} lines)")
+                    .ToArray();
+            }
+
+            if (SpecSections.Rules(view.Body) is { } rules)
+            {
+                payload["rules"] = rules;
+            }
+
+            if (owners.Count > 1)
+            {
+                payload["outer_owners"] = owners.Skip(1).Take(MaxOuterOwners)
+                    .Select(static owner => (object?)new Dictionary<string, object?>
+                    {
+                        ["id"] = owner.Node.Id,
+                        ["title"] = owner.Node.Title,
+                        ["path"] = owner.Node.Path,
+                        ["rules"] = SpecSections.Rules(owner.Body),
+                    })
+                    .ToArray();
+            }
+
+            return Success(payload);
         }
     }
 
@@ -289,7 +355,7 @@ internal static class SpecToolJson
         _ => "unknown",
     };
 
-    public static object Describe(SpecNodeView view) => new Dictionary<string, object?>
+    public static Dictionary<string, object?> Describe(SpecNodeView view) => new()
     {
         ["id"] = view.Node.Id,
         ["type"] = view.Node.Type,

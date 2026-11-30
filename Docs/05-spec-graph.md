@@ -8,6 +8,7 @@
 - frontmatter 字段：
   - `id`（唯一）、`type`（`goal-and-requirements` / `architecture-design` / `module-design` / `submodule-design` / `task-spec`）、`title`、`status`（`draft` / `active` / `stale` / `done` / `deprecated`）。
   - 链接字段：`parent`（树边）、`depends-on`、`references`、`implements`、`covers`、`tags`。
+  - `paths`：规格拥有的代码路径前缀；不写时拥有规格文件所在目录。
 - 图结构：`parent` 构成树，其余是带类型的边；反向边（谁引用了我）由索引自动得出。
 - 索引：`SpecGraph` 按工作区缓存索引（信任文件大小 + 修改时间），`refresh` 参数强制重读内容。索引提供按类型/标签/父节点/depends-on 过滤的搜索与图遍历。
 
@@ -15,11 +16,11 @@
 
 | 工具 | 副作用 | 参数与行为 |
 |---|---|---|
-| `spec_get` | 只读 | `id` 必填；返回 frontmatter、解析后的正向链接、反向链接与路径；不存在时返回错误文本 |
+| `spec_get` | 只读 | `id` 或 `path` 二选一：按 `path` 返回拥有该路径的规格（最近者在前）；返回 frontmatter、链接、各节大纲与 `## Rules` 正文，`section` 只读一节。契约见 forge-workspace「规格按需读取」 |
 | `spec_graph` | 只读 | `id`、`direction`（`subtree` 默认 / `ancestors` / `neighbors`）、`edge`（`parent`/`depends-on`/`references`/`implements`/`covers`，neighbors 默认 `depends-on`）、`depth`（默认 1，最多 10）。返回节点（id/type/title/status/path/depth）与边（from/kind/to/reverse） |
 | `spec_validate` | 只读 | 检查重复 id、缺失父节点、悬挂链接与 parent 环；返回 `valid` 与逐条 `issues`（code/id/path/message） |
 
-- 三个工具都是只读的 `Forge.Abstractions` `ITool`，经 `Forge.Workspace` 暴露；仅当编排开启或工作区已有带 `id` 的规格时注册（会话启动时一次性决定，保持工具定义前缀稳定）。查找规格内容用 `grep`，修改规格用 `edit`/`write`。
+- 三个工具都是只读的 `Forge.Abstractions` `ITool`，经 `Forge.Workspace` 暴露；仅当编排开启或工作区已有带 `id` 的规格时注册（会话启动时一次性决定，保持工具定义前缀稳定）。修改规格用 `edit`/`write`。
 - 工具输出走反射无关的 `JsonPayload`（AOT 安全）；持久化类型走 `WorkspaceJsonContext` 源生成。
 
 ## 5.3 规格树面板

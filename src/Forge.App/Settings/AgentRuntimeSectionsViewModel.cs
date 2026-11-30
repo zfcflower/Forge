@@ -55,6 +55,17 @@ internal sealed class AgentsSettingsSectionViewModel : ObservableObject
         }
     }
 
+    /// <summary>Whether a plan's steps and <c>pr_create</c> wait for the user's approval in the plan panel; read at every attempt.</summary>
+    public bool PlanApprovalRequired
+    {
+        get => preferences.PlanApprovalRequired;
+        set
+        {
+            preferences.PlanApprovalRequired = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>Whether the agent fixes review findings on its own; off means it reports them and waits.</summary>
     public bool ReviewAutoFix
     {

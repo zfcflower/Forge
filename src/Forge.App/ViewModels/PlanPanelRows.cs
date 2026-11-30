@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.Core.Tools;
 
 namespace Forge.App.ViewModels;
 
@@ -28,6 +29,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
     private string? commitId;
     private string? commitError;
     private bool isNext;
+    private StepReviewEntry? review;
 
     /// <summary>A group's header row: its title, and whether it is the heading of the steps that belong to no group.</summary>
     public PlanRowViewModel(string key, string title, bool isLooseSection)
@@ -180,6 +182,24 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>Hands this step to the agent; the panel writes the report of that attempt into its status line.</summary>
     public RelayCommand? HandoffCommand { get; }
 
+    /// <summary>"Review: approved" - the step's last review verdict (and the rounds of changes it took); empty when it has none.</summary>
+    public string ReviewText => review is { } entry ? PlanStrings.ReviewLine(entry.Record.Verdict, entry.Rounds) : string.Empty;
+
+    public bool HasReview => review is not null;
+
+    /// <summary>Sets the step's last review verdict from the review ledger; null when it was never reviewed.</summary>
+    internal void SetReview(StepReviewEntry? entry)
+    {
+        if (review == entry)
+        {
+            return;
+        }
+
+        review = entry;
+        OnPropertyChanged(nameof(ReviewText));
+        OnPropertyChanged(nameof(HasReview));
+    }
+
     /// <summary>Patches a group row from a fresh read, raising a notification only for what actually changed.</summary>
     internal void UpdateGroup(string newTitle, int newDone, int newTotal, TodoStatus newStatus)
     {
@@ -230,6 +250,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(SummaryText));
         OnPropertyChanged(nameof(VerificationText));
+        OnPropertyChanged(nameof(ReviewText));
     }
 
     private void SetStatus(TodoStatus value)

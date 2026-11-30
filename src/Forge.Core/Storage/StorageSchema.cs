@@ -197,7 +197,10 @@ internal static class StorageSchema
         CREATE TABLE IF NOT EXISTS plan_summaries (
             session_id TEXT PRIMARY KEY,
             text       TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            approved_text_hash TEXT NULL,
+            approved_steps_fp  TEXT NULL,
+            approved_at        TEXT NULL
         );
         """;
 
@@ -236,7 +239,7 @@ internal static class StorageSchema
         ("turn_checkpoints", ["session_id", "turn"], ["started_at", "ended_at"]),
         ("turn_metrics", ["session_id", "turn"], ["started_at", "ended_at"]),
         ("turn_ledger", ["session_id", "turn_sequence"], ["created_at", "updated_at"]),
-        ("plan_summaries", ["session_id"], ["updated_at"]),
+        ("plan_summaries", ["session_id"], ["updated_at", "approved_at"]),
         ("plan_summary_revisions", ["id"], ["replaced_at"]),
         ("todo_groups", ["id"], ["updated_at"]),
         ("storage_notices", ["id"], ["created_at", "acknowledged_at"]),

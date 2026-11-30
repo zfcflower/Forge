@@ -14,12 +14,19 @@ must state the rule, not the story, and it must be the only place the rule is st
 
 ## Which spec owns a file
 
-A spec is a Markdown file whose frontmatter carries an `id`. Where specs live is the repository's own convention:
-read it from AGENTS.md, or list them with `spec_graph` from a root id, or `grep` for `^id:` in `*.md` when the spec
-tools are not in your tool list.
+A spec is a Markdown file whose frontmatter carries an `id`. A spec owns the directory its file sits in, or the path
+prefixes its `paths` field lists; the owner of a file is the spec with the longest prefix of it. Ask `spec_get` with the
+file's `path` when it is in your tool list; otherwise `grep` for `^id:` in `*.md`. Declare `paths` only when the spec
+does not sit in the directory it governs.
 
-The owner of a file is the nearest spec in the file's own directory or above it. A rule that spans modules belongs to
-their common parent (the architecture spec), not to each of them.
+A rule that spans modules belongs to their common parent (the architecture spec), not to each of them.
+
+## Rules
+
+A `module-design` or `submodule-design` spec opens with a `## Rules` section: the constraints anyone changing its code
+must keep, each one checkable, in a few lines (under about 1500 characters). `spec_get` hands this section to every
+agent that asks about a path the spec owns, so it is the part read most; the reasons and details stay in the sections
+below it.
 
 ## What goes in
 
@@ -54,7 +61,7 @@ Every new spec starts with a frontmatter block, or the spec tools cannot see it:
 
 - `id` (stable, unique, kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`,
   `submodule-design` or `task-spec`), `title`, `status` (`draft`, `active`, `stale`, `done` or `deprecated`).
-- When they apply: `parent` (the tree edge), `depends-on`, `references`, `implements`, `covers`, `tags`.
+- When they apply: `parent` (the tree edge), `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
 
 ## Size
 
