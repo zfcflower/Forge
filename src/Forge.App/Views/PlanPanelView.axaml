@@ -358,6 +358,12 @@
                                            AutomationProperties.AutomationId="plan-step-verification" />
                               </Grid>
                               <TextBlock Classes="caption"
+                                         IsVisible="{Binding HasReview}"
+                                         TextWrapping="Wrap"
+                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                         Text="{Binding ReviewText}"
+                                         AutomationProperties.AutomationId="plan-step-review" />
+                              <TextBlock Classes="caption"
                                          IsVisible="{Binding HasNote}"
                                          TextWrapping="Wrap"
                                          Foreground="{DynamicResource TextMutedBrush}"
@@ -437,6 +443,37 @@
                            TextWrapping="Wrap"
                            Text="{Binding [plan.next.none], Source={x:Static loc:Loc.Instance}}"
                            AutomationProperties.AutomationId="plan-next-none" />
+
+                <!-- The user's approval of the plan: drawn only while the preference asks for it. -->
+                <StackPanel Spacing="4" Margin="0,12,0,0" IsVisible="{Binding ShowApproval}">
+                  <TextBlock Classes="plan-heading" Text="{Binding [plan.approval.heading], Source={x:Static loc:Loc.Instance}}" />
+                  <TextBlock Classes="caption"
+                             TextWrapping="Wrap"
+                             Text="{Binding ApprovalText}"
+                             AutomationProperties.AutomationId="plan-approval-text" />
+                  <Button Classes="plan-handoff"
+                          HorizontalAlignment="Left"
+                          Command="{Binding ApproveCommand}"
+                          Content="{Binding [plan.approval.approve], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="plan-approve" />
+                  <Button Classes="plan-handoff"
+                          HorizontalAlignment="Left"
+                          IsVisible="{Binding IsApproved}"
+                          Command="{Binding RevokeCommand}"
+                          Content="{Binding [plan.approval.revoke], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="plan-revoke" />
+                  <TextBox Text="{Binding RejectReason, Mode=TwoWay}"
+                           AcceptsReturn="True"
+                           TextWrapping="Wrap"
+                           MaxHeight="90"
+                           PlaceholderText="{Binding [plan.approval.rejectReason], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="plan-reject-reason" />
+                  <Button Classes="plan-handoff"
+                          HorizontalAlignment="Left"
+                          Command="{Binding RejectCommand}"
+                          Content="{Binding [plan.approval.reject], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="plan-reject" />
+                </StackPanel>
               </StackPanel>
 
               <StackPanel Grid.Row="1" Spacing="1" Margin="0,12,0,0">

@@ -97,8 +97,18 @@ public sealed record TodoStepFields(
     string? Verification = null,
     string? BaselineTree = null);
 
-/// <summary>The session-level plan summary (Summary / Changes / Testing sections) that becomes the PR body.</summary>
-public sealed record PlanSummary(string SessionId, string Text, DateTimeOffset UpdatedAt);
+/// <summary>
+/// The session-level plan summary (Summary / Changes / Testing sections) that becomes the PR body. The trailing fields are
+/// the user's approval of the plan: the hash of the text and the fingerprint of the step set as the user saw them
+/// (<see cref="PlanApproval"/>), all null while nothing is approved. They never change <see cref="UpdatedAt"/>.
+/// </summary>
+public sealed record PlanSummary(
+    string SessionId,
+    string Text,
+    DateTimeOffset UpdatedAt,
+    string? ApprovedTextHash = null,
+    string? ApprovedStepsFingerprint = null,
+    DateTimeOffset? ApprovedAt = null);
 
 /// <summary>
 /// One replaced plan summary: the text the session's plan summary held before it was overwritten, and the moment it was
@@ -191,6 +201,19 @@ public interface ITodoStore
     /// </summary>
     Task<IReadOnlyList<PlanRevision>> ListPlanRevisionsAsync(string sessionId, int limit, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PlanRevision>>([]);
+
+    /// <summary>
+    /// Records the user's approval of the plan as they saw it: in one write transaction the store recomputes the current
+    /// summary text hash and step fingerprint (<see cref="PlanApproval"/>), and only when both equal the expected ones does
+    /// it store them with the time and raise <see cref="Changed"/>. Returns false, writing nothing, when the session has no
+    /// summary or the plan changed since the user looked; the approval is never taken from a fresh read at click time.
+    /// </summary>
+    Task<bool> SetPlanApprovalAsync(string sessionId, string expectedTextHash, string expectedStepsFingerprint, CancellationToken ct) =>
+        throw new NotSupportedException("This todo store does not keep plan approvals.");
+
+    /// <summary>Removes the session's stored approval (a revoke or a rejection) and raises <see cref="Changed"/>, whether or not there was one.</summary>
+    Task ClearPlanApprovalAsync(string sessionId, CancellationToken ct) =>
+        throw new NotSupportedException("This todo store does not keep plan approvals.");
 }
 
 public enum StepCommitOutcome

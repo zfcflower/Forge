@@ -3922,6 +3922,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         SaveLayoutOnShutdown();
 
         disposed = true;
+        DisposePlan();
 
         if (composition.Host is { } host)
         {

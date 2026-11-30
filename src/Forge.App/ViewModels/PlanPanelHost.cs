@@ -33,6 +33,9 @@ internal interface IPlanPanelHost
     /// <summary>The active session the panel shows, or null when the window has none (the panel then only says so).</summary>
     PlanPanelSession? PlanSession { get; }
 
+    /// <summary>True when the user asked for plan approval (<c>preferences.planApprovalRequired</c>); the panel then draws its approval block.</summary>
+    bool PlanApprovalRequired { get; }
+
     /// <summary>True while the git row offers "open a pull request" for this session's branch.</summary>
     bool CanOpenPlanPullRequest { get; }
 

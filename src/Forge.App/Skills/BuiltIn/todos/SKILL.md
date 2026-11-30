@@ -94,6 +94,21 @@ A review finding, a failing test or a user correction after a step was done reop
 review runs again, and the earlier commit stays in history. A second step for the same work hides the churn from
 the plan and from the PR body.
 
+## When the user requires plan approval
+
+The user can require approval of the plan (`preferences.planApprovalRequired`, off by default). Then a step of a group cannot
+start, and a loose item cannot start or finish, until the user has approved the plan summary and the steps as they are now;
+`pr_create` is refused the same way. The refusal says what is missing.
+
+- Right after adding every step of the plan, write a first `plan_summary_set` (the three sections below, `## Changes` and
+  `## Testing` as the plan states them), tell the user the plan waits for approval in the plan panel, and end the turn.
+  Do not ask for approval with `ask_user`: the approval or the rejection reaches you as the user's next message.
+- Adding or renaming a step, or rewriting the summary, withdraws the approval; progress updates (status, note, summary,
+  verification) do not. A step already in progress may still be finished.
+- When the user sends the plan back, revise the summary and the steps as their reason says, then wait for approval again.
+- The final summary below is a rewrite, so it withdraws the approval too: after writing it, tell the user it is the pull
+  request body and waits for approval, and end the turn; `pr_create` runs only after that approval.
+
 ## The plan summary
 
 After the last step is done, write `plan_summary_set` with `text` holding exactly three sections:
