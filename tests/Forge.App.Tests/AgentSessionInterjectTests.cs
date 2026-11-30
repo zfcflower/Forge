@@ -98,7 +98,7 @@ public sealed class AgentSessionInterjectTests : IDisposable
 
                 var chip = Assert.Single(tab.Queued);
                 Assert.True(chip.IsInterjection);
-                Assert.Equal(SessionStrings.ComposerInterjecting, chip.Label);
+                Assert.Equal(SessionStrings.SessionComposerInterjecting, chip.Label);
                 Assert.Empty(tab.Draft);
 
                 // The answer ends the turn before any tool batch: the loop never reached the boundary, so the message comes

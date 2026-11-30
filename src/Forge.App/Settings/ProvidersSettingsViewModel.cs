@@ -100,21 +100,21 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         private set => Set(ref showsNeedProviderBanner, value);
     }
 
-    public string BannerText => Loc.Instance[ProviderStrings.BannerNeedProviderKey];
+    public string BannerText => ProviderStrings.ProvidersBannerNeedProvider;
 
-    public string ConnectedTitle => Loc.Instance[ProviderStrings.SectionConnectedKey];
+    public string ConnectedTitle => ProviderStrings.ProvidersSectionConnected;
 
-    public string AddServerText => Loc.Instance[ProviderStrings.SectionAddServerKey];
+    public string AddServerText => ProviderStrings.ProvidersSectionAddServer;
 
-    public string CustomTitle => Loc.Instance[ProviderStrings.SectionCustomTitleKey];
+    public string CustomTitle => ProviderStrings.ProvidersSectionCustom;
 
-    public string CustomHint => Loc.Instance[ProviderStrings.SectionCustomHintKey];
+    public string CustomHint => ProviderStrings.ProvidersSectionCustomHint;
 
-    public string BuiltInTitle => Loc.Instance[ProviderStrings.SectionBuiltInKey];
+    public string BuiltInTitle => ProviderStrings.ProvidersSectionBuiltIn;
 
-    public string BuiltInHint => Loc.Instance[ProviderStrings.SectionBuiltInHintKey];
+    public string BuiltInHint => ProviderStrings.ProvidersSectionBuiltInHint;
 
-    public string RefreshText => Loc.Instance[ProviderStrings.SectionRefreshKey];
+    public string RefreshText => ProviderStrings.ProvidersSectionRefresh;
 
     /// <summary>
     /// "All models (23 shown / 100 total)" next to the connected heading: a read-only count over the distinct model names
@@ -146,21 +146,21 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         }
     }
 
-    public string DefaultContextWindowLabel => Loc.Instance[ProviderStrings.DefaultContextWindowKey];
+    public string DefaultContextWindowLabel => ProviderStrings.ProvidersDefaultsContextWindow;
 
-    public string DefaultContextWindowHint => Loc.Instance[ProviderStrings.DefaultContextWindowHintKey];
+    public string DefaultContextWindowHint => ProviderStrings.ProvidersDefaultsContextWindowHint;
 
     /// <summary>The built-in agent defaults at the bottom of the page: main plus the four built-in kinds.</summary>
     public ObservableCollection<AgentDefaultsRowViewModel> AgentRows { get; } = [];
 
-    public string AgentsTitle => Loc.Instance[ProviderStrings.AgentsTitleKey];
+    public string AgentsTitle => ProviderStrings.ProvidersAgentsTitle;
 
-    public string AgentsHint => Loc.Instance[ProviderStrings.AgentsHintKey];
+    public string AgentsHint => ProviderStrings.ProvidersAgentsHint;
 
     /// <summary>The two column headings of the agent rows.</summary>
-    public string AgentsModelHeader => Loc.Instance[ProviderStrings.AgentsModelKey];
+    public string AgentsModelHeader => ProviderStrings.ProvidersAgentsModel;
 
-    public string AgentsThinkingHeader => Loc.Instance[ProviderStrings.AgentsThinkingKey];
+    public string AgentsThinkingHeader => ProviderStrings.ProvidersAgentsThinking;
 
     /// <summary>Why the last agent-defaults write was refused; null when it succeeded or nothing was written yet.</summary>
     public string? AgentsProblem
@@ -183,14 +183,14 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     }
 
     // ---------------------------------------------------------------- model catalog row
-    public string CatalogLabel => ModelCatalogStrings.Label;
+    public string CatalogLabel => ModelCatalogStrings.ModelCatalogLabel;
 
     /// <summary>The catalog button's label: "update now", or "updating…" while a refresh runs.</summary>
-    public string CatalogActionText => IsCatalogUpdating ? ModelCatalogStrings.UpdatingText : ModelCatalogStrings.UpdateText;
+    public string CatalogActionText => IsCatalogUpdating ? ModelCatalogStrings.ModelCatalogUpdating : ModelCatalogStrings.ModelCatalogUpdate;
 
-    public string CatalogSourceLabel => ModelCatalogStrings.SourceLabel;
+    public string CatalogSourceLabel => ModelCatalogStrings.ModelCatalogSourceLabel;
 
-    public string CatalogSourceHint => ModelCatalogStrings.SourceHint;
+    public string CatalogSourceHint => ModelCatalogStrings.ModelCatalogSourceHint;
 
     /// <summary>The catalog address, as typed; committed on focus loss.</summary>
     public string CatalogSourceUrl
@@ -206,7 +206,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         {
             if (services.ModelCatalog.View.FetchedAt is not { } fetched)
             {
-                return ModelCatalogStrings.NeverText;
+                return ModelCatalogStrings.ModelCatalogNever;
             }
 
             var text = ModelCatalogStrings.UpdatedAt(fetched);
@@ -357,7 +357,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     {
         if (!TryParseDefaultContextWindow(out _))
         {
-            Problem = Loc.Instance[ProviderStrings.DefaultContextWindowInvalidKey];
+            Problem = ProviderStrings.ProvidersDefaultsContextWindowInvalid;
             OnPropertyChanged(nameof(HasProblem));
             return;
         }
@@ -375,7 +375,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         var text = CatalogSourceUrl.Trim();
         if (InputRules.ValidateAbsoluteHttpUrl(text, allowEmpty: true) is not null)
         {
-            CatalogProblem = ModelCatalogStrings.SourceInvalid;
+            CatalogProblem = ModelCatalogStrings.ModelCatalogSourceInvalid;
             return;
         }
 
@@ -442,8 +442,8 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         ArgumentNullException.ThrowIfNull(provider);
         var count = provider.Models.Count;
         return count == 0
-            ? Loc.Instance[ProviderStrings.RowModelsNoneKey]
-            : Loc.Instance.Format(ProviderStrings.RowModelsKey, TextFormat.Number(count));
+            ? ProviderStrings.ProvidersRowModelsNone
+            : ProviderStrings.ProvidersRowModels(TextFormat.Number(count));
     }
 
     public void Dispose()
@@ -559,7 +559,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     {
         AgentRows.Clear();
         var catalog = services.Catalog;
-        var notSet = Loc.Instance[ProviderStrings.AgentsNotSetKey];
+        var notSet = ProviderStrings.ProvidersAgentsNotSet;
         foreach (var agentId in AgentIds.All)
         {
             AgentRows.Add(new AgentDefaultsRowViewModel(
@@ -611,11 +611,11 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
     private static string AgentLabel(string agentId) => Loc.Instance[agentId switch
     {
-        AgentIds.Main => ProviderStrings.AgentsMainKey,
-        AgentIds.Scout => ProviderStrings.AgentsScoutKey,
-        AgentIds.Worker => ProviderStrings.AgentsWorkerKey,
-        AgentIds.Plan => ProviderStrings.AgentsPlanKey,
-        _ => ProviderStrings.AgentsReviewerKey,
+        AgentIds.Main => ProviderStrings.Keys.ProvidersAgentsMain,
+        AgentIds.Scout => ProviderStrings.Keys.ProvidersAgentsScout,
+        AgentIds.Worker => ProviderStrings.Keys.ProvidersAgentsWorker,
+        AgentIds.Plan => ProviderStrings.Keys.ProvidersAgentsPlan,
+        _ => ProviderStrings.Keys.ProvidersAgentsReviewer,
     }];
 
     private void OnAgentChanged(AgentDefaultsRowViewModel row) => _ = SaveAgentAsync(row);
@@ -640,7 +640,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         {
             if (!disposed)
             {
-                AgentsProblem = Loc.Instance.Format(ProviderStrings.AgentsSaveFailedKey, exception.Message);
+                AgentsProblem = ProviderStrings.ProvidersAgentsSaveFailed(exception.Message);
             }
         }
     }
@@ -677,9 +677,9 @@ internal sealed class BuiltInProviderRowViewModel
 
     public bool ShowsApiKey { get; }
 
-    public string LoginText => Localization.Loc.Instance[ProviderStrings.LoginButtonKey];
+    public string LoginText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowLogin];
 
-    public string ApiKeyText => Localization.Loc.Instance[ProviderStrings.ApiKeyButtonKey];
+    public string ApiKeyText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowApiKey];
 }
 
 /// <summary>One connected provider as the section lists it: name, credential line, status, and the row actions.</summary>
@@ -714,13 +714,13 @@ internal sealed class ProviderRowViewModel : ObservableObject
     /// <summary>The three choices, in the order the control shows them; <c>auto</c> is the default and the product's recommendation.</summary>
     public IReadOnlyList<string> CacheTtlOptions { get; } =
     [
-        Localization.Loc.Instance[ProviderStrings.CacheTtlAutoKey],
-        Localization.Loc.Instance[ProviderStrings.CacheTtlShortKey],
-        Localization.Loc.Instance[ProviderStrings.CacheTtlLongKey],
+        Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlAuto],
+        Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlShort],
+        Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlLong],
     ];
 
     /// <summary>The hover line: the two prices and what <c>auto</c> actually does.</summary>
-    public string CacheTtlTooltip => Localization.Loc.Instance[ProviderStrings.CacheTtlTooltipKey];
+    public string CacheTtlTooltip => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersCacheTtlTooltip];
 
     /// <summary>The choice shown in the control, as one of <see cref="CacheTtlOptions"/>.</summary>
     public string SelectedCacheTtl
@@ -780,20 +780,20 @@ internal sealed class ProviderRowViewModel : ObservableObject
 
     public string StatusTooltip => Status.Kind switch
     {
-        ProviderStatusKind.Ready => Localization.Loc.Instance[ProviderStrings.RowStatusReadyKey],
-        ProviderStatusKind.NeedsKey => Localization.Loc.Instance[ProviderStrings.RowStatusNeedsKeyKey],
-        ProviderStatusKind.NeedsSignIn => Localization.Loc.Instance[ProviderStrings.RowStatusNeedsSignInKey],
-        _ => Localization.Loc.Instance[ProviderStrings.RowStatusErrorKey],
+        ProviderStatusKind.Ready => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusReady],
+        ProviderStatusKind.NeedsKey => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusNeedsKey],
+        ProviderStatusKind.NeedsSignIn => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusNeedsSignIn],
+        _ => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowStatusError],
     };
 
-    public string EditText => Localization.Loc.Instance[ProviderStrings.RowEditKey];
+    public string EditText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowEdit];
 
-    public string DefaultText => Localization.Loc.Instance[ProviderStrings.RowDefaultKey];
+    public string DefaultText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowDefault];
 
-    public string MakeDefaultText => Localization.Loc.Instance[ProviderStrings.RowMakeDefaultKey];
+    public string MakeDefaultText => Localization.Loc.Instance[ProviderStrings.Keys.ProvidersRowMakeDefault];
 
     /// <summary>"删除" first; after one click the same button reads "再次点击删除" until the second click or a reload.</summary>
-    public string DeleteText => Localization.Loc.Instance[deleteArmed ? ProviderStrings.RowDeleteArmedKey : ProviderStrings.RowDeleteKey];
+    public string DeleteText => Localization.Loc.Instance[deleteArmed ? ProviderStrings.Keys.ProvidersRowDeleteArmed : ProviderStrings.Keys.ProvidersRowDelete];
 
     /// <summary>
     /// The first click arms the delete, the second confirms it. Returns <c>true</c> only for the confirming click, so a stray
@@ -821,14 +821,14 @@ internal sealed class ProviderRowViewModel : ObservableObject
         return provider.CredentialKind switch
         {
             ProviderCredentialKind.ApiKey when provider.HasStoredKey && !provider.KeyComesFromEnvironment =>
-                loc.Format(ProviderStrings.StoredKeyReadyKey, ProviderStrings.ManagedText),
+                loc.Format(ProviderStrings.Keys.ProvidersStatusStoredKey, ProviderStrings.ManagedText),
             ProviderCredentialKind.ApiKey when provider.KeyComesFromEnvironment =>
                 loc.Format(
-                    ProviderStrings.ReadyEnvironmentKey,
+                    ProviderStrings.Keys.ProvidersStatusEnvironment,
                     provider.EnvironmentVariable ?? string.Empty,
                     ProviderStrings.ManagedText),
             ProviderCredentialKind.ApiKey => loc.Format(
-                ProviderStrings.NeedsKeyVariableKey,
+                ProviderStrings.Keys.ProvidersStatusNeedsKeyVariable,
                 provider.EnvironmentVariable ?? string.Empty),
             ProviderCredentialKind.ClaudeSubscription => status.Detail.Resolve(),
             ProviderCredentialKind.GitHubCopilot => status.Detail.Resolve(),

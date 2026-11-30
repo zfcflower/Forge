@@ -186,7 +186,7 @@ public partial class FileDocumentView
         AppLogs.Editor.ZLogError(exception, $"language feature failed");
         if (IsLspCurrent(viewModel, generation))
         {
-            viewModel.ReportEditorLspNotice(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+            viewModel.ReportEditorLspNotice(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
         }
     }
 
@@ -557,7 +557,7 @@ public partial class FileDocumentView
             // The workbench's row lists blank out ListBoxItem backgrounds globally; this class gives the popup back a
             // visible selected row (see Resources/Controls.axaml).
             window.CompletionList.Classes.Add("completion");
-            void ApplyFailed() => viewModel.ReportEditorLspNotice(new LocText(InspectorStrings.EditorLspApplyFailed));
+            void ApplyFailed() => viewModel.ReportEditorLspNotice(InspectorStrings.FilesEditorLspApplyFailedText());
             Func<EditorLspCompletionItem, CancellationToken, Task<EditorLspEdit[]?>>? resolve = result.Resolve is { } context
                 ? (item, token) => viewModel.ResolveCompletionEditsAsync(item, context, token)
                 : null;
@@ -732,10 +732,10 @@ public partial class FileDocumentView
 
     private static string SeverityKey(DiagnosticSeverity severity) => severity switch
     {
-        DiagnosticSeverity.Error => InspectorStrings.EditorLspSeverityError,
-        DiagnosticSeverity.Warning => InspectorStrings.EditorLspSeverityWarning,
-        DiagnosticSeverity.Information => InspectorStrings.EditorLspSeverityInformation,
-        _ => InspectorStrings.EditorLspSeverityHint,
+        DiagnosticSeverity.Error => InspectorStrings.Keys.FilesEditorLspSeverityError,
+        DiagnosticSeverity.Warning => InspectorStrings.Keys.FilesEditorLspSeverityWarning,
+        DiagnosticSeverity.Information => InspectorStrings.Keys.FilesEditorLspSeverityInformation,
+        _ => InspectorStrings.Keys.FilesEditorLspSeverityHint,
     };
 
     private void CloseHover()
@@ -826,7 +826,7 @@ public partial class FileDocumentView
 
             if (list.Items.Count == 0)
             {
-                viewModel.ReportEditorLspStatus(new LocText(InspectorStrings.EditorLspReferencesNone));
+                viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspReferencesNoneText());
                 return;
             }
 
@@ -1043,7 +1043,7 @@ public partial class FileDocumentView
             {
                 if (!cts.IsCancellationRequested && IsLspCurrent(viewModel, lspGeneration) && Editor.CaretOffset == offset)
                 {
-                    viewModel.ReportEditorLspStatus(new LocText(InspectorStrings.EditorLspCodeActionNone));
+                    viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspCodeActionNoneText());
                 }
 
                 return;
@@ -1173,7 +1173,7 @@ public partial class FileDocumentView
         if (!viewModel.SupportsRename)
         {
             viewModel.ReportEditorLspStatus(
-                new LocText(InspectorStrings.EditorLspUnsupported, new LocText(InspectorStrings.EditorLspFeatureRename)));
+                InspectorStrings.FilesEditorLspUnsupportedText(InspectorStrings.FilesEditorLspFeatureRenameText()));
             return;
         }
 
@@ -1206,7 +1206,7 @@ public partial class FileDocumentView
         {
             if (preparation is not null)
             {
-                viewModel.ReportEditorLspStatus(new LocText(InspectorStrings.EditorLspRenameNone));
+                viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspRenameNoneText());
             }
 
             return;
@@ -1222,11 +1222,11 @@ public partial class FileDocumentView
         {
             Text = seed,
             MinWidth = 180,
-            PlaceholderText = Loc.Instance[InspectorStrings.EditorLspRenamePrompt],
+            PlaceholderText = InspectorStrings.FilesEditorLspRenamePrompt,
         };
         AutomationProperties.SetAutomationId(box, "editor-rename-input");
         box.KeyDown += OnRenameBoxKeyDown;
-        var hint = new TextBlock { Text = Loc.Instance[InspectorStrings.EditorLspRenameHint], Opacity = 0.65, FontSize = 11 };
+        var hint = new TextBlock { Text = InspectorStrings.FilesEditorLspRenameHint, Opacity = 0.65, FontSize = 11 };
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(box);
         panel.Children.Add(hint);

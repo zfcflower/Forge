@@ -89,6 +89,6 @@ public sealed class ToolKindIconTests
 
         var keys = kinds.Select(TimelineNodeMap.NameKey).ToArray();
         Assert.Equal(keys.Length, keys.Distinct(StringComparer.Ordinal).Count());
-        Assert.DoesNotContain(TimelineStrings.NameTool, keys);
+        Assert.DoesNotContain(TimelineStrings.Keys.TimelineNameTool, keys);
     }
 }

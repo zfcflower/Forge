@@ -49,7 +49,7 @@ internal sealed partial class ProjectsSettingsSectionView : UserControl
         try
         {
             var folders = await top.StorageProvider.OpenFolderPickerAsync(
-                new FolderPickerOpenOptions { Title = ProjectCreationStrings.SettingsPickerTitle, AllowMultiple = false });
+                new FolderPickerOpenOptions { Title = ProjectCreationStrings.SettingsProjectsPickerTitle, AllowMultiple = false });
             if (folders.Count > 0)
             {
                 model.CloneDirectory = folders[0].Path.LocalPath;

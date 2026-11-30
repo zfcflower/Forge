@@ -491,8 +491,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     private void NoteReceiptArrived(string initiatorSessionId) =>
         composition.Notifications.Notify(
             NotificationLevel.Info,
-            NotificationsStrings.SessionReplyTitle,
-            NotificationsStrings.SessionReplyBodyText,
+            NotificationsStrings.NotificationsTitleSessionReplyText(),
+            NotificationsStrings.NotificationsBodySessionReplyText(),
             "session-reply:" + initiatorSessionId);
 
     /// <summary>
@@ -539,7 +539,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     private void NoteMissingReport(string artifactId) =>
         composition.Notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.ArtifactMissingTitle,
+            NotificationsStrings.NotificationsTitleArtifactMissingText(),
             LocText.Literal(artifactId),
             "receipt-report:" + artifactId);
 

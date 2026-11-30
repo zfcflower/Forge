@@ -80,16 +80,16 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
 
     public RelayCommand RemoveCommand { get; }
 
-    public string RemoveText => Loc.Instance[AutomationSettingsStrings.EditorRemoveTriggerKey];
+    public string RemoveText => AutomationSettingsStrings.AutomationsSettingsEditorRemoveTrigger;
 
     public ObservableCollection<AutomationDayToggleViewModel> Days { get; }
 
     public IReadOnlyList<string> KindOptions { get; } =
     [
-        Loc.Instance[AutomationSettingsStrings.EditorKindHourlyKey],
-        Loc.Instance[AutomationSettingsStrings.EditorKindDailyKey],
-        Loc.Instance[AutomationSettingsStrings.EditorKindWeeklyKey],
-        Loc.Instance[AutomationSettingsStrings.EditorKindCronKey],
+        AutomationSettingsStrings.AutomationsSettingsEditorKindHourly,
+        AutomationSettingsStrings.AutomationsSettingsEditorKindDaily,
+        AutomationSettingsStrings.AutomationsSettingsEditorKindWeekly,
+        AutomationSettingsStrings.AutomationsSettingsEditorKindCron,
     ];
 
     public AutomationTriggerKind Kind
@@ -186,12 +186,12 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
             case AutomationTriggerKind.Hourly:
                 if (!TryInt(IntervalText, 1, 12, out var interval))
                 {
-                    return (null, loc[AutomationSettingsStrings.ErrIntervalKey]);
+                    return (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorInterval]);
                 }
 
                 if (!TryInt(MinuteText, 0, 59, out var minute))
                 {
-                    return (null, loc[AutomationSettingsStrings.ErrMinuteKey]);
+                    return (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorMinute]);
                 }
 
                 return (new AutomationTrigger(kind) { IntervalHours = interval, Minute = minute }, null);
@@ -201,12 +201,12 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
                 var times = ParseTimes(TimesText, out var badTime);
                 if (badTime is not null)
                 {
-                    return (null, loc.Format(AutomationSettingsStrings.ErrTimeKey, badTime));
+                    return (null, loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsErrorTime, badTime));
                 }
 
                 if (times.Count == 0)
                 {
-                    return (null, loc[AutomationSettingsStrings.ErrNeedTimeKey]);
+                    return (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedTime]);
                 }
 
                 if (kind == AutomationTriggerKind.Daily)
@@ -216,13 +216,13 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
 
                 var days = Days.Where(static d => d.IsChecked).Select(static d => d.Day).ToList();
                 return days.Count == 0
-                    ? (null, loc[AutomationSettingsStrings.ErrNeedDayKey])
+                    ? (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedDay])
                     : (new AutomationTrigger(kind) { Times = times, Days = days }, null);
 
             default:
                 var cron = CronText.Trim();
                 return cron.Length == 0
-                    ? (null, loc[AutomationSettingsStrings.ErrNeedCronKey])
+                    ? (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorNeedCron])
                     : (new AutomationTrigger(kind) { Cron = cron }, null);
         }
     }

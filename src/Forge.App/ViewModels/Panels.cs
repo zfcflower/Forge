@@ -438,7 +438,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     public bool IsChangedUnfolded => !IsChangedFolded;
 
     /// <summary>Tooltip/name of the fold toggle: what pressing it does now.</summary>
-    public string FoldingToggleText => Loc.Instance[IsChangedFolded ? ChangesPickerStrings.ExpandAll : ChangesPickerStrings.CollapseAll];
+    public string FoldingToggleText => IsChangedFolded ? ChangesPickerStrings.ChangesPickerExpandAll : ChangesPickerStrings.ChangesPickerCollapseAll;
 
     public bool HasSharedChanges => changeReview is not null;
 
@@ -1195,7 +1195,7 @@ internal sealed class TurnChoiceViewModel : NotifyingObject
     }
 
     /// <summary>"上一轮" for the newest turn, otherwise "第 14:05 轮".</summary>
-    public string Title => IsLatest ? Loc.Instance[ChangesPickerStrings.LatestTurn] : ChangesPickerStrings.TurnTitle(StartedAt);
+    public string Title => IsLatest ? ChangesPickerStrings.ChangesPickerLatestTurn : ChangesPickerStrings.TurnTitle(StartedAt);
 
     /// <summary>"3 个文件 · 3 天前".</summary>
     public string Subtitle => ChangesPickerStrings.TurnSubtitle(fileCount, StartedAt, DateTimeOffset.Now);
@@ -1325,8 +1325,8 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     public bool HasMessage => !message.IsEmpty;
 
     public string Summary => context.HasSession
-        ? InspectorStrings.ChangesSummary(files.Count, IsByTurn, IsAllChanges)
-        : Loc.Instance[InspectorStrings.ChangesNoSession];
+        ? InspectorStrings.ChangesSummaryLine(files.Count, IsByTurn, IsAllChanges)
+        : InspectorStrings.ChangesNoSession;
 
     public event Action<FileDiffViewModel>? FocusRequested;
 
@@ -1402,8 +1402,8 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
                 SelectedFile = null;
                 SetMessage(panelContext.HasSession
-                    ? new LocText(InspectorStrings.ChangesNoChanges)
-                    : new LocText(InspectorStrings.ChangesNoSession));
+                    ? InspectorStrings.ChangesNoChangesText()
+                    : InspectorStrings.ChangesNoSessionText());
                 OnPropertyChanged(nameof(Summary));
                 OnPropertyChanged(nameof(ScopeLabel));
                 return;
@@ -1453,7 +1453,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             }
 
             var nextMessage = built.Message.IsEmpty
-                ? files.Count == 0 ? new LocText(InspectorStrings.ChangesNoChanges) : default
+                ? files.Count == 0 ? InspectorStrings.ChangesNoChangesText() : default
                 : built.Message;
             SetMessage(nextMessage);
             SelectedFile = files.FirstOrDefault(file => string.Equals(file.Path, previousSelection, StringComparison.Ordinal))
@@ -1721,18 +1721,18 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         {
             if (branch is null)
             {
-                return new DiffRead([], prefix, new LocText(InspectorStrings.ChangesNoBranches), null, null);
+                return new DiffRead([], prefix, InspectorStrings.ChangesCompareBranchNoneText(), null, null);
             }
 
             if (await git.GetCurrentBranchAsync(workingDirectory, ct).ConfigureAwait(false) is null)
             {
-                return new DiffRead([], prefix, new LocText(InspectorStrings.ChangesNoCurrentBranch), null, null);
+                return new DiffRead([], prefix, InspectorStrings.ChangesCompareBranchNoCurrentBranchText(), null, null);
             }
 
             var mergeBase = await git.GetMergeBaseAsync(workingDirectory, branch.RefName, "HEAD", ct).ConfigureAwait(false);
             if (mergeBase is null)
             {
-                return new DiffRead([], prefix, new LocText(InspectorStrings.ChangesNoCommonHistory), null, null);
+                return new DiffRead([], prefix, InspectorStrings.ChangesCompareBranchNoCommonHistoryText(), null, null);
             }
 
             var branchDiffs = await git.GetDiffAsync(
@@ -1856,10 +1856,10 @@ internal sealed class TodoRowViewModel : ObservableObject
     /// <summary>The table key of one status, shared by a row and the group it belongs to.</summary>
     internal static string StatusKey(TodoStatus status) => status switch
     {
-        TodoStatus.InProgress => InspectorStrings.TodoStatusInProgress,
-        TodoStatus.Paused => InspectorStrings.TodoStatusPaused,
-        TodoStatus.Done => InspectorStrings.TodoStatusDone,
-        _ => InspectorStrings.TodoStatusPending,
+        TodoStatus.InProgress => InspectorStrings.Keys.TodoStatusInProgress,
+        TodoStatus.Paused => InspectorStrings.Keys.TodoStatusPaused,
+        TodoStatus.Done => InspectorStrings.Keys.TodoStatusDone,
+        _ => InspectorStrings.Keys.TodoStatusPending,
     };
 
     /// <summary>Re-reads the texts that follow the interface language (the panel calls this on a language switch).</summary>
@@ -1923,13 +1923,13 @@ internal sealed class TodoGroupViewModel : NotifyingObject
     public string Progress => InspectorStrings.TodoProgress(DoneCount, TotalCount);
 
     /// <summary>"4 个步骤" / "4 steps": the count a folded group shows in the done section.</summary>
-    public string StepsText => InspectorStrings.TodoGroupSteps(TotalCount).Resolve();
+    public string StepsText => InspectorStrings.TodoGroupStepsText(TotalCount).Resolve();
 
     /// <summary>The accessible name of the group's status icon (its derived status).</summary>
     public string StatusName => Loc.Instance[TodoRowViewModel.StatusKey(Status)];
 
     /// <summary>"展开" / "收起": what the done section's fold row does next.</summary>
-    public string ToggleName => Loc.Instance[IsExpanded ? InspectorStrings.TodoCollapse : InspectorStrings.TodoExpand];
+    public string ToggleName => IsExpanded ? InspectorStrings.TodoCollapse : InspectorStrings.TodoExpand;
 
     /// <summary>Open in the done section (a finished group is folded by default); an unfinished group is always open.</summary>
     public bool IsExpanded
@@ -1971,7 +1971,7 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
     private readonly IStepCommitter? committer;
     private string sessionId = string.Empty;
     private string newTitle = string.Empty;
-    private LocText statusText = new(InspectorStrings.TodoNoSession);
+    private LocText statusText = InspectorStrings.TodoNoSessionText();
     private int generation;
 
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -2053,7 +2053,7 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
     {
         if (sessionId.Length == 0)
         {
-            SetStatus(new LocText(InspectorStrings.TodoNoSession));
+            SetStatus(InspectorStrings.TodoNoSessionText());
             ClearLists();
             return;
         }
@@ -2185,7 +2185,7 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
             (done ? DoneLoose : Loose).Add(new TodoRowViewModel(this, item, readOnly: done));
         }
 
-        SetStatus(IsEmpty ? new LocText(InspectorStrings.TodoEmpty) : default);
+        SetStatus(IsEmpty ? InspectorStrings.TodoEmptyText() : default);
     }
 
     private void ClearLists()
@@ -2275,10 +2275,10 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     public string Body { get; }
 
-    public string Status => InspectorStrings.ReviewStatus(resolved, sent);
+    public string Status => InspectorStrings.ReviewStatusLine(resolved, sent);
 
     /// <summary>The agent's answer (apply, push back or a clarifying question); empty until it has answered.</summary>
-    public string Reply => InspectorStrings.ReviewReply(replyVerdict, replyText);
+    public string Reply => InspectorStrings.ReviewReplyLine(replyVerdict, replyText);
 
     public bool HasReply => !string.IsNullOrWhiteSpace(replyVerdict);
 
@@ -2301,7 +2301,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private readonly ReviewStore store;
     private readonly Action<string> openChange;
     private PanelContext context = PanelContext.Empty;
-    private LocText summary = new(InspectorStrings.ReviewNoSession);
+    private LocText summary = InspectorStrings.ReviewNoSessionText();
     private int refreshGeneration;
 
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -2341,7 +2341,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         if (!context.HasSession)
         {
             Items.Clear();
-            SetSummary(new LocText(InspectorStrings.ReviewNoSession));
+            SetSummary(InspectorStrings.ReviewNoSessionText());
             return;
         }
 
@@ -2375,7 +2375,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                     comment.ReplyText));
             }
 
-            SetSummary(InspectorStrings.ReviewSummary(Items.Count));
+            SetSummary(InspectorStrings.ReviewSummaryText(Items.Count));
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or IOException)
         {
@@ -2540,7 +2540,7 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
     private readonly FlatTree<SpecNodeViewModel> tree = new();
     private readonly HashSet<string> collapsedIds = new(StringComparer.Ordinal);
     private PanelContext context = PanelContext.Empty;
-    private LocText summary = new(InspectorStrings.SpecNoProject);
+    private LocText summary = InspectorStrings.SpecNoProjectText();
 
     /// <summary>The thread the tree was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -2584,7 +2584,7 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
         if (context.ProjectRoot is not { } root || !Directory.Exists(root))
         {
             tree.Clear();
-            SetSummary(new LocText(InspectorStrings.SpecNoProject));
+            SetSummary(InspectorStrings.SpecNoProjectText());
             return;
         }
 
@@ -2593,7 +2593,7 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
         {
             var built = await Task.Run(() => BuildAsync(root, collapsed, ct), ct).ConfigureAwait(true);
             tree.Replace(built.Rows);
-            SetSummary(InspectorStrings.SpecCount(built.Count));
+            SetSummary(InspectorStrings.SpecCountText(built.Count));
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException or UnauthorizedAccessException)
         {

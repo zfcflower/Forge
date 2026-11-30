@@ -10,6 +10,7 @@
     <Project Path="src/Forge.Ipc/Forge.Ipc.csproj" />
     <Project Path="src/Forge.Ipc.Protocol/Forge.Ipc.Protocol.csproj" />
     <Project Path="src/Forge.IO/Forge.IO.csproj" />
+    <Project Path="src/Forge.Localization.Generator/Forge.Localization.Generator.csproj" />
     <Project Path="src/Forge.Mcp/Forge.Mcp.csproj" />
     <Project Path="src/Forge.Plugin.Sdk/Forge.Plugin.Sdk.csproj" />
     <Project Path="src/Forge.PluginWorker/Forge.PluginWorker.csproj" />

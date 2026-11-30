@@ -206,10 +206,10 @@ internal sealed partial class GitSyncViewModel
     }
 
     public string CommitButtonText => IsPartial
-        ? Loc.Instance.Format(GitStrings.CommitSubmitSelected, ScopeCount)
-        : Loc.Instance[GitStrings.CommitSubmit];
+        ? GitStrings.GitDockCommitSubmitSelected(ScopeCount)
+        : GitStrings.GitDockCommitSubmit;
 
-    public string DiscardTitle => Loc.Instance.Format(GitStrings.DiscardTitle, ScopeCount);
+    public string DiscardTitle => GitStrings.GitDockDiscardTitle(ScopeCount);
 
     /// <summary>Files that go back to HEAD: the tracked ones and the old side of every rename.</summary>
     private int RestoredCount
@@ -221,7 +221,7 @@ internal sealed partial class GitSyncViewModel
         }
     }
 
-    public string DiscardBody => Loc.Instance.Format(GitStrings.DiscardBody, RestoredCount, NewFileCount);
+    public string DiscardBody => GitStrings.GitDockDiscardBody(RestoredCount, NewFileCount);
 
     /// <summary>
     /// The line left of the button: the pull request, else why there is no remote to push to. Where the branch stands
@@ -242,12 +242,12 @@ internal sealed partial class GitSyncViewModel
     public string PrimaryText => dockMode switch
     {
         DockMode.Composing => CommitButtonText,
-        DockMode.ConfirmingDiscard => Loc.Instance.Format(GitStrings.DiscardConfirmButton, ScopeCount),
+        DockMode.ConfirmingDiscard => GitStrings.GitDockDiscardConfirmButton(ScopeCount),
         _ => Running switch
         {
-            GitAction.Commit => Loc.Instance[GitStrings.CommitRunning],
-            GitAction.Push => Loc.Instance[GitStrings.PushRunning],
-            _ => HasPrimary ? PrimaryLabel : IdleReadout.Length > 0 ? IdleReadout : Loc.Instance[GitStrings.NothingToDo],
+            GitAction.Commit => GitStrings.GitDockCommitRunning,
+            GitAction.Push => GitStrings.GitDockPushRunning,
+            _ => HasPrimary ? PrimaryLabel : IdleReadout.Length > 0 ? IdleReadout : GitStrings.GitDockNothingToDo,
         },
     };
 
@@ -310,13 +310,13 @@ internal sealed partial class GitSyncViewModel
     public string PrimaryLabel => PrimaryKind switch
     {
         GitPrimary.Commit => IsPartial
-            ? Loc.Instance.Format(GitStrings.CommitPrimarySelected, ScopeCount)
-            : Loc.Instance[GitStrings.CommitPrimary],
-        GitPrimary.Push => HasUpstream ? Loc.Instance.Format(GitStrings.PushPrimary, Ahead) : Loc.Instance[GitStrings.ShipPublish],
-        GitPrimary.OpenPullRequest => Loc.Instance[GitStrings.ShipCompose],
-        GitPrimary.MergePullRequest => Loc.Instance[GitStrings.ShipMergePullRequest],
-        GitPrimary.MarkReady => Loc.Instance[GitStrings.ShipMarkReady],
-        GitPrimary.Checks => Loc.Instance[GitStrings.ShipChecks],
+            ? GitStrings.GitDockCommitSelected(ScopeCount)
+            : GitStrings.GitDockCommit,
+        GitPrimary.Push => HasUpstream ? GitStrings.GitDockPush(Ahead) : GitStrings.GitShipPublish,
+        GitPrimary.OpenPullRequest => GitStrings.GitShipCompose,
+        GitPrimary.MergePullRequest => GitStrings.GitShipMergePullRequest,
+        GitPrimary.MarkReady => GitStrings.GitShipMarkReady,
+        GitPrimary.Checks => GitStrings.GitShipChecks,
         _ => string.Empty,
     };
 
@@ -535,7 +535,7 @@ internal sealed partial class GitSyncViewModel
                         .ConfigureAwait(false);
                 }
 
-                return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultCommitted]);
+                return GitRemoteResult.Ok(GitStrings.GitDockResultCommitted);
             })
             .ConfigureAwait(true);
 
@@ -549,7 +549,7 @@ internal sealed partial class GitSyncViewModel
         // user waits to hear back from: say it with the subject, whichever worktree is attached now.
         notifications.Notify(
             NotificationLevel.Success,
-            NotificationsStrings.GitCommittedTitle,
+            NotificationsStrings.NotificationsTitleGitCommittedText(),
             LocText.Literal(message.Split('\n', 2)[0].Trim()),
             "git-commit:" + state.Key);
         if (!IsCurrent(state))
@@ -579,7 +579,7 @@ internal sealed partial class GitSyncViewModel
                         token,
                         paths?.Renamed)
                     .ConfigureAwait(false);
-                return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultAmended]);
+                return GitRemoteResult.Ok(GitStrings.GitDockResultAmended);
             })
             .ConfigureAwait(true);
     }
@@ -590,7 +590,7 @@ internal sealed partial class GitSyncViewModel
         await RunOperationAsync(async (directory, token) =>
             {
                 await git.StashAsync(paths is null ? directory : await RootOfAsync(directory, token).ConfigureAwait(false), paths?.Paths, token).ConfigureAwait(false);
-                return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultStashed]);
+                return GitRemoteResult.Ok(GitStrings.GitDockResultStashed);
             })
             .ConfigureAwait(true);
     }
@@ -634,7 +634,7 @@ internal sealed partial class GitSyncViewModel
                     await git.DiscardPathsAsync(root, restore, forget, token).ConfigureAwait(false);
                 }
 
-                return GitRemoteResult.Ok(Loc.Instance[GitStrings.ResultDiscarded]);
+                return GitRemoteResult.Ok(GitStrings.GitDockResultDiscarded);
             })
             .ConfigureAwait(true);
         if (IsCurrent(state) && state.Result.Failure == GitRemoteFailureKind.None)
@@ -662,25 +662,25 @@ internal sealed partial class GitSyncViewModel
             "push",
             PushCommand,
             () => PushCommand.CanExecute(null) && (!HasUpstream || Ahead > 0),
-            () => HasUpstream ? Loc.Instance.Format(GitStrings.PushPrimary, Ahead) : Loc.Instance[GitStrings.ShipPublish],
+            () => HasUpstream ? GitStrings.GitDockPush(Ahead) : GitStrings.GitShipPublish,
             () => PushTooltip));
         ShipActions.Add(new ShipActionViewModel(
             "amend",
             AmendCommand,
             CanAmend,
-            () => Loc.Instance[GitStrings.Amend],
-            () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : Ahead > 0 ? string.Empty : Loc.Instance[GitStrings.AmendPublished]));
+            () => GitStrings.GitDockAmend,
+            () => !HasChanges ? GitStrings.GitDockNoChanges : Ahead > 0 ? string.Empty : GitStrings.GitDockAmendPublished));
         ShipActions.Add(new ShipActionViewModel(
             "stash",
             StashCommand,
             CanStash,
-            () => IsPartial ? Loc.Instance.Format(GitStrings.StashSelected, ScopeCount) : Loc.Instance[GitStrings.Stash],
-            () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : IsPartial && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed) ? Loc.Instance[GitStrings.StashRename] : string.Empty));
+            () => IsPartial ? GitStrings.GitDockStashSelected(ScopeCount) : GitStrings.GitDockStash,
+            () => !HasChanges ? GitStrings.GitDockNoChanges : IsPartial && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed) ? GitStrings.GitDockStashRename : string.Empty));
         ShipActions.Add(new ShipActionViewModel(
             "discard",
             BeginDiscardCommand,
             CanDiscard,
-            () => IsPartial ? Loc.Instance.Format(GitStrings.DiscardSelected, ScopeCount) : Loc.Instance[GitStrings.Discard],
-            () => !HasChanges ? Loc.Instance[GitStrings.NoChanges] : trash is null ? Loc.Instance[GitStrings.ShipNoDialog] : string.Empty));
+            () => IsPartial ? GitStrings.GitDockDiscardSelected(ScopeCount) : GitStrings.GitDockDiscard,
+            () => !HasChanges ? GitStrings.GitDockNoChanges : trash is null ? GitStrings.GitShipNoDialog : string.Empty));
     }
 }

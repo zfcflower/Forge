@@ -14,7 +14,7 @@ internal static class PromptsSettingsSection
     public static SettingsSection Create(PromptTemplateService service, Func<string?> workspace) =>
         new(
             SettingsSectionIds.Prompts,
-            PromptsStrings.SectionTitleKey,
+            PromptsStrings.Keys.PromptsSectionTitle,
             SettingsSectionIds.PromptsOrder,
             new PromptsSettingsViewModel(service, workspace),
             SettingsGroups.Agent,

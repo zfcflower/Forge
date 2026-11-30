@@ -134,7 +134,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
 
         preferences.PropertyChanged += OnPreferencesChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-        statusText = Loc.Instance[TerminalStrings.StatusStarting];
+        statusText = TerminalStrings.TerminalStatusStarting;
 
         ConfirmCloseCommand = new RelayCommand(ConfirmClose);
         CancelCloseCommand = new RelayCommand(CancelClose);
@@ -194,7 +194,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
     public string Title => title;
 
     /// <summary>What the tab shows: the application's title, or the localized "Terminal n".</summary>
-    public string TabTitle => title.Length > 0 ? title : Loc.Instance.Format(TerminalStrings.TabTitle, displayIndex);
+    public string TabTitle => title.Length > 0 ? title : TerminalStrings.TerminalTabTitle(displayIndex);
 
     public bool IsClosePromptVisible
     {
@@ -202,11 +202,11 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         private set => Set(ref isClosePromptVisible, value);
     }
 
-    public string ClosePromptText => Loc.Instance[TerminalStrings.ClosePrompt];
+    public string ClosePromptText => TerminalStrings.TerminalClosePrompt;
 
-    public string ConfirmCloseText => Loc.Instance[TerminalStrings.CloseConfirm];
+    public string ConfirmCloseText => TerminalStrings.TerminalCloseConfirm;
 
-    public string CancelCloseText => Loc.Instance[TerminalStrings.CloseCancel];
+    public string CancelCloseText => TerminalStrings.TerminalCloseCancel;
 
     public RelayCommand ConfirmCloseCommand { get; }
 
@@ -223,7 +223,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
     /// <summary>Restarts an exited or failed terminal; the command is disabled while the terminal is starting or running.</summary>
     public RelayCommand RestartCommand { get; }
 
-    public string RestartText => Loc.Instance[TerminalStrings.Restart];
+    public string RestartText => TerminalStrings.TerminalRestart;
 
     /// <summary>
     /// Starts a fresh process over the same request (working directory, shell, arguments) in this same view model: the
@@ -256,7 +256,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         pump = null;
 
         Status = TerminalStatus.Starting;
-        StatusText = Loc.Instance[TerminalStrings.StatusStarting];
+        StatusText = TerminalStrings.TerminalStatusStarting;
         if (previous is not null)
         {
             _ = DisposeSessionAsync(previous);
@@ -335,17 +335,17 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
     /// <summary>True while a query is typed but the buffer holds no match: the bar says so instead of showing "0/0".</summary>
     public bool ShowSearchNoMatches => searchText.Length > 0 && searchMatches.Length == 0 && !searchPending;
 
-    public string SearchPlaceholder => Loc.Instance[TerminalStrings.SearchPlaceholder];
+    public string SearchPlaceholder => TerminalStrings.TerminalSearchPlaceholder;
 
-    public string SearchCaseText => Loc.Instance[TerminalStrings.SearchCase];
+    public string SearchCaseText => TerminalStrings.TerminalSearchCase;
 
-    public string SearchPreviousText => Loc.Instance[TerminalStrings.SearchPrevious];
+    public string SearchPreviousText => TerminalStrings.TerminalSearchPrevious;
 
-    public string SearchNextText => Loc.Instance[TerminalStrings.SearchNext];
+    public string SearchNextText => TerminalStrings.TerminalSearchNext;
 
-    public string SearchCloseText => Loc.Instance[TerminalStrings.SearchClose];
+    public string SearchCloseText => TerminalStrings.TerminalSearchClose;
 
-    public string SearchNoMatchesText => Loc.Instance[TerminalStrings.SearchNoMatches];
+    public string SearchNoMatchesText => TerminalStrings.TerminalSearchNoMatches;
 
     public RelayCommand SearchNextCommand { get; }
 
@@ -748,13 +748,13 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         {
             if (host is null)
             {
-                Fail(TerminalStrings.FailureHostUnavailable, null);
+                Fail(TerminalStrings.Keys.TerminalFailureHost, null);
                 return;
             }
 
             if (request.WorkingDirectory.Length == 0)
             {
-                Fail(TerminalStrings.FailureNoSession, null);
+                Fail(TerminalStrings.Keys.TerminalFailureNoSession, null);
                 return;
             }
 
@@ -834,7 +834,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
                 // A non-zero exit is the one terminal event worth interrupting for; a clean exit is what the user asked for.
                 NotificationCenter.Current?.Notify(
                     NotificationLevel.Warning,
-                    NotificationsStrings.TerminalExitedTitle,
+                    NotificationsStrings.NotificationsTitleTerminalExitedText(),
                     NotificationsStrings.TerminalExited(TabTitle, code),
                     "terminal:" + SessionId + ":" + displayIndex);
             }
@@ -1006,12 +1006,10 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
 
     private string BuildStatusText(TerminalStatus value, int code, string? key, string? detail) => value switch
     {
-        TerminalStatus.Starting => Loc.Instance[TerminalStrings.StatusStarting],
+        TerminalStatus.Starting => TerminalStrings.TerminalStatusStarting,
         TerminalStatus.Running => string.Empty,
-        TerminalStatus.Exited => Loc.Instance.Format(TerminalStrings.StatusExited, code),
-        _ => Loc.Instance.Format(
-            TerminalStrings.StatusFailed,
-            key is not null ? Loc.Instance[key] : detail ?? string.Empty),
+        TerminalStatus.Exited => TerminalStrings.TerminalStatusExited(code),
+        _ => TerminalStrings.TerminalStatusFailed(            key is not null ? Loc.Instance[key] : detail ?? string.Empty),
     };
 
     private void ConfirmClose()

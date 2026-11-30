@@ -105,17 +105,17 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         main = new RegionModel(RegionRole.Main, 0);
         inspector = new RegionModel(RegionRole.Inspector, WorkbenchMetrics.DefaultInspectorWidth);
 
-        projectPanel = new PanelModel(WorkbenchIds.ProjectPanel, RegionRole.Project, ShellStrings.ProjectsTitle)
+        projectPanel = new PanelModel(WorkbenchIds.ProjectPanel, RegionRole.Project, ShellStrings.WorkbenchProjects)
         {
             Content = projectContent,
             CanPin = true,
         };
 
-        mainTabs = new TabGroupModel(WorkbenchIds.MainTabs, RegionRole.Main, ShellStrings.DocumentsTitle) { Content = home };
+        mainTabs = new TabGroupModel(WorkbenchIds.MainTabs, RegionRole.Main, ShellStrings.WorkbenchDocuments) { Content = home };
 
-        bottomTabs = new TabGroupModel(WorkbenchIds.BottomTabs, RegionRole.Main, ShellStrings.SubAgentsTitle);
+        bottomTabs = new TabGroupModel(WorkbenchIds.BottomTabs, RegionRole.Main, ShellStrings.WorkbenchSubAgents);
 
-        previewTabs = new TabGroupModel(WorkbenchIds.PreviewTabs, RegionRole.Inspector, ShellStrings.PreviewTitle)
+        previewTabs = new TabGroupModel(WorkbenchIds.PreviewTabs, RegionRole.Inspector, ShellStrings.WorkbenchPreview)
         {
             CanPin = true,
         };
@@ -127,7 +127,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         {
             CanPin = true,
         };
-        fileTabs.Tabs.Add(CreateTab(WorkbenchIds.FilesTab, TabKind.Files, filesContent, ShellStrings.FilesTitle, closable: false, fileTabs));
+        fileTabs.Tabs.Add(CreateTab(WorkbenchIds.FilesTab, TabKind.Files, filesContent, ShellStrings.WorkbenchFiles, closable: false, fileTabs));
         fileTabs.Tabs.Add(CreateTab(WorkbenchIds.ArtifactsTab, TabKind.Artifacts, artifactsContent, InspectorStrings.ArtifactsTitle, closable: false, fileTabs));
         fileTabs.ActiveTab = fileTabs.Tabs[0];
 
@@ -136,12 +136,12 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
             CanPin = true,
         };
 
-        inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.TodoTab, TabKind.Todo, todo, ShellStrings.TodoTitle, closable: false, inspectorTools));
-        inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.ReviewTab, TabKind.Review, review, ShellStrings.ReviewTitle, closable: false, inspectorTools));
-        inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.SpecsTab, TabKind.Specs, specs, ShellStrings.SpecTreeTitle, closable: false, inspectorTools));
+        inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.TodoTab, TabKind.Todo, todo, ShellStrings.WorkbenchTodo, closable: false, inspectorTools));
+        inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.ReviewTab, TabKind.Review, review, ShellStrings.WorkbenchReview, closable: false, inspectorTools));
+        inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.SpecsTab, TabKind.Specs, specs, ShellStrings.WorkbenchSpecTree, closable: false, inspectorTools));
         if (problems is not null)
         {
-            inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.ProblemsTab, TabKind.Problems, problems, ShellStrings.ProblemsTitle, closable: false, inspectorTools));
+            inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.ProblemsTab, TabKind.Problems, problems, ShellStrings.WorkbenchProblems, closable: false, inspectorTools));
             inspectorTools.Title = InspectorToolsTitle;
         }
         inspectorTools.ActiveTab = inspectorTools.Tabs[0];
@@ -151,7 +151,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         {
             // General chats are their own panel above the projects: one title, one toolbar and one scope per area, instead of
             // one list that a hairline had to split.
-            generalPanel = new PanelModel(WorkbenchIds.GeneralPanel, RegionRole.Project, ShellStrings.GeneralChatsTitle)
+            generalPanel = new PanelModel(WorkbenchIds.GeneralPanel, RegionRole.Project, ShellStrings.WorkbenchGeneralChats)
             {
                 Content = generalContent,
                 CanPin = true,
@@ -190,36 +190,36 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     /// </summary>
     private void RefreshTitles()
     {
-        projectPanel.Title = ShellStrings.ProjectsTitle;
+        projectPanel.Title = ShellStrings.WorkbenchProjects;
         if (generalPanel is not null)
         {
-            generalPanel.Title = ShellStrings.GeneralChatsTitle;
+            generalPanel.Title = ShellStrings.WorkbenchGeneralChats;
         }
-        mainTabs.Title = ShellStrings.DocumentsTitle;
-        bottomTabs.Title = ShellStrings.SubAgentsTitle;
-        previewTabs.Title = ShellStrings.PreviewTitle;
+        mainTabs.Title = ShellStrings.WorkbenchDocuments;
+        bottomTabs.Title = ShellStrings.WorkbenchSubAgents;
+        previewTabs.Title = ShellStrings.WorkbenchPreview;
         inspectorTools.Title = InspectorToolsTitle;
         fileTabs.Title = FilesTabsTitle;
 
-        RefreshFixedTabTitle(WorkbenchIds.FilesTab, ShellStrings.FilesTitle);
+        RefreshFixedTabTitle(WorkbenchIds.FilesTab, ShellStrings.WorkbenchFiles);
         RefreshFixedTabTitle(WorkbenchIds.ArtifactsTab, InspectorStrings.ArtifactsTitle);
-        RefreshFixedTabTitle(WorkbenchIds.TodoTab, ShellStrings.TodoTitle);
-        RefreshFixedTabTitle(WorkbenchIds.ReviewTab, ShellStrings.ReviewTitle);
-        RefreshFixedTabTitle(WorkbenchIds.SpecsTab, ShellStrings.SpecTreeTitle);
-        RefreshFixedTabTitle(WorkbenchIds.ProblemsTab, ShellStrings.ProblemsTitle);
-        RefreshFixedTabTitle(WorkbenchIds.ChangesTab, ShellStrings.ChangesTitle);
+        RefreshFixedTabTitle(WorkbenchIds.TodoTab, ShellStrings.WorkbenchTodo);
+        RefreshFixedTabTitle(WorkbenchIds.ReviewTab, ShellStrings.WorkbenchReview);
+        RefreshFixedTabTitle(WorkbenchIds.SpecsTab, ShellStrings.WorkbenchSpecTree);
+        RefreshFixedTabTitle(WorkbenchIds.ProblemsTab, ShellStrings.WorkbenchProblems);
+        RefreshFixedTabTitle(WorkbenchIds.ChangesTab, ShellStrings.WorkbenchChanges);
     }
 
     /// <summary>The tabs the inspector's files/artifacts group holds, in order: its title bar is the strip, the window's name this.</summary>
-    private static string FilesTabsTitle => ShellStrings.FilesTitle + " | " + InspectorStrings.ArtifactsTitle;
+    private static string FilesTabsTitle => ShellStrings.WorkbenchFiles + " | " + InspectorStrings.ArtifactsTitle;
 
     /// <summary>The tabs the inspector tools group holds, in order: it has no single heading to name it.</summary>
     private static string BaseInspectorToolsTitle =>
-        ShellStrings.TodoTitle + " | " + ShellStrings.ReviewTitle + " | " + ShellStrings.SpecTreeTitle;
+        ShellStrings.WorkbenchTodo + " | " + ShellStrings.WorkbenchReview + " | " + ShellStrings.WorkbenchSpecTree;
 
     /// <summary>The group's heading: the tabs it actually holds, so a host without the problems tab still reads right.</summary>
     private string InspectorToolsTitle => hasProblemsTab
-        ? BaseInspectorToolsTitle + " | " + ShellStrings.ProblemsTitle
+        ? BaseInspectorToolsTitle + " | " + ShellStrings.WorkbenchProblems
         : BaseInspectorToolsTitle;
 
     private void RefreshFixedTabTitle(string id, string title)

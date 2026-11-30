@@ -410,7 +410,7 @@ internal sealed class ApprovalRules : IAsyncDisposable
         {
             // A read that throws must never leave the shared load task faulted: every later approval awaits it. The file
             // is treated as unreadable (no rules, the original protected) and the failure is reported as the load problem.
-            outcome = new LoadOutcome([], new LocText(ExtensionsStrings.RulesUnreadable, exception.Message), null, false);
+            outcome = new LoadOutcome([], ExtensionsStrings.ExtensionsRulesUnreadableText(exception.Message), null, false);
         }
 
         lock (gate)
@@ -452,7 +452,7 @@ internal sealed class ApprovalRules : IAsyncDisposable
         }
         catch (Exception exception) when (IsFileFailure(exception))
         {
-            return new LoadOutcome([], new LocText(ExtensionsStrings.RulesReadFailed, exception.Message), null, false);
+            return new LoadOutcome([], ExtensionsStrings.ExtensionsRulesReadFailedText(exception.Message), null, false);
         }
 
         if (bytes is null || bytes.Length == 0)
@@ -467,23 +467,23 @@ internal sealed class ApprovalRules : IAsyncDisposable
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            return new LoadOutcome([], new LocText(ExtensionsStrings.RulesInvalid, exception.Message), bytes, true);
+            return new LoadOutcome([], ExtensionsStrings.ExtensionsRulesInvalidText(exception.Message), bytes, true);
         }
 
         if (document is null)
         {
-            return new LoadOutcome([], new LocText(ExtensionsStrings.RulesEmpty), bytes, true);
+            return new LoadOutcome([], ExtensionsStrings.ExtensionsRulesEmptyText(), bytes, true);
         }
 
         if (document.Version != DocumentVersion)
         {
             return new LoadOutcome(
-                [], new LocText(ExtensionsStrings.RulesVersion, document.Version), bytes, true);
+                [], ExtensionsStrings.ExtensionsRulesVersionText(document.Version), bytes, true);
         }
 
         if (document.Rules is null)
         {
-            return new LoadOutcome([], new LocText(ExtensionsStrings.RulesNoList), bytes, true);
+            return new LoadOutcome([], ExtensionsStrings.ExtensionsRulesNoListText(), bytes, true);
         }
 
         var loaded = new List<ApprovalRule>(document.Rules.Count);
@@ -579,7 +579,7 @@ internal sealed class ApprovalRules : IAsyncDisposable
         {
             lock (gate)
             {
-                saveProblem = new LocText(ExtensionsStrings.RulesWriteFailed, exception.Message);
+                saveProblem = ExtensionsStrings.ExtensionsRulesWriteFailedText(exception.Message);
             }
 
             AppLogs.ApprovalRules.ZLogError(exception, $"save failed");

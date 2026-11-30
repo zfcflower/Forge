@@ -300,12 +300,12 @@ internal sealed class RemovalFlow(
         var current = await store.GetSessionAsync(session.Id, ct).ConfigureAwait(false);
         if (current is null)
         {
-            return RemovalOutcome.Failed(RemovalStrings.Changed);
+            return RemovalOutcome.Failed(RemovalStrings.LifecycleRemoveChanged);
         }
 
         if (current.Status == SessionStatus.Active)
         {
-            return RemovalOutcome.Failed(RemovalStrings.ArchiveFirst);
+            return RemovalOutcome.Failed(RemovalStrings.LifecycleRemoveArchiveFirst);
         }
 
         var (removed, warning, error) = await PurgeAsync(current, ct).ConfigureAwait(false);
@@ -326,7 +326,7 @@ internal sealed class RemovalFlow(
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         if (!IsRemovableWorkspace(project, directory))
         {
-            throw new InvalidOperationException(RemovalStrings.RootRefused(directory));
+            throw new InvalidOperationException(RemovalStrings.LifecycleRemoveRootRefused(directory));
         }
 
         var all = await AllSessionsAsync(project.Id, ct).ConfigureAwait(false);
@@ -364,20 +364,20 @@ internal sealed class RemovalFlow(
         // Red line: a repository root or project root never goes to the trash, whoever built the plan.
         if (!IsRemovableWorkspace(plan.Project, plan.Directory))
         {
-            return RemovalOutcome.Failed(RemovalStrings.RootRefused(plan.Directory));
+            return RemovalOutcome.Failed(RemovalStrings.LifecycleRemoveRootRefused(plan.Directory));
         }
 
         var all = await AllSessionsAsync(plan.Project.Id, ct).ConfigureAwait(false);
         var roots = RootsAt(plan.Directory, all);
         if (roots.Any(static s => s.Status == SessionStatus.Active))
         {
-            return RemovalOutcome.Failed(RemovalStrings.Changed);
+            return RemovalOutcome.Failed(RemovalStrings.LifecycleRemoveChanged);
         }
 
         var missing = !System.IO.Directory.Exists(plan.Directory);
         if (plan.Missing && !missing)
         {
-            return RemovalOutcome.Failed(RemovalStrings.Changed);
+            return RemovalOutcome.Failed(RemovalStrings.LifecycleRemoveChanged);
         }
 
         if (!missing
@@ -447,7 +447,7 @@ internal sealed class RemovalFlow(
 
         if (project is null || !IsForgeOwned(session, project))
         {
-            return (false, RemovalStrings.RootMissing(directory));
+            return (false, RemovalStrings.LifecycleRestoreRootMissing(directory));
         }
 
         if (project.Kind == ProjectKind.General)
@@ -459,7 +459,7 @@ internal sealed class RemovalFlow(
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                return (false, RemovalStrings.RebuildFailed(directory, exception.Message));
+                return (false, RemovalStrings.LifecycleRestoreRebuildFailed(directory, exception.Message));
             }
         }
 
@@ -468,7 +468,7 @@ internal sealed class RemovalFlow(
         {
             if (branch is not { Length: > 0 } || !await git.BranchExistsAsync(project.RootPath, branch, ct).ConfigureAwait(false))
             {
-                return (false, RemovalStrings.BranchGone(branch ?? string.Empty));
+                return (false, RemovalStrings.LifecycleRestoreBranchGone(branch ?? string.Empty));
             }
 
             await TryPruneAsync(project.RootPath).ConfigureAwait(false);
@@ -477,7 +477,7 @@ internal sealed class RemovalFlow(
         }
         catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         {
-            return (false, RemovalStrings.RebuildFailed(directory, exception.Message));
+            return (false, RemovalStrings.LifecycleRestoreRebuildFailed(directory, exception.Message));
         }
     }
 
@@ -498,8 +498,8 @@ internal sealed class RemovalFlow(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            var reason = exception is OperationCanceledException ? RemovalStrings.Cancelled : exception.Message;
-            return ([], null, RemovalStrings.RemoveFailed(session.Title, reason));
+            var reason = exception is OperationCanceledException ? RemovalStrings.LifecycleRemoveCancelled : exception.Message;
+            return ([], null, RemovalStrings.LifecyclePurgeFailed(session.Title, reason));
         }
 
         var failures = new List<string>();
@@ -520,7 +520,7 @@ internal sealed class RemovalFlow(
 
         return (
             purged,
-            failures.Count == 0 ? null : RemovalStrings.RemovePartial(string.Join("; ", failures.Distinct(StringComparer.Ordinal))),
+            failures.Count == 0 ? null : RemovalStrings.LifecyclePurgePartial(string.Join("; ", failures.Distinct(StringComparer.Ordinal))),
             null);
     }
 
@@ -552,7 +552,7 @@ internal sealed class RemovalFlow(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return RemovalStrings.CheckFailed(exception is OperationCanceledException ? RemovalStrings.Cancelled : exception.Message);
+            return RemovalStrings.LifecycleRemoveCheckFailed(exception is OperationCanceledException ? RemovalStrings.LifecycleRemoveCancelled : exception.Message);
         }
 
         var grown = now.Where(reason => !shown.Any(old => old.Covers(reason))).Select(static reason => reason.Text).ToArray();
@@ -588,16 +588,16 @@ internal sealed class RemovalFlow(
         switch (state)
         {
             case WorktreeRegistration.Prunable:
-                return [new(RemovalStrings.GuardPrunable(prunableReason), GuardReasonKind.Prunable)];
+                return [new(RemovalStrings.LifecycleRemoveGuardPrunable(prunableReason), GuardReasonKind.Prunable)];
             case WorktreeRegistration.Unregistered:
-                return [new(RemovalStrings.GuardUnregistered, GuardReasonKind.Unregistered)];
+                return [new(RemovalStrings.LifecycleRemoveGuardUnregistered, GuardReasonKind.Unregistered)];
             case WorktreeRegistration.Registered:
                 return await CheckAsync(repositoryRoot, directory, baseBranch, WorktreeList.Find(list!, directory), ct).ConfigureAwait(false);
             default:
                 var checkedReasons = await CheckAsync(repositoryRoot, directory, baseBranch, null, ct).ConfigureAwait(false);
                 return
                 [
-                    new(RemovalStrings.GuardUnverified(listFailure ?? RemovalStrings.WorktreeListEmpty), GuardReasonKind.Unverified),
+                    new(RemovalStrings.LifecycleRemoveGuardUnverified(listFailure ?? RemovalStrings.LifecycleRemoveWorktreeListEmpty), GuardReasonKind.Unverified),
                     .. checkedReasons,
                 ];
         }
@@ -633,7 +633,7 @@ internal sealed class RemovalFlow(
                 var commits = await git.CheckCommitsAsync(repositoryRoot, head, entry.IsDetached, baseBranch, ct).ConfigureAwait(false);
                 return
                 [
-                    new(RemovalStrings.GuardChangesUnchecked(failure), GuardReasonKind.ChangesUnchecked),
+                    new(RemovalStrings.LifecycleRemoveGuardChangesUnchecked(failure), GuardReasonKind.ChangesUnchecked),
                     .. commits.Select(GuardReason.Change),
                 ];
             }
@@ -643,7 +643,7 @@ internal sealed class RemovalFlow(
             }
         }
 
-        return [new(RemovalStrings.GuardCheckFailed(failure), GuardReasonKind.CheckFailed)];
+        return [new(RemovalStrings.LifecycleRemoveGuardCheckFailed(failure), GuardReasonKind.CheckFailed)];
     }
 
     /// <summary>
@@ -682,7 +682,7 @@ internal sealed class RemovalFlow(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return RemovalStrings.TrashFailed(exception is OperationCanceledException ? RemovalStrings.Cancelled : exception.Message);
+            return RemovalStrings.TrashFailed(exception is OperationCanceledException ? RemovalStrings.LifecycleRemoveCancelled : exception.Message);
         }
     }
 

@@ -3,16 +3,15 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using Avalonia;
 using Microsoft.Win32;
-using UiLanguage = Forge.App.Preferences.UiLanguage;
 using Forge.App.Logging;
 using ZLogger;
 
 namespace Forge.App.Localization;
 
 /// <summary>
-/// Resolves "follow the system" to a concrete language. The build keeps <c>InvariantGlobalization</c> (no ICU), so the
-/// culture properties are usually the invariant culture; the platform's own answer is asked first, then the Windows
-/// registry (BCL <c>Microsoft.Win32.Registry</c>, no P/Invoke), then the POSIX locale variables.
+/// Resolves "follow the system" to one of the shipped languages. The build keeps <c>InvariantGlobalization</c> (no ICU),
+/// so the culture properties are usually the invariant culture; the platform's own answer is asked first, then the
+/// Windows registry (BCL <c>Microsoft.Win32.Registry</c>, no P/Invoke), then the POSIX locale variables.
 /// <para>Order: platform language → culture names → Windows registry → <c>LC_ALL</c> → <c>LC_MESSAGES</c> → <c>LANG</c> →
 /// English. The platform language leads because Avalonia reads it from the OS instead of the runtime
 /// (<c>IPlatformSettings.PreferredApplicationLanguage</c>, WinRT on Windows), which is what makes it usable at all under
@@ -60,51 +59,65 @@ internal static class SystemLanguageDetector
         string? LcMessages,
         string? Lang);
 
-    /// <summary>Pure decision over <paramref name="inputs"/>; never returns <see cref="UiLanguage.System"/>.</summary>
-    public static UiLanguage Resolve(in Inputs inputs)
+    /// <summary>
+    /// The shipped tag the platform asks for, or the neutral language when nothing decides. Each step decides as soon as
+    /// it has a value: a value that matches none of the shipped languages still decides ("English"), because the user did
+    /// make a choice — the one exception is the culture-name step, which only decides when it matches, since under
+    /// invariant globalization both names are the invariant culture and say nothing.
+    /// </summary>
+    public static string Resolve(in Inputs inputs)
     {
         // 0. What the platform says the user wants, read from the OS by Avalonia: authoritative wherever it exists, and
         //    the only step that survives invariant globalization on Windows without touching the registry.
         if (HasValue(inputs.PlatformLanguage))
         {
-            return IsChinese(inputs.PlatformLanguage) ? UiLanguage.Chinese : UiLanguage.English;
+            return Decide(inputs.PlatformLanguage);
         }
 
-        // 1. The culture names. Chinese-only on purpose: this build has no ICU data, so both are the invariant culture
-        //    and an empty name says nothing about the user's choice - it must not be read as "English decided".
-        if (IsChinese(inputs.CurrentUiCulture) || IsChinese(inputs.InstalledUiCulture))
+        // 1. The culture names. Only a match decides: this build has no ICU data, so both are the invariant culture and
+        //    an empty name must not be read as "English was chosen".
+        if (LanguageMatcher.Match(inputs.CurrentUiCulture, LocTable.Languages) is { } current)
         {
-            return UiLanguage.Chinese;
+            return current;
         }
 
-        // 2. Windows: the registry is the display language the user actually picked, so it decides even when it says
-        //    "not Chinese" - a locale variable from the launching shell must not override it.
+        if (LanguageMatcher.Match(inputs.InstalledUiCulture, LocTable.Languages) is { } installed)
+        {
+            return installed;
+        }
+
+        // 2. Windows: the registry is the display language the user actually picked, so it decides even when it names a
+        //    language this build does not ship - a locale variable from the launching shell must not override it.
         if (HasValue(inputs.WindowsUiLanguage))
         {
-            return IsChinese(inputs.WindowsUiLanguage) ? UiLanguage.Chinese : UiLanguage.English;
+            return Decide(inputs.WindowsUiLanguage);
         }
 
         // 3. Elsewhere (and on a Windows account whose registry has nothing): the POSIX variables, highest priority
         //    first. LC_ALL overrides the more specific variables by POSIX definition, so the first one that is set and
-        //    not Chinese means English even if a lower-priority one is Chinese.
+        //    names an unknown language means the neutral one even if a lower-priority one is shipped.
         if (HasValue(inputs.LcAll))
         {
-            return IsChinese(inputs.LcAll) ? UiLanguage.Chinese : UiLanguage.English;
+            return Decide(inputs.LcAll);
         }
 
         if (HasValue(inputs.LcMessages))
         {
-            return IsChinese(inputs.LcMessages) ? UiLanguage.Chinese : UiLanguage.English;
+            return Decide(inputs.LcMessages);
         }
 
         if (HasValue(inputs.Lang))
         {
-            return IsChinese(inputs.Lang) ? UiLanguage.Chinese : UiLanguage.English;
+            return Decide(inputs.Lang);
         }
 
         // 4. Nothing to go on: the app's built-in default.
-        return UiLanguage.English;
+        return LocTable.Languages[0].Tag;
     }
+
+    /// <summary>The shipped tag a candidate names, or the neutral language when it names none of them.</summary>
+    private static string Decide(string? candidate) =>
+        LanguageMatcher.Match(candidate, LocTable.Languages) ?? LocTable.Languages[0].Tag;
 
     /// <summary>
     /// Reads the current process's inputs. Never throws: a registry read that fails (security, IO, a value of the wrong
@@ -126,15 +139,6 @@ internal static class SystemLanguageDetector
     /// </summary>
     private static string? ReadPlatformLanguage() =>
         Application.Current?.PlatformSettings?.PreferredApplicationLanguage;
-
-    /// <summary>
-    /// True for <c>zh</c>, <c>zh-*</c> and <c>zh_*</c> (e.g. <c>zh-CN</c>, <c>zh-Hans-CN</c>, <c>zh_CN.UTF-8</c>),
-    /// case-insensitive; false for <c>zhx</c>, empty and <see langword="null"/>.
-    /// </summary>
-    public static bool IsChinese(string? culture) =>
-        !string.IsNullOrEmpty(culture) &&
-        culture.StartsWith("zh", StringComparison.OrdinalIgnoreCase) &&
-        (culture.Length == 2 || culture[2] is '-' or '_');
 
     private static bool HasValue(string? candidate) => !string.IsNullOrWhiteSpace(candidate);
 

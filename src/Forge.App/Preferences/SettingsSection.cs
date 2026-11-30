@@ -89,9 +89,9 @@ internal static class SettingsGroups
 
     public static string TitleKey(string group) => group switch
     {
-        Interface => Localization.CoreStrings.SettingsGroupInterfaceKey,
-        System => Localization.CoreStrings.SettingsGroupSystemKey,
-        _ => Localization.CoreStrings.SettingsGroupAgentKey,
+        Interface => Forge.App.Localization.CoreStrings.Keys.SettingsGroupInterface,
+        System => Forge.App.Localization.CoreStrings.Keys.SettingsGroupSystem,
+        _ => Forge.App.Localization.CoreStrings.Keys.SettingsGroupAgent,
     };
 }
 

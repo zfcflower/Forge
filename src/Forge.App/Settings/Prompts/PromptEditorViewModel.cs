@@ -128,45 +128,45 @@ internal sealed class PromptEditorViewModel : NotifyingObject
 
     public AsyncRelayCommand CopyProjectCommand { get; }
 
-    public string Title => IsNew ? Loc.Instance[PromptsStrings.NewKey] : row!.DisplayName;
+    public string Title => IsNew ? PromptsStrings.PromptsEditorNew : row!.DisplayName;
 
     public string Description => row?.Description ?? string.Empty;
 
     public bool HasDescription => Description.Length > 0;
 
-    public string IdLabel => Loc.Instance[PromptsStrings.IdLabelKey];
+    public string IdLabel => PromptsStrings.PromptsEditorId;
 
-    public string KindLabel => Loc.Instance[PromptsStrings.KindLabelKey];
+    public string KindLabel => PromptsStrings.PromptsEditorKind;
 
-    public string ScopeLabel => Loc.Instance[PromptsStrings.ScopeLabelKey];
+    public string ScopeLabel => PromptsStrings.PromptsEditorScope;
 
-    public string FileLabel => Loc.Instance[PromptsStrings.FileLabelKey];
+    public string FileLabel => PromptsStrings.PromptsEditorFile;
 
-    public string TextLabel => Loc.Instance[PromptsStrings.TextLabelKey];
+    public string TextLabel => PromptsStrings.PromptsEditorText;
 
-    public string ProblemsTitle => Loc.Instance[PromptsStrings.ProblemsTitleKey];
+    public string ProblemsTitle => PromptsStrings.PromptsEditorProblems;
 
-    public string AppendHint => Loc.Instance[PromptsStrings.AppendHintKey];
+    public string AppendHint => PromptsStrings.PromptsEditorAppendHint;
 
-    public string BuiltInHint => Loc.Instance[PromptsStrings.BuiltInReadOnlyKey];
+    public string BuiltInHint => PromptsStrings.PromptsEditorBuiltInReadOnly;
 
-    public string NoWorkspaceHint => Loc.Instance[PromptsStrings.NoWorkspaceKey];
+    public string NoWorkspaceHint => PromptsStrings.PromptsEditorNoWorkspace;
 
     public bool ShowsNoWorkspaceHint => !HasWorkspace && !IsCustom;
 
-    public string SaveText => Loc.Instance[IsNew ? PromptsStrings.CreateKey : PromptsStrings.SaveKey];
+    public string SaveText => IsNew ? PromptsStrings.PromptsActionCreate : PromptsStrings.PromptsActionSave;
 
-    public string RevertText => Loc.Instance[PromptsStrings.RevertKey];
+    public string RevertText => PromptsStrings.PromptsActionRevert;
 
-    public string DeleteText => Loc.Instance[PromptsStrings.DeleteKey];
+    public string DeleteText => PromptsStrings.PromptsActionDelete;
 
-    public string DeleteConfirmText => Loc.Instance[PromptsStrings.DeleteConfirmKey];
+    public string DeleteConfirmText => PromptsStrings.PromptsActionDeleteConfirm;
 
-    public string DeleteCancelText => Loc.Instance[PromptsStrings.DeleteCancelKey];
+    public string DeleteCancelText => PromptsStrings.PromptsActionDeleteCancel;
 
-    public string CopyGlobalText => Loc.Instance[PromptsStrings.CopyGlobalKey];
+    public string CopyGlobalText => PromptsStrings.PromptsActionCopyGlobal;
 
-    public string CopyProjectText => Loc.Instance[PromptsStrings.CopyProjectKey];
+    public string CopyProjectText => PromptsStrings.PromptsActionCopyProject;
 
     /// <summary>The kind as a fixed label (existing entries); the new-template form uses <see cref="SelectedKind"/> instead.</summary>
     public string KindText => row is null ? string.Empty : PromptRowViewModel.KindName(row.Kind);
@@ -370,19 +370,19 @@ internal sealed class PromptEditorViewModel : NotifyingObject
                     original = current;
                     OnPropertyChanged(nameof(IsDirty));
                     NotifyCommands();
-                    SetStatus(Loc.Instance[PromptsStrings.MsgSavedKey], error: false);
+                    SetStatus(PromptsStrings.PromptsMessageSaved, error: false);
                     await ValidateAsync().ConfigureAwait(true);
                     await owner.RefreshAsync().ConfigureAwait(true);
                     break;
                 case PromptTemplateSaveStatus.Conflict:
-                    SetStatus(Loc.Instance[PromptsStrings.MsgConflictKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageConflict, error: true);
                     break;
                 case PromptTemplateSaveStatus.Invalid:
                     SetProblems(result.Problems);
-                    SetStatus(Loc.Instance[PromptsStrings.MsgInvalidKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageInvalid, error: true);
                     break;
                 default:
-                    SetStatus(Loc.Instance[PromptsStrings.MsgReadOnlyKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageReadOnly, error: true);
                     break;
             }
         }
@@ -428,7 +428,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
 
             if (stored is null)
             {
-                SetStatus(Loc.Instance[PromptsStrings.MsgGoneKey], error: true);
+                SetStatus(PromptsStrings.PromptsMessageGone, error: true);
                 await owner.RefreshAsync().ConfigureAwait(true);
                 return;
             }
@@ -465,7 +465,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             var expected = revision;
             if (expected is null)
             {
-                SetStatus(Loc.Instance[PromptsStrings.MsgGoneKey], error: true);
+                SetStatus(PromptsStrings.PromptsMessageGone, error: true);
                 return;
             }
 
@@ -483,13 +483,13 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             switch (result)
             {
                 case PromptTemplateSaveStatus.Saved:
-                    await owner.AfterDeleteAsync(target, Loc.Instance[PromptsStrings.MsgDeletedKey]).ConfigureAwait(true);
+                    await owner.AfterDeleteAsync(target, PromptsStrings.PromptsMessageDeleted).ConfigureAwait(true);
                     break;
                 case PromptTemplateSaveStatus.Conflict:
-                    SetStatus(Loc.Instance[PromptsStrings.MsgConflictKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageConflict, error: true);
                     break;
                 default:
-                    SetStatus(Loc.Instance[PromptsStrings.MsgReadOnlyKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageReadOnly, error: true);
                     break;
             }
         }
@@ -511,7 +511,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
         {
             if (target == PromptTemplateScope.Project && workspace is null)
             {
-                SetStatus(Loc.Instance[PromptsStrings.NoWorkspaceKey], error: true);
+                SetStatus(PromptsStrings.PromptsEditorNoWorkspace, error: true);
                 return;
             }
 
@@ -531,17 +531,17 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             switch (result.Status)
             {
                 case PromptTemplateSaveStatus.Saved:
-                    await owner.OpenAfterCreateAsync(reference, Loc.Instance[PromptsStrings.MsgCopiedKey]).ConfigureAwait(true);
+                    await owner.OpenAfterCreateAsync(reference, PromptsStrings.PromptsMessageCopied).ConfigureAwait(true);
                     break;
                 case PromptTemplateSaveStatus.Conflict:
-                    SetStatus(Loc.Instance[PromptsStrings.MsgExistsKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageExists, error: true);
                     break;
                 case PromptTemplateSaveStatus.Invalid:
                     SetProblems(result.Problems);
-                    SetStatus(Loc.Instance[PromptsStrings.MsgInvalidKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageInvalid, error: true);
                     break;
                 default:
-                    SetStatus(Loc.Instance[PromptsStrings.MsgReadOnlyKey], error: true);
+                    SetStatus(PromptsStrings.PromptsMessageReadOnly, error: true);
                     break;
             }
         }
@@ -555,26 +555,26 @@ internal sealed class PromptEditorViewModel : NotifyingObject
     {
         if (kind.Value == PromptTemplateKind.Slot)
         {
-            SetStatus(Loc.Instance[PromptsStrings.MsgSlotNewKey], error: true);
+            SetStatus(PromptsStrings.PromptsMessageSlotNew, error: true);
             return;
         }
 
         if (!PromptTemplateIds.IsValid(id))
         {
-            SetStatus(Loc.Instance[PromptsStrings.MsgInvalidIdKey], error: true);
+            SetStatus(PromptsStrings.PromptsMessageInvalidId, error: true);
             return;
         }
 
         if (scope.Value == PromptTemplateScope.Project && workspace is null)
         {
-            SetStatus(Loc.Instance[PromptsStrings.NoWorkspaceKey], error: true);
+            SetStatus(PromptsStrings.PromptsEditorNoWorkspace, error: true);
             return;
         }
 
         var reference = new PromptTemplateRef(kind.Value, scope.Value, id);
         if (owner.Exists(reference))
         {
-            SetStatus(Loc.Instance[PromptsStrings.MsgExistsKey], error: true);
+            SetStatus(PromptsStrings.PromptsMessageExists, error: true);
             return;
         }
 
@@ -593,17 +593,17 @@ internal sealed class PromptEditorViewModel : NotifyingObject
         switch (result.Status)
         {
             case PromptTemplateSaveStatus.Saved:
-                await owner.OpenAfterCreateAsync(reference, Loc.Instance[PromptsStrings.MsgSavedKey]).ConfigureAwait(true);
+                await owner.OpenAfterCreateAsync(reference, PromptsStrings.PromptsMessageSaved).ConfigureAwait(true);
                 break;
             case PromptTemplateSaveStatus.Conflict:
-                SetStatus(Loc.Instance[PromptsStrings.MsgExistsKey], error: true);
+                SetStatus(PromptsStrings.PromptsMessageExists, error: true);
                 break;
             case PromptTemplateSaveStatus.Invalid:
                 SetProblems(result.Problems);
-                SetStatus(Loc.Instance[PromptsStrings.MsgInvalidKey], error: true);
+                SetStatus(PromptsStrings.PromptsMessageInvalid, error: true);
                 break;
             default:
-                SetStatus(Loc.Instance[PromptsStrings.MsgReadOnlyKey], error: true);
+                SetStatus(PromptsStrings.PromptsMessageReadOnly, error: true);
                 break;
         }
     }
@@ -669,7 +669,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
     }
 
     private void Fail(Exception exception) =>
-        SetStatus(Loc.Instance.Format(PromptsStrings.MsgFailedKey, exception.Message), error: true);
+        SetStatus(PromptsStrings.PromptsMessageFailed(exception.Message), error: true);
 
     private static bool IsIo(Exception exception) =>
         exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException;

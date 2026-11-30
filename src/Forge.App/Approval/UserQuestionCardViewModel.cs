@@ -135,9 +135,9 @@ internal sealed class QuestionItemViewModel : NotifyingObject
         Options = [.. question.Options.Select(option => new QuestionOptionViewModel(this, option))];
         Reasons =
         [
-            new(this, UserQuestionDiscussReason.Unclear, QuestionsStrings.ReasonUnclearKey),
-            new(this, UserQuestionDiscussReason.Unrelated, QuestionsStrings.ReasonUnrelatedKey),
-            new(this, UserQuestionDiscussReason.NeedsContext, QuestionsStrings.ReasonContextKey),
+            new(this, UserQuestionDiscussReason.Unclear, QuestionsStrings.Keys.QuestionsDiscussReasonUnclear),
+            new(this, UserQuestionDiscussReason.Unrelated, QuestionsStrings.Keys.QuestionsDiscussReasonUnrelated),
+            new(this, UserQuestionDiscussReason.NeedsContext, QuestionsStrings.Keys.QuestionsDiscussReasonContext),
         ];
         SelectCommand = new RelayCommand(() => this.select(this));
         ToggleDiscussCommand = new RelayCommand(() => IsDiscussing = !IsDiscussing);
@@ -537,10 +537,10 @@ internal sealed class UserQuestionCardViewModel : ApprovalCardViewModel
     public string AgentName => agentName;
 
     /// <summary>The bottom-group tab title.</summary>
-    public string TabTitle => QuestionsStrings.TabTitle(agentName);
+    public string TabTitle => QuestionsStrings.QuestionsTabTitle(agentName);
 
     /// <summary>One line: which session this is, and that the agent is waiting for an answer.</summary>
-    public string HeaderText => QuestionsStrings.NeedsInput(SessionTitle, agentName);
+    public string HeaderText => QuestionsStrings.QuestionsPanelNeedsInput(SessionTitle, agentName);
 
     private int waitingCount;
 
@@ -564,7 +564,7 @@ internal sealed class UserQuestionCardViewModel : ApprovalCardViewModel
     /// <summary>At least one question asks for a discussion: submitting starts it instead of finishing the questions.</summary>
     public bool IsDiscussionRequested => Questions.Any(question => question.IsDiscussing);
 
-    public string SubmitText => IsDiscussionRequested ? QuestionsStrings.SubmitDiscuss : QuestionsStrings.Submit;
+    public string SubmitText => IsDiscussionRequested ? QuestionsStrings.QuestionsCardSubmitDiscuss : QuestionsStrings.QuestionsCardSubmit;
 
     /// <summary>Other question cards of the same session waiting behind this one; set by the queue on the UI thread.</summary>
     public int WaitingCount
@@ -581,7 +581,7 @@ internal sealed class UserQuestionCardViewModel : ApprovalCardViewModel
 
     public bool HasWaiting => waitingCount > 0;
 
-    public string WaitingText => waitingCount > 0 ? QuestionsStrings.Waiting(waitingCount) : string.Empty;
+    public string WaitingText => waitingCount > 0 ? QuestionsStrings.QuestionsCardWaiting(waitingCount) : string.Empty;
 
     /// <summary>The answers once the user submitted; null before.</summary>
     public UserQuestionResponse? Response => response;

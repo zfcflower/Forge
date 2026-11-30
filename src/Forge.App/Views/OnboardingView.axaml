@@ -40,21 +40,16 @@
                      TextWrapping="Wrap"
                      AutomationProperties.AutomationId="onboarding-step-intro" />
 
-          <!-- The language step: three radio buttons over the same preference the language section writes, so the choice
+          <!-- The language step: the same choices the language section shows, over the same preference, so the choice
                applies live and the first one names the language "follow the system" currently resolves to. -->
           <StackPanel Spacing="6" Margin="0,10,0,0" IsVisible="{Binding IsLanguageStep}">
-            <RadioButton GroupName="onboarding-language"
-                         IsChecked="{Binding IsSystemLanguage, Mode=TwoWay}"
-                         Content="{Binding SystemLanguageText}"
-                         AutomationProperties.AutomationId="onboarding-language-system" />
-            <RadioButton GroupName="onboarding-language"
-                         IsChecked="{Binding IsChineseLanguage, Mode=TwoWay}"
-                         Content="{Binding ChineseLanguageText}"
-                         AutomationProperties.AutomationId="onboarding-language-chinese" />
-            <RadioButton GroupName="onboarding-language"
-                         IsChecked="{Binding IsEnglishLanguage, Mode=TwoWay}"
-                         Content="{Binding EnglishLanguageText}"
-                         AutomationProperties.AutomationId="onboarding-language-english" />
+            <ItemsControl ItemsSource="{Binding Languages}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="loc:LanguageChoice">
+                  <RadioButton GroupName="onboarding-language" Content="{Binding Text}" IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </StackPanel>
 
           <!-- The provider step: the catalogue's own status sentence with a state dot, and the one action that leaves the

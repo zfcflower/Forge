@@ -233,7 +233,7 @@ internal sealed class OpenRouterAuthentication
                     continue;
                 }
 
-                throw new ProviderException(ProviderStrings.OpenRouterNoCodeText().Resolve(), retryable: true);
+                throw new ProviderException(ProviderStrings.ProvidersLoginOpenRouterNoCodeText().Resolve(), retryable: true);
             }
         }
         finally
@@ -261,7 +261,7 @@ internal sealed class OpenRouterAuthentication
         listener.Stop();
         _ = pending.ContinueWith(static task => _ = task.Exception, TaskContinuationOptions.ExecuteSynchronously);
         ct.ThrowIfCancellationRequested();
-        throw new ProviderException(ProviderStrings.OpenRouterTimedOutText().Resolve(), retryable: true);
+        throw new ProviderException(ProviderStrings.ProvidersLoginOpenRouterTimeoutText().Resolve(), retryable: true);
     }
 
     /// <summary>Answers the browser once and closes that response; a browser that hung up already changes nothing.</summary>

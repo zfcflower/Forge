@@ -92,7 +92,7 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
 
     public bool IsOpenRouter => isOpenRouter;
 
-    public string Title => Loc.Instance.Format(ProviderStrings.LoginTitleKey, preset.DisplayName);
+    public string Title => ProviderStrings.ProvidersLoginTitle(preset.DisplayName);
 
     public bool ClaudeNotInstalled => isClaude && !cliInstalled;
 
@@ -100,51 +100,51 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
 
     public bool ClaudeReady => isClaude && cliInstalled && claudeSignedIn;
 
-    public string ClaudeNotInstalledText => Loc.Instance[ProviderStrings.LoginClaudeNotInstalledKey];
+    public string ClaudeNotInstalledText => ProviderStrings.ProvidersLoginClaudeNotInstalled;
 
-    public string ClaudeStepsText => Loc.Instance[ProviderStrings.LoginClaudeStepsKey];
+    public string ClaudeStepsText => ProviderStrings.ProvidersLoginClaudeSteps;
 
-    public string ClaudeNotSignedInText => Loc.Instance[ProviderStrings.NeedsClaudeSignInKey];
+    public string ClaudeNotSignedInText => ProviderStrings.ProvidersStatusClaudeSignIn;
 
-    public string ClaudeReadyText => Loc.Instance[ProviderStrings.ReadyClaudeKey];
+    public string ClaudeReadyText => ProviderStrings.ProvidersStatusClaude;
 
-    public string InstallText => Loc.Instance[ProviderStrings.LoginClaudeInstallKey];
+    public string InstallText => ProviderStrings.ProvidersLoginClaudeInstall;
 
-    public string RecheckText => Loc.Instance[ProviderStrings.LoginClaudeRecheckKey];
+    public string RecheckText => ProviderStrings.ProvidersLoginClaudeRecheck;
 
-    public string UseText => Loc.Instance[ProviderStrings.LoginClaudeUseKey];
+    public string UseText => ProviderStrings.ProvidersLoginClaudeUse;
 
-    public string StartCopilotText => Loc.Instance[ProviderStrings.LoginCopilotStartKey];
+    public string StartCopilotText => ProviderStrings.ProvidersLoginCopilotStart;
 
-    public string StartKimiText => Loc.Instance[ProviderStrings.LoginKimiStartKey];
+    public string StartKimiText => ProviderStrings.ProvidersLoginKimiStart;
 
-    public string KimiHint => Loc.Instance[ProviderStrings.LoginKimiHintKey];
+    public string KimiHint => ProviderStrings.ProvidersLoginKimiHint;
 
-    public string StartXAiText => Loc.Instance[ProviderStrings.LoginXAiStartKey];
+    public string StartXAiText => ProviderStrings.ProvidersLoginXaiStart;
 
-    public string XAiHint => Loc.Instance[ProviderStrings.LoginXAiHintKey];
+    public string XAiHint => ProviderStrings.ProvidersLoginXaiHint;
 
-    public string StartMetaText => Loc.Instance[ProviderStrings.LoginMetaStartKey];
+    public string StartMetaText => ProviderStrings.ProvidersLoginMetaStart;
 
-    public string MetaHint => Loc.Instance[ProviderStrings.LoginMetaHintKey];
+    public string MetaHint => ProviderStrings.ProvidersLoginMetaHint;
 
-    public string StartChatGptText => Loc.Instance[ProviderStrings.LoginChatGptStartKey];
+    public string StartChatGptText => ProviderStrings.ProvidersLoginChatGptStart;
 
-    public string ChatGptHint => Loc.Instance[ProviderStrings.LoginChatGptHintKey];
+    public string ChatGptHint => ProviderStrings.ProvidersLoginChatGptHint;
 
-    public string StartOpenRouterText => Loc.Instance[ProviderStrings.LoginOpenRouterStartKey];
+    public string StartOpenRouterText => ProviderStrings.ProvidersLoginOpenRouterStart;
 
-    public string OpenRouterHint => Loc.Instance[ProviderStrings.LoginOpenRouterHintKey];
+    public string OpenRouterHint => ProviderStrings.ProvidersLoginOpenRouterHint;
 
-    public string CancelText => Loc.Instance[ProviderStrings.EditorCancelKey];
+    public string CancelText => ProviderStrings.ProvidersEditorCancel;
 
-    public string CopilotHint => Loc.Instance[ProviderStrings.EditorCopilotHintKey];
+    public string CopilotHint => ProviderStrings.ProvidersEditorCopilotHint;
 
     public string DeviceCodeText => deviceCode is null
         ? string.Empty
         : Loc.Instance.Format(DeviceCodeLabelKey, deviceCode);
 
-    public string DeviceCodeHint => Loc.Instance[ProviderStrings.EditorDeviceCodeHintKey];
+    public string DeviceCodeHint => ProviderStrings.ProvidersEditorDeviceCodeHint;
 
     public bool HasDeviceCode => deviceCode is { Length: > 0 };
 
@@ -275,7 +275,7 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isBusy = true;
         RaiseBusy();
         Error = null;
-        LoginState = Loc.Instance[ProviderStrings.EditorDeviceCodeWaitingKey];
+        LoginState = ProviderStrings.ProvidersEditorDeviceCodeWaiting;
         try
         {
             var code = await services.Credentials.StartCopilotLoginAsync(host: null, token).ConfigureAwait(true);
@@ -293,7 +293,7 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
                     continue;
                 }
 
-                LoginState = Loc.Instance[ProviderStrings.EditorSignedInKey];
+                LoginState = ProviderStrings.ProvidersEditorSignedIn;
                 deviceCode = null;
                 RaiseDeviceCode();
                 var definition = Build(ProviderCredentialKind.GitHubCopilot);
@@ -333,13 +333,13 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isBusy = true;
         RaiseBusy();
         Error = null;
-        LoginState = Loc.Instance[ProviderStrings.EditorDeviceCodeWaitingKey];
+        LoginState = ProviderStrings.ProvidersEditorDeviceCodeWaiting;
         try
         {
             await services.Credentials
                 .SignInKimiAsync(id, ShowKimiCode, token)
                 .ConfigureAwait(true);
-            LoginState = Loc.Instance[ProviderStrings.EditorSignedInKey];
+            LoginState = ProviderStrings.ProvidersEditorSignedIn;
             deviceCode = null;
             RaiseDeviceCode();
             var definition = Build(ProviderCredentialKind.KimiCode);
@@ -386,13 +386,13 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isBusy = true;
         RaiseBusy();
         Error = null;
-        LoginState = Loc.Instance[ProviderStrings.EditorDeviceCodeWaitingKey];
+        LoginState = ProviderStrings.ProvidersEditorDeviceCodeWaiting;
         try
         {
             await services.Credentials
                 .SignInXAiAsync(id, ShowXAiCode, token)
                 .ConfigureAwait(true);
-            LoginState = Loc.Instance[ProviderStrings.EditorSignedInKey];
+            LoginState = ProviderStrings.ProvidersEditorSignedIn;
             deviceCode = null;
             RaiseDeviceCode();
             var definition = Build(ProviderCredentialKind.XAiSubscription);
@@ -438,13 +438,13 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isBusy = true;
         RaiseBusy();
         Error = null;
-        LoginState = Loc.Instance[ProviderStrings.EditorDeviceCodeWaitingKey];
+        LoginState = ProviderStrings.ProvidersEditorDeviceCodeWaiting;
         try
         {
             await services.Credentials
                 .SignInMetaAsync(id, ShowMetaCode, ShowMetaMinting, token)
                 .ConfigureAwait(true);
-            LoginState = Loc.Instance[ProviderStrings.EditorSignedInKey];
+            LoginState = ProviderStrings.ProvidersEditorSignedIn;
             deviceCode = null;
             RaiseDeviceCode();
             var definition = Build(ProviderCredentialKind.MetaSubscription);
@@ -481,7 +481,7 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>The user approved; the key is being minted for this machine, which is not instant.</summary>
-    private void ShowMetaMinting() => LoginState = Loc.Instance[ProviderStrings.LoginMetaEnablingKey];
+    private void ShowMetaMinting() => LoginState = ProviderStrings.ProvidersLoginMetaEnabling;
 
     /// <summary>
     /// Runs the ChatGPT plan sign-in the same way the xAI branch does. There is no model list to fetch: the ChatGPT preset has
@@ -496,13 +496,13 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isBusy = true;
         RaiseBusy();
         Error = null;
-        LoginState = Loc.Instance[ProviderStrings.EditorDeviceCodeWaitingKey];
+        LoginState = ProviderStrings.ProvidersEditorDeviceCodeWaiting;
         try
         {
             await services.Credentials
                 .SignInChatGptAsync(id, ShowChatGptCode, token)
                 .ConfigureAwait(true);
-            LoginState = Loc.Instance[ProviderStrings.EditorSignedInKey];
+            LoginState = ProviderStrings.ProvidersEditorSignedIn;
             deviceCode = null;
             RaiseDeviceCode();
             await CompleteAsync(Build(ProviderCredentialKind.ChatGptSubscription)).ConfigureAwait(true);
@@ -545,13 +545,13 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isBusy = true;
         RaiseBusy();
         Error = null;
-        LoginState = Loc.Instance[ProviderStrings.LoginOpenRouterWaitingKey];
+        LoginState = ProviderStrings.ProvidersLoginOpenRouterWaiting;
         try
         {
             await services.Credentials
                 .SignInOpenRouterAsync(id, page => OpenUrl?.Invoke(this, page.AbsoluteUri), token)
                 .ConfigureAwait(true);
-            LoginState = Loc.Instance[ProviderStrings.EditorSignedInKey];
+            LoginState = ProviderStrings.ProvidersEditorSignedIn;
             var definition = Build(ProviderCredentialKind.ApiKey);
             definition = await FetchModelsAsync(definition, token).ConfigureAwait(true);
             await CompleteAsync(definition).ConfigureAwait(true);
@@ -575,14 +575,14 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
 
     /// <summary>Which vendor's wording the code line uses; Copilot is the one that is none of the others.</summary>
     private string DeviceCodeLabelKey => isKimi
-        ? ProviderStrings.LoginKimiCodeKey
+        ? ProviderStrings.Keys.ProvidersLoginKimiCode
         : isXAi
-            ? ProviderStrings.LoginXAiCodeKey
+            ? ProviderStrings.Keys.ProvidersLoginXaiCode
             : isMeta
-                ? ProviderStrings.LoginMetaCodeKey
+                ? ProviderStrings.Keys.ProvidersLoginMetaCode
                 : isChatGpt
-                    ? ProviderStrings.LoginChatGptCodeKey
-                    : ProviderStrings.EditorDeviceCodeKey;
+                    ? ProviderStrings.Keys.ProvidersLoginChatGptCode
+                    : ProviderStrings.Keys.ProvidersEditorDeviceCode;
 
     /// <summary>
     /// Best effort: a listing that fails — no network, a refused credential, a body that is not a model list — leaves the

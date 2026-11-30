@@ -228,13 +228,14 @@
 
 ## 7.14 本地化
 
-- 界面语言中文 / English，切换即时生效（`Loc.Instance` + 编译索引器绑定）。
-- 每个可见文案在 `Localization/Strings.<功能>.cs` 注册（`Register(key, 中文, English)`），`[ModuleInitializer]` 注册；同 key 两次注册不同文本直接抛异常；缺失 key 返回 `[key]` 且每个 key 只 Warning 一次。
-- 格式：句式随语言，数字与时间不随区域——`TextFormat.Number` 千分位一律 `,`，标识符不分组，时间一律 `HH:mm:ss`，耗时写“4.2 秒 / 3 分 05 秒”。
-- 存下来以后再显示的文本（启动诊断、提供商状态、通知、轮次脚注）存成 `LocText`，显示时解析；长生命周期所有者订阅 `LanguageChanged` 并向下刷新，逐行逐卡不订阅静态事件。
-- 不翻译：模型输出、用户输入、文件内容与路径、插件文案、会话标题（默认标题按创建时语言生成并存库）、开发者才看的异常文本（英文）。
-- “跟随系统”由纯函数 `SystemLanguageDetector.Resolve` 决定（**Avalonia `IPlatformSettings.PreferredApplicationLanguage` → 文化名 `zh*` → Windows 注册表 `PreferredUILanguages` → … → `LC_ALL`/`LC_MESSAGES`/`LANG` → 英文**）；平台值为空（X11/macOS 在 invariant 下就是空）时整条链照旧，注册表读取失败当作不存在，无 P/Invoke；系统换首选语言时经 `PreferredApplicationLanguageChanged` 立即生效。
-- 防回归要求（测试项目接线后由测试覆盖）：扫描 `src/Forge.App` 的 `.cs`/`.axaml`，`Strings.*.cs` 之外不得有中日韩字符；表完整性（中英齐全、英文无中日韩字符、占位符一致、XAML/C# 用到的键都已注册）。
+契约在 `src/Forge.App/Localization/SPEC.md`(forge-app-localization),此处只列使用者看得见的部分:
+
+- 界面语言 = 「跟随系统」或任一已发布语言,切换即时生效。新增一种语言 = 新建一个 `Localization/<tag>.resx`,不改 C#。
+- 文案在构建期编成稠密表,运行期按整数 id 取;XAML 仍写 `{Binding [Key], Source={x:Static loc:Loc.Instance}}`,C# 调生成的访问器。
+- 句式、数字分组、钟点格式都随语言走(来自该语言的格式包);标识符(进程号、行号)不分组,价格固定美元。
+- 存下来以后再显示的文本(启动诊断、提供商状态、通知、轮次脚注)存成 `LocText`,显示时解析;长生命周期所有者订阅 `LanguageChanged` 并向下刷新,逐行逐卡不订阅静态事件。
+- 不翻译:模型输出、用户输入、文件内容与路径、插件文案、会话标题(默认标题按创建时语言生成并存库)、开发者才看的异常文本(英文)。
+- 防回归由 `SpecContractTests` 覆盖:C#/XAML 不含中日韩字符、只有非中性语言文件含中日韩字符、`Localization/` 下没有 `Loc.Register`/`[ModuleInitializer]`、key 实参不是字符串字面量、产物没有 `.resources`。
 
 ## 7.15 首启向导与项目创建
 

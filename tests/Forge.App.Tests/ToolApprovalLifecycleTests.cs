@@ -192,7 +192,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             Assert.False(row.IsSucceeded, "nor has it succeeded");
             Assert.False(row.ShowStatusText);
             Assert.Null(row.Live);
-            Assert.Equal(SessionStrings.ToolAwaitingApproval.Resolve(), row.CardBody);
+            Assert.Equal(SessionStrings.ToolAwaitingApprovalText().Resolve(), row.CardBody);
 
             session.OnAgentEvent(new AgentToolRunning("root", call));
             Dispatcher.UIThread.RunJobs();
@@ -202,7 +202,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             // The live entry (tail, stop, elapsed) is only created for a session that actually runs; this one has no runtime,
             // which is why the waiting phase's null stays null here - what moved is the state, not the tracking rule.
             Assert.Equal(row.Headline, row.CardBody);
-            Assert.NotEqual(SessionStrings.ToolAwaitingApproval.Resolve(), row.CardBody);
+            Assert.NotEqual(SessionStrings.ToolAwaitingApprovalText().Resolve(), row.CardBody);
             Assert.Same(row, Assert.Single(ToolRows(session)));
         }
         finally
@@ -228,7 +228,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             Assert.False(row.IsRunning);
             Assert.True(row.IsError);
             Assert.False(row.IsSucceeded);
-            Assert.Equal(SessionStrings.ToolDenied("bash").Resolve(), row.Result);
+            Assert.Equal(SessionStrings.ToolDeniedText("bash").Resolve(), row.Result);
             var blocks = Blocks(session);
             Assert.Single(blocks.OfType<TurnToolGroupViewModel>());
             Assert.Empty(blocks.OfType<TurnNoticeViewModel>());
@@ -283,7 +283,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         Assert.False(row.IsAwaitingApproval);
         Assert.False(row.IsRunning);
         Assert.True(row.IsError);
-        Assert.Equal(SessionStrings.NoToolResult.Resolve(), row.Result);
+        Assert.Equal(SessionStrings.TurnNoToolResultText().Resolve(), row.Result);
         Assert.False(Assert.Single(card.Blocks.OfType<TurnToolGroupViewModel>()).IsRunning);
     }
 
@@ -301,7 +301,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         Assert.False(row.IsRunning);
         Assert.False(row.IsAwaitingApproval);
         Assert.True(row.IsError);
-        Assert.Equal(SessionStrings.NoToolResult.Resolve(), row.Result);
+        Assert.Equal(SessionStrings.TurnNoToolResultText().Resolve(), row.Result);
     }
 
     private async Task<SessionWorkspaceViewModel> SessionAsync()

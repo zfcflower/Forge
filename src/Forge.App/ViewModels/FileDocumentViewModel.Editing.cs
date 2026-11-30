@@ -126,7 +126,7 @@ internal sealed partial class FileDocumentViewModel
         exception =>
         {
             AppLogs.File.ZLogError(exception, $"save failed");
-            SetSaveError(new LocText(InspectorStrings.FilesSaveFailed, LocText.Literal(exception.Message)));
+            SetSaveError(InspectorStrings.FilesSaveFailedText(LocText.Literal(exception.Message)));
         });
 
     /// <summary>
@@ -150,13 +150,13 @@ internal sealed partial class FileDocumentViewModel
 
         if (isSaving)
         {
-            SetSaveError(new LocText(InspectorStrings.FilesBusy));
+            SetSaveError(InspectorStrings.FilesBusyText());
             return;
         }
 
         if (IsDirty && !discardEdits)
         {
-            SetError(new LocText(InspectorStrings.FilesUnsaved));
+            SetError(InspectorStrings.FilesUnsavedText());
             return;
         }
 
@@ -405,7 +405,7 @@ internal sealed partial class FileDocumentViewModel
     /// Read on every access, so a language switch and a new file both land.
     /// </summary>
     public string ExternalOpenLabel =>
-        Loc.Instance[IsHtmlDocument ? PreviewStrings.OpenInBrowserKey : PreviewStrings.OpenExternalKey];
+IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.FilesPreviewOpenExternal;
 
     /// <summary>
     /// Re-raises every text this document resolves in the current language — the tab title, the toolbar's open label, the
@@ -440,7 +440,7 @@ internal sealed partial class FileDocumentViewModel
     public string MarkdownText => IsMarkdownPreview ? CurrentText : string.Empty;
 
     /// <summary>The toolbar button's label: it names the mode the click switches to.</summary>
-    public string MarkdownToggleLabel => Loc.Instance[IsMarkdownPreview ? DiffStrings.Source : DiffStrings.Preview];
+    public string MarkdownToggleLabel => IsMarkdownPreview ? DiffStrings.ChangesDiffSource : DiffStrings.ChangesDiffPreview;
 
     public RelayCommand ToggleMarkdownPreviewCommand => toggleMarkdownPreviewCommand ??= new RelayCommand(() =>
     {
@@ -599,7 +599,7 @@ internal sealed partial class FileDocumentViewModel
             if (ReferenceEquals(document, doc))
             {
                 SetSession(null);
-                SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+                SetLspStatus(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -608,7 +608,7 @@ internal sealed partial class FileDocumentViewModel
             if (ReferenceEquals(document, doc))
             {
                 SetSession(null);
-                SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+                SetLspStatus(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
             }
         }
         finally
@@ -631,7 +631,7 @@ internal sealed partial class FileDocumentViewModel
     {
         if (opened is { State: LanguageSessionState.Unavailable })
         {
-            return new LocText(InspectorStrings.FilesLspStopped);
+            return InspectorStrings.FilesLspStoppedText();
         }
 
         // The session knows which server it really runs: after a fallback that is not the one the language table names.
@@ -640,10 +640,7 @@ internal sealed partial class FileDocumentViewModel
             return default;
         }
 
-        return new LocText(
-            InspectorStrings.FilesLspServer,
-            LocText.Literal(ServerName(opened.Launch.Command, opened.Launch.Arguments ?? [])),
-            LocText.Literal(origin));
+        return InspectorStrings.FilesLspServerText(            LocText.Literal(ServerName(opened.Launch.Command, opened.Launch.Arguments ?? [])),             LocText.Literal(origin));
     }
 
     /// <summary>
@@ -711,7 +708,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (IsEditorFaulted)
         {
-            SetSaveError(new LocText(InspectorStrings.FilesEditorDesynced));
+            SetSaveError(InspectorStrings.FilesEditorDesyncedText());
             return;
         }
 
@@ -726,7 +723,7 @@ internal sealed partial class FileDocumentViewModel
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 AppLogs.File.ZLogError(exception, $"save failed");
-                SetSaveError(new LocText(InspectorStrings.FilesSaveFailed, LocText.Literal(exception.Message)));
+                SetSaveError(InspectorStrings.FilesSaveFailedText(LocText.Literal(exception.Message)));
                 return;
             }
 
@@ -739,7 +736,7 @@ internal sealed partial class FileDocumentViewModel
                 catch (Exception exception) when (IsLspFailure(exception))
                 {
                     AppLogs.File.ZLogWarning($"language server save notification failed: {exception.Message}");
-                    SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+                    SetLspStatus(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
                 }
             }
         }
@@ -816,7 +813,7 @@ internal sealed partial class FileDocumentViewModel
 
     public void ReportCopyError(string message)
     {
-        copyError = message.Length == 0 ? default : new LocText(InspectorStrings.FilesCopyFailed, LocText.Literal(message));
+        copyError = message.Length == 0 ? default : InspectorStrings.FilesCopyFailedText(LocText.Literal(message));
         OnPropertyChanged(nameof(CopyError));
         OnPropertyChanged(nameof(HasCopyError));
     }
@@ -832,7 +829,7 @@ internal sealed partial class FileDocumentViewModel
         {
             NotificationCenter.Current?.Notify(
                 NotificationLevel.Error,
-                NotificationsStrings.SaveFailedTitle,
+                NotificationsStrings.NotificationsTitleSaveFailedText(),
                 value,
                 "save-failed:" + path);
         }
@@ -841,6 +838,7 @@ internal sealed partial class FileDocumentViewModel
     private void SetLspStatus(LocText value)
     {
         lspStatus = value;
+        editorLspNotice = false;
         OnPropertyChanged(nameof(LspStatus));
         OnPropertyChanged(nameof(HasLspStatus));
     }

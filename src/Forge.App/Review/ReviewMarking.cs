@@ -56,7 +56,7 @@ internal static class ReviewMarking
             var missing = ids.Count(id => !marked.Contains(id));
             return missing == 0
                 ? default
-                : new LocText(ReviewStrings.SentNotMarked, LocText.Literal($"{missing}/{ids.Length}"));
+                : ReviewStrings.ReviewEditorSentNotMarkedText(LocText.Literal($"{missing}/{ids.Length}"));
         }
         catch (Exception exception) when (ReviewSurfaceCore.IsStoreFailure(exception))
         {
@@ -66,7 +66,7 @@ internal static class ReviewMarking
                 unmarked.Add(id);
             }
 
-            return new LocText(ReviewStrings.SentNotMarked, LocText.Literal(exception.Message));
+            return ReviewStrings.ReviewEditorSentNotMarkedText(LocText.Literal(exception.Message));
         }
     }
 }

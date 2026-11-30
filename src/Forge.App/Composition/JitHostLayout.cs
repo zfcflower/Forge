@@ -34,21 +34,21 @@ internal sealed record JitHostLayout(string HostPath, string WorkerPath, string 
         var host = Resolve(HostAssembly);
         if (host is null)
         {
-            problem = ShellStrings.JitHostMissing(HostAssembly, DirectoryVariable);
+            problem = ShellStrings.DiagJitHostMissingText(HostAssembly, DirectoryVariable);
             return null;
         }
 
         var worker = Resolve(WorkerAssembly);
         if (worker is null)
         {
-            problem = ShellStrings.JitComponentMissing(WorkerAssembly, DirectoryVariable);
+            problem = ShellStrings.DiagJitComponentMissingText(WorkerAssembly, DirectoryVariable);
             return null;
         }
 
         var executor = Resolve(ExecutorAssembly);
         if (executor is null)
         {
-            problem = ShellStrings.JitComponentMissing(ExecutorAssembly, DirectoryVariable);
+            problem = ShellStrings.DiagJitComponentMissingText(ExecutorAssembly, DirectoryVariable);
             return null;
         }
 

@@ -325,12 +325,12 @@ public partial class FileDocumentView
         if (!viewModel.SupportsWorkspaceSymbol)
         {
             viewModel.ReportEditorLspStatus(
-                new LocText(InspectorStrings.EditorLspUnsupported, new LocText(InspectorStrings.EditorLspFeatureWorkspaceSymbol)));
+                InspectorStrings.FilesEditorLspUnsupportedText(InspectorStrings.FilesEditorLspFeatureWorkspaceSymbolText()));
             return;
         }
 
         CloseSymbolSearch();
-        var box = new TextBox { MinWidth = 440, PlaceholderText = Loc.Instance[InspectorStrings.EditorLspSymbolPlaceholder] };
+        var box = new TextBox { MinWidth = 440, PlaceholderText = InspectorStrings.FilesEditorLspSymbolPlaceholder };
         AutomationProperties.SetAutomationId(box, "editor-symbol-input");
         var list = new ListBox { MaxHeight = 300, IsVisible = false };
         AutomationProperties.SetAutomationId(list, "editor-symbol-list");
@@ -341,7 +341,7 @@ public partial class FileDocumentView
             row.Children.Add(new TextBlock { Text = symbol.Detail, Opacity = 0.6 });
             return row;
         });
-        var hint = new TextBlock { Text = Loc.Instance[InspectorStrings.EditorLspSymbolHint], Opacity = 0.65, FontSize = 11 };
+        var hint = new TextBlock { Text = InspectorStrings.FilesEditorLspSymbolHint, Opacity = 0.65, FontSize = 11 };
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(box);
         panel.Children.Add(list);
@@ -417,7 +417,7 @@ public partial class FileDocumentView
             {
                 list.ItemsSource = null;
                 list.IsVisible = false;
-                hint.Text = Loc.Instance[InspectorStrings.EditorLspSymbolHint];
+                hint.Text = InspectorStrings.FilesEditorLspSymbolHint;
                 return;
             }
 
@@ -431,7 +431,7 @@ public partial class FileDocumentView
             list.ItemsSource = symbols;
             list.IsVisible = symbols is { Count: > 0 };
             list.SelectedIndex = symbols is { Count: > 0 } ? 0 : -1;
-            hint.Text = Loc.Instance[symbols is { Count: > 0 } ? InspectorStrings.EditorLspSymbolHint : InspectorStrings.EditorLspSymbolNone];
+            hint.Text = symbols is { Count: > 0 } ? InspectorStrings.FilesEditorLspSymbolHint : InspectorStrings.FilesEditorLspSymbolNone;
         }
         catch (OperationCanceledException)
         {

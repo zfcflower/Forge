@@ -561,7 +561,7 @@ internal sealed class TranscriptFollower
     /// <summary>The button is an icon: the tooltip carries the words, and it is refreshed with the language.</summary>
     private void RefreshText()
     {
-        ToolTip.SetTip(follow, TranscriptScrollStrings.Follow);
-        AutomationProperties.SetName(follow, TranscriptScrollStrings.Follow);
+        ToolTip.SetTip(follow, TranscriptScrollStrings.TranscriptFollow);
+        AutomationProperties.SetName(follow, TranscriptScrollStrings.TranscriptFollow);
     }
 }

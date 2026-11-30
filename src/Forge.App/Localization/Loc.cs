@@ -1,156 +1,209 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
-using UiLanguage = Forge.App.Preferences.UiLanguage;
 using Forge.App.Logging;
 using ZLogger;
 
 namespace Forge.App.Localization;
 
 /// <summary>
-/// The live UI string table. Every user-visible string is a key with a Chinese and an English text, declared in a
-/// feature's own static table (one file per feature, e.g. <c>Strings.Terminal.cs</c>, each calling <see cref="Register"/>
-/// from its own <c>[ModuleInitializer]</c>), so parallel features never edit one shared file.
+/// The live UI string table: one <c>string[]</c> per shipped language, generated at build time, plus the language the
+/// user picked.
+/// <para>A read costs one array index — <c>texts[id]</c>, no lock and no hash. The current language is a single array
+/// reference swapped with <see cref="Volatile"/>, so a switch is atomic and a reader sees either the whole old table or
+/// the whole new one. Only the data channels — a key kept as a string (<see cref="this[string]"/>, <see cref="Format(string,
+/// ReadOnlySpan{object})"/>, <see cref="Plural(string, long, ReadOnlySpan{object})"/>) — go through a lazily built
+/// key-to-id map, because a key is a string only when it travelled as data.</para>
 /// <para>XAML binds <c>{Binding [Key], Source={x:Static loc:Loc.Instance}}</c> (compiled indexer binding, AOT safe);
-/// C# reads <c>Loc.Instance["Key"]</c> or the typed accessors the feature table exposes. Switching
-/// <see cref="Language"/> raises PropertyChanged for <c>Item[]</c> so every bound text refreshes without a restart;
-/// view models that cache formatted strings listen to <see cref="LanguageChanged"/>.</para>
-/// <para>A missing key returns the key itself wrapped in brackets and is reported once through <c>Trace</c>; a key
-/// registered twice with different texts throws at registration.</para>
+/// C# calls the typed accessors the generator emits. Switching the language raises <c>Item[]</c> and <c>Item</c> so every
+/// bound text refreshes without a restart; view models that cache formatted strings listen to
+/// <see cref="LanguageChanged"/>.</para>
 /// </summary>
 internal sealed class Loc : INotifyPropertyChanged
 {
-    private static readonly Lock Gate = new();
-    private static readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
-    private static readonly List<string> KeysInOrder = [];
-    private static readonly HashSet<string> ReportedMissing = new(StringComparer.Ordinal);
+    /// <summary>The preference value that means "whatever the platform says".</summary>
+    public const string System = "system";
+
+    /// <summary>How many slots a plural group reserves, one per <see cref="PluralCategory"/>.</summary>
+    private const int SlotsPerGroup = 6;
+
     private static readonly PropertyChangedEventArgs ItemChanged = new("Item[]");
     private static readonly PropertyChangedEventArgs IndexerChanged = new("Item");
+    private static readonly PropertyChangedEventArgs NumberFormatChanged = new(nameof(NumberFormat));
+    private static readonly object MissingGate = new();
+    private static readonly HashSet<string> ReportedMissing = new(StringComparer.Ordinal);
 
-    private UiLanguage language = SystemLanguage;
+    private string[] texts;
+    private LanguageInfo language;
+    private int languageIndex;
 
     private Loc()
     {
+        languageIndex = 0;
+        language = LocTable.Languages[0];
+        texts = language.Texts;
     }
-
-    public static Loc Instance { get; } = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public event EventHandler? LanguageChanged;
 
-    /// <summary>The resolved language (never <c>System</c>); set from <see cref="Preferences.AppPreferences.Language"/>.</summary>
-    public UiLanguage Language
-    {
-        get => language;
-        set
-        {
-            var resolved = value == UiLanguage.System ? SystemLanguage : value;
-            if (language == resolved)
-            {
-                return;
-            }
+    public static Loc Instance { get; } = new();
 
-            language = resolved;
-            Raise();
-            RaiseLanguageChanged();
-        }
-    }
+    /// <summary>The language on screen, never the <c>system</c> preference.</summary>
+    public LanguageInfo Language => Volatile.Read(ref language);
 
+    /// <summary>Every language this build ships, the neutral one first.</summary>
+    public IReadOnlyList<LanguageInfo> Languages => LocTable.Languages;
+
+    /// <summary>This language's grouping, decimal separator and read-only everything else.</summary>
+    public NumberFormatInfo NumberFormat => Volatile.Read(ref language).NumberFormat;
+
+    /// <summary>The text of a key kept as data; <c>[key]</c> plus a one-time warning when the key does not exist.</summary>
     public string this[string key]
     {
         get
         {
-            if (!string.IsNullOrEmpty(key))
+            if (!string.IsNullOrEmpty(key) && KeyIndex.TryGet(key, out var id))
             {
-                lock (Gate)
-                {
-                    if (Entries.TryGetValue(key, out var entry))
-                    {
-                        return language == UiLanguage.Chinese ? entry.Chinese : entry.English;
-                    }
-                }
-
-                ReportMissing(key);
+                return Volatile.Read(ref texts)[id];
             }
 
+            ReportMissing(key);
             return "[" + key + "]";
         }
     }
 
-    /// <summary>Formats the localized text of <paramref name="key"/> with invariant-culture arguments.</summary>
-    public string Format(string key, params ReadOnlySpan<object?> args) =>
-        string.Format(CultureInfo.InvariantCulture, this[key], args);
-
-    /// <summary>
-    /// Formats a count-dependent text (see <see cref="LocText.PluralKey"/>) with its count grouped, so every counted
-    /// sentence shows the number the same way.
-    /// </summary>
-    public string FormatPlural(string keyBase, long count) =>
-        Format(LocText.PluralKey(keyBase, count), TextFormat.Number(count));
-
-    /// <summary>Formats a text whose two placeholders are both counts (<c>kept {0}/{1}</c>), each grouped.</summary>
-    public string FormatCounts(string key, long first, long second) =>
-        Format(key, TextFormat.Number(first), TextFormat.Number(second));
-
-    /// <summary>Formats a text whose argument is a diagnostic that git may not have given; it shows as <c>-</c> then.</summary>
-    public string FormatReason(string key, string? reason) =>
-        Format(key, string.IsNullOrWhiteSpace(reason) ? "-" : reason);
-
-    public static void Register(string key, string chinese, string english)
+    /// <summary>Formats the text of a key kept as data with this language's number format.</summary>
+    public string Format(string key, params ReadOnlySpan<object?> args)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        ArgumentException.ThrowIfNullOrWhiteSpace(chinese);
-        ArgumentException.ThrowIfNullOrWhiteSpace(english);
-
-        lock (Gate)
+        if (!string.IsNullOrEmpty(key) && KeyIndex.TryGet(key, out var id))
         {
-            if (Entries.TryGetValue(key, out var existing))
-            {
-                // A table that is registered twice (module initializer plus an explicit call) is a no-op; two tables
-                // fighting over one key are a defect.
-                if (string.Equals(existing.Chinese, chinese, StringComparison.Ordinal) &&
-                    string.Equals(existing.English, english, StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                // Developer-facing only (a defect, never a user path): English, like every exception text in this app.
-                throw new InvalidOperationException("Localization key registered twice with different texts: " + key);
-            }
-
-            Entries.Add(key, new Entry(chinese, english));
-            KeysInOrder.Add(key);
+            return Format(id, args);
         }
+
+        ReportMissing(key);
+        return "[" + key + "]";
     }
 
     /// <summary>
-    /// Order point called once by the composition root before the first window: the feature tables register from their own
-    /// module initializers; this only re-runs the core table's (idempotent) registration explicitly.
+    /// Formats a count-dependent text whose base key is data. The form is chosen when the text is shown, by the rule of the
+    /// language on screen; <c>{0}</c> is the count, formatted with this language's separators.
     /// </summary>
-    public static void EnsureRegistered()
+    public string Plural(string baseKey, long count, params ReadOnlySpan<object?> args)
     {
-        // Each table registers from its own [ModuleInitializer] (Strings.Core.cs is the reference), which the runtime
-        // runs before any code of this assembly; the explicit call keeps the order point and makes the core table's
-        // registration idempotent-by-contract instead of implicit.
-        CoreStrings.Register();
-    }
-
-    /// <summary>
-    /// The concrete language behind <see cref="UiLanguage.System"/>, never <see cref="UiLanguage.System"/> itself.
-    /// <see cref="SystemLanguageDetector"/> owns the decision - culture names, the Windows display language, the POSIX
-    /// locale variables - so this build's invariant globalization does not pin the UI to English.
-    /// <para>Also read by the language settings section, which says under "follow the system" which language that choice
-    /// currently resolves to; that is why the property is not private.</para>
-    /// </summary>
-    internal static UiLanguage SystemLanguage =>
-        SystemLanguageDetector.Resolve(SystemLanguageDetector.ReadCurrent());
-
-    private static void ReportMissing(string key)
-    {
-        lock (Gate)
+        if (!string.IsNullOrEmpty(baseKey) && PluralIndex.TryGet(baseKey, out var groupId))
         {
-            if (!ReportedMissing.Add(key))
+            return Plural(groupId, count, args);
+        }
+
+        ReportMissing(baseKey);
+        return "[" + baseKey + "]";
+    }
+
+    /// <summary>
+    /// Picks the language: <see cref="System"/> follows the platform, anything else is matched against the shipped tags and
+    /// falls back to the neutral language when nothing is close enough. Called by the composition root on start-up and on
+    /// every preference change.
+    /// </summary>
+    public void Apply(string preference)
+    {
+        var candidate = string.Equals(preference, System, StringComparison.OrdinalIgnoreCase)
+            ? SystemLanguageDetector.Resolve(SystemLanguageDetector.ReadCurrent())
+            : preference;
+
+        SetLanguage(LanguageMatcher.Match(candidate, LocTable.Languages) ?? LocTable.Languages[0].Tag);
+    }
+
+    /// <summary>The text of a text id; the generated accessors are the only callers.</summary>
+    internal string Text(int id) => Volatile.Read(ref texts)[id];
+
+    /// <summary>The formatted text of a text id.</summary>
+    internal string Format(int id, params ReadOnlySpan<object?> args)
+    {
+        // One snapshot each: a switch between the two reads would pair a language with another language's table.
+        var info = Volatile.Read(ref language);
+        var snapshot = Volatile.Read(ref texts);
+        return string.Format(info.NumberFormat, snapshot[id], args);
+    }
+
+    /// <summary>
+    /// The form of a plural group this language selects for <paramref name="count"/>. A category the language does not
+    /// translate reads its <c>other</c> slot, which the generator already filled with that language's text — so the choice
+    /// is made here once and costs one switch and one index.
+    /// </summary>
+    internal string Plural(int groupId, long count, params ReadOnlySpan<object?> args)
+    {
+        var info = Volatile.Read(ref language);
+        var snapshot = Volatile.Read(ref texts);
+
+        // The generator writes six slots per group; this is the only place that assumes it, so it says so once.
+        global::System.Diagnostics.Debug.Assert(
+            snapshot.Length == LocTable.Keys.Length + (LocTable.PluralGroupCount * SlotsPerGroup));
+
+        var id = Slot(groupId, PluralRules.Select(info.PluralRule, count));
+
+        // Always formatted: `{0}` is the count, and a group with no other placeholder still has to substitute it.
+        return string.Format(info.NumberFormat, snapshot[id], PrependedArgs(count, args));
+    }
+
+    /// <summary>The text id of a key that arrived as data; a key this build does not know answers false.</summary>
+    internal static bool TryGetId(string key, out int id) => KeyIndex.TryGet(key, out id);
+
+    /// <summary>
+
+    /// <summary>The text id of one plural form; a group's slots follow every normal key.</summary>
+    private static int Slot(int groupId, PluralCategory category) =>
+        LocTable.Keys.Length + (groupId * SlotsPerGroup) + (int)category;
+
+    /// <summary>
+    /// <c>{0}</c> is always the count; the caller's arguments start at <c>{1}</c>. Allocated because a stack buffer cannot
+    /// be handed to <see cref="string.Format(IFormatProvider, string, object?[])"/> and a plural sentence is a handful of
+    /// words, not a hot path.
+    /// </summary>
+    private object?[] PrependedArgs(long count, ReadOnlySpan<object?> args)
+    {
+        var all = new object?[args.Length + 1];
+        all[0] = TextFormat.Number(count);
+        args.CopyTo(all.AsSpan(1));
+        return all;
+    }
+
+    /// <summary>Swaps the whole table, then tells every subscriber; a switch to the language already showing changes nothing.</summary>
+    private void SetLanguage(string tag)
+    {
+        var index = IndexOf(tag);
+        if (index < 0 || index == languageIndex)
+        {
+            return;
+        }
+
+        var next = LocTable.Languages[index];
+        var nextTexts = next.Texts;
+        Volatile.Write(ref texts, nextTexts);
+        Volatile.Write(ref language, next);
+        languageIndex = index;
+        Raise();
+        RaiseLanguageChanged();
+    }
+
+    private static int IndexOf(string tag)
+    {
+        for (var index = 0; index < LocTable.Languages.Length; index++)
+        {
+            if (string.Equals(LocTable.Languages[index].Tag, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static void ReportMissing(string? key)
+    {
+        lock (MissingGate)
+        {
+            if (!ReportedMissing.Add(key ?? string.Empty))
             {
                 return;
             }
@@ -161,13 +214,15 @@ internal sealed class Loc : INotifyPropertyChanged
 
     /// <summary>
     /// Raises both indexer notifications: <c>Item[]</c> is the documented INPC convention, and Avalonia's compiled
-    /// indexer binding - the <c>{Binding [Key], Source=...}</c> pattern this table is bound with - only refreshes on the
-    /// indexer property name itself, so a single name would leave every bound text stale.
+    /// indexer binding — the <c>{Binding [Key], Source=...}</c> pattern this table is bound with — only refreshes on the
+    /// indexer property name itself, so one name alone would leave every bound text stale.
     /// </summary>
     private void Raise()
     {
         RaisePropertyChanged(ItemChanged);
         RaisePropertyChanged(IndexerChanged);
+        // The number fields take their format from here; a switch has to re-read it or input and display would diverge.
+        RaisePropertyChanged(NumberFormatChanged);
     }
 
     private void RaiseLanguageChanged() => RaiseAll(LanguageChanged, handler => handler(this, EventArgs.Empty));
@@ -175,9 +230,9 @@ internal sealed class Loc : INotifyPropertyChanged
     private void RaisePropertyChanged(PropertyChangedEventArgs changed) => RaiseAll(PropertyChanged, handler => handler(this, changed));
 
     /// <summary>
-    /// Invokes every subscriber on its own: one failing subscriber - a control of a closed window whose dispatcher is
-    /// gone - must not stop the rest from refreshing or turn a language switch into an error for the
-    /// caller. The failure is reported, not hidden.
+    /// Invokes every subscriber on its own: one failing subscriber — a control of a closed window whose dispatcher is
+    /// gone — must not stop the rest from refreshing or turn a language switch into an error for the caller. The failure
+    /// is reported, not hidden.
     /// </summary>
     private static void RaiseAll<THandler>(THandler? callbacks, Action<THandler> invoke)
         where THandler : Delegate
@@ -200,5 +255,46 @@ internal sealed class Loc : INotifyPropertyChanged
         }
     }
 
-    private readonly record struct Entry(string Chinese, string English);
+    /// <summary>
+    /// The key-to-id map, built by the type initializer of this class on first use: only a key that arrived as data needs
+    /// it, and the CLR already guarantees the build runs once, before any reader can see a half-filled dictionary.
+    /// </summary>
+    private static class KeyIndex
+    {
+        private static readonly Dictionary<string, int> Ids = Build();
+
+        internal static bool TryGet(string key, out int id) => Ids.TryGetValue(key, out id);
+
+        private static Dictionary<string, int> Build()
+        {
+            var keys = LocTable.Keys;
+            var map = new Dictionary<string, int>(keys.Length, StringComparer.Ordinal);
+            for (var id = 0; id < keys.Length; id++)
+            {
+                map[keys[id]] = id;
+            }
+
+            return map;
+        }
+    }
+
+    /// <summary>The plural base key to group id map; same reasoning as <see cref="KeyIndex"/>.</summary>
+    private static class PluralIndex
+    {
+        private static readonly Dictionary<string, int> Groups = Build();
+
+        internal static bool TryGet(string baseKey, out int groupId) => Groups.TryGetValue(baseKey, out groupId);
+
+        private static Dictionary<string, int> Build()
+        {
+            var keys = LocTable.PluralKeys;
+            var map = new Dictionary<string, int>(keys.Length, StringComparer.Ordinal);
+            for (var groupId = 0; groupId < keys.Length; groupId++)
+            {
+                map[keys[groupId]] = groupId;
+            }
+
+            return map;
+        }
+    }
 }

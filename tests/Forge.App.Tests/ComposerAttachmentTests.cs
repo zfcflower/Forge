@@ -63,13 +63,13 @@ public sealed class ComposerAttachmentTests : IDisposable
             // The picture's tile and the two chips' tiles all carry their own attachment's click.
             var imageTile = Assert.Single(Tiles(view, "composer-attachment-open"));
             Assert.Same(session.Composer.Attachments[0].OpenCommand, imageTile.Command);
-            Assert.Equal(AttachmentStrings.OpenImage, AutomationProperties.GetName(imageTile));
+            Assert.Equal(AttachmentStrings.SessionAttachmentsOpenImage, AutomationProperties.GetName(imageTile));
 
             var fileTiles = Tiles(view, "composer-file-open");
             Assert.Equal(
                 [session.Composer.Files[0].OpenCommand, session.Composer.Files[1].OpenCommand],
                 fileTiles.Select(static tile => tile.Command));
-            Assert.All(fileTiles, tile => Assert.Equal(AttachmentStrings.Open, AutomationProperties.GetName(tile)));
+            Assert.All(fileTiles, tile => Assert.Equal(AttachmentStrings.SessionAttachmentsOpen, AutomationProperties.GetName(tile)));
 
             // Removing is its own button beside the tile, never a button inside the one that opens the file.
             var removals = view.GetVisualDescendants()
@@ -132,9 +132,9 @@ public sealed class ComposerAttachmentTests : IDisposable
         var tiles = Tiles(view, "composer-queued-attachment-open");
         Assert.Equal(2, tiles.Length);
         Assert.Same(queued.Images[0].OpenCommand, tiles[0].Command);
-        Assert.Equal(AttachmentStrings.OpenImage, AutomationProperties.GetName(tiles[0]));
+        Assert.Equal(AttachmentStrings.SessionAttachmentsOpenImage, AutomationProperties.GetName(tiles[0]));
         Assert.Same(queued.Files[0].OpenCommand, tiles[1].Command);
-        Assert.Equal(AttachmentStrings.Open, AutomationProperties.GetName(tiles[1]));
+        Assert.Equal(AttachmentStrings.SessionAttachmentsOpen, AutomationProperties.GetName(tiles[1]));
 
         // Taking the message back is the chip's own button, beside the tiles rather than inside one of them.
         var withdraw = Assert.Single(Tiles(view, "composer-chip-withdraw"));

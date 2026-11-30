@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Build-time only: an incremental source generator for the string tables. Nothing of this assembly reaches the
+       published app (Forge.App references it with ReferenceOutputAssembly="false"). netstandard2.0 is what the C#
+       compiler host loads a generator from; the language features it may use are limited to what that TFM has. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Pinned to the Roslyn the SDK's own compiler is built from (11.0.100 ships csc 5.1200.x): a generator referencing a
+         newer compiler than the host loads with a warning and can fail outright. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- One source of truth for the plural rules: the runtime selects with it and the generator validates against it. -->
+    <Compile Include="../Forge.App/Localization/PluralRules.cs" Link="PluralRules.cs" />
+  </ItemGroup>
+</Project>

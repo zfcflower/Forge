@@ -72,7 +72,7 @@ internal sealed partial class ChangesViewModel
 
     public bool HasFiles => files.Count > 0;
 
-    public string FileCountText => LocText.Plural(InspectorStrings.ChangesSummaryFilesBase, files.Count, TextFormat.Number(files.Count)).Resolve();
+    public string FileCountText => InspectorStrings.ChangesSummaryFilesText(files.Count).Resolve();
 
     public string TotalAddedText => "+" + TextFormat.Number(files.Sum(static file => ((IDiffFileItem)file).Added));
 
@@ -80,9 +80,9 @@ internal sealed partial class ChangesViewModel
 
     public int ViewedCount => files.Count(static file => file.IsViewed);
 
-    public string ViewedText => ChangesReviewStrings.ViewedSummary(ViewedCount, files.Count);
+    public string ViewedText => ChangesReviewStrings.ChangesReviewViewed(TextFormat.Number(ViewedCount), TextFormat.Number(files.Count));
 
-    public string ReviewedText => ChangesReviewStrings.ReviewedSummary(ViewedCount, files.Count);
+    public string ReviewedText => ChangesReviewStrings.ChangesReviewReviewed(TextFormat.Number(ViewedCount), TextFormat.Number(files.Count));
 
     /// <summary>0–100 for the footer progress bar.</summary>
     public double ReviewedPercent => files.Count == 0 ? 0 : 100.0 * ViewedCount / files.Count;
@@ -526,10 +526,10 @@ internal sealed partial class ChangesViewModel
             try
             {
                 confirmed = await confirm(
-                        Loc.Instance[ChangesReviewStrings.RevertFileTitle],
-                        ChangesReviewStrings.RevertFileMessage(file.Path),
-                        Loc.Instance[ChangesReviewStrings.RevertFileConfirm],
-                        ShellStrings.Cancel)
+                        ChangesReviewStrings.ChangesReviewRevertFileTitle,
+                        ChangesReviewStrings.ChangesReviewRevertFileMessage(file.Path),
+                        ChangesReviewStrings.ChangesReviewRevertFileConfirm,
+                        ShellStrings.DialogCancel)
                     .ConfigureAwait(true);
             }
             catch (InvalidOperationException exception)

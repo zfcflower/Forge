@@ -173,7 +173,7 @@ internal sealed partial class SessionWorkspaceViewModel
         }
 
         var previous = Transcript.Current;
-        var result = await RunAutomationTurnAsync(message, AgentSessionStrings.DeliveredFrom(fromName), agent: null)
+        var result = await RunAutomationTurnAsync(message, AgentSessionStrings.AgentSessionDeliveryFromText(fromName), agent: null)
             .ConfigureAwait(true);
         var card = Transcript.Current;
         var ran = !ReferenceEquals(card, previous) && card is not null;
@@ -364,11 +364,11 @@ internal sealed class SessionAuthorizationMarkViewModel : NotifyingObject
     public string TargetSessionId => Grant.TargetSessionId;
 
     /// <summary>"Authorized: X" in the current language.</summary>
-    public string Text => AgentSessionStrings.AuthorizationGranted(Grant.TargetName);
+    public string Text => AgentSessionStrings.AgentSessionAuthorizationGranted(Grant.TargetName);
 
-    public string RevokeText => AgentSessionStrings.AuthorizationRevoke;
+    public string RevokeText => AgentSessionStrings.AgentSessionAuthorizationRevoke;
 
-    public string RevokeTip => AgentSessionStrings.AuthorizationRevokeTip(Grant.TargetName);
+    public string RevokeTip => AgentSessionStrings.AgentSessionAuthorizationRevokeTip(Grant.TargetName);
 
     public RelayCommand RevokeCommand { get; }
 

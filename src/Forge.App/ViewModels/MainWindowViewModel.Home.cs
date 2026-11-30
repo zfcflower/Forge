@@ -23,8 +23,8 @@ internal sealed partial class MainWindowViewModel
         new(
             AddProjectCommand,
             (project, ct) => Projects.NewWorkspaceAsync(project, ct),
-            (project, ct) => StartHomeFlowAsync(project, SpecWorkflow, HomeStrings.SpecDraft, ct),
-            (project, ct) => StartHomeFlowAsync(project, TestsWorkflow, HomeStrings.TestsDraft, ct),
+            (project, ct) => StartHomeFlowAsync(project, SpecWorkflow, HomeStrings.HomeSpecDraft, ct),
+            (project, ct) => StartHomeFlowAsync(project, TestsWorkflow, HomeStrings.HomeTestsDraft, ct),
             ct => composition.Projects.ListAsync(ct),
             async (root, ct) => (await new SpecGraph(root).ListAsync(ct).ConfigureAwait(false)).Count > 0,
             OnCommandFailed);

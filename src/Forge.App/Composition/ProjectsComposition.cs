@@ -27,7 +27,7 @@ internal static class ProjectsComposition
 
         settings.Add(new SettingsSection(
             SettingsSectionIds.Projects,
-            ProjectFlowStrings.SectionTitleKey,
+            ProjectFlowStrings.Keys.ProjectFlowSectionTitle,
             SettingsSectionIds.ProjectsOrder,
             section,
             SettingsGroups.Interface,

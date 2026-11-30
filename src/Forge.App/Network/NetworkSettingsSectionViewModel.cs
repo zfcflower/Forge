@@ -197,7 +197,7 @@ internal sealed class NetworkSettingsSectionViewModel : NotifyingObject, IDispos
 
     /// <summary>The problem of the last load (invalid values replaced by defaults), or empty.</summary>
     public string LoadProblemText =>
-        store.LoadProblem is { } problem ? Loc.Instance.Format(NetworkStrings.LoadProblem, problem) : string.Empty;
+        store.LoadProblem is { } problem ? NetworkStrings.NetworkLoadProblem(problem) : string.Empty;
 
     public bool HasLoadProblem => store.LoadProblem is not null;
 
@@ -229,7 +229,7 @@ internal sealed class NetworkSettingsSectionViewModel : NotifyingObject, IDispos
     {
         if (BuildCandidate() is not { } candidate)
         {
-            StatusText = Loc.Instance[NetworkStrings.StatusInvalid];
+            StatusText = NetworkStrings.NetworkStatusInvalid;
             return;
         }
 
@@ -246,7 +246,7 @@ internal sealed class NetworkSettingsSectionViewModel : NotifyingObject, IDispos
         stack.Apply(store.Current);
         OnPropertyChanged(nameof(LoadProblemText));
         OnPropertyChanged(nameof(HasLoadProblem));
-        StatusText = Loc.Instance[NetworkStrings.StatusApplied];
+        StatusText = NetworkStrings.NetworkStatusApplied;
     }
 
     /// <summary>Resolves <see cref="TestHost"/> with the entered settings (not applied).</summary>
@@ -255,31 +255,31 @@ internal sealed class NetworkSettingsSectionViewModel : NotifyingObject, IDispos
         var host = testHost.Trim();
         if (host.Length == 0)
         {
-            StatusText = Loc.Instance[NetworkStrings.StatusTestHostMissing];
+            StatusText = NetworkStrings.NetworkStatusTestHostMissing;
             return;
         }
 
         if (BuildCandidate() is not { } candidate)
         {
-            StatusText = Loc.Instance[NetworkStrings.StatusInvalid];
+            StatusText = NetworkStrings.NetworkStatusInvalid;
             return;
         }
 
-        StatusText = Loc.Instance.Format(NetworkStrings.StatusTesting, host);
+        StatusText = NetworkStrings.NetworkStatusTesting(host);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TestTimeout);
         try
         {
             var addresses = await probe(candidate, host, timeout.Token).ConfigureAwait(true);
-            StatusText = Loc.Instance.Format(NetworkStrings.StatusTestOk, host, string.Join(", ", addresses.Select(static a => a.ToString())));
+            StatusText = NetworkStrings.NetworkStatusTestOk(host, string.Join(", ", addresses.Select(static a => a.ToString())));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            StatusText = Loc.Instance.Format(NetworkStrings.StatusTestFailed, host, new TimeoutException().Message);
+            StatusText = NetworkStrings.NetworkStatusTestFailed(host, new TimeoutException().Message);
         }
         catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
         {
-            StatusText = Loc.Instance.Format(NetworkStrings.StatusTestFailed, host, exception.Message);
+            StatusText = NetworkStrings.NetworkStatusTestFailed(host, exception.Message);
         }
     }
 
@@ -334,22 +334,22 @@ internal sealed class NetworkSettingsSectionViewModel : NotifyingObject, IDispos
         var servers = NetworkSettingsRules.SplitList(serversText);
         var badServer = servers.FirstOrDefault(static s => !NetworkSettingsRules.TryParseServer(s, out _));
         ServersError = dns != DnsMode.Servers ? string.Empty
-            : badServer is not null ? loc.Format(NetworkStrings.ErrorServer, badServer)
-            : servers.Count == 0 ? loc[NetworkStrings.ErrorServersEmpty]
+            : badServer is not null ? loc.Format(NetworkStrings.Keys.NetworkErrorServer, badServer)
+            : servers.Count == 0 ? loc[NetworkStrings.Keys.NetworkErrorServersEmpty]
             : string.Empty;
 
         DohError = dns == DnsMode.DnsOverHttps && !NetworkSettingsRules.IsValidDohUrl(Blank(dohUrl))
-            ? loc[NetworkStrings.ErrorDoh]
+            ? loc[NetworkStrings.Keys.NetworkErrorDoh]
             : string.Empty;
 
         ProxyError = proxy == ProxyMode.Manual && !NetworkSettingsRules.TryParseProxyUrl(Blank(proxyUrl), out _, out _)
-            ? loc[NetworkStrings.ErrorProxy]
+            ? loc[NetworkStrings.Keys.NetworkErrorProxy]
             : string.Empty;
 
         var badPattern = proxy == ProxyMode.Manual
             ? NetworkSettingsRules.SplitList(bypassText).FirstOrDefault(static p => !NetworkSettingsRules.IsValidBypassPattern(p))
             : null;
-        BypassError = badPattern is null ? string.Empty : loc.Format(NetworkStrings.ErrorBypass, badPattern);
+        BypassError = badPattern is null ? string.Empty : loc.Format(NetworkStrings.Keys.NetworkErrorBypass, badPattern);
         OnPropertyChanged(nameof(IsValid));
 
         ShowsSocks4Hint = proxy == ProxyMode.Manual
@@ -365,10 +365,10 @@ internal sealed class NetworkSettingsSectionViewModel : NotifyingObject, IDispos
     private static string? Blank(string text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
     private void ReportSaveFailure(Exception exception) =>
-        StatusText = Loc.Instance.Format(NetworkStrings.StatusSaveFailed, exception.Message);
+        StatusText = NetworkStrings.NetworkStatusSaveFailed(exception.Message);
 
     private void ReportTestFailure(Exception exception) =>
-        StatusText = Loc.Instance.Format(NetworkStrings.StatusTestFailed, testHost.Trim(), exception.Message);
+        StatusText = NetworkStrings.NetworkStatusTestFailed(testHost.Trim(), exception.Message);
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {

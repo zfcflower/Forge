@@ -110,7 +110,7 @@ internal interface IDialogService
             return -1;
         }
 
-        var options = enabled.Select(i => entries[i].Label).Append(ShellStrings.Cancel).ToArray();
+        var options = enabled.Select(i => entries[i].Label).Append(ShellStrings.DialogCancel).ToArray();
         var choice = await ChooseAsync(title, message, options).ConfigureAwait(true);
         return choice >= 0 && choice < enabled.Count ? enabled[choice] : -1;
     }
@@ -359,7 +359,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         GitSync.PropertyChanged += OnGitSyncPropertyChanged;
         openChangesTool = new PanelToolButton(
             OpenChangesToolId,
-            ShellStrings.OpenChangesTooltip,
+            ShellStrings.ShellOpenChangesTooltip,
             "IconChangesDocument",
             ShowChangesCommand);
         Workbench.InspectorFiles.HeaderTools.Add(openChangesTool);
@@ -475,7 +475,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public RelayCommand NewTerminalCommand { get; }
 
     /// <summary>Text of the status-bar terminal button; re-read after a language switch.</summary>
-    public string TerminalButtonText => Loc.Instance[TerminalStrings.StatusButton];
+    public string TerminalButtonText => TerminalStrings.TerminalStatusButton;
 
     public AsyncRelayCommand RevealGeneralCommand { get; }
 
@@ -518,7 +518,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     public bool HasActiveSession => activeSession is not null;
 
-    public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.NoOpenSession;
+    public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
 
     /// <summary>The active session's branch as the Git tab last read it; empty outside a repository.</summary>
     public string ActiveBranchText => activeSession is null ? string.Empty : GitSync.BranchLabel;
@@ -539,11 +539,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
         {
-            Status.SetWorkspaceProblem(ShellStrings.DatabaseProblem(exception.Message));
+            Status.SetWorkspaceProblem(ShellStrings.DiagDatabaseText(exception.Message));
             composition.Notifications.Notify(
                 NotificationLevel.Error,
-                NotificationsStrings.StartupProblemTitle,
-                ShellStrings.DatabaseProblem(exception.Message),
+                NotificationsStrings.NotificationsTitleStartupProblemText(),
+                ShellStrings.DiagDatabaseText(exception.Message),
                 "startup-failed");
             return;
         }
@@ -554,7 +554,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             composition.Notifications.Notify(
                 NotificationLevel.Warning,
-                NotificationsStrings.PreferencesProblemTitle,
+                NotificationsStrings.NotificationsTitlePreferencesProblemText(),
                 LocText.Literal(preferencesProblem),
                 "preferences-problem");
         }
@@ -565,8 +565,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             composition.Notifications.Notify(
                 NotificationLevel.Warning,
-                Forge.App.Localization.NetworkStrings.LoadProblemTitle,
-                LocText.Literal(Loc.Instance.Format(Forge.App.Localization.NetworkStrings.LoadProblem, networkProblem)),
+                NetworkStrings.NetworkLoadProblemTitleText(),
+                LocText.Literal(NetworkStrings.NetworkLoadProblem(networkProblem)),
                 "network-problem");
         }
 
@@ -817,11 +817,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 {
                     Dispatcher.UIThread.Post(() =>
                     {
-                        var problem = ShellStrings.ProjectsProblem(exception.Message);
+                        var problem = ShellStrings.DiagProjectsText(exception.Message);
                         Status.SetWorkspaceProblem(problem);
                         composition.Notifications.Notify(
                             NotificationLevel.Warning,
-                            NotificationsStrings.StartupProblemTitle,
+                            NotificationsStrings.NotificationsTitleStartupProblemText(),
                             problem,
                             "projects-problem");
                     });
@@ -1394,7 +1394,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             AppLogs.Turn.ZLogWarning($"status check failed: {exception.Message}");
-            Status.SetWorkspaceProblem(LifecycleStrings.TurnCheckFailed(exception.Message));
+            Status.SetWorkspaceProblem(LifecycleStrings.LifecycleTurnCheckFailedText(exception.Message));
             return TurnRejection.None;
         }
 
@@ -1472,8 +1472,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
                 return WorktreeList.Judge(list, directory) switch
                 {
-                    (WorktreeRegistration.Prunable, var prunableReason) => LifecycleStrings.WorktreePrunable(prunableReason),
-                    (WorktreeRegistration.Unregistered, _) => LifecycleStrings.WorktreeUnregistered,
+                    (WorktreeRegistration.Prunable, var prunableReason) => LifecycleStrings.LifecycleWorktreePrunable(TextFormat.Reason(prunableReason)),
+                    (WorktreeRegistration.Unregistered, _) => LifecycleStrings.LifecycleWorktreeUnregistered,
                     _ => (string?)null,
                 };
             },
@@ -1493,23 +1493,23 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var title = holder?.Title ?? holderId;
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(LifecycleStrings.OccupiedMessage(title)));
+            Status.SetWorkspaceProblem(LocText.Literal(LifecycleStrings.LifecycleOccupiedMessage(title)));
             return;
         }
 
         if (holder is null)
         {
-            await dialogs.NotifyAsync(LifecycleStrings.OccupiedTitle, LifecycleStrings.OccupiedMessage(title)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(LifecycleStrings.LifecycleOccupiedTitle, LifecycleStrings.LifecycleOccupiedMessage(title)).ConfigureAwait(true);
             return;
         }
 
         var takeOver = intent is not null;
         IReadOnlyList<string> options = takeOver
-            ? [HandoverStrings.TakeOver, LifecycleStrings.ViewHolder(title), ShellStrings.Cancel]
-            : [LifecycleStrings.ViewHolder(title), ShellStrings.Cancel];
+            ? [HandoverStrings.LifecycleHandoverTakeOver, LifecycleStrings.LifecycleOccupiedViewHolder(title), ShellStrings.DialogCancel]
+            : [LifecycleStrings.LifecycleOccupiedViewHolder(title), ShellStrings.DialogCancel];
         var choice = await dialogs.ChooseAsync(
-                LifecycleStrings.OccupiedTitle,
-                takeOver ? HandoverStrings.OccupiedQuestion(title) : LifecycleStrings.OccupiedMessage(title),
+                LifecycleStrings.LifecycleOccupiedTitle,
+                takeOver ? HandoverStrings.LifecycleHandoverOccupiedQuestion(title) : LifecycleStrings.LifecycleOccupiedMessage(title),
                 options)
             .ConfigureAwait(true);
         if (takeOver && choice == 0)
@@ -1539,7 +1539,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         ArgumentNullException.ThrowIfNull(intent);
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(HandoverStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(HandoverStrings.LifecycleHandoverUnavailable));
             return;
         }
 
@@ -1591,10 +1591,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         await dialogs!.ConfirmAsync(
-                HandoverStrings.Title,
+                HandoverStrings.LifecycleHandoverTitle,
                 HandoverStrings.BusyMessage(holder.Title, reasons),
-                HandoverStrings.Wait,
-                ShellStrings.Cancel)
+                HandoverStrings.LifecycleHandoverBusyWait,
+                ShellStrings.DialogCancel)
             .ConfigureAwait(true);
         return true;
     }
@@ -1620,7 +1620,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
         catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            await dialogs!.NotifyAsync(HandoverStrings.Title, HandoverStrings.StatusFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs!.NotifyAsync(HandoverStrings.LifecycleHandoverTitle, HandoverStrings.LifecycleHandoverStatusFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
@@ -1646,7 +1646,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var shown = await dialogs!.RunHandoverAsync(model, ct).ConfigureAwait(true);
         if (shown is null && done is null)
         {
-            await dialogs.NotifyAsync(HandoverStrings.Title, HandoverStrings.Unavailable).ConfigureAwait(true);
+            await dialogs.NotifyAsync(HandoverStrings.LifecycleHandoverTitle, HandoverStrings.LifecycleHandoverUnavailable).ConfigureAwait(true);
             return;
         }
 
@@ -1667,7 +1667,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
         if (done.Warning is { } warning)
         {
-            await dialogs.NotifyAsync(HandoverStrings.Title, warning).ConfigureAwait(true);
+            await dialogs.NotifyAsync(HandoverStrings.LifecycleHandoverTitle, warning).ConfigureAwait(true);
         }
     }
 
@@ -1732,20 +1732,20 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var reasons = new List<string>(holderView?.BusyReasons() ?? []);
         Merge(reasons, AgentSessionBusyReasons(holder.Id));
 
-        if (handingOver.Contains(holder.Id) && !reasons.Contains(HandoverStrings.BusyHandingOver))
+        if (handingOver.Contains(holder.Id) && !reasons.Contains(HandoverStrings.LifecycleHandoverBusyHandingOver))
         {
-            reasons.Add(HandoverStrings.BusyHandingOver);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyHandingOver);
         }
 
         var directory = HandoverFlow.DirectoryOf(holder);
         if (composition.WorkspaceStates.IsOperating(directory))
         {
-            reasons.Add(HandoverStrings.BusyWorkspaceOperating);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating);
         }
 
         if (composition.WorkspaceStates.IsConflicted(directory))
         {
-            reasons.Add(HandoverStrings.BusyMergeConflict);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyMergeConflict);
         }
 
         return reasons;
@@ -1793,7 +1793,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         ArgumentNullException.ThrowIfNull(source);
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(ForkStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(ForkStrings.LifecycleForkUnavailable));
             return;
         }
 
@@ -1801,7 +1801,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var preparation = await Task.Run(() => flow.PrepareAsync(source, ct), ct).ConfigureAwait(true);
         if (!preparation.CanFork)
         {
-            await dialogs.NotifyAsync(ForkStrings.Title, preparation.Error!).ConfigureAwait(true);
+            await dialogs.NotifyAsync(ForkStrings.LifecycleForkTitle, preparation.Error!).ConfigureAwait(true);
             if (source.Session is not null)
             {
                 // A stale source is the tree's: let it show the workspace's current session.
@@ -1833,7 +1833,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var shown = await dialogs.RunForkAsync(model, ct).ConfigureAwait(true);
         if (shown is null && done is null)
         {
-            await dialogs.NotifyAsync(ForkStrings.Title, ForkStrings.Unavailable).ConfigureAwait(true);
+            await dialogs.NotifyAsync(ForkStrings.LifecycleForkTitle, ForkStrings.LifecycleForkUnavailable).ConfigureAwait(true);
             return;
         }
 
@@ -1846,7 +1846,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
         if (done.Workspace is { } workspace)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(ForkStrings.Created(workspace)));
+            Status.SetWorkspaceProblem(LocText.Literal(ForkStrings.LifecycleForkCreated(workspace)));
         }
     }
 
@@ -1860,10 +1860,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     internal async Task MergeForkAsync(ForkRelation relation, MergeDirection direction, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(relation);
-        var title = direction == MergeDirection.MergeBack ? ForkStrings.MergeBackTitle : ForkStrings.SyncTitle;
+        var title = direction == MergeDirection.MergeBack ? ForkStrings.LifecycleMergeMergeBackTitle : ForkStrings.LifecycleMergeSyncTitle;
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(ForkStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(ForkStrings.LifecycleForkUnavailable));
             return;
         }
 
@@ -1886,8 +1886,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             await dialogs.NotifyAsync(
                     title,
                     direction == MergeDirection.MergeBack
-                        ? ForkStrings.AlreadyMerged(preview.ForkBranch, preview.SourceBranch)
-                        : ForkStrings.UpToDate(preview.ForkBranch, preview.SourceBranch))
+                        ? ForkStrings.LifecycleMergeAlreadyMerged(preview.ForkBranch, preview.SourceBranch)
+                        : ForkStrings.LifecycleMergeUpToDate(preview.ForkBranch, preview.SourceBranch))
                 .ConfigureAwait(true);
             return;
         }
@@ -1901,7 +1901,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var choice = await dialogs.ChooseAsync(
                 title,
                 MergeMessage(preview),
-                [direction == MergeDirection.MergeBack ? ForkStrings.Merge : ForkStrings.Sync, ShellStrings.Cancel])
+                [direction == MergeDirection.MergeBack ? ForkStrings.LifecycleMergeMerge : ForkStrings.LifecycleMergeSync, ShellStrings.DialogCancel])
             .ConfigureAwait(true);
         if (choice != 0)
         {
@@ -1918,7 +1918,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (!states.TryBeginOperation(target))
         {
-            await dialogs.NotifyAsync(title, ForkStrings.Busy(target, [HandoverStrings.BusyWorkspaceOperating])).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, ForkStrings.Busy(target, [HandoverStrings.LifecycleHandoverBusyWorkspaceOperating])).ConfigureAwait(true);
             return;
         }
 
@@ -1947,19 +1947,19 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         switch (outcome.Kind)
         {
             case MergeOutcomeKind.Conflict:
-                if (await dialogs.ChooseAsync(title, outcome.Message, [ForkStrings.MenuAbort, ForkStrings.Later]).ConfigureAwait(true) == 0)
+                if (await dialogs.ChooseAsync(title, outcome.Message, [ForkStrings.LifecycleMergeMenuAbort, ForkStrings.LifecycleMergeLater]).ConfigureAwait(true) == 0)
                 {
                     await AbortMergeAsync(target, CancellationToken.None).ConfigureAwait(true);
                 }
 
                 break;
             case MergeOutcomeKind.Merged when direction == MergeDirection.MergeBack && RemoveForkWorkspace is { } remove:
-                if (await dialogs.ChooseAsync(title, outcome.Message, [ForkStrings.OfferRemove, ForkStrings.KeepFork]).ConfigureAwait(true) == 0)
+                if (await dialogs.ChooseAsync(title, outcome.Message, [ForkStrings.LifecycleMergeOfferRemove, ForkStrings.LifecycleMergeKeepFork]).ConfigureAwait(true) == 0)
                 {
                     // baseBranch is the fork's source branch, which the fork was just merged into (6.6 step 6).
                     if (await remove(relation, preview.SourceBranch, CancellationToken.None).ConfigureAwait(true) is { } reason)
                     {
-                        await dialogs.NotifyAsync(title, ForkStrings.RemoveFailed(reason)).ConfigureAwait(true);
+                        await dialogs.NotifyAsync(title, ForkStrings.LifecycleMergeRemoveFailed(reason)).ConfigureAwait(true);
                     }
 
                     await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
@@ -1982,7 +1982,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var states = composition.WorkspaceStates;
         if (!states.TryBeginOperation(directory))
         {
-            await NotifyOrReportAsync(ForkStrings.MenuAbort, ForkStrings.Busy(directory, [HandoverStrings.BusyWorkspaceOperating]))
+            await NotifyOrReportAsync(ForkStrings.LifecycleMergeMenuAbort, ForkStrings.Busy(directory, [HandoverStrings.LifecycleHandoverBusyWorkspaceOperating]))
                 .ConfigureAwait(true);
             return;
         }
@@ -2004,7 +2004,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             NotifyTreeCommandStates();
         }
 
-        await NotifyOrReportAsync(ForkStrings.MenuAbort, error ?? ForkStrings.Aborted).ConfigureAwait(true);
+        await NotifyOrReportAsync(ForkStrings.LifecycleMergeMenuAbort, error ?? ForkStrings.LifecycleMergeAborted).ConfigureAwait(true);
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
     }
 
@@ -2052,8 +2052,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         var choice = await dialogs!.ChooseAsync(
                 title,
-                ForkStrings.TargetMissing(preview.SourceBranch, preview.ForkBranch),
-                [ForkStrings.PushFork(preview.ForkBranch), ShellStrings.Cancel])
+                ForkStrings.LifecycleMergeTargetMissing(preview.SourceBranch, preview.ForkBranch),
+                [ForkStrings.LifecycleMergePushFork(preview.ForkBranch), ShellStrings.DialogCancel])
             .ConfigureAwait(true);
         if (choice != 0)
         {
@@ -2063,7 +2063,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var flow = composition.Merge;
         var forkBranch = preview.ForkBranch;
         var failure = await Task.Run(() => flow.PushForkAsync(relation, forkBranch, ct), CancellationToken.None).ConfigureAwait(true);
-        await dialogs.NotifyAsync(title, failure ?? ForkStrings.Pushed(forkBranch)).ConfigureAwait(true);
+        await dialogs.NotifyAsync(title, failure ?? ForkStrings.LifecycleMergePushed(forkBranch)).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -2084,14 +2084,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Merge(reasons, WorkspaceAgentSessionBusyReasons(key));
 
         var states = composition.WorkspaceStates;
-        if (states.IsOperating(target) && !reasons.Contains(HandoverStrings.BusyWorkspaceOperating))
+        if (states.IsOperating(target) && !reasons.Contains(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating))
         {
-            reasons.Add(HandoverStrings.BusyWorkspaceOperating);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating);
         }
 
-        if (states.IsConflicted(target) && !reasons.Contains(HandoverStrings.BusyMergeConflict))
+        if (states.IsConflicted(target) && !reasons.Contains(HandoverStrings.LifecycleHandoverBusyMergeConflict))
         {
-            reasons.Add(HandoverStrings.BusyMergeConflict);
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyMergeConflict);
         }
 
         if (reasons.Count == 0)
@@ -2135,11 +2135,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         var builder = new System.Text.StringBuilder(512);
         builder.Append(preview.Direction == MergeDirection.MergeBack
-            ? ForkStrings.MergeBackIntro(preview.ForkBranch, preview.SourceBranch, preview.TargetDirectory ?? string.Empty)
-            : ForkStrings.SyncIntro(preview.SourceBranch, preview.ForkBranch));
+            ? ForkStrings.LifecycleMergeMergeBackIntro(preview.ForkBranch, preview.SourceBranch, preview.TargetDirectory ?? string.Empty)
+            : ForkStrings.LifecycleMergeSyncIntro(preview.SourceBranch, preview.ForkBranch));
         if (preview.CommitCount > 0)
         {
-            builder.Append("\n\n").Append(ForkStrings.Commits(preview.CommitCount));
+            builder.Append("\n\n").Append(ForkStrings.LifecycleMergeCommits(preview.CommitCount));
             foreach (var commit in preview.Commits)
             {
                 builder.Append('\n').Append(commit.ShortId).Append("  ").Append(commit.Subject);
@@ -2147,7 +2147,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
             if (preview.CommitCount > preview.Commits.Count)
             {
-                builder.Append('\n').Append(ForkStrings.MoreCommits(preview.CommitCount - preview.Commits.Count));
+                builder.Append('\n').Append(ForkStrings.LifecycleMergeMoreCommits(preview.CommitCount - preview.Commits.Count));
             }
         }
 
@@ -2225,11 +2225,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (failures.Count > 0)
         {
-            var problem = LocText.Literal(RemovalStrings.RemoveRetryFailed(string.Join("; ", failures.Distinct(StringComparer.Ordinal))));
+            var problem = LocText.Literal(RemovalStrings.LifecyclePurgeRetryFailed(string.Join("; ", failures.Distinct(StringComparer.Ordinal))));
             Status.SetWorkspaceProblem(problem);
             composition.Notifications.Notify(
                 NotificationLevel.Warning,
-                NotificationsStrings.StartupProblemTitle,
+                NotificationsStrings.NotificationsTitleStartupProblemText(),
                 problem,
                 "purge-cleanup");
         }
@@ -2255,7 +2255,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             AppLogs.Lifecycle.ZLogWarning($"self-heal failed: {exception.Message}");
-            Status.SetWorkspaceProblem(LifecycleStrings.StartupFailed(exception.Message));
+            Status.SetWorkspaceProblem(LifecycleStrings.LifecycleStartupFailedText(exception.Message));
         }
 
         await RetryPurgeCleanupAsync().ConfigureAwait(true);
@@ -2269,7 +2269,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             AppLogs.Lifecycle.ZLogWarning($"notices failed: {exception.Message}");
-            Status.SetWorkspaceProblem(LifecycleStrings.StartupFailed(exception.Message));
+            Status.SetWorkspaceProblem(LifecycleStrings.LifecycleStartupFailedText(exception.Message));
             return;
         }
 
@@ -2286,11 +2286,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             switch (notice.Kind)
             {
                 case StorageNoticeKinds.DedupeArchived:
-                    lines.Add(LifecycleStrings.DedupeArchived(notice.SessionIds.Count));
+                    lines.Add(LifecycleStrings.LifecycleNoticeDedupeArchived(notice.SessionIds.Count));
                     shown.Add(notice.Id);
                     break;
                 case StorageNoticeKinds.HealDeleted:
-                    lines.Add(LifecycleStrings.HealDeleted(notice.SessionIds.Count));
+                    lines.Add(LifecycleStrings.LifecycleNoticeHealDeleted(notice.SessionIds.Count));
                     shown.Add(notice.Id);
                     break;
             }
@@ -2298,7 +2298,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (lines.Count > 0)
         {
-            await dialogs.NotifyAsync(LifecycleStrings.NoticeTitle, string.Join(Environment.NewLine, lines)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(LifecycleStrings.LifecycleNoticeTitle, string.Join(Environment.NewLine, lines)).ConfigureAwait(true);
         }
 
         if (shown.Count == 0)
@@ -2321,7 +2321,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             AppLogs.Lifecycle.ZLogWarning($"acknowledge failed: {exception.Message}");
-            Status.SetWorkspaceProblem(LifecycleStrings.StartupFailed(exception.Message));
+            Status.SetWorkspaceProblem(LifecycleStrings.LifecycleStartupFailedText(exception.Message));
         }
     }
 
@@ -2635,7 +2635,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private void NotifyRoleChanged(string sessionId, string title, bool becameRoot) =>
         composition.Notifications.Notify(
             NotificationLevel.Info,
-            SessionStrings.RoleChangedToastTitle,
+            SessionStrings.SessionRoleChangedTitleText(),
             SessionStrings.RoleChangedToastBody(title, becameRoot),
             "session-role:" + sessionId);
 
@@ -2910,7 +2910,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     /// <summary>The bottom group's "new terminal" tool; rebuilt on a language switch so its tooltip follows.</summary>
     private PanelToolButton CreateNewTerminalButton() =>
-        new(NewTerminalToolId, Loc.Instance[TerminalStrings.NewTerminal], "IconPlus", NewTerminalCommand);
+        new(NewTerminalToolId, TerminalStrings.TerminalNew, "IconPlus", NewTerminalCommand);
 
     /// <summary>
     /// The project panel's primary tool: adding a project. It is the only way to add one - the green button that used to sit
@@ -2918,7 +2918,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// than the outlined tools beside it.
     /// </summary>
     private PanelToolButton CreateAddProjectTool() =>
-        new(AddProjectToolId, ProjectStrings.AddProjectTooltip, "IconProjectNew", Projects.AddProjectCommand)
+        new(AddProjectToolId, ProjectStrings.ProjectAddProjectTooltip, "IconProjectNew", Projects.AddProjectCommand)
         {
             IconSize = 20,
             IsAccent = true,
@@ -2926,14 +2926,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     /// <summary>The project panel's refresh tool; rebuilt on a language switch so its tooltip follows.</summary>
     private PanelToolButton CreateRefreshProjectsTool() =>
-        new(RefreshProjectsToolId, ProjectStrings.RefreshProjectsName, "IconRefresh", Projects.RefreshCommand);
+        new(RefreshProjectsToolId, ProjectStrings.ProjectRefreshProjectsName, "IconRefresh", Projects.RefreshCommand);
 
     /// <summary>
     /// The general-chats panel's "new chat" tool. It is the panel's primary action, so it wears the same accent green and the
     /// same 24 px icon as the projects panel's add-project tool; rebuilt on a language switch so its tooltip follows.
     /// </summary>
     private PanelToolButton CreateNewGeneralSessionTool() =>
-        new(NewGeneralSessionToolId, ProjectStrings.NewGeneralSessionTooltip, "IconPlus", GeneralChats.GeneralSessionCommand)
+        new(NewGeneralSessionToolId, ProjectStrings.ProjectNewGeneralSession, "IconPlus", GeneralChats.GeneralSessionCommand)
         {
             IconSize = 20,
             IsAccent = true,
@@ -2976,7 +2976,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         if (terminals.OpenTerminal() is null)
         {
-            Status.SetWorkspaceProblem(new LocText(TerminalStrings.FailureNoSession));
+            Status.SetWorkspaceProblem(TerminalStrings.TerminalFailureNoSessionText());
         }
     }
 
@@ -3207,7 +3207,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// question, so nothing destructive happens without one modal.
     /// </summary>
     private Task<bool> ConfirmGitRowActionAsync(string title, string message) =>
-        dialogs is null ? Task.FromResult(false) : dialogs.ConfirmAsync(title, message, ShellStrings.Ok, ShellStrings.Cancel);
+        dialogs is null ? Task.FromResult(false) : dialogs.ConfirmAsync(title, message, ShellStrings.DialogOk, ShellStrings.DialogCancel);
 
     /// <summary>
     /// What the commit form starts with: the subject the step being worked on would commit under (its own commit subject, else
@@ -3406,16 +3406,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(new LocText(InspectorStrings.FilesUnsaved));
+            Status.SetWorkspaceProblem(InspectorStrings.FilesUnsavedText());
             return false;
         }
 
         var name = Path.GetFileName(file.Path);
         return await dialogs.ConfirmAsync(
-                Loc.Instance[archive ? InspectorStrings.FilesArchiveTitle : InspectorStrings.FilesDiscardTitle],
-                archive ? InspectorStrings.FileArchiveMessage(name) : InspectorStrings.FileDiscardMessage(name),
-                Loc.Instance[archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardConfirm],
-                ShellStrings.Cancel)
+archive ? InspectorStrings.FilesArchiveTitle : InspectorStrings.FilesDiscardTitle,
+                archive ? InspectorStrings.FilesArchiveMessage(name) : InspectorStrings.FilesDiscardMessage(name),
+archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardConfirm,
+                ShellStrings.DialogCancel)
             .ConfigureAwait(true);
     }
 
@@ -3428,7 +3428,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             {
                 if (file.IsSaving)
                 {
-                    Status.SetWorkspaceProblem(new LocText(InspectorStrings.FilesBusy));
+                    Status.SetWorkspaceProblem(InspectorStrings.FilesBusyText());
                     return false;
                 }
 
@@ -3457,7 +3457,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             }
         }
 
-        Status.SetWorkspaceProblem(new LocText(InspectorStrings.FilesUnsaved));
+        Status.SetWorkspaceProblem(InspectorStrings.FilesUnsavedText());
         return false;
     }
 
@@ -3567,7 +3567,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (activeSession is null || activeSession.WorkDir.Length == 0)
         {
-            Status.SetWorkspaceProblem(new LocText(ShellStrings.NoOpenSessionKey));
+            Status.SetWorkspaceProblem(ShellStrings.ShellNoOpenSessionText());
             return null;
         }
 
@@ -3596,7 +3596,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             WorkbenchIds.ChangesTab,
             TabKind.Changes,
             Changes,
-            ShellStrings.ChangesTitle,
+            ShellStrings.WorkbenchChanges,
             activate: activate,
             closable: false);
     }
@@ -3617,7 +3617,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return false;
         }
 
-        var confirmed = await dialogs.ConfirmAsync(ShellStrings.NewSessionTitle, ShellStrings.NewSessionQuestion, ShellStrings.Create, ShellStrings.Cancel)
+        var confirmed = await dialogs.ConfirmAsync(ShellStrings.DialogNewSessionTitle, ShellStrings.DialogNewSessionQuestion, ShellStrings.DialogCreate, ShellStrings.DialogCancel)
             .ConfigureAwait(true);
         if (!confirmed)
         {
@@ -3861,7 +3861,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         openChangesTool = new PanelToolButton(
             OpenChangesToolId,
-            ShellStrings.OpenChangesTooltip,
+            ShellStrings.ShellOpenChangesTooltip,
             "IconChangesDocument",
             ShowChangesCommand);
         tools[index] = openChangesTool;
@@ -4029,7 +4029,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public int OpenTabCount => openTabs.Count;
 
     public string LayoutSummary =>
-        (activeSession is null ? ShellStrings.NoOpenSession : activeSession.WorkDir) + " · " +
+        (activeSession is null ? ShellStrings.ShellNoOpenSession : activeSession.WorkDir) + " · " +
         openTabs.Count.ToString(CultureInfo.InvariantCulture) + " tabs";
 
     public IReadOnlyCollection<string> OpenTabIds => openTabs;

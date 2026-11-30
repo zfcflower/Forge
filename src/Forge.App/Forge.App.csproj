@@ -15,6 +15,13 @@
     <AvaloniaResource Include="Assets\**" />
     <None Update="Assets\forge.ico" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The string tables: standard .resx fed to the localization generator as analysis inputs. They are translation
+       sources, not resource payloads - nothing of them may be embedded, or the app would ship .resources it never reads. -->
+  <ItemGroup>
+    <EmbeddedResource Remove="Localization/*.resx" />
+    <AdditionalFiles Include="Localization/*.resx" />
+    <AdditionalFiles Include="**/*.axaml" />
+  </ItemGroup>
   <!-- The skills the product ships: embedded, materialized under <UserData>/builtin-skills at startup (see Skills/BuiltInSkills.cs). -->
   <ItemGroup>
     <EmbeddedResource Include="Skills\BuiltIn\**\*.md" />
@@ -39,6 +46,8 @@
     <ProjectReference Include="..\Forge.Mcp\Forge.Mcp.csproj" />
     <ProjectReference Include="..\Forge.Editor\Forge.Editor.csproj" />
     <ProjectReference Include="..\Forge.HostClient\Forge.HostClient.csproj" />
+    <!-- Build-time only: generates the string tables and typed accessors. Nothing of it is loaded at run time. -->
+    <ProjectReference Include="..\Forge.Localization.Generator\Forge.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <!-- The JIT side the extension host runs on, found by JitHostLayout in its sibling bin/ output: built with the app, so
        building only Forge.App can no longer leave every session without plugins and run_code. Build order only - no

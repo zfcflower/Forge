@@ -273,14 +273,14 @@ internal sealed class ForgeEditorBridge : IDisposable
             if (!noticeShown)
             {
                 noticeShown = true;
-                model.ReportEditorNotice(new LocText(InspectorStrings.FilesEditorHighlightTooLarge));
+                model.ReportEditorNotice(InspectorStrings.FilesEditorHighlightLargeText());
             }
             return;
         }
         if (noticeShown)
         {
             noticeShown = false;
-            if (model.EditorNotice == new LocText(InspectorStrings.FilesEditorHighlightTooLarge).Resolve())
+            if (model.EditorNotice == InspectorStrings.FilesEditorHighlightLargeText().Resolve())
             {
                 model.ReportEditorNotice(default);
             }
@@ -377,7 +377,7 @@ internal sealed class ForgeEditorBridge : IDisposable
         AppLogs.Editor.ZLogError(exception, $"highlighting failed");
         if (!disposed)
         {
-            model.ReportEditorNotice(new LocText(InspectorStrings.FilesEditorHighlightFailed, LocText.Literal(exception.Message)));
+            model.ReportEditorNotice(InspectorStrings.FilesEditorHighlightFailedText(LocText.Literal(exception.Message)));
         }
     }
 

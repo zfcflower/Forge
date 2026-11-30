@@ -104,7 +104,7 @@ internal sealed class PrCommentsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>"#12".</summary>
-    public string NumberText => PrCommentsStrings.NumberText(pullRequestNumber);
+    public string NumberText => PrCommentsStrings.PrCommentsNumber(pullRequestNumber);
 
     public bool HasPullRequestUrl => pullRequestUrl.Length > 0;
 
@@ -133,7 +133,7 @@ internal sealed class PrCommentsViewModel : ObservableObject, IDisposable
 
     public string EmptyTitleText => PrCommentsStrings.EmptyTitle(filter);
 
-    public string EmptyBodyText => PrCommentsStrings.EmptyBodyText;
+    public string EmptyBodyText => PrCommentsStrings.PrCommentsEmptyBody;
 
     /// <summary>A read is in flight.</summary>
     public bool IsReading
@@ -149,7 +149,7 @@ internal sealed class PrCommentsViewModel : ObservableObject, IDisposable
 
     /// <summary>"读取于 12:30:45" of the last successful read.</summary>
     public string LastReadText => readAt is { } at
-        ? PrCommentsStrings.ReadAtText(TextFormat.Clock(at))
+        ? PrCommentsStrings.PrCommentsReadAt(TextFormat.Clock(at))
         : string.Empty;
 
     public bool HasLastRead => readAt is not null;
@@ -488,7 +488,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
             var path = PathText;
             if (path.Length == 0)
             {
-                return PrCommentsStrings.LocationUnknownText;
+                return PrCommentsStrings.PrCommentsThreadLocationUnknown;
             }
 
             // An outdated thread has no line in the current diff; its original line is the only place it ever was.
@@ -515,14 +515,14 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
             }
 
             return thread.ResolvedBy is { Length: > 0 } who
-                ? PrCommentsStrings.ResolvedText + " · " + PrCommentsStrings.ResolvedByText(who)
-                : PrCommentsStrings.ResolvedText;
+                ? PrCommentsStrings.PrCommentsThreadResolved + " · " + PrCommentsStrings.PrCommentsThreadResolvedBy(who)
+                : PrCommentsStrings.PrCommentsThreadResolved;
         }
     }
 
     public bool HasResolution => ResolutionText.Length > 0;
 
-    public string OutdatedText => PrCommentsStrings.OutdatedText;
+    public string OutdatedText => PrCommentsStrings.PrCommentsThreadOutdated;
 
     /// <summary>The reply box's text; a failed post keeps it so the user can retry without typing it again.</summary>
     public string ReplyDraft
@@ -538,7 +538,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
         }
     }
 
-    public string ReplyPlaceholderText => PrCommentsStrings.ReplyPlaceholderText;
+    public string ReplyPlaceholderText => PrCommentsStrings.PrCommentsReplyPlaceholder;
 
     /// <summary>
     /// The thread still takes replies: an outdated one moved out of the diff, and the platform closes a resolved one, so the
@@ -567,11 +567,11 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
     /// <summary>Reopening is unavailable: <see cref="IPrPlatform"/> resolves threads and has no inverse.</summary>
     public bool CanReopen => false;
 
-    public string ReopenTooltip => thread.IsResolved ? PrCommentsStrings.ReopenUnavailableText : string.Empty;
+    public string ReopenTooltip => thread.IsResolved ? PrCommentsStrings.PrCommentsReopenUnavailable : string.Empty;
 
-    public string ReplyLabel => PrCommentsStrings.ButtonReplyText;
+    public string ReplyLabel => PrCommentsStrings.PrCommentsButtonReply;
 
-    public string HandOffLabel => PrCommentsStrings.ButtonHandOffText;
+    public string HandOffLabel => PrCommentsStrings.PrCommentsButtonHandOff;
 
     /// <summary>What the row's last action produced (posted, resolved, queued, or why it failed).</summary>
     public string StatusText => status;
@@ -636,7 +636,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
         var body = replyDraft.Trim();
         if (body.Length == 0)
         {
-            SetStatus(PrCommentsStrings.ReplyEmptyText, isError: true);
+            SetStatus(PrCommentsStrings.PrCommentsReplyEmpty, isError: true);
             return;
         }
 
@@ -655,7 +655,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Finish(current, () => SetStatus(PrCommentsStrings.ReplyFailedText(exception.Message), isError: true));
+            Finish(current, () => SetStatus(PrCommentsStrings.PrCommentsReplyFailed(exception.Message), isError: true));
             return;
         }
 
@@ -664,7 +664,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
             if (!result.Success || result.Value is not { } comment)
             {
                 // The typed text is deliberately kept: retrying after a network failure must not cost the answer.
-                SetStatus(PrCommentsStrings.ReplyFailedText(result.Status.Message), isError: true);
+                SetStatus(PrCommentsStrings.PrCommentsReplyFailed(result.Status.Message), isError: true);
                 return;
             }
 
@@ -674,7 +674,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
             replyDraft = string.Empty;
             OnPropertyChanged(nameof(ReplyDraft));
             OnPropertyChanged(nameof(CanReply));
-            SetStatus(PrCommentsStrings.ReplyDoneText, isError: false);
+            SetStatus(PrCommentsStrings.PrCommentsReplyDone, isError: false);
         });
     }
 
@@ -686,7 +686,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
     {
         if (thread.IsResolved)
         {
-            SetStatus(PrCommentsStrings.ResolveAlreadyText, isError: false);
+            SetStatus(PrCommentsStrings.PrCommentsResolveAlready, isError: false);
             return;
         }
 
@@ -705,7 +705,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Finish(current, () => SetStatus(PrCommentsStrings.ResolveFailedText(exception.Message), isError: true));
+            Finish(current, () => SetStatus(PrCommentsStrings.PrCommentsResolveFailed(exception.Message), isError: true));
             return;
         }
 
@@ -713,7 +713,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
         {
             if (!result.Success)
             {
-                SetStatus(PrCommentsStrings.ResolveFailedText(result.Status.Message), isError: true);
+                SetStatus(PrCommentsStrings.PrCommentsResolveFailed(result.Status.Message), isError: true);
                 return;
             }
 
@@ -737,7 +737,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
                 changed?.Invoke();
             }
 
-            SetStatus(PrCommentsStrings.ResolveDoneText, isError: false);
+            SetStatus(PrCommentsStrings.PrCommentsResolveDone, isError: false);
         });
     }
 
@@ -749,7 +749,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
     {
         if (handOff is null)
         {
-            SetStatus(PrCommentsStrings.HandOffNoneText, isError: false);
+            SetStatus(PrCommentsStrings.PrCommentsHandoffNone, isError: false);
             return;
         }
 
@@ -761,16 +761,16 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Finish(current, () => SetStatus(PrCommentsStrings.ActionFailedText(exception.Message), isError: true));
+            Finish(current, () => SetStatus(PrCommentsStrings.PrCommentsActionFailed(exception.Message), isError: true));
             return;
         }
 
         Finish(current, () => SetStatus(
             handed switch
             {
-                ChecksHandOff.Ran => PrCommentsStrings.HandOffRanText,
-                ChecksHandOff.Queued => PrCommentsStrings.HandOffQueuedText,
-                _ => PrCommentsStrings.HandOffNoneText,
+                ChecksHandOff.Ran => PrCommentsStrings.PrCommentsHandoffRan,
+                ChecksHandOff.Queued => PrCommentsStrings.PrCommentsHandoffQueued,
+                _ => PrCommentsStrings.PrCommentsHandoffNone,
             },
             isError: false));
     }
@@ -845,7 +845,7 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
     {
         if (!disposed)
         {
-            SetStatus(PrCommentsStrings.ActionFailedText(exception.Message), isError: true);
+            SetStatus(PrCommentsStrings.PrCommentsActionFailed(exception.Message), isError: true);
         }
     }
 
@@ -888,7 +888,7 @@ internal sealed class PrCommentItemViewModel : NotifyingObject
 
     public PrReviewComment Comment => comment;
 
-    public string Author => comment.Author is { Length: > 0 } author ? author : PrCommentsStrings.AnonymousText;
+    public string Author => comment.Author is { Length: > 0 } author ? author : PrCommentsStrings.PrCommentsThreadAnonymous;
 
     /// <summary>"11-15 10:20" of the comment, empty when the platform did not report one.</summary>
     public string TimeText => comment.CreatedAt is { } at ? TextFormat.ShortStamp(at) : string.Empty;

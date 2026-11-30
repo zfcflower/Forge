@@ -116,18 +116,17 @@
       <settings:ProvidersSettingsView />
     </DataTemplate>
 
+    <!-- The language section: "follow the system" (naming what it resolves to) and every shipped language, each named in
+         its own script. The list comes from the build, so a new language needs no XAML. -->
     <DataTemplate DataType="loc:LanguageSettingsViewModel" x:DataType="loc:LanguageSettingsViewModel">
       <StackPanel Spacing="6">
-        <RadioButton GroupName="ui-language"
-                     Content="{Binding SystemText}"
-                     IsChecked="{Binding IsSystem, Mode=TwoWay}" />
-        <TextBlock Classes="caption" Margin="24,0,0,0" TextWrapping="Wrap" Text="{Binding SystemResolvedText}" />
-        <RadioButton GroupName="ui-language"
-                     Content="{Binding ChineseText}"
-                     IsChecked="{Binding IsChinese, Mode=TwoWay}" />
-        <RadioButton GroupName="ui-language"
-                     Content="{Binding EnglishText}"
-                     IsChecked="{Binding IsEnglish, Mode=TwoWay}" />
+        <ItemsControl ItemsSource="{Binding Choices}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="loc:LanguageChoice">
+              <RadioButton GroupName="ui-language" Content="{Binding Text}" IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
         <TextBlock Classes="caption" Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding Hint}" />
       </StackPanel>
     </DataTemplate>
@@ -673,5 +672,10 @@
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://Forge.App/Resources/Controls.axaml" />
     <StyleInclude Source="avares://Forge.App/Appearance/AppearanceStyles.axaml" />
+    <!-- The number inputs read the same format package the strings do, so a decimal separator can never differ between
+         what a field shows and what it accepts. -->
+    <Style Selector="NumericUpDown">
+      <Setter Property="NumberFormat" Value="{Binding NumberFormat, Source={x:Static loc:Loc.Instance}}" />
+    </Style>
   </Application.Styles>
 </Application>

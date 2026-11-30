@@ -1,0 +1,170 @@
+#nullable enable
+using Forge.Abstractions;
+using Forge.App.ViewModels;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+
+namespace Forge.App.Localization;
+
+internal static partial class SessionStrings
+{
+    /// <summary>
+    /// The display names of an interjection's attachments, joined in the language of the moment: a file's own name (its
+    /// media type when it has none), an inlined text file's name, and the image placeholder for an image.
+    /// </summary>
+    private sealed class AttachmentNames(IReadOnlyList<ContentBlock> attachments)
+    {
+        public override string ToString()
+        {
+            var names = new string[attachments.Count];
+            for (var index = 0; index < names.Length; index++)
+            {
+                names[index] = attachments[index] switch
+                {
+                    FileBlock file => string.IsNullOrWhiteSpace(file.Name) ? file.MediaType : file.Name,
+                    TextBlock block when Forge.Core.Storage.TextAttachment.TryParse(block.Text, out var name, out _) => name,
+                    _ => SessionComposerAttachmentImage,
+                };
+            }
+
+            return string.Join(SessionComposerAttachmentSeparator, names);
+        }
+    }
+
+    public static string ComposerModelsFetched(int count) =>
+        SessionComposerModelsFetched(TextFormat.Number(count));
+
+    public static string ComposerEffortName(ThinkingEffort effort) => Loc.Instance[effort switch
+    {
+        ThinkingEffort.Minimal => Keys.SessionComposerEffortMinimal,
+        ThinkingEffort.Low => Keys.SessionComposerEffortLow,
+        ThinkingEffort.Medium => Keys.SessionComposerEffortMedium,
+        ThinkingEffort.High => Keys.SessionComposerEffortHigh,
+        ThinkingEffort.XHigh => Keys.SessionComposerEffortXhigh,
+        ThinkingEffort.Max => Keys.SessionComposerEffortMax,
+        _ => Keys.SessionComposerEffortOff,
+    }];
+
+    /// <summary>
+    /// The step's name for a narrow label — the model picker's tick row, where a seventh of the track is all a label gets.
+    /// Only XHigh differs ("Extra high" does not fit); every roomier surface keeps <see cref="ComposerEffortName"/>.
+    /// </summary>
+    public static string ComposerEffortTickName(ThinkingEffort effort) => effort == ThinkingEffort.XHigh
+        ? SessionComposerEffortXhighCompact
+        : ComposerEffortName(effort);
+
+    /// <summary>
+    /// The price line on a model picker row: input and output price per million tokens, then the context window, e.g.
+    /// "每百万 $0.15 / $0.6 · 1M". Whatever is unknown is left out rather than shown as zero; nothing known gives an empty
+    /// string, and the row then shows no line at all.
+    /// </summary>
+    public static string ComposerModelMeta(ModelMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        var price = metadata.Pricing is { } pricing && (pricing.Input > 0 || pricing.Output > 0)
+            ? SessionComposerModelPrice(Amount(pricing.Input), Amount(pricing.Output))
+            : string.Empty;
+        var window = metadata.ContextWindow is { } tokens && tokens > 0 ? Window(tokens) : string.Empty;
+        return price.Length == 0 ? window
+            : window.Length == 0 ? price
+            : price + " · " + window;
+    }
+
+    /// <summary>A price with no trailing zeros: 0.15, 0.6, 15.</summary>
+    private static string Amount(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    /// <summary>A context window in the compact form the instruments use: 200k, 1M, 1.5M.</summary>
+    private static string Window(int tokens) => tokens switch
+    {
+        >= 1_000_000 => (tokens / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M",
+        >= 1_000 => (tokens / 1_000d).ToString("0.#", CultureInfo.InvariantCulture) + "k",
+        _ => tokens.ToString(CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>
+    /// The notice of a delivered interjection. Text only: "插话：<text>". Attachments only: "插话：2 个附件（a.png、report.pdf）",
+    /// an image without a name reading as "图片". Text and attachments: the text plus the attachment count. The names are
+    /// resolved when the notice renders, so the placeholder follows a language switch.
+    /// </summary>
+    public static LocText SessionComposerInterjectedNoticeText(string text, IReadOnlyList<ContentBlock> attachments)
+    {
+        ArgumentNullException.ThrowIfNull(attachments);
+        if (attachments.Count == 0)
+        {
+            return SessionComposerInterjectedNoticeText(text);
+        }
+
+        return string.IsNullOrWhiteSpace(text)
+            ? SessionComposerInterjectedAttachmentsText(attachments.Count, new AttachmentNames(attachments))
+            : SessionComposerInterjectedTextAttachmentsText(attachments.Count, text);
+    }
+
+    /// <summary>
+    /// The same notice once the request was tried more than once: the attempts and the waiting are the part a user cannot see
+    /// anywhere else (a retried turn and an instant failure look identical on the card).
+    /// </summary>
+    public static LocText TurnFailedRetried(string message, int retries, TimeSpan wait) =>
+        TurnFailedRetriedText(message, retries, (int)Math.Round(wait.TotalSeconds));
+
+    /// <summary>The dialog's footer: how many turns the session holds, read once with the first page.</summary>
+    public static LocText SessionLedgerFooter(long total) => SessionLedgerFooterText(TextFormat.Number(total));
+
+    /// <summary>The notice shown after the context was compacted.</summary>
+    public static LocText Compacted(int before, int after) => TurnCompactedText(TextFormat.Number(before), TextFormat.Number(after));
+
+    public static LocText CacheRewriteBody(long tokens) => TurnCacheRewriteBodyText(TextFormat.Number(tokens));
+
+    /// <param name="session">The session whose role changed - the one the user acted on.</param>
+    /// <param name="becameRoot">True for a promotion, false for a demotion.</param>
+    public static LocText RoleChangedToastBody(string session, bool becameRoot) =>
+        new(becameRoot ? Keys.SessionRoleChangedRoot : Keys.SessionRoleChangedAgent, [session]);
+
+    public static string StopReasonText(StopReason reason) =>
+        Loc.Instance[reason switch
+        {
+            StopReason.EndTurn => Keys.TurnStopReasonEndTurn,
+            StopReason.ToolUse => Keys.TurnStopReasonToolUse,
+            StopReason.MaxTokens => Keys.TurnStopReasonMaxTokens,
+            _ => Keys.TurnStopReasonUnknown,
+        }];
+
+    /// <summary>The round marker of the meta line under a main-session user message: <c>第 2 轮</c> / <c>Turn 2</c>.</summary>
+    public static string UserTurnRound(int round) =>
+        TurnUserRound(TextFormat.Number(round));
+
+    /// <summary>
+    /// The round-end divider's line: <c>46.2 秒 · ↑37,000 ↓2,500 · 工具 6 · 54 tok/s</c>. Unknown sides read
+    /// <see cref="TextFormat.None"/>; units and arrows are symbols, identical in both languages.
+    /// </summary>
+    public static string TurnDividerLine(string elapsed, string input, string output, int tools, string rate) =>
+        TurnDivider(elapsed, input, output, TextFormat.Number(tools), rate);
+
+    /// <summary>
+    /// The divider of a turn that did not complete: its status with the tokens as unknown, never zero.
+    /// </summary>
+    public static string TurnDividerFailed(string status, string elapsed, int tools) =>
+        TurnDividerFailed(status, elapsed, TextFormat.None, TextFormat.Number(tools));
+
+    /// <summary>One word for how the turn ended, for the divider's line and tooltip.</summary>
+    public static string TurnStatusText(TurnEndStatus status) =>
+        Loc.Instance[status switch
+        {
+            TurnEndStatus.Stopped => Keys.TurnStatusStopped,
+            TurnEndStatus.Failed => Keys.TurnStatusFailed,
+            TurnEndStatus.Limit => Keys.TurnStatusLimit,
+            _ => Keys.TurnStatusCompleted,
+        }];
+
+    /// <summary><c>SubAgents 历史 (3)</c>: the dropdown button of the finished sub-agents.</summary>
+    public static string FinishedAgentsMenu(int count) =>
+        SubagentFinishedMenu(TextFormat.Number(count));
+
+    /// <summary>The steered note of a sub-agent; inflects on the number of dropped calls.</summary>
+    public static LocText SubAgentSteeredNote(int droppedToolCalls) =>
+        SubagentSteeredNoteText(droppedToolCalls);
+
+    /// <summary>The status note of a sub-agent with a follow-up instruction waiting.</summary>
+    public static LocText SubAgentFollowUpNote(int pending) =>
+        SubagentFollowUpNoteText(TextFormat.Number(pending));
+
+}

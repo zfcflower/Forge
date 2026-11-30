@@ -35,6 +35,7 @@ depends-on: [forge-goal]
 | `Forge.PluginWorker`(JIT) | 独立进程:加载并执行一个动态 C# 插件;可被整体终止(run_code 脚本不在这里执行,走 `ScriptExecutor`) |
 | `Forge.HostClient`(AOT) | 主程序侧的 `ExtensionHostClient`:启动/连接 Host、`ITool` 代理、`host.tool_call` 回传(审批在主程序)、Host 崩溃保留工具快照;只依赖 Abstractions、Ipc、Ipc.Protocol、Plugin.Sdk |
 | `Forge.App` | Avalonia 桌面 UI 与组合根(含 `ExtensionHostClient`);唯一知道所有主程序项目的层 |
+| `Forge.Localization.Generator` | 构建期分析器:把 `Localization/*.resx` 编成文案稠密表;`ReferenceOutputAssembly=false`,不进任何产物 |
 
 主程序侧(Native AOT)依赖闭包:`Abstractions`、`IO`、`Ipc`、`Ipc.Protocol`、`Plugin.Sdk`、`Approval` ← `Core`、`Workspace`、`Mcp`、`Editor`、`HostClient` ← `App`。JIT 侧:`Plugin.Sdk`、`Ipc`、`Ipc.Protocol`、`ScriptRuntime` ← `Scripting` ← `ExtensionHost`(另引用 `Workflows`、`Approval`);`PluginWorker` 引用 `Scripting`;`ScriptExecutor` 引用 `ScriptRuntime`(不引用 `Scripting`,部署闭包不含 Roslyn)。主程序不引用 Roslyn;`ExtensionHost` 不引用 `Core`。
 
@@ -108,6 +109,7 @@ agent-framework、MCP、编辑器/Git 及其他成熟三方包,均只取有用�
 | Avalonia.AvaloniaEdit、AvaloniaEdit.TextMate(含其传递的 TextMateSharp 语法包) | 12.0.0 | `Forge.App` | 编辑器与 diff |
 | Microsoft.Data.Sqlite | 11.* | 会话存储 | 含原生二进制,AOT 靠实测背书 |
 | Microsoft.CodeAnalysis.CSharp(.Scripting) | 5.* | `ExtensionHost`、`PluginWorker` 等 JIT 侧 | 不进入主程序 |
+| Microsoft.CodeAnalysis.CSharp | 5.12.0(固定) | `Forge.Localization.Generator` | 只作分析器用(`PrivateAssets=all`);版本钉在 SDK 自带编译器不高于的那一档 |
 | Microsoft.Extensions.Logging | 11.* | `Forge.App` | 日志抽象 |
 | ZLogger | 2.6.2 | `Forge.App` | 诊断日志输出端,见 `forge-app` 诊断日志 |
 | ZLinq | 1.6.1 | `Forge.App` | 只用在实测有分配的热路径,不启用 DropInGenerator |

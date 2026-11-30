@@ -68,7 +68,7 @@ public sealed class TreeMenuTests
         var fork = Assert.Single(TreeMenu.Build(row), static entry => entry.Key == TreeMenuKey.Fork);
 
         Assert.False(fork.IsEnabled);
-        Assert.Equal(TreeMenuStrings.HeadNotOnBranch, fork.Reason);
+        Assert.Equal(TreeMenuStrings.LifecycleMenuReasonHeadNotOnBranch, fork.Reason);
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public sealed class TreeMenuTests
             command: null,
             [
                 new AgentKindMenuItem("Worker", "Implements one task end to end.", IsEnabled: true, Reason: null, worker, IsDefault: true),
-                new AgentKindMenuItem("Scout", "Read-only reconnaissance.", IsEnabled: false, Reason: AgentSessionStrings.AgentNoTools, Command: null),
+                new AgentKindMenuItem("Scout", "Read-only reconnaissance.", IsEnabled: false, Reason: AgentSessionStrings.AgentSessionAgentNoTools, Command: null),
             ]);
 
         Assert.True(item.HasKinds);
@@ -119,7 +119,7 @@ public sealed class TreeMenuTests
         Assert.True(item.Kinds[0].IsDefault);
         Assert.Same(worker, item.Kinds[0].Command);
         Assert.False(item.Kinds[1].IsEnabled);
-        Assert.Equal(AgentSessionStrings.AgentNoTools, item.Kinds[1].Reason);
+        Assert.Equal(AgentSessionStrings.AgentSessionAgentNoTools, item.Kinds[1].Reason);
     }
 
     /// <summary>A submenu whose every row is unavailable must not read as clickable, and says why.</summary>
@@ -130,10 +130,10 @@ public sealed class TreeMenuTests
             new TreeMenuEntry(TreeMenuKey.NewAgentSession),
             "New agent session",
             command: null,
-            [new AgentKindMenuItem("Scout", "Read-only reconnaissance.", IsEnabled: false, Reason: AgentSessionStrings.AgentNoTools, Command: null)]);
+            [new AgentKindMenuItem("Scout", "Read-only reconnaissance.", IsEnabled: false, Reason: AgentSessionStrings.AgentSessionAgentNoTools, Command: null)]);
 
         Assert.False(item.IsEnabled);
-        Assert.Equal(TreeMenuStrings.Unavailable, item.Tip);
+        Assert.Equal(TreeMenuStrings.LifecycleMenuReasonUnavailable, item.Tip);
     }
 
     /// <summary>Each kind row carries its own summary, and the summary stops at the menu's room (40 characters, one ellipsis).</summary>

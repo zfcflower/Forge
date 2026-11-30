@@ -112,9 +112,9 @@ public sealed class AttachmentPreviewTests
         // Each tile runs its own attachment's click, and names the action rather than echoing the file: the name is what a
         // screen reader announces for a control with no text of its own.
         Assert.Same(message.Images[0].OpenCommand, tiles[0].Command);
-        Assert.Equal(AttachmentStrings.OpenImage, AutomationProperties.GetName(tiles[0]));
+        Assert.Equal(AttachmentStrings.SessionAttachmentsOpenImage, AutomationProperties.GetName(tiles[0]));
         Assert.Same(message.Files[0].OpenCommand, tiles[1].Command);
-        Assert.Equal(AttachmentStrings.Open, AutomationProperties.GetName(tiles[1]));
+        Assert.Equal(AttachmentStrings.SessionAttachmentsOpen, AutomationProperties.GetName(tiles[1]));
         window.Close();
         return Task.CompletedTask;
     });

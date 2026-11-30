@@ -115,7 +115,7 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
 
     public bool IsStarting => state.Status == McpServerStatus.Starting;
 
-    public string StatusText => state.Enabled ? McpSettingsStrings.StatusOf(state) : ResourceInspectorStrings.McpDisabled;
+    public string StatusText => state.Enabled ? McpSettingsStrings.StatusOf(state) : ResourceInspectorStrings.ResourcesMcpDisabled;
 
     /// <summary>The failure message as the tooltip of the status; null while the server is not failed.</summary>
     public string? ErrorText => state.Status == McpServerStatus.Failed ? state.LastError : null;
@@ -136,13 +136,13 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
 
     public bool IsDisabled => !state.Enabled;
 
-    public string RestartText => ResourceInspectorStrings.McpRestart;
+    public string RestartText => ResourceInspectorStrings.ResourcesMcpRestart;
 
-    public string StopText => ResourceInspectorStrings.McpStop;
+    public string StopText => ResourceInspectorStrings.ResourcesMcpStop;
 
-    public string StartText => ResourceInspectorStrings.McpStart;
+    public string StartText => ResourceInspectorStrings.ResourcesMcpStart;
 
-    public string SignInText => ResourceInspectorStrings.McpSignIn;
+    public string SignInText => ResourceInspectorStrings.ResourcesMcpSignIn;
 
     /// <summary>Applies the manager's current state and this server's usage; raises only what moved.</summary>
     internal void Update(McpServerState current, int toolCount, UsageSize usage)
@@ -278,61 +278,61 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
     /// <summary>Why the reload button is disabled; null when it works (or when there is nothing to reload).</summary>
     public string? ReloadBlockedReason => reloadState switch
     {
-        PromptReloadState.TurnRunning => ResourceInspectorStrings.PromptsTurnRunning,
-        PromptReloadState.AutomationRunning => ResourceInspectorStrings.PromptsAgentRunning,
+        PromptReloadState.TurnRunning => ResourceInspectorStrings.ResourcesPromptsTurnRunning,
+        PromptReloadState.AutomationRunning => ResourceInspectorStrings.ResourcesPromptsAgentRunning,
         _ => null,
     };
 
     /// <summary>The reload button's tooltip: the reason it is disabled, otherwise what it does.</summary>
-    public string ReloadTooltip => ReloadBlockedReason ?? ResourceInspectorStrings.PromptsReloadTooltip;
+    public string ReloadTooltip => ReloadBlockedReason ?? ResourceInspectorStrings.ResourcesPromptsReloadTooltip;
 
-    public string Title => ResourceInspectorStrings.Title;
+    public string Title => ResourceInspectorStrings.ResourcesTitle;
 
-    public string CloseLabel => ResourceInspectorStrings.Close;
+    public string CloseLabel => ResourceInspectorStrings.ResourcesClose;
 
-    public string CloseTooltip => ResourceInspectorStrings.CloseTooltip;
+    public string CloseTooltip => ResourceInspectorStrings.ResourcesCloseTooltip;
 
-    public string AgentsTitle => ResourceInspectorStrings.AgentsTitle;
+    public string AgentsTitle => ResourceInspectorStrings.ResourcesAgentsTitle;
 
-    public string AgentsEmpty => ResourceInspectorStrings.AgentsEmpty;
+    public string AgentsEmpty => ResourceInspectorStrings.ResourcesAgentsEmpty;
 
-    public string AgentsOpenTooltip => ResourceInspectorStrings.AgentsOpenTooltip;
+    public string AgentsOpenTooltip => ResourceInspectorStrings.ResourcesAgentsOpenTooltip;
 
-    public string McpTitle => ResourceInspectorStrings.McpTitle;
+    public string McpTitle => ResourceInspectorStrings.ResourcesMcpTitle;
 
-    public string McpNote => ResourceInspectorStrings.McpNote;
+    public string McpNote => ResourceInspectorStrings.ResourcesMcpNote;
 
-    public string McpEmpty => ResourceInspectorStrings.McpEmpty;
+    public string McpEmpty => ResourceInspectorStrings.ResourcesMcpEmpty;
 
-    public string McpServerHeader => ResourceInspectorStrings.McpServer;
+    public string McpServerHeader => ResourceInspectorStrings.ResourcesMcpServer;
 
-    public string McpStatusHeader => ResourceInspectorStrings.McpStatus;
+    public string McpStatusHeader => ResourceInspectorStrings.ResourcesMcpStatus;
 
-    public string ToolsTitle => ResourceInspectorStrings.ToolsTitle;
+    public string ToolsTitle => ResourceInspectorStrings.ResourcesToolsTitle;
 
-    public string ToolsNote => ResourceInspectorStrings.ToolsNote;
+    public string ToolsNote => ResourceInspectorStrings.ResourcesToolsNote;
 
-    public string ToolsCategoryHeader => ResourceInspectorStrings.ToolsCategory;
+    public string ToolsCategoryHeader => ResourceInspectorStrings.ResourcesToolsCategory;
 
-    public string ToolsEmpty => ResourceInspectorStrings.ToolsEmpty;
+    public string ToolsEmpty => ResourceInspectorStrings.ResourcesToolsEmpty;
 
-    public string PromptsTitle => ResourceInspectorStrings.PromptsTitle;
+    public string PromptsTitle => ResourceInspectorStrings.ResourcesPromptsTitle;
 
-    public string PromptsSourceHeader => ResourceInspectorStrings.PromptsSource;
+    public string PromptsSourceHeader => ResourceInspectorStrings.ResourcesPromptsSource;
 
-    public string PromptsEmpty => ResourceInspectorStrings.PromptsEmpty;
+    public string PromptsEmpty => ResourceInspectorStrings.ResourcesPromptsEmpty;
 
-    public string PromptsStaleText => ResourceInspectorStrings.PromptsStale;
+    public string PromptsStaleText => ResourceInspectorStrings.ResourcesPromptsStale;
 
-    public string PromptsReloadText => ResourceInspectorStrings.PromptsReload;
+    public string PromptsReloadText => ResourceInspectorStrings.ResourcesPromptsReload;
 
-    public string ColumnTools => ResourceInspectorStrings.ColumnTools;
+    public string ColumnTools => ResourceInspectorStrings.ResourcesColumnTools;
 
-    public string ColumnChars => ResourceInspectorStrings.ColumnChars;
+    public string ColumnChars => ResourceInspectorStrings.ResourcesColumnChars;
 
-    public string ColumnTokens => ResourceInspectorStrings.ColumnTokens;
+    public string ColumnTokens => ResourceInspectorStrings.ResourcesColumnTokens;
 
-    public string EstimateNote => ResourceInspectorStrings.EstimateNote;
+    public string EstimateNote => ResourceInspectorStrings.ResourcesEstimateNote;
 
     /// <summary>Reads the session and the MCP manager once, so the window is drawn populated on its first frame.</summary>
     public void Start() => Refresh();
@@ -507,7 +507,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
         if (lines.Count > 0)
         {
-            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.Total, count, total, isTotal: true));
+            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.ResourcesTotal, count, total, isTotal: true));
         }
 
         ReplaceIfChanged(toolRows, lines, nameof(HasTools), nameof(HasUsage));
@@ -525,7 +525,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
         if (lines.Count > 0)
         {
-            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.Total, 0, total, isTotal: true));
+            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.ResourcesTotal, 0, total, isTotal: true));
         }
 
         ReplaceIfChanged(promptRows, lines, nameof(HasPrompts), nameof(HasUsage));

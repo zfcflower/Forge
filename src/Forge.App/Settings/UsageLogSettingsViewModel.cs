@@ -34,9 +34,9 @@ internal sealed class UsageLogSettingsViewModel : NotifyingObject, IDisposable
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    public string Label => ProviderStrings.UsageLogEnabled;
+    public string Label => ProviderStrings.ProvidersUsageLogEnabled;
 
-    public string Hint => ProviderStrings.UsageLogHint(directory());
+    public string Hint => ProviderStrings.ProvidersUsageLogHint(directory());
 
     public bool HasSaveError => saveError is not null;
 
@@ -59,7 +59,7 @@ internal sealed class UsageLogSettingsViewModel : NotifyingObject, IDisposable
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                saveError = ProviderStrings.UsageLogSaveFailed(exception.Message);
+                saveError = ProviderStrings.ProvidersUsageLogSaveFailed(exception.Message);
             }
 
             OnPropertyChanged(nameof(HasSaveError));

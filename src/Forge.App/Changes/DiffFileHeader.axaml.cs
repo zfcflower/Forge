@@ -74,12 +74,12 @@ internal sealed partial class DiffFileHeader : UserControl
         var flyout = new MenuFlyout();
         flyout.Items.Add(new MenuItem
         {
-            Header = loc[DiffStrings.CopyPath],
+            Header = loc[DiffStrings.Keys.ChangesDiffCopyPath],
             Command = item.CopyPathCommand,
         });
         flyout.Items.Add(new MenuItem
         {
-            Header = loc[DiffStrings.OpenInEditor],
+            Header = loc[DiffStrings.Keys.ChangesDiffOpenInEditor],
             Command = item.OpenInEditorCommand,
         });
         flyout.ShowAt(button);

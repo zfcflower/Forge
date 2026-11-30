@@ -133,7 +133,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     }
 
     /// <summary>What assistive technology hears about the pick: the colour of a picked row is not read out.</summary>
-    public string PickedStatus => isPicked ? Forge.App.Localization.Loc.Instance[Forge.App.Localization.GitStrings.RowPicked] : string.Empty;
+    public string PickedStatus => isPicked ? Forge.App.Localization.Loc.Instance[Forge.App.Localization.GitStrings.Keys.GitDockRowPicked] : string.Empty;
 
     internal void SetUntracked(bool value)
     {

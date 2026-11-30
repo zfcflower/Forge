@@ -26,13 +26,13 @@ internal sealed partial class DiffFoldBar : UserControl
         FileIndex = row.File;
         Key = row.Key;
         CanExpand = row.Expandable;
-        var text = Loc.Instance.Format(DiffStrings.Unmodified, TextFormat.Number(row.Count));
+        var text = DiffStrings.ChangesDiffUnmodified(TextFormat.Number(row.Count));
         Label.Text = text;
         Chevron.IsVisible = row.Expandable;
         Bar.IsEnabled = row.Expandable;
         Bar.Cursor = row.Expandable ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : null;
         AutomationProperties.SetName(Bar, text);
-        ToolTip.SetTip(Bar, row.Expandable ? Loc.Instance[DiffStrings.UnmodifiedTip] : null);
+        ToolTip.SetTip(Bar, row.Expandable ? DiffStrings.ChangesDiffUnmodifiedTip : null);
     }
 
     private void OnClick(object? sender, RoutedEventArgs e)

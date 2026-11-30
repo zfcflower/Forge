@@ -156,16 +156,16 @@ internal sealed partial class FileDocumentViewModel
     /// Writes the editor's status line only: an empty but valid answer (no references, no definition) is information, and
     /// raising a warning notification for it would sit in the same slot as a real editor failure.
     /// </summary>
-    internal void ReportEditorLspStatus(LocText notice) => SetLspStatus(notice);
+    internal void ReportEditorLspStatus(LocText notice) => SetEditorLspStatus(notice);
 
     internal void ReportEditorLspNotice(LocText notice)
     {
-        SetLspStatus(notice);
+        SetEditorLspStatus(notice);
         if (!notice.IsEmpty)
         {
             NotificationCenter.Current?.Notify(
                 NotificationLevel.Warning,
-                NotificationsStrings.EditorFailedTitle,
+                NotificationsStrings.NotificationsTitleEditorFailedText(),
                 notice,
                 "editor-lsp:" + path);
         }
@@ -193,7 +193,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (!EditorLspMapping.TryStrictOffset(doc.Snapshot, target.Position, target.Encoding, out var offset))
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspBadLocation));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspBadLocationText());
             return null;
         }
 
@@ -250,13 +250,13 @@ internal sealed partial class FileDocumentViewModel
     }
 
     private static string? MissingCompletion(EditorLspRequest request) =>
-        request.Session.Client?.Capabilities is { SupportsCompletion: false } ? InspectorStrings.EditorLspFeatureCompletion : null;
+        request.Session.Client?.Capabilities is { SupportsCompletion: false } ? InspectorStrings.Keys.FilesEditorLspFeatureCompletion : null;
 
     private static string? MissingDefinition(EditorLspRequest request) =>
-        request.Session.Client?.Capabilities is { SupportsDefinition: false } ? InspectorStrings.EditorLspFeatureDefinition : null;
+        request.Session.Client?.Capabilities is { SupportsDefinition: false } ? InspectorStrings.Keys.FilesEditorLspFeatureDefinition : null;
 
     private static string? MissingReferences(EditorLspRequest request) =>
-        request.Session.Client?.Capabilities is { SupportsReferences: false } ? InspectorStrings.EditorLspFeatureReferences : null;
+        request.Session.Client?.Capabilities is { SupportsReferences: false } ? InspectorStrings.Keys.FilesEditorLspFeatureReferences : null;
 
     /// <summary>
     /// Completion at <paramref name="offset"/>; <paramref name="triggerCharacter"/> is the declared trigger the user just
@@ -304,7 +304,7 @@ internal sealed partial class FileDocumentViewModel
         {
             if (!automatic)
             {
-                SetLspStatus(new LocText(InspectorStrings.EditorLspNoResponse));
+                SetEditorLspStatus(InspectorStrings.FilesEditorLspNoResponseText());
             }
 
             return null;
@@ -340,11 +340,11 @@ internal sealed partial class FileDocumentViewModel
         }
         else if (mapped.InvalidItems > 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspInvalidItems, TextFormat.Number(mapped.InvalidItems)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspInvalidItemsText(TextFormat.Number(mapped.InvalidItems)));
         }
         else if (mapped.ConvertedSnippets > 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspSnippetsConverted, TextFormat.Number(mapped.ConvertedSnippets)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspSnippetsConvertedText(TextFormat.Number(mapped.ConvertedSnippets)));
         }
         else
         {
@@ -366,7 +366,7 @@ internal sealed partial class FileDocumentViewModel
             if (!unsupportedHoverReported)
             {
                 unsupportedHoverReported = true;
-                ReportUnsupported(InspectorStrings.EditorLspFeatureHover);
+                ReportUnsupported(InspectorStrings.Keys.FilesEditorLspFeatureHover);
             }
 
             return null;
@@ -439,13 +439,13 @@ internal sealed partial class FileDocumentViewModel
 
         if (locations is null)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspNoResponse));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspNoResponseText());
             return null;
         }
 
         if (locations.Count == 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspDefinitionNone));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspDefinitionNoneText());
             return null;
         }
 
@@ -453,7 +453,7 @@ internal sealed partial class FileDocumentViewModel
         var targetPath = LspUri.ToPath(first.Uri);
         if (targetPath is null)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspDefinitionRemote, LocText.Literal(first.Uri)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspDefinitionRemoteText(LocText.Literal(first.Uri)));
             return null;
         }
 
@@ -464,7 +464,7 @@ internal sealed partial class FileDocumentViewModel
         {
             if (!EditorLspMapping.TryStrictOffset(request.Snapshot, first.Range.Start, encoding, out var targetOffset))
             {
-                SetLspStatus(new LocText(InspectorStrings.EditorLspBadLocation));
+                SetEditorLspStatus(InspectorStrings.FilesEditorLspBadLocationText());
                 return null;
             }
 
@@ -477,7 +477,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (locations.Count > 1)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspDefinitionMultiple, TextFormat.Number(locations.Count)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspDefinitionMultipleText(TextFormat.Number(locations.Count)));
         }
         else
         {
@@ -630,8 +630,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (result.Unsupported > 0 || result.Malformed > 0)
         {
-            SetLspStatus(new LocText(
-                InspectorStrings.EditorLspActionsIgnored, TextFormat.Number(result.Unsupported + result.Malformed)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspActionsIgnoredText(TextFormat.Number(result.Unsupported + result.Malformed)));
         }
 
         return new EditorLspCodeActionList(request.Snapshot.Version, result);
@@ -650,12 +649,12 @@ internal sealed partial class FileDocumentViewModel
         ArgumentNullException.ThrowIfNull(action);
         if (document is not { } doc || IsEditorFaulted || session is not { } active)
         {
-            return ReportEditFailure(InspectorStrings.EditorLspNoResponse);
+            return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspNoResponse);
         }
 
         if (doc.Snapshot.Version != version)
         {
-            return ReportEditFailure(InspectorStrings.EditorLspDocumentChanged);
+            return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspEditDocumentChanged);
         }
 
         var edit = action.Edit;
@@ -668,7 +667,7 @@ internal sealed partial class FileDocumentViewModel
             }
             catch (OperationCanceledException)
             {
-                return ReportEditFailure(InspectorStrings.EditorLspCancelled);
+                return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspEditCancelled);
             }
             catch (Exception exception) when (IsLspFailure(exception))
             {
@@ -679,7 +678,7 @@ internal sealed partial class FileDocumentViewModel
             edit = resolved?.Edit;
             if (edit is null)
             {
-                return ReportEditFailure(InspectorStrings.EditorLspActionNoEdit);
+                return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspActionNoEdit);
             }
         }
 
@@ -701,12 +700,12 @@ internal sealed partial class FileDocumentViewModel
         ArgumentNullException.ThrowIfNull(applyLocal);
         if (document is not { } doc || IsEditorFaulted || session is not { } active)
         {
-            return ReportEditFailure(InspectorStrings.EditorLspNoResponse);
+            return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspNoResponse);
         }
 
         if (doc.Snapshot.Version != version)
         {
-            return ReportEditFailure(InspectorStrings.EditorLspDocumentChanged);
+            return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspEditDocumentChanged);
         }
 
         var snapshot = doc.Snapshot;
@@ -774,7 +773,7 @@ internal sealed partial class FileDocumentViewModel
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 AppLogs.File.ZLogError(exception, $"applying a workspace edit to the open document failed");
-                return ReportEditFailure(InspectorStrings.EditorLspApplyFailed);
+                return ReportEditFailure(InspectorStrings.Keys.FilesEditorLspApplyFailed);
             }
         }
 
@@ -792,15 +791,15 @@ internal sealed partial class FileDocumentViewModel
         var result = new EditorLspWorkspaceEditResult(files, edits, written, dropped);
         if (files == 0 && dropped == 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspActionNoEdit));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspActionNoEditText());
         }
         else if (dropped > 0)
         {
-            ReportEditorLspNotice(new LocText(InspectorStrings.EditorLspEditPartial, TextFormat.Number(dropped)));
+            ReportEditorLspNotice(InspectorStrings.FilesEditorLspEditPartialText(TextFormat.Number(dropped)));
         }
         else
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspEditApplied, TextFormat.Number(files), TextFormat.Number(edits)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspEditAppliedText(TextFormat.Number(files), TextFormat.Number(edits)));
         }
 
         return result;
@@ -870,7 +869,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (request.Session.Client?.Capabilities is not { SupportsRename: true })
         {
-            ReportUnsupported(InspectorStrings.EditorLspFeatureRename);
+            ReportUnsupported(InspectorStrings.Keys.FilesEditorLspFeatureRename);
             return null;
         }
 
@@ -897,7 +896,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (edit is null)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspRenameNone));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspRenameNoneText());
             return null;
         }
 
@@ -990,7 +989,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (busy)
         {
-            SetLspStatus(new LocText(InspectorStrings.FilesLspLoading));
+            SetLspStatus(InspectorStrings.FilesLspLoadingText());
         }
         else
         {
@@ -1723,7 +1722,7 @@ internal sealed partial class FileDocumentViewModel
         editorDiagnostics = set;
         if (set.Malformed > 0)
         {
-            SetLspStatus(new LocText(InspectorStrings.EditorLspInvalidDiagnostics, TextFormat.Number(set.Malformed)));
+            SetEditorLspStatus(InspectorStrings.FilesEditorLspInvalidDiagnosticsText(TextFormat.Number(set.Malformed)));
         }
 
         EditorDiagnosticsChanged?.Invoke(this, new EditorLspDiagnosticsEventArgs(set));
@@ -1785,7 +1784,14 @@ internal sealed partial class FileDocumentViewModel
         ReferenceEquals(session, request.Session) && request.Document.Version == request.Snapshot.Version && !IsEditorFaulted;
 
     private void ReportUnsupported(string featureKey) =>
-        SetLspStatus(new LocText(InspectorStrings.EditorLspUnsupported, new LocText(featureKey)));
+        SetEditorLspStatus(InspectorStrings.FilesEditorLspUnsupportedText(new LocText(featureKey)));
+
+    /// <summary>Records a status this file's language server produced; only those may be replaced by a later report.</summary>
+    private void SetEditorLspStatus(LocText notice)
+    {
+        SetLspStatus(notice);
+        editorLspNotice = true;
+    }
 
     private void ReportNoLanguageServer(bool requireKnownLanguage)
     {
@@ -1795,18 +1801,18 @@ internal sealed partial class FileDocumentViewModel
             return;
         }
 
-        if (!lspStatus.IsEmpty && !IsEditorLspNotice(lspStatus))
+        if (!lspStatus.IsEmpty && !IsEditorLspNotice())
         {
             return;
         }
 
-        SetLspStatus(new LocText(InspectorStrings.EditorLspNone));
+        SetEditorLspStatus(InspectorStrings.FilesEditorLspNoneText());
     }
 
     private void ReportEditorLspFailure(Exception exception)
     {
         AppLogs.File.ZLogWarning($"language server request failed: {exception.Message}");
-        SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
+        SetLspStatus(InspectorStrings.FilesLspUnavailableText(LocText.Literal(exception.Message)));
     }
 
     private void ReportEditorLspFailure(Exception exception, EditorLspRequest request, CancellationToken token)
@@ -1839,12 +1845,14 @@ internal sealed partial class FileDocumentViewModel
 
     private void ClearEditorLspNotice()
     {
-        if (IsEditorLspNotice(lspStatus))
+        if (IsEditorLspNotice())
         {
             SetLspStatus(default);
         }
     }
 
-    private static bool IsEditorLspNotice(LocText value) =>
-        value.Key is { } key && key.StartsWith(InspectorStrings.EditorLspPrefix, StringComparison.Ordinal);
+    /// <summary>True while the status shown came from this file's language server.</summary>
+    private bool editorLspNotice;
+
+    private bool IsEditorLspNotice() => editorLspNotice;
 }

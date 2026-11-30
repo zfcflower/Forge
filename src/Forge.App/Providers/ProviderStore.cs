@@ -64,7 +64,7 @@ internal sealed class ProviderStore
 
         if (!File.Exists(settingsPath))
         {
-            return ProviderCatalog.Empty(ProviderStrings.SettingsMissingText(), EmptyOptions(modelCatalog));
+            return ProviderCatalog.Empty(ProviderStrings.ProvidersStoreSettingsMissingText(), EmptyOptions(modelCatalog));
         }
 
         SettingsDocument? document;
@@ -75,12 +75,12 @@ internal sealed class ProviderStore
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
-            return ProviderCatalog.Empty(ProviderStrings.SettingsUnreadableText(exception.Message), EmptyOptions(modelCatalog));
+            return ProviderCatalog.Empty(ProviderStrings.ProvidersStoreSettingsUnreadableText(exception.Message), EmptyOptions(modelCatalog));
         }
 
         if (document is null)
         {
-            return ProviderCatalog.Empty(ProviderStrings.SectionMissingText(), EmptyOptions(modelCatalog));
+            return ProviderCatalog.Empty(ProviderStrings.ProvidersStoreSectionMissingText(), EmptyOptions(modelCatalog));
         }
 
         // The global window and the catalog address are read once: the same two values go to every catalogue this load
@@ -100,7 +100,7 @@ internal sealed class ProviderStore
             {
                 var migrated = Migrate(legacy, secrets);
                 return migrated is null
-                    ? ProviderCatalog.Empty(ProviderStrings.InvalidText("the provider section is unusable"))
+                    ? ProviderCatalog.Empty(ProviderStrings.ProvidersStoreInvalidText("the provider section is unusable"))
                     : ProviderCatalog.Create(
                         [migrated],
                         migrated.Id,
@@ -137,7 +137,7 @@ internal sealed class ProviderStore
 
         if (definitions.Count == 0)
         {
-            return ProviderCatalog.Empty(ProviderStrings.SectionMissingText(), EmptyOptions(modelCatalog));
+            return ProviderCatalog.Empty(ProviderStrings.ProvidersStoreSectionMissingText(), EmptyOptions(modelCatalog));
         }
 
         return ProviderCatalog.Create(

@@ -184,11 +184,11 @@ internal sealed class HandoverFlow
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            return HandoverAttempt.Failed(HandoverStrings.StatusFailed(exception.Message), null);
+            return HandoverAttempt.Failed(HandoverStrings.LifecycleHandoverStatusFailed(exception.Message), null);
         }
         catch (OperationCanceledException)
         {
-            return HandoverAttempt.Failed(HandoverStrings.Cancelled, null);
+            return HandoverAttempt.Failed(HandoverStrings.LifecycleHandoverCancelled, null);
         }
 
         var dirty = changes is { Count: > 0 };
@@ -202,7 +202,7 @@ internal sealed class HandoverFlow
             }
             catch (OperationCanceledException)
             {
-                return HandoverAttempt.Failed(HandoverStrings.Cancelled, null);
+                return HandoverAttempt.Failed(HandoverStrings.LifecycleHandoverCancelled, null);
             }
 
             switch (committed.Outcome)
@@ -213,7 +213,7 @@ internal sealed class HandoverFlow
                 case StepCommitOutcome.NoChanges:
                     break;
                 default:
-                    return HandoverAttempt.Failed(HandoverStrings.CommitFailed(committed.Message), null);
+                    return HandoverAttempt.Failed(HandoverStrings.LifecycleHandoverCommitFailed(committed.Message), null);
             }
         }
 
@@ -247,7 +247,7 @@ internal sealed class HandoverFlow
         {
             return HandoverAttempt.Failed(
                 commitSha is null
-                    ? HandoverStrings.SwitchFailed(exception.Message)
+                    ? HandoverStrings.LifecycleHandoverSwitchFailed(exception.Message)
                     : HandoverStrings.SwitchFailedAfterCommit(commitSha, exception.Message),
                 commitSha);
         }
@@ -263,7 +263,7 @@ internal sealed class HandoverFlow
             catch (Exception exception) when (IsExpected(exception))
             {
                 AppLogs.Handover.ZLogWarning($"review copy failed: {exception.Message}");
-                warning = HandoverStrings.ReviewCopyFailed(exception.Message);
+                warning = HandoverStrings.LifecycleHandoverReviewCopyFailed(exception.Message);
             }
         }
 
@@ -299,11 +299,11 @@ internal sealed class HandoverFlow
                 }
                 catch (OperationCanceledException)
                 {
-                    return (null, WithCommit(HandoverStrings.SummaryCancelled, commitSha));
+                    return (null, WithCommit(HandoverStrings.LifecycleHandoverSummaryCancelled, commitSha));
                 }
                 catch (Exception exception) when (IsExpected(exception))
                 {
-                    return (null, WithCommit(HandoverStrings.SummaryFailed(exception.Message), commitSha));
+                    return (null, WithCommit(HandoverStrings.LifecycleHandoverSummaryFailed(exception.Message), commitSha));
                 }
 
                 return (
@@ -447,7 +447,7 @@ internal sealed class HandoverDialogModel : INotifyPropertyChanged
         }
         catch (OperationCanceledException)
         {
-            Error = HandoverStrings.Cancelled;
+            Error = HandoverStrings.LifecycleHandoverCancelled;
             return false;
         }
         finally

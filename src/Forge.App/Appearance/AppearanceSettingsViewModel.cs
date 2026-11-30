@@ -258,16 +258,16 @@ internal sealed class FontGroupViewModel : ObservableObject
     }
 
     /// <summary>Group heading in the current language.</summary>
-    public string Title => Loc.Instance[kind == FontGroupKind.Ui ? AppearanceStrings.UiGroupTitle : AppearanceStrings.CodeGroupTitle];
+    public string Title => kind == FontGroupKind.Ui ? AppearanceStrings.AppearanceUiTitle : AppearanceStrings.AppearanceCodeTitle;
 
-    public string FamilyLabel => Loc.Instance[AppearanceStrings.FamilyLabel];
+    public string FamilyLabel => AppearanceStrings.AppearanceFamily;
 
-    public string SizeLabel => Loc.Instance[AppearanceStrings.SizeLabel];
+    public string SizeLabel => AppearanceStrings.AppearanceSize;
 
-    public string ResetText => Loc.Instance[AppearanceStrings.Reset];
+    public string ResetText => AppearanceStrings.AppearanceReset;
 
     /// <summary>Sample sentence rendered with <see cref="PreviewFamily"/>/<see cref="PreviewSize"/>.</summary>
-    public string PreviewText => Loc.Instance[kind == FontGroupKind.Ui ? AppearanceStrings.UiPreview : AppearanceStrings.CodePreview];
+    public string PreviewText => kind == FontGroupKind.Ui ? AppearanceStrings.AppearanceUiPreview : AppearanceStrings.AppearanceCodePreview;
 
     /// <summary>Installed families offered by the editable box; empty until the catalog finished.</summary>
     public IReadOnlyList<string> Families => families;

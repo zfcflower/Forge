@@ -39,7 +39,7 @@ public sealed class AgentRowLabelTests
 
         var rows = ProjectTreeViewModel.PlanStoredAgents(children, "root-session", "root-session", running: [], level: 1);
 
-        Assert.Equal(["Reviewer", SessionStrings.SubAgentsTitle], rows.Select(row => row.Title));
+        Assert.Equal(["Reviewer", SessionStrings.SubagentTitle], rows.Select(row => row.Title));
         Assert.All(rows, row => Assert.DoesNotContain("Read-only review", row.Title, StringComparison.Ordinal));
     }
 

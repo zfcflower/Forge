@@ -40,29 +40,29 @@ internal static class FileRowMenu
 
         var items = new List<Control>
         {
-            Item(OpenId, text(InspectorStrings.FilesOpen), command: row.ToggleCommand),
+            Item(OpenId, text(InspectorStrings.Keys.FilesOpen), command: row.ToggleCommand),
         };
 
-        items.Add(Item(OpenInNewTabId, text(InspectorStrings.FilesOpenInNewTab), command: row.OpenInNewTabCommand, isVisible: !row.IsDirectory));
+        items.Add(Item(OpenInNewTabId, text(InspectorStrings.Keys.FilesOpenInNewTab), command: row.OpenInNewTabCommand, isVisible: !row.IsDirectory));
         if (row.CanReveal)
         {
-            items.Add(Item(RevealId, text(InspectorStrings.FilesReveal), command: row.RevealCommand));
+            items.Add(Item(RevealId, text(InspectorStrings.Keys.FilesReveal), command: row.RevealCommand));
         }
 
         items.Add(new Separator());
-        items.Add(Item(CopyPathId, text(InspectorStrings.FilesCopyPath), click: () => copyText(row.FullPath)));
-        items.Add(Item(CopyRelativePathId, text(InspectorStrings.FilesCopyRelativePath), click: () => copyText(row.RelativePath)));
+        items.Add(Item(CopyPathId, text(InspectorStrings.Keys.FilesCopyPath), click: () => copyText(row.FullPath)));
+        items.Add(Item(CopyRelativePathId, text(InspectorStrings.Keys.FilesCopyRelativePath), click: () => copyText(row.RelativePath)));
 
         // The file clipboard pair: both trees own it, so a report can be copied here and pasted beside a source file.
         if (row.CopyCommand is { } copy && row.PasteCommand is { } paste)
         {
             items.Add(new Separator());
-            items.Add(Item(CopyId, text(InspectorStrings.FilesCopy), command: copy));
-            items.Add(Item(PasteId, text(InspectorStrings.FilesPaste), command: paste, isEnabled: paste.CanExecute(null)));
+            items.Add(Item(CopyId, text(InspectorStrings.Keys.FilesCopy), command: copy));
+            items.Add(Item(PasteId, text(InspectorStrings.Keys.FilesPaste), command: paste, isEnabled: paste.CanExecute(null)));
         }
 
         items.Add(new Separator());
-        var delete = Item(DeleteId, text(InspectorStrings.FilesDelete), command: row.DeleteCommand, isEnabled: row.CanDelete);
+        var delete = Item(DeleteId, text(InspectorStrings.Keys.FilesDelete), command: row.DeleteCommand, isEnabled: row.CanDelete);
         // Bound, not read: the delete row takes the warning token from the theme, and a plain header keeps the label on the
         // item's own foreground (an explicitly null brush paints no glyph at all - that is what blanked this row before).
         WorkbenchResources.Link(delete, MenuItem.ForegroundProperty, "StatusWarningBrush");

@@ -63,13 +63,13 @@ public class InstrumentsReadingTests
 
         // Before any request: the label says unknown, and the tooltip says it is pending rather than measuring anything.
         Assert.Equal("—", strip.ContextLabel);
-        Assert.Equal(InstrumentsStrings.ContextTooltipPending, strip.ContextTooltip);
+        Assert.Equal(InstrumentsStrings.SessionStripContextTooltipPending, strip.ContextTooltip);
         Assert.Equal(0, strip.ContextPercent);
 
         // Once a request reports the numbers, the label carries them; the pending wording is gone.
         strip.NoteContext("root", 1_000, 2_000, 1_600);
         Assert.Equal("1k/2k · 50%", strip.ContextLabel);
-        Assert.DoesNotContain(InstrumentsStrings.ContextTooltipPending, strip.ContextTooltip);
+        Assert.DoesNotContain(InstrumentsStrings.SessionStripContextTooltipPending, strip.ContextTooltip);
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class InstrumentsReadingTests
         using var strip = Strip(ttl: null);
 
         // Nothing ended yet: the duration is unknown, not zero.
-        Assert.Equal(UsageStrings.UnknownText, strip.UsageDurationText);
+        Assert.Equal(UsageStrings.UsageSummaryUnknown, strip.UsageDurationText);
 
         // Two turns this window watched end: 30 seconds and 2 minutes. Their stored rows are excluded from the history
         // read by the cutoff, so the live side is the only place their clock can come from.
@@ -139,19 +139,19 @@ public class InstrumentsReadingTests
 
         // Before the first request the gauge says the measurement is pending; the strip host's click is promised.
         Assert.Equal(
-            InstrumentsStrings.ContextTooltipPending + "\n" + InstrumentsStrings.ContextCompactHint,
+            InstrumentsStrings.SessionStripContextTooltipPending + "\n" + InstrumentsStrings.SessionStripContextCompactHint,
             TipText(gauge));
 
         // A measurement arrives: the line carries it, not the pending wording.
         strip.NoteContext("root", 62_000, 136_000, 115_600);
         SharedUi.Settle(window);
-        Assert.Equal(strip.ContextTooltip + "\n" + InstrumentsStrings.ContextCompactHint, TipText(gauge));
+        Assert.Equal(strip.ContextTooltip + "\n" + InstrumentsStrings.SessionStripContextCompactHint, TipText(gauge));
         Assert.Contains("62k", TipText(gauge));
 
         // The other host has no manual compaction, and the line says so instead of promising a click.
         view.CompactCommand = null;
         SharedUi.Settle(window);
-        Assert.Equal(strip.ContextTooltip + "\n" + InstrumentsStrings.ContextAutoHint, TipText(gauge));
+        Assert.Equal(strip.ContextTooltip + "\n" + InstrumentsStrings.SessionStripContextAutoHint, TipText(gauge));
 
         // The usage chip's hover line is the cumulative token line, so a finished turn shows up in it.
         Assert.Equal(strip.UsageTooltip, TipText(chip));

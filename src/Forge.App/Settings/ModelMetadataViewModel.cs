@@ -59,11 +59,11 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
 
     public string ProviderName { get; }
 
-    public string Title => Loc.Instance.Format(ProviderStrings.MetadataTitleKey, ProviderName);
+    public string Title => ProviderStrings.ProvidersMetaTitle(ProviderName);
 
-    public string Intro => Loc.Instance[ProviderStrings.MetadataIntroKey];
+    public string Intro => ProviderStrings.ProvidersMetaIntro;
 
-    public string ModelHeader => Loc.Instance[ProviderStrings.MetadataModelKey];
+    public string ModelHeader => ProviderStrings.ProvidersMetaModel;
 
     /// <summary>The column of what the model accepts (input kinds), which is read-only.</summary>
     public string CapabilitiesHeader => ProviderStrings.MetadataCapabilities;
@@ -71,17 +71,17 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
     /// <summary>The column of the reasoning tiers the model offers, which is read-only.</summary>
     public string ReasoningHeader => ProviderStrings.MetadataReasoning;
 
-    public string ContextHeader => Loc.Instance[ProviderStrings.MetadataContextKey];
+    public string ContextHeader => ProviderStrings.ProvidersMetaContext;
 
-    public string MaxOutputHeader => Loc.Instance[ProviderStrings.MetadataMaxOutputKey];
+    public string MaxOutputHeader => ProviderStrings.ProvidersMetaMaxOutput;
 
-    public string InputHeader => Loc.Instance[ProviderStrings.MetadataInputKey];
+    public string InputHeader => ProviderStrings.ProvidersMetaInput;
 
-    public string OutputHeader => Loc.Instance[ProviderStrings.MetadataOutputKey];
+    public string OutputHeader => ProviderStrings.ProvidersMetaOutput;
 
-    public string CacheReadHeader => Loc.Instance[ProviderStrings.MetadataCacheReadKey];
+    public string CacheReadHeader => ProviderStrings.ProvidersMetaCacheRead;
 
-    public string CacheWriteHeader => Loc.Instance[ProviderStrings.MetadataCacheWriteKey];
+    public string CacheWriteHeader => ProviderStrings.ProvidersMetaCacheWrite;
 
     public string VisibilityHeader => ProviderStrings.MetadataVisibilityHeader;
 
@@ -93,17 +93,17 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
     /// <summary>Whether the cache-write price column is shown at all (protocol-billed or already set on a model).</summary>
     public bool ShowsCacheWriteColumn => billsCacheWrite || Rows.Any(static row => row.ShowCacheWrite);
 
-    public string PerMillion => Loc.Instance[ProviderStrings.MetadataPerMillionKey];
+    public string PerMillion => ProviderStrings.ProvidersMetaPerMillion;
 
-    public string SaveText => Loc.Instance[ProviderStrings.MetadataSaveKey];
+    public string SaveText => ProviderStrings.ProvidersMetaSave;
 
-    public string RefreshText => Loc.Instance[ProviderStrings.MetadataRefreshKey];
+    public string RefreshText => ProviderStrings.ProvidersMetaRefresh;
 
-    public string ResetText => Loc.Instance[ProviderStrings.MetadataResetKey];
+    public string ResetText => ProviderStrings.ProvidersMetaReset;
 
-    public string CloseText => Loc.Instance[ProviderStrings.MetadataCloseKey];
+    public string CloseText => ProviderStrings.ProvidersMetaClose;
 
-    public string EmptyText => Loc.Instance[ProviderStrings.MetadataEmptyKey];
+    public string EmptyText => ProviderStrings.ProvidersMetaEmpty;
 
     public ObservableCollection<ModelMetadataRowViewModel> Rows { get; } = [];
 
@@ -288,7 +288,7 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
             }
 
             ReplaceRows(list.Ids.Select(model => Seed(provider, model)));
-            SetStatus(Loc.Instance.Format(ProviderStrings.EditorModelsFetchedKey, TextFormat.Number(list.Ids.Count)), isError: false);
+            SetStatus(ProviderStrings.ProvidersEditorModelsFetched(TextFormat.Number(list.Ids.Count)), isError: false);
         }
         catch (Exception exception) when (exception is ProviderException or HttpRequestException or IOException or TimeoutException)
         {
@@ -337,7 +337,7 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
             await services.SaveAsync(definitions, services.Catalog.Default?.Id, services.Catalog.DefaultContextWindow)
                 .ConfigureAwait(true);
             ApplyVisibility();
-            SetStatus(Loc.Instance[ProviderStrings.MetadataSavedKey], isError: false);
+            SetStatus(ProviderStrings.ProvidersMetaSaved, isError: false);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -378,7 +378,7 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
         }
 
         ReplaceRows(provider.Models.Select(model => Seed(provider, model, ModelMetadata.Unknown)));
-        SetStatus(Loc.Instance[ProviderStrings.MetadataResetKey], isError: false);
+        SetStatus(ProviderStrings.ProvidersMetaReset, isError: false);
     }
 
     private void SetStatus(string? value, bool isError)
@@ -804,9 +804,9 @@ internal sealed class ModelMetadataRowViewModel : ObservableObject
     /// <summary>Where one inherited number came from, in the UI language; a layer that has no value answers nothing.</summary>
     private static string? SourceText(MetadataSource source) => source switch
     {
-        MetadataSource.Server => ProviderStrings.MetadataSourceServerText().Resolve(),
-        MetadataSource.Catalog => ProviderStrings.MetadataSourceCatalogText().Resolve(),
-        MetadataSource.GlobalDefault => ProviderStrings.MetadataSourceGlobalText().Resolve(),
+        MetadataSource.Server => ProviderStrings.ProvidersMetaSourceServerText().Resolve(),
+        MetadataSource.Catalog => ProviderStrings.ProvidersMetaSourceCatalogText().Resolve(),
+        MetadataSource.GlobalDefault => ProviderStrings.ProvidersMetaSourceGlobalText().Resolve(),
         _ => null,
     };
 
