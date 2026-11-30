@@ -65,27 +65,27 @@ internal static class AgentStateClassifier
     /// </summary>
     public static AgentState Classify(string statusText)
     {
-        if (Matches(statusText, SessionStrings.SubAgentQueued))
+        if (Matches(statusText, SessionStrings.SubagentQueued))
         {
             return AgentState.Queued;
         }
 
-        if (Matches(statusText, SessionStrings.SubAgentRunning))
+        if (Matches(statusText, SessionStrings.SubagentRunning))
         {
             return AgentState.Running;
         }
 
-        if (Matches(statusText, SessionStrings.SubAgentCompleted))
+        if (Matches(statusText, SessionStrings.SubagentCompleted))
         {
             return AgentState.Completed;
         }
 
-        if (Matches(statusText, SessionStrings.SubAgentFailed))
+        if (Matches(statusText, SessionStrings.SubagentFailed))
         {
             return AgentState.Failed;
         }
 
-        return Matches(statusText, SessionStrings.SubAgentStopped) ? AgentState.Stopped : AgentState.Ended;
+        return Matches(statusText, SessionStrings.SubagentStopped) ? AgentState.Stopped : AgentState.Ended;
     }
 
     private static bool Matches(string statusText, string candidate) =>
@@ -145,7 +145,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     private Geometry icon = TreeIcons.Session;
     private Geometry newSessionGlyph = TreeIcons.ChatAdd;
     private double newSessionGlyphSize = 12d;
-    private string newSessionTipKey = ProjectStrings.NewSessionTooltipKey;
+    private string newSessionTipKey = ProjectStrings.Keys.ProjectNewSessionTooltip;
     private int historyCount;
     private bool needsRemote;
     private bool archived;
@@ -252,11 +252,11 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
         {
             var label = Kind switch
             {
-                TreeNodeKind.General => ProjectStrings.GeneralSection,
+                TreeNodeKind.General => ProjectStrings.ProjectGeneralSection,
                 TreeNodeKind.History => ProjectStrings.HistoryTitle(historyCount),
                 // The repository root checkout has no branch name while HEAD is detached, so the plan leaves its stored title
                 // empty and the label is resolved from the string table on every read, like the general and history rows.
-                TreeNodeKind.Worktree when isMainCheckout && title.Length == 0 => ProjectStrings.MainCheckoutDetached,
+                TreeNodeKind.Worktree when isMainCheckout && title.Length == 0 => ProjectStrings.ProjectMainCheckoutDetached,
                 _ => title,
             };
             // An agent session whose reply the user has not looked at carries the mark in front of its name.
@@ -312,7 +312,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>The grey second line: a path, the last-active stamp, or the archived label of a session row.</summary>
     public string Subtitle
     {
-        get => archived ? ProjectStrings.ArchivedSubtitle : subtitle;
+        get => archived ? ProjectStrings.ProjectArchivedSubtitle : subtitle;
         set => SetAndNotify(ref subtitle, value, nameof(HasSubtitle));
     }
 
@@ -375,7 +375,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>The "pair a remote" button's command; null on every row but a project row.</summary>
     public ICommand? PairRemoteCommand { get; set; }
 
-    public string PairRemoteTooltip => Loc.Instance[ProjectStrings.PairRemoteTipKey];
+    public string PairRemoteTooltip => PairingStrings.ProjectPairRemoteTip;
 
     /// <summary>The trailing "+"; a project that is not a git repository has no "new workspace…" to offer (5.2).</summary>
     public bool HasNewSession => NewSessionCommand is not null && !IsPlainProject;
@@ -405,7 +405,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>Agent id of an agent row, empty for every other row; the shell matches it against the open tabs.</summary>
     public string AgentId { get; init; } = string.Empty;
 
-    public string RunningText => isRunning ? ProjectStrings.RunningLabel : string.Empty;
+    public string RunningText => isRunning ? ProjectStrings.ProjectRunning : string.Empty;
 
     /// <summary>
     /// Re-raises the labels this row resolves from the current language. The owning panel calls it on a language switch;
@@ -540,11 +540,11 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
         set => SetAndNotify(ref isConflicted, value, nameof(HasAbortMerge));
     }
 
-    public string MergeBackHeader => forkOfBranch is null ? string.Empty : ForkStrings.MenuMergeBack(forkOfBranch);
+    public string MergeBackHeader => forkOfBranch is null ? string.Empty : ForkStrings.LifecycleMergeMenuMergeBack(forkOfBranch);
 
-    public string SyncHeader => forkOfBranch is null ? string.Empty : ForkStrings.MenuSync(forkOfBranch);
+    public string SyncHeader => forkOfBranch is null ? string.Empty : ForkStrings.LifecycleMergeMenuSync(forkOfBranch);
 
-    public string AbortMergeHeader => ForkStrings.MenuAbort;
+    public string AbortMergeHeader => ForkStrings.LifecycleMergeMenuAbort;
 
     /// <summary>
     /// The source branch of a fork workspace row (5.4 rule 6: the workspace's most recent session that records one,
@@ -572,7 +572,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     }
 
     /// <summary>"⑂ forked from &lt;source&gt;" after a fork workspace row's title.</summary>
-    public string ForkLabel => forkOfBranch is null ? string.Empty : ForkStrings.ForkedFrom(forkOfBranch);
+    public string ForkLabel => forkOfBranch is null ? string.Empty : ForkStrings.LifecycleForkForkedFrom(forkOfBranch);
 
     public bool HasForkLabel => forkOfBranch is not null;
 
@@ -592,13 +592,13 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
 
     public string RowMarkText => rowMark switch
     {
-        TreeRowMark.Recycled => RemovalStrings.RowRecycled,
-        TreeRowMark.Missing => RemovalStrings.RowMissing,
-        TreeRowMark.DirectoryRecycled => RemovalStrings.RowDirectoryRecycled,
-        TreeRowMark.Removed => RemovalStrings.RowRemoved,
-        TreeRowMark.Prunable => RemovalStrings.RowPrunable,
-        TreeRowMark.Unregistered => RemovalStrings.RowUnregistered,
-        TreeRowMark.Unverified => RemovalStrings.RowUnverified,
+        TreeRowMark.Recycled => RemovalStrings.LifecycleRowRecycled,
+        TreeRowMark.Missing => RemovalStrings.LifecycleRowMissing,
+        TreeRowMark.DirectoryRecycled => RemovalStrings.LifecycleRowDirectoryRecycled,
+        TreeRowMark.Removed => RemovalStrings.LifecycleRowRemoved,
+        TreeRowMark.Prunable => RemovalStrings.LifecycleRowPrunable,
+        TreeRowMark.Unregistered => RemovalStrings.LifecycleRowUnregistered,
+        TreeRowMark.Unverified => RemovalStrings.LifecycleRowUnverified,
         _ => string.Empty,
     };
 
@@ -1217,7 +1217,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             SessionPromoted?.Invoke(sessionId, promoted);
         }
 
-        SetStatus(promoted is null ? default : LocText.Literal(ProjectStrings.PromotedToMain(promoted.Title)));
+        SetStatus(promoted is null ? default : LocText.Literal(ProjectStrings.ProjectPromotedToMain(promoted.Title)));
         await RefreshAsync(ct, reuseStaleGitReads: true).ConfigureAwait(true);
     }
 
@@ -1303,7 +1303,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             Merge(Sections, plans);
             RebuildRows();
             GeneralSection = Sections.FirstOrDefault(static node => node.Kind == TreeNodeKind.General);
-            SetStatus(scope != TreeScope.General && all.Count <= 1 ? ProjectStrings.EmptyProjects : default);
+            SetStatus(scope != TreeScope.General && all.Count <= 1 ? ProjectStrings.ProjectEmptyText() : default);
             OnPropertyChanged(nameof(SectionCount));
             return heads.StaleUsed || git.ReusedStale;
         }
@@ -1998,7 +1998,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             plans.Add(new TreeNodePlan(
                 TreeNodeKind.SubAgent,
                 "agent:" + child.Id,
-                string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubAgentsTitle : child.AgentKind,
+                string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind,
                 string.Empty,
                 running.Contains(child.Id),
                 null,
@@ -2235,8 +2235,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         node.NewSessionGlyph = plan.Kind == TreeNodeKind.Project ? TreeIcons.OrganizationAdd : TreeIcons.ChatAdd;
         node.NewSessionGlyphSize = plan.Kind == TreeNodeKind.Project ? 16d : 14d;
         node.NewSessionTipKey = plan.Kind == TreeNodeKind.Project
-            ? ProjectStrings.NewWorkspaceKey
-            : ProjectStrings.NewSessionTooltipKey;
+            ? ProjectStrings.Keys.ProjectNewWorkspace
+            : ProjectStrings.Keys.ProjectNewSessionTooltip;
         node.Focused = plan.Kind is TreeNodeKind.Project or TreeNodeKind.Worktree && plan.Project is { } focusedProject
             ? () => ProjectFocused?.Invoke(focusedProject)
             : null;
@@ -2489,7 +2489,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 {
                     var general = await projects.ListAsync(backgroundToken).ConfigureAwait(false);
                     var project = general.FirstOrDefault(static p => p.Kind == ProjectKind.General)
-                                  ?? throw new InvalidOperationException(ProjectStrings.GeneralWorkspaceMissing);
+                                  ?? throw new InvalidOperationException(ProjectStrings.ProjectGeneralWorkspaceMissing);
                     var title = ProjectStrings.GeneralSessionTitle();
                     var scratch = WorktreeService.CreateScratchFolder(project.RootPath, title);
                     return await catalog.CreateAsync(
@@ -2515,7 +2515,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             .ConfigureAwait(true);
         if (!isRepository)
         {
-            throw new InvalidOperationException(ProjectStrings.NotAGitRepository);
+            throw new InvalidOperationException(ProjectStrings.ProjectNotAGitRepository);
         }
 
         var choice = await pickNewBranch(new NewBranchRequest(project.RootPath, DefaultBranchName(), OfferSparse: true), ct)
@@ -2564,15 +2564,15 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                     // ArgumentException.Message ends in "(Parameter 'x')"; the user gets the branch name and a
                     // fixed reason instead, the exception stays as the inner exception for the trace.
                     throw new InvalidOperationException(
-                        Loc.Instance.Format(GitStrings.WorktreeBranchInvalid, branchName),
+                        GitStrings.GitWorktreeBranchInvalid(branchName),
                         exception);
                 }
                 catch (GitException exception)
                 {
                     throw new InvalidOperationException(
                         sparse is null
-                            ? Loc.Instance.Format(GitStrings.WorktreeBranchUnavailable, branchName, exception.Message)
-                            : TreeMenuStrings.SparseCreateFailed(branchName, exception.Message),
+                            ? GitStrings.GitWorktreeBranchUnavailable(branchName, exception.Message)
+                            : TreeMenuStrings.LifecycleSparseCreateFailed(branchName, exception.Message),
                         exception);
                 }
 
@@ -2683,7 +2683,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     private async Task RenameSessionAsync(SessionInfo session, CancellationToken ct)
     {
-        var title = await promptText(ProjectStrings.RenameSessionTitle, session.Title).ConfigureAwait(true);
+        var title = await promptText(ProjectStrings.ProjectRenameSessionTitle, session.Title).ConfigureAwait(true);
         if (!string.IsNullOrWhiteSpace(title))
         {
             await RenameAsync(session.Id, title.Trim(), ct).ConfigureAwait(true);
@@ -2692,7 +2692,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     private async Task RenameProjectAsync(ProjectInfo project, CancellationToken ct)
     {
-        var name = await promptText(ProjectStrings.RenameProjectTitle, project.Name).ConfigureAwait(true);
+        var name = await promptText(ProjectStrings.ProjectRenameProjectTitle, project.Name).ConfigureAwait(true);
         if (!string.IsNullOrWhiteSpace(name))
         {
             var trimmed = name.Trim();

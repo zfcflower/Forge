@@ -67,7 +67,7 @@ internal sealed class NotificationPermissionSettingsViewModel : ObservableObject
     public bool IsSendingTest => sendingTest;
 
     /// <summary>The label of the test action: its running form while a test is in flight, otherwise the action's own.</summary>
-    public string TestActionText => Loc.Instance[sendingTest ? NotificationsStrings.PermissionTestRunning : NotificationsStrings.PermissionTestAction];
+    public string TestActionText => sendingTest ? NotificationsStrings.NotificationsPermissionTestRunning : NotificationsStrings.NotificationsPermissionTest;
 
     /// <summary>The "ask again" preference, written through to the live <see cref="AppPreferences"/>.</summary>
     public bool Reprompt

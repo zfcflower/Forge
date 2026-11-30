@@ -92,7 +92,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         {
             if (!drafts.Any(static draft => draft.IsSent))
             {
-                SetMessage(new LocText(ReviewStrings.NoDrafts));
+                SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
                 return false;
             }
 
@@ -105,7 +105,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
                 return true;
             }).ConfigureAwait(true);
-            SetMessage(new LocText(ReviewStrings.NoDrafts));
+            SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
             return false;
         }
 
@@ -183,25 +183,25 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
             if (targets.Any(target => IsBlocked(svc.Store, target)))
             {
-                SetMessage(new LocText(ReviewStrings.SentNotMarked, LocText.Literal(string.Empty)));
+                SetMessage(ReviewStrings.ReviewEditorSentNotMarkedText(LocText.Literal(string.Empty)));
                 return false;
             }
 
             if (targets.Count == 0)
             {
-                SetMessage(new LocText(ReviewStrings.NoDrafts));
+                SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
                 return false;
             }
 
             if (targets.Any(IsLost))
             {
-                SetMessage(new LocText(ReviewStrings.Lost));
+                SetMessage(ReviewStrings.ReviewEditorLostText());
                 return false;
             }
 
             if (!single && drafts.Any(draft => !draft.IsSent && IsLost(draft) && string.Equals(PathOf(draft), path, StringComparison.Ordinal)))
             {
-                SetMessage(new LocText(ReviewStrings.LostInFile));
+                SetMessage(ReviewStrings.ReviewEditorLostInFileText());
                 return false;
             }
 
@@ -226,7 +226,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 : await dispatcher.BuildFileAsync(scope.WorkspacePath, scope.SessionId, path, Quote).ConfigureAwait(true);
             if (dispatch is null)
             {
-                SetMessage(new LocText(ReviewStrings.NoDrafts));
+                SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
                 return false;
             }
 
@@ -255,7 +255,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
             if (!svc.Send(scope.SessionId, dispatch.Text, OnWithdrawn))
             {
-                SetMessage(new LocText(ReviewStrings.SessionGone));
+                SetMessage(ReviewStrings.ReviewEditorSessionGoneText());
                 return false;
             }
 
@@ -280,7 +280,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
             if (!targets.Any(target => unmarked.Contains(target.Id)))
             {
-                SetMessage(new LocText(ReviewStrings.Sent));
+                SetMessage(ReviewStrings.ReviewEditorSentText());
             }
 
             Raise();
@@ -300,19 +300,19 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         var text = (body ?? draft.Body).Trim();
         if (IsBlocked(svc.Store, draft))
         {
-            SetMessage(new LocText(ReviewStrings.SentNotMarked, LocText.Literal(string.Empty)));
+            SetMessage(ReviewStrings.ReviewEditorSentNotMarkedText(LocText.Literal(string.Empty)));
             return false;
         }
 
         if (text.Length == 0)
         {
-            SetMessage(new LocText(ReviewStrings.BodyEmpty));
+            SetMessage(ReviewStrings.ReviewEditorBodyEmptyText());
             return false;
         }
 
         if (IsLost(draft))
         {
-            SetMessage(new LocText(ReviewStrings.Lost));
+            SetMessage(ReviewStrings.ReviewEditorLostText());
             return false;
         }
 
@@ -323,7 +323,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         }
         catch (ArgumentOutOfRangeException)
         {
-            SetMessage(new LocText(ReviewStrings.Lost));
+            SetMessage(ReviewStrings.ReviewEditorLostText());
             return false;
         }
 

@@ -41,7 +41,7 @@ internal sealed class ReferenceListViewModel
         + (IsTruncated ? " · " + InspectorStrings.ProblemsTruncatedRows(Items.Count).Resolve() : string.Empty);
 
     /// <summary>The keyboard hint under the list; the flyout closes on Escape by itself.</summary>
-    public static string Hint => Loc.Instance[InspectorStrings.EditorLspReferencesHint];
+    public static string Hint => InspectorStrings.FilesEditorLspReferencesHint;
 
     public void Open(ReferenceRowViewModel row)
     {

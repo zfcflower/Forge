@@ -142,7 +142,7 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
     /// read so a language switch re-renders it.
     /// </summary>
     public string MetaText => (Round.HasValue ? " · " : string.Empty)
-        + (GapSincePrevious is { } gap ? SessionStrings.TurnGap(TextFormat.Elapsed(gap)) + " · " : string.Empty)
+        + (GapSincePrevious is { } gap ? SessionStrings.TurnUserGap(TextFormat.Elapsed(gap)) + " · " : string.Empty)
         + Time;
 
     string ICopyableText.CopyText => Text;
@@ -385,7 +385,7 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel, ICopyableText
         document.Complete();
         if (document.IsEmpty)
         {
-            placeholder = SessionStrings.NoText;
+            placeholder = SessionStrings.TurnNoTextText();
             OnPropertyChanged(nameof(PlaceholderText));
             OnPropertyChanged(nameof(HasPlaceholder));
         }
@@ -861,22 +861,13 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         var statusText = SessionStrings.TurnStatusText(EndStatus);
         return string.Join(
             "\n",
-            SessionStrings.DividerTipState(
-                string.IsNullOrEmpty(ErrorSummary) ? statusText : statusText + " · " + ErrorSummary,
-                Elapsed is { } wall ? TextFormat.Elapsed(wall) : TextFormat.None),
-            SessionStrings.DividerTipUsage(
-                TextFormat.Number(usage?.InputTokens),
-                TextFormat.Number(usage?.OutputTokens),
-                string.IsNullOrEmpty(cost) ? TextFormat.None : cost),
-            SessionStrings.DividerTipCacheRead(
-                TextFormat.Number(usage?.CacheReadTokens),
-                usage is { } measured
+            SessionStrings.TurnDividerTipState(                string.IsNullOrEmpty(ErrorSummary) ? statusText : statusText + " · " + ErrorSummary,                 Elapsed is { } wall ? TextFormat.Elapsed(wall) : TextFormat.None),
+            SessionStrings.TurnDividerTipUsage(                TextFormat.Number(usage?.InputTokens),                 TextFormat.Number(usage?.OutputTokens),                 string.IsNullOrEmpty(cost) ? TextFormat.None : cost),
+            SessionStrings.TurnDividerTipCacheRead(                TextFormat.Number(usage?.CacheReadTokens),                 usage is { } measured
                     ? (SessionUsageMath.CacheHitRatio(measured) * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%"
                     : TextFormat.None),
-            SessionStrings.DividerTipCacheWrite(
-                TextFormat.Number(usage?.CacheWriteTokens),
-                TextFormat.Number(usage?.CacheWrite1hTokens)),
-            SessionStrings.DividerTipModel(DividerModelText));
+            SessionStrings.TurnDividerTipCacheWrite(                TextFormat.Number(usage?.CacheWriteTokens),                 TextFormat.Number(usage?.CacheWrite1hTokens)),
+            SessionStrings.TurnDividerTipModel(DividerModelText));
     }
 
     private void AddBlock(TurnBlockViewModel block)
@@ -942,7 +933,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             // The turn was already closed when this call arrived: a start event can trail the end of its own turn (the coalescer
             // runs at Background, the turn's continuation does not), and nothing else would ever close the row - so it is closed
             // the same way Finish closes the rows it finds.
-            row.Complete(SessionStrings.NoToolResult, isError: true);
+            row.Complete(SessionStrings.TurnNoToolResultText(), isError: true);
         }
 
         NotifyWorking();
@@ -1046,7 +1037,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         footnote = error ?? default;
         EndStatus = footnote.IsEmpty
             ? stop == StopReason.MaxTokens ? TurnEndStatus.Limit : TurnEndStatus.Completed
-            : footnote.Equals(SessionStrings.Stopped) ? TurnEndStatus.Stopped : TurnEndStatus.Failed;
+            : footnote.Equals(SessionStrings.SessionStoppedText()) ? TurnEndStatus.Stopped : TurnEndStatus.Failed;
         OnPropertyChanged(nameof(Footnote));
         OnPropertyChanged(nameof(HasFootnote));
         Owner?.FootnoteChanged(this);
@@ -1059,7 +1050,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             // the same "no result" the running ones get rather than keeping a waiting mark on a finished turn.
             if (row.IsRunning || row.IsAwaitingApproval)
             {
-                row.Complete(SessionStrings.NoToolResult, isError: true);
+                row.Complete(SessionStrings.TurnNoToolResultText(), isError: true);
             }
         }
 
@@ -1173,7 +1164,7 @@ internal sealed class TurnDividerViewModel(TurnCardViewModel card) : TranscriptI
     public bool IsExpanded => Card.IsExpanded;
 
     /// <summary>The chevron's screen-reader name, which is also the only place the action is spelled out.</summary>
-    public string ToggleName => Card.IsExpanded ? SessionStrings.CollapseTurn : SessionStrings.ExpandTurn;
+    public string ToggleName => Card.IsExpanded ? SessionStrings.TurnCollapse : SessionStrings.TurnExpand;
 
     /// <summary>Folds or unfolds the turn this rule closes; its blocks come and go above it.</summary>
     public RelayCommand ToggleCommand => new(() => Card.IsExpanded = !Card.IsExpanded);
@@ -1265,7 +1256,7 @@ internal static class TurnDividerText
                 SessionStrings.TurnStatusText(status),
                 elapsedText,
                 toolCalls)
-            : SessionStrings.TurnDivider(
+            : SessionStrings.TurnDividerLine(
                 elapsedText,
                 TextFormat.Number(inputTokens),
                 TextFormat.Number(outputTokens),

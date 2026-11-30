@@ -142,7 +142,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
         get
         {
             var count = RememberedRuleCount();
-            return count == 0 ? string.Empty : ExtensionsStrings.ToolMcpRevokeRemembered(count);
+            return count == 0 ? string.Empty : ExtensionsStrings.ExtensionsToolMcpRevokeRemembered(count);
         }
     }
 
@@ -156,13 +156,13 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     public bool IsPluginCommand => ApprovalRules.IsPluginCommand(request.ToolName);
 
     public string Title => Loc.Instance[
-        IsDelete ? ExtensionsStrings.ToolDeleteTitle : IsPluginCommand ? ExtensionsStrings.ToolCommandTitle : ExtensionsStrings.ToolTitle];
+        IsDelete ? ExtensionsStrings.Keys.ExtensionsToolDeleteTitle : IsPluginCommand ? ExtensionsStrings.Keys.ExtensionsToolCommandTitle : ExtensionsStrings.Keys.ExtensionsToolTitle];
 
     public string Note => IsDelete
-        ? Loc.Instance[ExtensionsStrings.ToolDeleteNote]
+        ? ExtensionsStrings.ExtensionsToolDeleteNote
         : IsPluginCommand
-            ? Loc.Instance[ExtensionsStrings.ToolCommandNote]
-            : IsFileApp ? Loc.Instance[ExtensionsStrings.ToolFileAppNote] : string.Empty;
+            ? ExtensionsStrings.ExtensionsToolCommandNote
+            : IsFileApp ? ExtensionsStrings.ExtensionsToolFileAppNote : string.Empty;
 
     public bool HasNote => IsDelete || IsPluginCommand || IsFileApp;
 
@@ -197,7 +197,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     }
 
     public string ArgumentsToggleText =>
-        Loc.Instance[IsArgumentsExpanded ? ExtensionsStrings.ToolArgumentsCollapse : ExtensionsStrings.ToolArgumentsExpand];
+IsArgumentsExpanded ? ExtensionsStrings.ExtensionsToolArgumentsCollapse : ExtensionsStrings.ExtensionsToolArgumentsExpand;
 
     /// <summary>
     /// Remembered decisions are impossible for the deletion confirmation, and for a call that leaves the workspace: a rule
@@ -210,7 +210,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     public bool CanRememberProject => CanRemember && request.ProjectId is { Length: > 0 };
 
     /// <summary>Explains the disabled project button.</summary>
-    public string RememberProjectHint => CanRememberProject ? string.Empty : Loc.Instance[ExtensionsStrings.ToolNoProject];
+    public string RememberProjectHint => CanRememberProject ? string.Empty : ExtensionsStrings.ExtensionsToolNoProject;
 
     /// <summary>
     /// True when the card carries a script run's key: the call is one of a script's inner tool calls, so the "allow the rest
@@ -239,7 +239,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     public bool HasPendingCalls => pendingCount > 0;
 
     /// <summary>The waiting-count line in the current language.</summary>
-    public string RunPendingText => ExtensionsStrings.ToolRunPending(pendingCount);
+    public string RunPendingText => ExtensionsStrings.ExtensionsToolRunPending(pendingCount);
 
     /// <summary>
     /// An outside call whose places could all be named offers "allow these directories for this session": a grant of the

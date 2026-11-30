@@ -268,26 +268,26 @@ internal sealed class FontGroupViewModel : ObservableObject
     }
 
     /// <summary>Group heading in the current language.</summary>
-    public string Title => Loc.Instance[kind == FontGroupKind.Ui ? AppearanceStrings.UiGroupTitle : AppearanceStrings.CodeGroupTitle];
+    public string Title => kind == FontGroupKind.Ui ? AppearanceStrings.AppearanceUiTitle : AppearanceStrings.AppearanceCodeTitle;
 
-    public string FamilyLabel => Loc.Instance[AppearanceStrings.FamilyLabel];
+    public string FamilyLabel => AppearanceStrings.AppearanceFamily;
 
-    public string SizeLabel => Loc.Instance[AppearanceStrings.SizeLabel];
+    public string SizeLabel => AppearanceStrings.AppearanceSize;
 
-    public string ResetText => Loc.Instance[AppearanceStrings.Reset];
+    public string ResetText => AppearanceStrings.AppearanceReset;
 
     /// <summary>What the empty field says: the families are picked, not typed.</summary>
-    public string EmptyText => Loc.Instance[AppearanceStrings.FamilyEmpty];
+    public string EmptyText => AppearanceStrings.AppearanceFamilyEmpty;
 
-    public string SearchHint => Loc.Instance[AppearanceStrings.FamilySearch];
+    public string SearchHint => AppearanceStrings.AppearanceFamilySearch;
 
     /// <summary>Footer of the picker: what the order means, or that the chain already holds its six families.</summary>
     public string PickerHint => CanAdd
-        ? Loc.Instance[AppearanceStrings.FamilyOrder]
-        : Loc.Instance[AppearanceStrings.FamilyFull];
+        ? AppearanceStrings.AppearanceFamilyOrder
+        : AppearanceStrings.AppearanceFamilyFull;
 
     /// <summary>Sample sentence rendered with <see cref="PreviewFamily"/>/<see cref="PreviewSize"/>.</summary>
-    public string PreviewText => Loc.Instance[kind == FontGroupKind.Ui ? AppearanceStrings.UiPreview : AppearanceStrings.CodePreview];
+    public string PreviewText => kind == FontGroupKind.Ui ? AppearanceStrings.AppearanceUiPreview : AppearanceStrings.AppearanceCodePreview;
 
     /// <summary>The chosen families, in chain order; the field draws one tag per entry.</summary>
     public ObservableCollection<FontFamilyItem> Tags { get; } = [];
@@ -330,18 +330,18 @@ internal sealed class FontGroupViewModel : ObservableObject
             var names = FontFamilyChain.Split(StoredFamily);
             if (names.Count == 0)
             {
-                return Loc.Instance[AppearanceStrings.FamilyEffectiveNone];
+                return AppearanceStrings.AppearanceFamilyEffectiveNone;
             }
 
             var resolved = names.Where(Installed).ToList();
             if (resolved.Count == 0)
             {
-                return Loc.Instance[AppearanceStrings.FamilyEffectiveMissing];
+                return AppearanceStrings.AppearanceFamilyEffectiveMissing;
             }
 
             return resolved.Count > 1
-                ? Loc.Instance.Format(AppearanceStrings.FamilyEffectiveChain, resolved[0], resolved[1])
-                : Loc.Instance.Format(AppearanceStrings.FamilyEffectiveOne, resolved[0]);
+                ? AppearanceStrings.AppearanceFamilyEffectiveChain(resolved[0], resolved[1])
+                : AppearanceStrings.AppearanceFamilyEffectiveSingle(resolved[0]);
         }
     }
 

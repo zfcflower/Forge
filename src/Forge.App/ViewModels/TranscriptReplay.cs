@@ -379,7 +379,7 @@ internal static class TranscriptReplay
 
                 if (strict && spanOpened && transcript.Current is not null)
                 {
-                    transcript.Current.AddNotice(SessionStrings.ComposerInterjectedNotice(text, attachments), fromUser: true);
+                    transcript.Current.AddNotice(SessionStrings.SessionComposerInterjectedNoticeText(text, attachments), fromUser: true);
                     return ReplayMessage.Joined;
                 }
 

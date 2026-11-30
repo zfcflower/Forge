@@ -116,10 +116,10 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>What an empty list says: no session, no problems, or a read that failed.</summary>
     public string EmptyText => failed
-        ? Loc.Instance[InspectorStrings.ProblemsFailed]
+        ? InspectorStrings.ProblemsFailed
         : workspace is null || source is null
-            ? Loc.Instance[InspectorStrings.ProblemsNoSession]
-            : Loc.Instance[InspectorStrings.ProblemsNone];
+            ? InspectorStrings.ProblemsNoSession
+            : InspectorStrings.ProblemsNone;
 
     /// <summary>The tab badges: every severity of the workspace, counted before the band filter (a badge is a total).</summary>
     public int AllCount
@@ -179,14 +179,14 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>"修复所选 3 条" / "修复所选": the hand-off button's own label.</summary>
     public string FixLabel => picked.Count == 0
-        ? Loc.Instance[InspectorStrings.ProblemsFixSelected]
-        : InspectorStrings.ProblemsFixSelectedCount(picked.Count).Resolve();
+        ? InspectorStrings.ProblemsFixSelected
+        : InspectorStrings.ProblemsFixSelectedCountText(picked.Count).Resolve();
 
     /// <summary>Why the hand-off is unavailable, or what it will do, as the button's tooltip.</summary>
     public string FixHint => picked.Count == 0
-        ? Loc.Instance[InspectorStrings.ProblemsFixPickFirst]
+        ? InspectorStrings.ProblemsFixPickFirst
         : !canHandOff
-            ? Loc.Instance[InspectorStrings.ProblemsFixNoSession]
+            ? InspectorStrings.ProblemsFixNoSession
             : InspectorStrings.ProblemsFixStart(picked.Count).Resolve();
 
     /// <summary>A pick with somewhere to go: at least one row, and a live root session in the same workspace.</summary>
@@ -328,7 +328,7 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
         }
 
         lines.Add(string.Empty);
-        lines.Add(Loc.Instance[InspectorStrings.ProblemsDraftTail]);
+        lines.Add(InspectorStrings.ProblemsDraftTail);
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -598,14 +598,14 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
 
     private static string SeverityWord(DiagnosticSeverity severity) => Loc.Instance[severity switch
     {
-        DiagnosticSeverity.Error => InspectorStrings.EditorLspSeverityError,
-        DiagnosticSeverity.Warning => InspectorStrings.EditorLspSeverityWarning,
-        DiagnosticSeverity.Information => InspectorStrings.EditorLspSeverityInformation,
-        _ => InspectorStrings.EditorLspSeverityHint,
+        DiagnosticSeverity.Error => InspectorStrings.Keys.FilesEditorLspSeverityError,
+        DiagnosticSeverity.Warning => InspectorStrings.Keys.FilesEditorLspSeverityWarning,
+        DiagnosticSeverity.Information => InspectorStrings.Keys.FilesEditorLspSeverityInformation,
+        _ => InspectorStrings.Keys.FilesEditorLspSeverityHint,
     }];
 
     private static string CodeOf(WorkspaceDiagnostic diagnostic) =>
-        diagnostic.Code is { Length: > 0 } code ? InspectorStrings.ProblemsRowCode(diagnostic.Source, code) : string.Empty;
+        diagnostic.Code is { Length: > 0 } code ? InspectorStrings.ProblemsRowCodeLine(diagnostic.Source, code) : string.Empty;
 
     private void NotifyEmpty()
     {
@@ -691,7 +691,7 @@ internal sealed class ProblemRowViewModel(WorkspaceDiagnostic diagnostic) : Obse
     }
 
     /// <summary>"已选中" / "Selected": what a screen reader says about a picked row.</summary>
-    public string PickedStatus => isPicked ? Loc.Instance[InspectorStrings.ProblemsRowPicked] : string.Empty;
+    public string PickedStatus => isPicked ? InspectorStrings.ProblemsRowPicked : string.Empty;
 
     /// <summary>The file name only; the directory rides beside it, the tooltip carries the full path.</summary>
     public string FileName => System.IO.Path.GetFileName(Diagnostic.Path);
@@ -722,14 +722,14 @@ internal sealed class ProblemRowViewModel(WorkspaceDiagnostic diagnostic) : Obse
 
     /// <summary>"L12:5 — src/Forge.App/Foo.cs", the row's accessible name.</summary>
     public string Description =>
-        Loc.Instance.Format(InspectorStrings.ProblemsRowDescriptionPattern, Location, Diagnostic.Path);
+        InspectorStrings.ProblemsRowDescription(Location, Diagnostic.Path);
 
     /// <summary>The message, unwrapped: the row shows one line of it, this is what the tooltip carries.</summary>
     public string Message => Diagnostic.Message;
 
     /// <summary>The rule that produced it (<c>CS0168</c>, <c>no-unused-vars</c>), or empty when the server names none.</summary>
     public string Code => Diagnostic.Code is { Length: > 0 } code
-        ? InspectorStrings.ProblemsRowCode(Diagnostic.Source, code)
+        ? InspectorStrings.ProblemsRowCodeLine(Diagnostic.Source, code)
         : string.Empty;
 
     /// <summary>True while the row's first line has a rule code to print after the position.</summary>
@@ -737,10 +737,10 @@ internal sealed class ProblemRowViewModel(WorkspaceDiagnostic diagnostic) : Obse
 
     public string SeverityText => Loc.Instance[Diagnostic.Severity switch
     {
-        DiagnosticSeverity.Error => InspectorStrings.EditorLspSeverityError,
-        DiagnosticSeverity.Warning => InspectorStrings.EditorLspSeverityWarning,
-        DiagnosticSeverity.Information => InspectorStrings.EditorLspSeverityInformation,
-        _ => InspectorStrings.EditorLspSeverityHint,
+        DiagnosticSeverity.Error => InspectorStrings.Keys.FilesEditorLspSeverityError,
+        DiagnosticSeverity.Warning => InspectorStrings.Keys.FilesEditorLspSeverityWarning,
+        DiagnosticSeverity.Information => InspectorStrings.Keys.FilesEditorLspSeverityInformation,
+        _ => InspectorStrings.Keys.FilesEditorLspSeverityHint,
     }];
 
     public bool IsError => Diagnostic.Severity == DiagnosticSeverity.Error;

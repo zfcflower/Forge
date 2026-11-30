@@ -46,7 +46,7 @@ internal sealed partial class PaletteViewModel
 
     private IReadOnlyList<PaletteItem> BuildFiles(int limit) =>
         string.IsNullOrEmpty(host.Workspace)
-            ? [PaletteItem.Notice(PaletteSource.Files, Loc.Instance[PaletteStrings.NoticeNoWorkspace])]
+            ? [PaletteItem.Notice(PaletteSource.Files, PaletteStrings.PaletteNoticeNoWorkspace)]
             : PaletteSources.Files(files, effectiveQuery, limit);
 
     private IReadOnlyList<PaletteItem> BuildContent(int limit)
@@ -97,7 +97,7 @@ internal sealed partial class PaletteViewModel
     {
         if (symbols.Document.Length == 0)
         {
-            return [PaletteItem.Notice(PaletteSource.Symbols, Loc.Instance[PaletteStrings.NoticeNoDocument])];
+            return [PaletteItem.Notice(PaletteSource.Symbols, PaletteStrings.PaletteNoticeNoDocument)];
         }
 
         if (statusProblem.Length == 0 && symbols.Problem is { Length: > 0 } problem)
@@ -199,7 +199,7 @@ internal sealed partial class PaletteViewModel
                     generation,
                     ct => host.RefreshFilesAsync(ct),
                     list => files = list,
-                    static exception => Loc.Instance.Format(PaletteStrings.NoticeFilesFailed, exception.Message));
+                    static exception => PaletteStrings.PaletteNoticeFilesFailed(exception.Message));
                 break;
             case PaletteSource.Sessions:
                 sessions = host.CachedSessions;
@@ -209,7 +209,7 @@ internal sealed partial class PaletteViewModel
                     generation,
                     ct => host.RefreshSessionsAsync(ct),
                     list => sessions = list,
-                    static exception => Loc.Instance.Format(PaletteStrings.NoticeSessionsFailed, exception.Message));
+                    static exception => PaletteStrings.PaletteNoticeSessionsFailed(exception.Message));
                 break;
             case PaletteSource.Symbols:
                 symbols = host.CachedSymbols;
@@ -222,7 +222,7 @@ internal sealed partial class PaletteViewModel
                     static exception =>
                     {
                         AppLogs.Editor.ZLogWarning($"palette symbols failed: {exception.Message}");
-                        return Loc.Instance[PaletteStrings.NoticeSymbolsUnavailable];
+                        return PaletteStrings.PaletteNoticeSymbolsUnavailable;
                     });
                 break;
             case PaletteSource.Content:
@@ -344,7 +344,7 @@ internal sealed partial class PaletteViewModel
             {
                 contentResult = GrepResult.Empty;
                 contentQuery = query;
-                contentProblem = Loc.Instance.Format(PaletteStrings.NoticeSearchFailed, exception.Message);
+                contentProblem = PaletteStrings.PaletteNoticeSearchFailed(exception.Message);
                 isTruncated = false;
                 completed = true;
             }

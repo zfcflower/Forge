@@ -144,7 +144,6 @@ internal static class EditorScenarios
                 try
                 {
                     Forge.App.Program.BuildAvaloniaApp().SetupWithoutStarting();
-                    Loc.EnsureRegistered();
                     var rig = new EditorRig();
                     rig.window = new Window { Width = 1200, Height = 800, ShowInTaskbar = false, Title = "forge-bench editor" };
                     rig.window.Show();
@@ -172,7 +171,6 @@ internal static class EditorScenarios
 
         private Task CreateWindowAsync() => Dispatcher.UIThread.InvokeAsync(() =>
         {
-            Loc.EnsureRegistered();
             window = new Window { Width = 1200, Height = 800, ShowInTaskbar = false, Title = "forge-bench editor" };
             window.Show();
             Dispatcher.UIThread.RunJobs();

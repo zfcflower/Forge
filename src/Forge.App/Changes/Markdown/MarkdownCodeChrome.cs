@@ -100,7 +100,7 @@ internal sealed class MarkdownCodeHeader : Grid
 
     private void LocalizeCopy()
     {
-        var text = Loc.Instance[MarkdownStrings.CopyCode];
+        var text = MarkdownStrings.ChangesMarkdownCopyCode;
         ToolTip.SetTip(copy, text);
         AutomationProperties.SetName(copy, text);
     }

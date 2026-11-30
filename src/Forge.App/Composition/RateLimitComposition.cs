@@ -49,7 +49,7 @@ internal static class RateLimitComposition
 
         settings.Add(new SettingsSection(
             SettingsSectionIds.RateLimit,
-            RateLimitStrings.SettingsTitleKey,
+            RateLimitStrings.Keys.RateLimitSettingsTitle,
             SettingsSectionIds.RateLimitOrder,
             new RateLimitSettingsSectionViewModel(preferences, providers),
             SettingsGroups.Agent,

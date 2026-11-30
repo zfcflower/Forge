@@ -34,17 +34,17 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        var title = PairingStrings.Title;
+        var title = PairingStrings.ProjectPairRemoteTitle;
         var how = await dialogs.ChooseAsync(
                 title,
-                PairingStrings.Question(project.Name),
-                [PairingStrings.ByUrl, PairingStrings.ByGitHub, PairingStrings.Cancel])
+                PairingStrings.ProjectPairRemoteQuestion(project.Name),
+                [PairingStrings.ProjectPairRemoteByUrl, PairingStrings.ProjectPairRemoteByGitHub, PairingStrings.ProjectPairRemoteCancel])
             .ConfigureAwait(true);
         Func<CancellationToken, Task<GitRemoteResult>> run;
         switch (how)
         {
             case 0:
-                var url = await dialogs.PromptTextAsync(PairingStrings.UrlPrompt, string.Empty).ConfigureAwait(true);
+                var url = await dialogs.PromptTextAsync(PairingStrings.ProjectPairRemoteUrlPrompt, string.Empty).ConfigureAwait(true);
                 if (string.IsNullOrWhiteSpace(url))
                 {
                     return;
@@ -54,7 +54,7 @@ internal sealed partial class MainWindowViewModel
                 break;
             case 1:
                 var name = await dialogs.PromptTextAsync(
-                        PairingStrings.NamePrompt,
+                        PairingStrings.ProjectPairRemoteNamePrompt,
                         // gh refuses a name with spaces; the folder name is only a suggestion, so make it a valid one.
                         string.Join('-', Path.GetFileName(project.RootPath.TrimEnd('\\', '/')).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))
                     .ConfigureAwait(true);
@@ -64,9 +64,9 @@ internal sealed partial class MainWindowViewModel
                 }
 
                 var visibility = await dialogs.ChooseAsync(
-                        PairingStrings.VisibilityTitle,
-                        PairingStrings.VisibilityQuestion(name.Trim()),
-                        [PairingStrings.Private, PairingStrings.Public, PairingStrings.Cancel])
+                        PairingStrings.ProjectPairRemoteVisibilityTitle,
+                        PairingStrings.ProjectPairRemoteVisibilityQuestion(name.Trim()),
+                        [PairingStrings.ProjectPairRemotePrivate, PairingStrings.ProjectPairRemotePublic, PairingStrings.ProjectPairRemoteCancel])
                     .ConfigureAwait(true);
                 if (visibility is not (0 or 1))
                 {
@@ -83,7 +83,7 @@ internal sealed partial class MainWindowViewModel
         var result = await BackgroundRead.RunAsync(run, ct).ConfigureAwait(true);
         if (!result.Success)
         {
-            await dialogs.NotifyAsync(title, PairingStrings.Failed(result.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, PairingStrings.ProjectPairRemoteFailed(result.Message)).ConfigureAwait(true);
             return;
         }
 
@@ -94,8 +94,8 @@ internal sealed partial class MainWindowViewModel
 
         composition.Notifications.Notify(
             NotificationLevel.Success,
-            PairingStrings.DoneTitle,
-            PairingStrings.Done(project.Name),
+            PairingStrings.ProjectPairRemoteDoneTitleText(),
+            PairingStrings.ProjectPairRemoteDoneText(project.Name),
             "remote-paired:" + project.Id);
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
     }

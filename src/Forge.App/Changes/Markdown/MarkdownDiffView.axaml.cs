@@ -158,7 +158,7 @@ internal sealed partial class MarkdownDiffView : UserControl
 
             case MdItemKind.Gap:
             {
-                var gap = new Border { Child = new TextBlock { Text = Loc.Instance.Format(MarkdownStrings.Gap, item.GapLines) } };
+                var gap = new Border { Child = new TextBlock { Text = MarkdownStrings.ChangesMarkdownGap(item.GapLines) } };
                 gap.Classes.Add("md-gap");
                 AutomationProperties.SetAutomationId(gap, "md-gap");
                 return gap;
@@ -191,7 +191,7 @@ internal sealed partial class MarkdownDiffView : UserControl
     private Control CreateFold(List<MdItem> hidden, string heading)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-        var count = new TextBlock { Text = "↕ " + Loc.Instance.Format(MarkdownStrings.Folded, hidden.Count) };
+        var count = new TextBlock { Text = "↕ " + MarkdownStrings.ChangesMarkdownFolded(hidden.Count) };
         count.Classes.Add("md-fold-count");
         grid.Children.Add(count);
         if (heading.Length > 0)
@@ -212,7 +212,7 @@ internal sealed partial class MarkdownDiffView : UserControl
         button.Classes.Add("ghost");
         button.Classes.Add("md-fold");
         AutomationProperties.SetAutomationId(button, "md-fold");
-        ToolTip.SetTip(button, Loc.Instance[MarkdownStrings.FoldedTip]);
+        ToolTip.SetTip(button, MarkdownStrings.ChangesMarkdownFoldedTip);
         button.Click += (_, e) =>
         {
             e.Handled = true;

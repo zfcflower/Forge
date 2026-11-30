@@ -222,7 +222,7 @@ internal sealed class AutomationService : IAsyncDisposable
                 string.Equals(run.TargetSessionId, session.SessionId, StringComparison.Ordinal) &&
                 run.Status is AutomationRunStatus.WaitingQuota or AutomationRunStatus.WaitingIdle)
             {
-                Engine.Cancel(run.Id, AutomationStrings.UserContinuedText);
+                Engine.Cancel(run.Id, AutomationStrings.AutomationsSessionUserContinued);
             }
         }
     }
@@ -230,7 +230,7 @@ internal sealed class AutomationService : IAsyncDisposable
     public void OnTurnCompleted(IAutomationSession session, bool automationTurn) => watch.OnTurnCompleted(session, automationTurn);
 
     /// <summary>The banner's cancel button.</summary>
-    public bool Cancel(string runId) => Engine.Cancel(runId, AutomationStrings.CancelledByUserText);
+    public bool Cancel(string runId) => Engine.Cancel(runId, AutomationStrings.AutomationsSessionCancelledByUser);
 
     public async ValueTask DisposeAsync()
     {
@@ -306,10 +306,10 @@ internal sealed class AutomationService : IAsyncDisposable
 
             notifications.Notify(
                 NotificationLevel.Warning,
-                AutomationStrings.QuotaWaitingTitle,
+                AutomationStrings.AutomationsQuotaWaitingTitleText(),
                 resumeAt is { } at
-                    ? AutomationStrings.QuotaWaitingBody(title, TextFormat.ShortStamp(at))
-                    : AutomationStrings.QuotaWaitingProbeBody(title),
+                    ? AutomationStrings.AutomationsQuotaWaitingBodyText(title, TextFormat.ShortStamp(at))
+                    : AutomationStrings.AutomationsQuotaWaitingProbeBodyText(title),
                 "quota-waiting:" + sessionId);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

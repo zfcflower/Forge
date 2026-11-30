@@ -34,16 +34,16 @@ internal sealed class ComposerOrchestrationOption : ObservableObject
 
     public string Name => Choice.Mode switch
     {
-        OrchestrationMode.Direct => SessionStrings.ComposerOrchestrationDirect,
+        OrchestrationMode.Direct => SessionStrings.SessionComposerOrchestrationDirect,
         OrchestrationMode.Workflow => Choice.Skill,
-        _ => SessionStrings.ComposerOrchestrationAuto,
+        _ => SessionStrings.SessionComposerOrchestrationAuto,
     };
 
     public string Description => Choice.Mode switch
     {
-        OrchestrationMode.Direct => SessionStrings.ComposerOrchestrationDirectDescription,
+        OrchestrationMode.Direct => SessionStrings.SessionComposerOrchestrationDirectDescription,
         OrchestrationMode.Workflow => skillDescription,
-        _ => SessionStrings.ComposerOrchestrationAutoDescription,
+        _ => SessionStrings.SessionComposerOrchestrationAutoDescription,
     };
 
     public bool IsSelected
@@ -310,7 +310,7 @@ internal sealed class QueuedMessageViewModel : ObservableObject
     /// </summary>
     public bool CanWithdraw => !IsInterjection || Interjection is not null;
 
-    public string Label => IsInterjection ? SessionStrings.ComposerInterjecting : SessionStrings.ComposerQueued;
+    public string Label => IsInterjection ? SessionStrings.SessionComposerInterjecting : SessionStrings.SessionComposerQueued;
 
     public RelayCommand WithdrawCommand { get; }
 
@@ -432,7 +432,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     /// <summary>One provider's header plus the models it lists, in catalogue order; the pinned caption lives apart from these.</summary>
     private readonly List<ComposerModelProviderGroup> providerGroups = [];
-    private readonly ComposerModelGroupOption pinnedSection = new(SessionStrings.ComposerPinnedSection, isSection: true);
+    private readonly ComposerModelGroupOption pinnedSection = new(SessionStrings.SessionComposerPinnedSection, isSection: true);
 
     /// <summary>Reused by <see cref="FilterModels"/>: a keystroke must not allocate a list of the whole catalogue.</summary>
     private readonly List<ComposerModelOption> visiblePinned = [];
@@ -997,8 +997,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                         entry.Name,
                         "/" + entry.Name,
                         entry.Description,
-                        entry.IsSkill ? SessionStrings.ComposerSkill : SessionStrings.ComposerCommand,
-                        needsRootSession ? AgentSessionStrings.SkillNeedsRootKey : string.Empty));
+                        entry.IsSkill ? SessionStrings.SessionComposerSkill : SessionStrings.SessionComposerCommand,
+                        needsRootSession ? AgentSessionStrings.Keys.AgentSessionSkillNeedsRoot : string.Empty));
                 }
 
                 break;
@@ -1011,7 +1011,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                         target.Name,
                         target.Name,
                         string.Empty,
-                        AgentSessionStrings.MentionBadge)
+                        AgentSessionStrings.AgentSessionMentionBadge)
                     {
                         SessionId = target.SessionId,
                     });
@@ -1229,7 +1229,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         // Built-in: /compact is handled by the session (manual compaction), never sent; it shadows a same-named template.
         const string compact = "compact";
         names.Add(compact);
-        entries.Add(new SlashEntry(compact, CompactionStrings.CommandDescription, IsSkill: false));
+        entries.Add(new SlashEntry(compact, CompactionStrings.CompactionCommandDescription, IsSkill: false));
         foreach (var command in commands)
         {
             if (!names.Add(command.Name))
@@ -1769,11 +1769,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     private void OnRefreshFailed(Exception exception)
     {
-        var failure = SessionStrings.ComposerModelFetchFailed(exception.Message);
+        var failure = SessionStrings.SessionComposerModelFetchFailed(exception.Message);
         Status = failure;
         NotificationCenter.Current?.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.ProviderMissingTitle,
+            NotificationsStrings.NotificationsTitleProviderMissingText(),
             LocText.Literal(failure),
             "model-fetch");
     }

@@ -237,8 +237,8 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
 
             notifications.Notify(
                 NotificationLevel.Warning,
-                NotificationsStrings.ApprovalWaitingTitle,
-                NotificationsStrings.ApprovalWaiting(sessions.TitleOf(context.SessionId), pluginId),
+                NotificationsStrings.NotificationsTitleApprovalText(),
+                NotificationsStrings.NotificationsBodyApprovalText(sessions.TitleOf(context.SessionId), pluginId),
                 "approval:" + card.Id);
             try
             {
@@ -405,8 +405,8 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
 
         notifications.Notify(
             NotificationLevel.Warning,
-            NotificationsStrings.ApprovalWaitingTitle,
-            NotificationsStrings.ApprovalWaitingRestored(staged.PluginId),
+            NotificationsStrings.NotificationsTitleApprovalText(),
+            NotificationsStrings.NotificationsBodyApprovalRestoredText(staged.PluginId),
             "approval:" + card.Id);
         _ = CompleteRestoredCardAsync(card);
         return true;

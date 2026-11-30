@@ -98,10 +98,10 @@ internal sealed partial class MainWindowViewModel
     internal async Task RenameBranchAsync(WorkspaceTarget target, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var title = TreeMenuStrings.RenameBranchTitle;
+        var title = TreeMenuStrings.LifecycleRenameBranchTitle;
         if (dialogs is null || target.Branch is not { Length: > 0 } oldName)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.LifecycleRemoveUnavailable));
             return;
         }
 
@@ -122,7 +122,7 @@ internal sealed partial class MainWindowViewModel
                 .ConfigureAwait(true);
             if (ProjectTreeViewModel.IsDefaultBranchName(oldName, defaultBranch))
             {
-                await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchDefault(oldName)).ConfigureAwait(true);
+                await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleRenameBranchDefault(oldName)).ConfigureAwait(true);
                 return;
             }
 
@@ -131,15 +131,15 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
         {
-            await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleRenameBranchFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
         if (remote is not null
             && await dialogs.ChooseAsync(
                     title,
-                    TreeMenuStrings.RenameBranchUpstream(oldName, remote),
-                    [TreeMenuStrings.RenameBranchContinue, ShellStrings.Cancel])
+                    TreeMenuStrings.LifecycleRenameBranchUpstream(oldName, remote),
+                    [TreeMenuStrings.LifecycleRenameBranchContinue, ShellStrings.DialogCancel])
                 .ConfigureAwait(true) != 0)
         {
             return;
@@ -156,20 +156,20 @@ internal sealed partial class MainWindowViewModel
         {
             if (!await BackgroundRead.RunAsync(token => git.IsValidBranchNameAsync(directory, newName, token), ct).ConfigureAwait(true))
             {
-                await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchInvalid(newName)).ConfigureAwait(true);
+                await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleRenameBranchInvalid(newName)).ConfigureAwait(true);
                 return;
             }
 
             var branches = await BackgroundRead.RunAsync(token => git.GetBranchesAsync(directory, false, token), ct).ConfigureAwait(true);
             if (branches.Any(branch => string.Equals(branch.Name, newName, StringComparison.Ordinal)))
             {
-                await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchTaken(newName)).ConfigureAwait(true);
+                await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleRenameBranchTaken(newName)).ConfigureAwait(true);
                 return;
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
         {
-            await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleRenameBranchFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
@@ -183,7 +183,7 @@ internal sealed partial class MainWindowViewModel
 
         if (!TryHoldForRemoval(directory, out var held))
         {
-            await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchBusy([HandoverStrings.BusyWorkspaceOperating])).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, TreeMenuStrings.RenameBranchBusy([HandoverStrings.LifecycleHandoverBusyWorkspaceOperating])).ConfigureAwait(true);
             return;
         }
 
@@ -216,20 +216,20 @@ internal sealed partial class MainWindowViewModel
             var head = await Task.Run(() => git.GetHeadAsync(directory, CancellationToken.None)).ConfigureAwait(true);
             if (head.Kind != GitHeadKind.Branch || !string.Equals(head.Branch, oldName, StringComparison.Ordinal))
             {
-                return TreeMenuStrings.RenameBranchMoved(oldName);
+                return TreeMenuStrings.LifecycleRenameBranchMoved(oldName);
             }
 
             var conflict = await Task.Run(() => git.GetConflictStateAsync(directory, CancellationToken.None)).ConfigureAwait(true);
             if (IsMergeOrRebase(conflict.Operation))
             {
-                return TreeMenuStrings.RenameBranchBusy([TreeMenuStrings.MergeOrRebase]);
+                return TreeMenuStrings.RenameBranchBusy([TreeMenuStrings.LifecycleMenuReasonMergeOrRebase]);
             }
 
             await Task.Run(() => git.RenameBranchAsync(directory, oldName, newName, CancellationToken.None)).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return TreeMenuStrings.RenameBranchFailed(exception.Message);
+            return TreeMenuStrings.LifecycleRenameBranchFailed(exception.Message);
         }
 
         try
@@ -245,11 +245,11 @@ internal sealed partial class MainWindowViewModel
             try
             {
                 await Task.Run(() => git.RenameBranchAsync(directory, newName, oldName, CancellationToken.None)).ConfigureAwait(true);
-                return TreeMenuStrings.RenameBranchRolledBack(oldName, exception.Message);
+                return TreeMenuStrings.LifecycleRenameBranchRolledBack(oldName, exception.Message);
             }
             catch (Exception rollback) when (rollback is not OutOfMemoryException)
             {
-                return TreeMenuStrings.RenameBranchRollbackFailed(oldName, newName, exception.Message, rollback.Message);
+                return TreeMenuStrings.LifecycleRenameBranchRollbackFailed(oldName, newName, exception.Message, rollback.Message);
             }
         }
     }
@@ -277,10 +277,10 @@ internal sealed partial class MainWindowViewModel
     internal async Task LinkWorkspaceAsync(ProjectInfo project, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(project);
-        var title = TreeMenuStrings.LinkTitle;
+        var title = TreeMenuStrings.LifecycleLinkTitle;
         if (dialogs is null)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.Unavailable));
+            Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.LifecycleRemoveUnavailable));
             return;
         }
 
@@ -291,18 +291,18 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
         {
-            await dialogs.NotifyAsync(title, TreeMenuStrings.LinkFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleLinkFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
         if (candidates.Count == 0)
         {
-            await dialogs.NotifyAsync(title, TreeMenuStrings.LinkNone).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleLinkNone).ConfigureAwait(true);
             return;
         }
 
         var entries = candidates.Select(LinkEntry).ToArray();
-        var index = await dialogs.PickAsync(title, TreeMenuStrings.LinkMessage, entries).ConfigureAwait(true);
+        var index = await dialogs.PickAsync(title, TreeMenuStrings.LifecycleLinkMessage, entries).ConfigureAwait(true);
         if (index < 0 || index >= candidates.Count || entries[index].DisabledReason is not null)
         {
             return;
@@ -311,7 +311,7 @@ internal sealed partial class MainWindowViewModel
         var chosen = candidates[index];
         var path = Path.GetFullPath(chosen.Path);
         if (chosen.IsDetached
-            && !await dialogs.ConfirmAsync(title, TreeMenuStrings.LinkDetachedWarning(path), TreeMenuStrings.LinkWorkspace, ShellStrings.Cancel)
+            && !await dialogs.ConfirmAsync(title, TreeMenuStrings.LifecycleLinkDetachedWarning(path), TreeMenuStrings.LifecycleMenuLinkWorkspace, ShellStrings.DialogCancel)
                 .ConfigureAwait(true))
         {
             return;
@@ -336,7 +336,7 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
         {
-            await dialogs.NotifyAsync(title, TreeMenuStrings.LinkFailed(exception.Message)).ConfigureAwait(true);
+            await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleLinkFailed(exception.Message)).ConfigureAwait(true);
             return;
         }
 
@@ -375,10 +375,10 @@ internal sealed partial class MainWindowViewModel
     private static PickEntry LinkEntry(GitWorktree worktree)
     {
         var label = Path.GetFullPath(worktree.Path) + "  ·  "
-            + (worktree.IsDetached || worktree.Branch is null ? TreeMenuStrings.LinkDetachedLabel : worktree.Branch);
+            + (worktree.IsDetached || worktree.Branch is null ? TreeMenuStrings.LifecycleLinkDetachedLabel : worktree.Branch);
         var reason = worktree.IsLocked
-            ? TreeMenuStrings.LinkLocked(worktree.LockReason)
-            : worktree.IsPrunable ? TreeMenuStrings.LinkPrunable(worktree.PrunableReason) : null;
+            ? TreeMenuStrings.LifecycleLinkLocked(TextFormat.Reason(worktree.LockReason))
+            : worktree.IsPrunable ? TreeMenuStrings.LifecycleLinkPrunable(TextFormat.Reason(worktree.PrunableReason)) : null;
         return new PickEntry(label, reason);
     }
 }

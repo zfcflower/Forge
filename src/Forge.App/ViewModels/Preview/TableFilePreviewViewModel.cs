@@ -55,7 +55,7 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
     public string Format { get; }
 
     public override string Caption =>
-        PreviewStrings.TableCaption(Name, Format, PreviewStrings.TableSummary(ShownRows, SkippedRows));
+        PreviewStrings.FilesPreviewTableCaption(Name, Format, PreviewStrings.TableSummary(ShownRows, SkippedRows));
 
     /// <summary>The row summary under the caption: "1,000 rows" or "showing 50, 950 skipped".</summary>
     public string Summary => PreviewStrings.TableSummary(ShownRows, SkippedRows).Resolve();

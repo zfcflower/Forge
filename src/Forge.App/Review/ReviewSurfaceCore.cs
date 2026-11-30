@@ -60,7 +60,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
                 return false;
             }
 
-            SetMessage(new LocText(ReviewStrings.Saved));
+            SetMessage(ReviewStrings.ReviewEditorSavedText());
             Services?.Changed();
             return true;
         });
@@ -97,7 +97,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     {
         if (IsBusy)
         {
-            SetMessage(new LocText(ReviewStrings.Busy));
+            SetMessage(ReviewStrings.ReviewEditorBusyText());
             return false;
         }
 
@@ -116,7 +116,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         catch (Exception exception) when (IsStoreFailure(exception))
         {
             AppLogs.Review.ZLogWarning($"operation failed: {exception.Message}");
-            SetFailure(new LocText(ReviewStrings.StoreFailed, LocText.Literal(exception.Message)));
+            SetFailure(ReviewStrings.ReviewEditorStoreFailedText(LocText.Literal(exception.Message)));
             return false;
         }
         finally
@@ -159,7 +159,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         catch (Exception exception) when (IsStoreFailure(exception))
         {
             AppLogs.Review.ZLogWarning($"loading drafts failed: {exception.Message}");
-            SetFailure(new LocText(ReviewStrings.StoreFailed, LocText.Literal(exception.Message)));
+            SetFailure(ReviewStrings.ReviewEditorStoreFailedText(LocText.Literal(exception.Message)));
         }
         finally
         {
@@ -273,7 +273,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         catch (Exception exception) when (IsStoreFailure(exception))
         {
             AppLogs.Review.ZLogWarning($"restoring drafts failed: {exception.Message}");
-            SetMessage(new LocText(ReviewStrings.RestoreFailed, LocText.Literal(exception.Message)));
+            SetMessage(ReviewStrings.ReviewEditorRestoreFailedText(LocText.Literal(exception.Message)));
             return false;
         }
     }
@@ -282,7 +282,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     {
         if (await TryRestoreAsync(svc, ids).ConfigureAwait(true))
         {
-            SetMessage(new LocText(ReviewStrings.Restored));
+            SetMessage(ReviewStrings.ReviewEditorRestoredText());
         }
         svc.Changed();
         if (!disposed)
@@ -309,7 +309,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
 
     protected bool FailChanged()
     {
-        SetMessage(new LocText(ReviewStrings.ChangedDuringSave));
+        SetMessage(ReviewStrings.ReviewEditorChangedDuringSaveText());
         return false;
     }
 
@@ -319,7 +319,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         SetMessage(value);
         NotificationCenter.Current?.Notify(
             NotificationLevel.Error,
-            NotificationsStrings.EditorFailedTitle,
+            NotificationsStrings.NotificationsTitleEditorFailedText(),
             value,
             FailureNotificationKey);
     }
@@ -350,7 +350,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         catch (Exception exception)
         {
             AppLogs.Review.ZLogError(exception, $"background work failed");
-            SetFailure(new LocText(ReviewStrings.StoreFailed, LocText.Literal(exception.Message)));
+            SetFailure(ReviewStrings.ReviewEditorStoreFailedText(LocText.Literal(exception.Message)));
         }
     }
 

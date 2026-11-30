@@ -81,7 +81,7 @@ public sealed class TurnOverloadWiringTests
         Assert.Equal(1, session.Turns);
         Assert.False(session.Tab.HasAutomationBanner);
         var card = Assert.IsType<TurnCardViewModel>(session.Tab.Transcript.Current);
-        Assert.Equal(SessionStrings.TurnFailed(provider.Message).Resolve(), card.Footnote);
+        Assert.Equal(SessionStrings.TurnFailedText(provider.Message).Resolve(), card.Footnote);
     });
 
     [Fact]

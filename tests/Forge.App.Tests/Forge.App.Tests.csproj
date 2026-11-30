@@ -7,9 +7,12 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.3" />
     <PackageReference Include="Avalonia.Headless" Version="12.2.0" />
+    <!-- Drives the localization generator in memory: compile a small .resx set, run the generator, inspect the result. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Forge.App\Forge.App.csproj" />
+    <ProjectReference Include="..\..\src\Forge.Localization.Generator\Forge.Localization.Generator.csproj" />
     <ProjectReference Include="..\..\src\Forge.Scripting\Forge.Scripting.csproj" />
     <ProjectReference Include="..\..\src\Forge.ScriptRuntime\Forge.ScriptRuntime.csproj" />
   </ItemGroup>

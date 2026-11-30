@@ -23,7 +23,7 @@ internal static class InspectorComposition
         SectionViewTemplate.Register<ResourceInspectorSettingsViewModel>(static () => new ResourceInspectorSettingsSectionView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.Inspector,
-            ResourceInspectorStrings.SettingsTitleKey,
+            ResourceInspectorStrings.Keys.ResourcesSettingsTitle,
             SettingsSectionIds.InspectorOrder,
             new ResourceInspectorSettingsViewModel(composition.Preferences),
             SettingsGroups.Interface,

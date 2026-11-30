@@ -45,10 +45,10 @@ internal sealed class NotificationItemViewModel : ObservableObject
     /// <summary>The localized severity word shown above the title.</summary>
     public string LevelText => Level switch
     {
-        NotificationLevel.Success => Loc.Instance[NotificationsStrings.LevelSuccess],
-        NotificationLevel.Warning => Loc.Instance[NotificationsStrings.LevelWarning],
-        NotificationLevel.Error => Loc.Instance[NotificationsStrings.LevelError],
-        _ => Loc.Instance[NotificationsStrings.LevelInfo],
+        NotificationLevel.Success => NotificationsStrings.NotificationsLevelSuccess,
+        NotificationLevel.Warning => NotificationsStrings.NotificationsLevelWarning,
+        NotificationLevel.Error => NotificationsStrings.NotificationsLevelError,
+        _ => NotificationsStrings.NotificationsLevelInfo,
     };
 
     public bool IsInfo => Level == NotificationLevel.Info;

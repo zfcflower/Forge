@@ -318,7 +318,7 @@ internal static class TurnMetricsRowFactory
     {
         if (error is { IsEmpty: false } failure)
         {
-            return failure.Equals(SessionStrings.Stopped) ? TurnMetricStatus.Stopped : TurnMetricStatus.Failed;
+            return failure.Equals(SessionStrings.SessionStoppedText()) ? TurnMetricStatus.Stopped : TurnMetricStatus.Failed;
         }
 
         return string.IsNullOrEmpty(rootFailure) ? TurnMetricStatus.Completed : TurnMetricStatus.Failed;

@@ -316,7 +316,7 @@ internal sealed class ConnectedProvider
         {
             if (string.IsNullOrWhiteSpace(Definition.BaseUrl))
             {
-                return ProviderStatus.Error(ProviderStrings.NoBaseUrlText());
+                return ProviderStatus.Error(ProviderStrings.ProvidersStatusNoBaseUrlText());
             }
 
             return Definition.CredentialKind switch
@@ -326,27 +326,27 @@ internal sealed class ConnectedProvider
                         ? ProviderStrings.ReadyEnvironmentText(Definition.EnvironmentVariable!)
                         : ProviderStrings.StoredKeyReadyText())
                     : ProviderStatus.NeedsKey(string.IsNullOrWhiteSpace(Definition.EnvironmentVariable)
-                        ? ProviderStrings.NeedsKeyNoVariableText()
-                        : ProviderStrings.NeedsKeyVariableText(Definition.EnvironmentVariable!)),
+                        ? ProviderStrings.ProvidersStatusNeedsKeyText()
+                        : ProviderStrings.ProvidersStatusNeedsKeyVariableText(Definition.EnvironmentVariable!)),
                 ProviderCredentialKind.ClaudeSubscription => credentials.HasClaudeLogin()
                     ? ProviderStatus.Ready(credentials.ClaudeLoginSummary())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.ClaudeSignInRequiredText()),
+                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusClaudeSignInText()),
                 ProviderCredentialKind.GitHubCopilot => credentials.HasCopilotLogin(Id)
-                    ? ProviderStatus.Ready(ProviderStrings.CopilotSignedInText())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.CopilotSignInRequiredText()),
+                    ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusCopilotText())
+                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusCopilotSignInText()),
                 ProviderCredentialKind.KimiCode => credentials.HasKimiLogin(Id)
-                    ? ProviderStatus.Ready(ProviderStrings.KimiSignedInText())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.KimiSignInRequiredText()),
+                    ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusKimiText())
+                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusKimiSignInText()),
                 ProviderCredentialKind.XAiSubscription => credentials.HasXAiLogin(Id)
-                    ? ProviderStatus.Ready(ProviderStrings.XAiSignedInText())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.XAiSignInRequiredText()),
+                    ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusXaiText())
+                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusXaiSignInText()),
                 ProviderCredentialKind.MetaSubscription => credentials.HasMetaLogin(Id)
-                    ? ProviderStatus.Ready(ProviderStrings.MetaSignedInText())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.MetaSignInRequiredText()),
+                    ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusMetaText())
+                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusMetaSignInText()),
                 ProviderCredentialKind.ChatGptSubscription => credentials.HasChatGptLogin(Id)
-                    ? ProviderStatus.Ready(ProviderStrings.ChatGptSignedInText())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.ChatGptSignInRequiredText()),
-                _ => ProviderStatus.Error(ProviderStrings.NoCredentialText()),
+                    ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusChatGptText())
+                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusChatGptSignInText()),
+                _ => ProviderStatus.Error(ProviderStrings.ProvidersStatusNoCredentialText()),
             };
         }
     }
@@ -430,7 +430,7 @@ internal sealed class ConnectedProvider
                 var key = ResolveApiKey();
                 return key is { Length: > 0 }
                     ? Build(key)
-                    : Missing(ProviderStrings.NeedsKeyNoVariableText());
+                    : Missing(ProviderStrings.ProvidersStatusNeedsKeyText());
 
             case ProviderCredentialKind.ClaudeSubscription:
             case ProviderCredentialKind.GitHubCopilot:
@@ -448,7 +448,7 @@ internal sealed class ConnectedProvider
                         new RetryMiddleware(ProviderRateLimiter.Shared)));
 
             default:
-                return Missing(ProviderStrings.NoCredentialText());
+                return Missing(ProviderStrings.ProvidersStatusNoCredentialText());
         }
 
         IChatProvider Build(string apiKey) => ChatProviderPipeline.Build(
@@ -684,8 +684,8 @@ internal sealed class ProviderCatalog
                                   string.Equals(provider.Id, defaultId, StringComparison.Ordinal)) ??
                               providers.FirstOrDefault();
         var status = defaultProvider is null
-            ? ProviderStrings.SectionMissingText()
-            : ProviderStrings.StoreReady(defaultProvider.DisplayName + " · " + defaultProvider.DefaultModel);
+            ? ProviderStrings.ProvidersStoreSectionMissingText()
+            : ProviderStrings.ProvidersStoreReadyText(defaultProvider.DisplayName + " · " + defaultProvider.DefaultModel);
         return new ProviderCatalog(providers, defaultProvider, status, sharedCache, options);
     }
 
@@ -830,5 +830,5 @@ internal sealed class ProviderCatalog
     }
 
     private static IChatProvider MissingCredentialProviderForNoProvider() =>
-        new MissingCredentialProvider("unconfigured", ProviderStrings.SectionMissingText());
+        new MissingCredentialProvider("unconfigured", ProviderStrings.ProvidersStoreSectionMissingText());
 }

@@ -68,7 +68,7 @@ internal abstract class FilePreviewViewModel : ObservableObject
     }
 
     /// <summary>The file's size for captions and cards, grouped with the byte unit.</summary>
-    protected static string SizeText(long bytes) => PreviewStrings.ByteSize(TextFormat.Number(bytes));
+    protected static string SizeText(long bytes) => PreviewStrings.FilesPreviewSize(TextFormat.Number(bytes));
 
     protected void SetNotice(LocText value)
     {

@@ -162,12 +162,12 @@ public partial class PlanPanelView : UserControl
             var file = await top.StorageProvider.SaveFilePickerAsync(
                 new FilePickerSaveOptions
                 {
-                    Title = Loc.Instance[PlanStrings.ExportTitle],
+                    Title = PlanStrings.PlanExportTitle,
                     SuggestedFileName = panel.SuggestedExportName,
                     DefaultExtension = "md",
                     FileTypeChoices =
                     [
-                        new FilePickerFileType(Loc.Instance[PlanStrings.ExportFileType]) { Patterns = ["*.md"] },
+                        new FilePickerFileType(PlanStrings.PlanExportFileType) { Patterns = ["*.md"] },
                     ],
                 });
             if (file?.TryGetLocalPath() is not { Length: > 0 } path)

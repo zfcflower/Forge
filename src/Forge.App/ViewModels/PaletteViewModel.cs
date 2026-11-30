@@ -61,11 +61,11 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         itemsView = new ReadOnlyObservableCollection<PaletteItem>(new ObservableCollection<PaletteItem>());
 
         CloseCommand = new RelayCommand(Close);
-        sources.Add(new PaletteSourceOption(PaletteSource.Files, PaletteStrings.SourceFiles, KeymapActionIds.OpenFilePalette));
-        sources.Add(new PaletteSourceOption(PaletteSource.Content, PaletteStrings.SourceContent, KeymapActionIds.OpenSearchPalette));
-        sources.Add(new PaletteSourceOption(PaletteSource.Sessions, PaletteStrings.SourceSessions, null));
-        sources.Add(new PaletteSourceOption(PaletteSource.Commands, PaletteStrings.SourceCommands, KeymapActionIds.OpenCommandPalette));
-        sources.Add(new PaletteSourceOption(PaletteSource.Symbols, PaletteStrings.SourceSymbols, null));
+        sources.Add(new PaletteSourceOption(PaletteSource.Files, PaletteStrings.Keys.PaletteSourceFiles, KeymapActionIds.OpenFilePalette));
+        sources.Add(new PaletteSourceOption(PaletteSource.Content, PaletteStrings.Keys.PaletteSourceContent, KeymapActionIds.OpenSearchPalette));
+        sources.Add(new PaletteSourceOption(PaletteSource.Sessions, PaletteStrings.Keys.PaletteSourceSessions, null));
+        sources.Add(new PaletteSourceOption(PaletteSource.Commands, PaletteStrings.Keys.PaletteSourceCommands, KeymapActionIds.OpenCommandPalette));
+        sources.Add(new PaletteSourceOption(PaletteSource.Symbols, PaletteStrings.Keys.PaletteSourceSymbols, null));
         selectedSource = sources[0];
 
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -156,11 +156,11 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
 
     public string Placeholder => Loc.Instance[source switch
     {
-        PaletteSource.Content => PaletteStrings.PlaceholderContent,
-        PaletteSource.Sessions => PaletteStrings.PlaceholderSessions,
-        PaletteSource.Commands => PaletteStrings.PlaceholderCommands,
-        PaletteSource.Symbols => PaletteStrings.PlaceholderSymbols,
-        _ => PaletteStrings.PlaceholderFiles,
+        PaletteSource.Content => PaletteStrings.Keys.PalettePlaceholderContent,
+        PaletteSource.Sessions => PaletteStrings.Keys.PalettePlaceholderSessions,
+        PaletteSource.Commands => PaletteStrings.Keys.PalettePlaceholderCommands,
+        PaletteSource.Symbols => PaletteStrings.Keys.PalettePlaceholderSymbols,
+        _ => PaletteStrings.Keys.PalettePlaceholderFiles,
     }];
 
     /// <summary>
@@ -168,14 +168,14 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
     /// a source is still being read it says so, instead of claiming that a workspace it has not listed yet has no match.
     /// </summary>
     public string EmptyText => isLoadingSnapshot && rows.Count == 0
-        ? Loc.Instance[PaletteStrings.StatusLoading]
+        ? PaletteStrings.PaletteStatusLoading
         : Loc.Instance[source switch
         {
-            PaletteSource.Content => effectiveQuery.Length == 0 ? PaletteStrings.EmptyContentQuery : PaletteStrings.EmptyContent,
-            PaletteSource.Sessions => PaletteStrings.EmptySessions,
-            PaletteSource.Commands => PaletteStrings.EmptyCommands,
-            PaletteSource.Symbols => PaletteStrings.EmptySymbols,
-            _ => PaletteStrings.EmptyFiles,
+            PaletteSource.Content => effectiveQuery.Length == 0 ? PaletteStrings.Keys.PaletteEmptyContentQuery : PaletteStrings.Keys.PaletteEmptyContent,
+            PaletteSource.Sessions => PaletteStrings.Keys.PaletteEmptySessions,
+            PaletteSource.Commands => PaletteStrings.Keys.PaletteEmptyCommands,
+            PaletteSource.Symbols => PaletteStrings.Keys.PaletteEmptySymbols,
+            _ => PaletteStrings.Keys.PaletteEmptyFiles,
         }];
 
     /// <summary>The line under the list: a search in progress, a failure, the truncation note, or the workspace.</summary>
@@ -185,7 +185,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         {
             if (isSearching)
             {
-                return Loc.Instance[PaletteStrings.StatusSearching];
+                return PaletteStrings.PaletteStatusSearching;
             }
 
             if (statusProblem.Length > 0)
@@ -195,13 +195,11 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
 
             if (isTruncated)
             {
-                return Loc.Instance.Format(
-                    PaletteStrings.StatusTruncated,
-                    TextFormat.Number(PaletteQuery.ClampLimit(preferences.PalettePerSourceLimit)));
+                return PaletteStrings.PaletteStatusTruncated(                    TextFormat.Number(PaletteQuery.ClampLimit(preferences.PalettePerSourceLimit)));
             }
 
             return source == PaletteSource.Symbols && symbols.Document.Length > 0
-                ? Loc.Instance.Format(PaletteStrings.StatusSymbolDocument, symbols.Document)
+                ? PaletteStrings.PaletteStatusSymbolDocument(symbols.Document)
                 : host.WorkspaceLabel;
         }
     }

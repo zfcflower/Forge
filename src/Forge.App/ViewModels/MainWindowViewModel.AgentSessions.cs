@@ -73,14 +73,14 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.OpenFailed(exception.Message)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionOpenFailed(exception.Message)));
             AppLogs.Session.ZLogWarning($"agent session refused: {exception.Message}");
             return;
         }
 
         if (current is null || current.Status != SessionStatus.Active)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.RootNotActive(root.Title)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionRootNotActive(root.Title)));
             return;
         }
 
@@ -92,7 +92,7 @@ internal sealed partial class MainWindowViewModel
         }
         catch (ObjectDisposedException)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.OpenFailed(root.Title)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionOpenFailed(root.Title)));
             return;
         }
 
@@ -163,7 +163,7 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.OpenFailed(exception.Message)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionOpenFailed(exception.Message)));
             return;
         }
 
@@ -184,14 +184,14 @@ internal sealed partial class MainWindowViewModel
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.OpenFailed(exception.Message)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionOpenFailed(exception.Message)));
             return;
         }
 
         if (root is null)
         {
             // A child whose parent row is gone has nothing to name or replay it under.
-            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.RootNotActive(rootId)));
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionRootNotActive(rootId)));
             return;
         }
 
@@ -511,7 +511,7 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        var typed = await PromptTextAsync(ProjectStrings.RenameSessionTitle, session.AgentSessionName).ConfigureAwait(true);
+        var typed = await PromptTextAsync(ProjectStrings.ProjectRenameSessionTitle, session.AgentSessionName).ConfigureAwait(true);
         var title = typed?.Trim();
         if (string.IsNullOrEmpty(title) || string.Equals(title, session.AgentSessionName, StringComparison.Ordinal))
         {

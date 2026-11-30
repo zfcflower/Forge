@@ -450,7 +450,7 @@ internal sealed class StepCommitter : IStepCommitter
             // No cancellation token: the commit is already recorded, and a turn that is cancelled a moment later must not be
             // the reason the review it asked for never arrives.
             await messenger
-                .HandAsync(item.SessionId, BuildReviewRequest(item), new LocText(GitStrings.HandOffReviewOrigin))
+                .HandAsync(item.SessionId, BuildReviewRequest(item), GitStrings.GitHandOffReviewOriginText())
                 .ConfigureAwait(false);
         }
         catch (Exception exception) when (IsExpected(exception))
@@ -458,7 +458,7 @@ internal sealed class StepCommitter : IStepCommitter
             AppLogs.StepCommit.ZLogWarning($"could not hand the review of step '{item.Id}' to its session: {exception.Message}");
             notifications.Notify(
                 NotificationLevel.Warning,
-                new LocText(GitStrings.NotificationReviewHandOffFailed),
+                GitStrings.GitTitleReviewHandOffFailedText(),
                 LocText.Literal(exception.Message),
                 "step-review:" + item.Id);
         }
@@ -550,7 +550,7 @@ internal sealed class StepCommitter : IStepCommitter
         // looking at another session, so it is announced too.
         notifications.Notify(
             NotificationLevel.Error,
-            NotificationsStrings.StepCommitFailedTitle,
+            NotificationsStrings.NotificationsTitleStepCommitFailedText(),
             LocText.Literal(reason),
             "step-commit:" + item.Id);
         return new StepCommitResult(StepCommitOutcome.Failed, null, reason);

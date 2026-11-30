@@ -289,8 +289,8 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
             await queue.EnqueueAsync(card, ct).ConfigureAwait(false);
             notifications.Notify(
                 NotificationLevel.Warning,
-                NotificationsStrings.ApprovalWaitingTitle,
-                NotificationsStrings.ApprovalWaiting(cardTitle, request.ToolName),
+                NotificationsStrings.NotificationsTitleApprovalText(),
+                NotificationsStrings.NotificationsBodyApprovalText(cardTitle, request.ToolName),
                 "approval:" + card.Id);
             try
             {

@@ -117,7 +117,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>"#12".</summary>
-    public string NumberText => Loc.Instance.Format(ChecksStrings.Number, pullRequestNumber);
+    public string NumberText => ChecksStrings.ChecksNumber(pullRequestNumber);
 
     public bool HasPullRequestUrl => pullRequestUrl.Length > 0;
 
@@ -150,14 +150,12 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
             }
 
             var merge = current.MergeState;
-            var mergeText = Loc.Instance.Format(
-                ChecksStrings.DetailMergeState,
-                merge.MergeStateStatusText.Length > 0 ? merge.MergeStateStatusText : TextFormat.None);
+            var mergeText = ChecksStrings.ChecksDetailMergeState(                merge.MergeStateStatusText.Length > 0 ? merge.MergeStateStatusText : TextFormat.None);
             var review = merge.ReviewDecisionText.Length > 0
-                ? Loc.Instance.Format(ChecksStrings.DetailReview, merge.ReviewDecisionText)
+                ? ChecksStrings.ChecksDetailReview(merge.ReviewDecisionText)
                 : string.Empty;
             return review.Length > 0
-                ? mergeText + Loc.Instance[ChecksStrings.CountSeparator] + review
+                ? mergeText + ChecksStrings.ChecksCountSeparator + review
                 : mergeText;
         }
     }
@@ -165,20 +163,20 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     /// <summary>The verdict line: what the latest reading means for merging, or why it is not decided yet.</summary>
     public string VerdictText => outcome switch
     {
-        PrWaitOutcome.Ready => Loc.Instance[ChecksStrings.VerdictReady],
-        PrWaitOutcome.ReadyWithHooks => Loc.Instance[ChecksStrings.VerdictReadyWithHooks],
-        PrWaitOutcome.ChecksFailed => Loc.Instance[ChecksStrings.VerdictFailed],
-        PrWaitOutcome.Behind => Loc.Instance[ChecksStrings.VerdictBehind],
-        PrWaitOutcome.Dirty => Loc.Instance[ChecksStrings.VerdictDirty],
-        PrWaitOutcome.Blocked => Loc.Instance[ChecksStrings.VerdictBlocked],
-        PrWaitOutcome.Unstable => Loc.Instance[ChecksStrings.VerdictUnstable],
-        PrWaitOutcome.Draft => Loc.Instance[ChecksStrings.VerdictDraft],
-        PrWaitOutcome.NoCi => Loc.Instance[ChecksStrings.VerdictNoCi],
-        PrWaitOutcome.NotOpen => Loc.Instance[ChecksStrings.VerdictNotOpen],
+        PrWaitOutcome.Ready => ChecksStrings.ChecksVerdictReady,
+        PrWaitOutcome.ReadyWithHooks => ChecksStrings.ChecksVerdictReadyWithHooks,
+        PrWaitOutcome.ChecksFailed => ChecksStrings.ChecksVerdictFailed,
+        PrWaitOutcome.Behind => ChecksStrings.ChecksVerdictBehind,
+        PrWaitOutcome.Dirty => ChecksStrings.ChecksVerdictDirty,
+        PrWaitOutcome.Blocked => ChecksStrings.ChecksVerdictBlocked,
+        PrWaitOutcome.Unstable => ChecksStrings.ChecksVerdictUnstable,
+        PrWaitOutcome.Draft => ChecksStrings.ChecksVerdictDraft,
+        PrWaitOutcome.NoCi => ChecksStrings.ChecksVerdictNoCi,
+        PrWaitOutcome.NotOpen => ChecksStrings.ChecksVerdictNotOpen,
         PrWaitOutcome.Failed or PrWaitOutcome.TimedOut =>
-            Loc.Instance.Format(ChecksStrings.ReadFailed, problem.Length > 0 ? problem : TextFormat.None),
-        null => hasRead ? Loc.Instance[ChecksStrings.VerdictWaiting] : Loc.Instance[ChecksStrings.VerdictUnknown],
-        _ => Loc.Instance[ChecksStrings.VerdictUnknown],
+            ChecksStrings.ChecksReadFailed(problem.Length > 0 ? problem : TextFormat.None),
+        null => hasRead ? ChecksStrings.ChecksVerdictWaiting : ChecksStrings.ChecksVerdictUnknown,
+        _ => ChecksStrings.ChecksVerdictUnknown,
     };
 
     /// <summary>Everything passed and nothing else is in the way.</summary>
@@ -208,26 +206,26 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
             var pending = current.PendingChecks.Count;
             var skipped = current.SkippedCount;
             var passed = current.PassedCount - skipped;
-            var separator = Loc.Instance[ChecksStrings.CountSeparator];
+            var separator = ChecksStrings.ChecksCountSeparator;
             var parts = new List<string>(4);
             if (passed > 0)
             {
-                parts.Add(Loc.Instance.Format(ChecksStrings.CountPassed, TextFormat.Number(passed)));
+                parts.Add(ChecksStrings.ChecksCountPassed(TextFormat.Number(passed)));
             }
 
             if (failed > 0)
             {
-                parts.Add(Loc.Instance.Format(ChecksStrings.CountFailed, TextFormat.Number(failed)));
+                parts.Add(ChecksStrings.ChecksCountFailed(TextFormat.Number(failed)));
             }
 
             if (pending > 0)
             {
-                parts.Add(Loc.Instance.Format(ChecksStrings.CountPending, TextFormat.Number(pending)));
+                parts.Add(ChecksStrings.ChecksCountPending(TextFormat.Number(pending)));
             }
 
             if (skipped > 0)
             {
-                parts.Add(Loc.Instance.Format(ChecksStrings.CountSkipped, TextFormat.Number(skipped)));
+                parts.Add(ChecksStrings.ChecksCountSkipped(TextFormat.Number(skipped)));
             }
 
             return string.Join(separator, parts);
@@ -242,13 +240,13 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     public bool HasProblem => problem.Length > 0;
 
     /// <summary>The empty state's headline: a successful read found no checks.</summary>
-    public string EmptyTitleText => Loc.Instance[ChecksStrings.EmptyTitle];
+    public string EmptyTitleText => ChecksStrings.ChecksEmptyTitle;
 
-    public string EmptyBodyText => Loc.Instance[ChecksStrings.EmptyBody];
+    public string EmptyBodyText => ChecksStrings.ChecksEmptyBody;
 
     /// <summary>"读取于 12:30:45" of the latest successful read.</summary>
     public string LastReadText => observation is { } reading
-        ? Loc.Instance.Format(ChecksStrings.ReadAt, TextFormat.Clock(reading.ObservedAt))
+        ? ChecksStrings.ChecksReadAt(TextFormat.Clock(reading.ObservedAt))
         : string.Empty;
 
     public bool HasLastRead => observation is not null;
@@ -372,9 +370,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
                     {
                         if (generation == watchGeneration)
                         {
-                            SetStatus(Loc.Instance.Format(
-                                ChecksStrings.WaitTimeout,
-                                TextFormat.Number((long)settings.MaxWait.TotalMinutes)));
+                            SetStatus(ChecksStrings.ChecksReadTimeout(                                TextFormat.Number((long)settings.MaxWait.TotalMinutes)));
                         }
                     });
                     return;
@@ -503,7 +499,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     {
         if (check.JobId is not { } job)
         {
-            return new PrChecksJobLog(check, string.Empty, false, Loc.Instance[ChecksStrings.LogNone]);
+            return new PrChecksJobLog(check, string.Empty, false, ChecksStrings.ChecksLogNone);
         }
 
         var log = await platform.GetFailedJobLogAsync(workingDirectory, check.RunId, job, ct).ConfigureAwait(true);
@@ -524,13 +520,13 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     {
         if (observation is not { } reading)
         {
-            SetStatus(Loc.Instance[ChecksStrings.FixNothing]);
+            SetStatus(ChecksStrings.ChecksFixNothing);
             return;
         }
 
         if (handToAgent is null)
         {
-            SetStatus(Loc.Instance[ChecksStrings.FixNoSession]);
+            SetStatus(ChecksStrings.ChecksFixNoSession);
             return;
         }
 
@@ -550,9 +546,9 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
         var handed = await handToAgent(message).ConfigureAwait(true);
         SetStatus(Loc.Instance[handed switch
         {
-            ChecksHandOff.Ran => ChecksStrings.FixSent,
-            ChecksHandOff.Queued => ChecksStrings.FixQueued,
-            _ => ChecksStrings.FixNoSession,
+            ChecksHandOff.Ran => ChecksStrings.Keys.ChecksFixSent,
+            ChecksHandOff.Queued => ChecksStrings.Keys.ChecksFixQueued,
+            _ => ChecksStrings.Keys.ChecksFixNoSession,
         }]);
     }
 
@@ -567,8 +563,8 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
         }
 
         SetStatus(marked.Success
-            ? Loc.Instance[ChecksStrings.MarkReadyDone]
-            : Loc.Instance.Format(ChecksStrings.MarkReadyFailed, marked.Status.Message));
+            ? ChecksStrings.ChecksMarkReadyDone
+            : ChecksStrings.ChecksMarkReadyFailed(marked.Status.Message));
         if (marked.Success)
         {
             await RestartAsync().ConfigureAwait(true);
@@ -612,7 +608,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     {
         if (!disposed)
         {
-            SetStatus(Loc.Instance.Format(ChecksStrings.ActionFailed, exception.Message));
+            SetStatus(ChecksStrings.ChecksActionFailed(exception.Message));
         }
     }
 
@@ -700,12 +696,12 @@ internal sealed class ChecksRowViewModel : NotifyingObject
     /// <summary>The bucket the state falls in, in the user's language.</summary>
     public string BucketText => Loc.Instance[check.Bucket switch
     {
-        PrCheckBucket.Pass => ChecksStrings.BucketPass,
-        PrCheckBucket.Fail => ChecksStrings.BucketFail,
-        PrCheckBucket.Pending => ChecksStrings.BucketPending,
-        PrCheckBucket.Skipping => ChecksStrings.BucketSkipped,
-        PrCheckBucket.Cancel => ChecksStrings.BucketCancelled,
-        _ => ChecksStrings.BucketUnknown,
+        PrCheckBucket.Pass => ChecksStrings.Keys.ChecksBucketPass,
+        PrCheckBucket.Fail => ChecksStrings.Keys.ChecksBucketFail,
+        PrCheckBucket.Pending => ChecksStrings.Keys.ChecksBucketPending,
+        PrCheckBucket.Skipping => ChecksStrings.Keys.ChecksBucketSkipped,
+        PrCheckBucket.Cancel => ChecksStrings.Keys.ChecksBucketCancelled,
+        _ => ChecksStrings.Keys.ChecksBucketUnknown,
     }];
 
     public bool IsFailing => check.Bucket is PrCheckBucket.Fail or PrCheckBucket.Cancel;
@@ -748,7 +744,7 @@ internal sealed class ChecksRowViewModel : NotifyingObject
     /// <summary>The platform cut the log at its capture limit, or the configured tail did.</summary>
     public bool IsLogCut => logCut;
 
-    public string ToggleLogLabel => Loc.Instance[isLogOpen ? ChecksStrings.ButtonHideLog : ChecksStrings.ButtonLog];
+    public string ToggleLogLabel => isLogOpen ? ChecksStrings.ChecksButtonHideLog : ChecksStrings.ChecksButtonLog;
 
     /// <summary>Reads the log and expands it; expands or collapses an already-read one without a platform call.</summary>
     public AsyncRelayCommand ToggleLogCommand { get; }
@@ -805,7 +801,7 @@ internal sealed class ChecksRowViewModel : NotifyingObject
 
         if (!HasLog)
         {
-            logProblem = Loc.Instance[ChecksStrings.LogNone];
+            logProblem = ChecksStrings.ChecksLogNone;
             isLogOpen = true;
             RaiseLog();
             return;
@@ -818,7 +814,7 @@ internal sealed class ChecksRowViewModel : NotifyingObject
             var result = await loadLog(this, CancellationToken.None).ConfigureAwait(true);
             logTail = result.Tail;
             logProblem = result.Error is { Length: > 0 } error
-                ? Loc.Instance.Format(ChecksStrings.LogFailed, error)
+                ? ChecksStrings.ChecksLogFailed(error)
                 : string.Empty;
             logCut = result.Truncated;
             isLogOpen = true;
@@ -833,7 +829,7 @@ internal sealed class ChecksRowViewModel : NotifyingObject
     /// <summary>A log read that threw (not a cancellation, which the command swallows): shown as the row's log problem.</summary>
     private void OnLogFailure(Exception exception)
     {
-        logProblem = Loc.Instance.Format(ChecksStrings.LogFailed, exception.Message);
+        logProblem = ChecksStrings.ChecksLogFailed(exception.Message);
         isLogOpen = true;
         RaiseLog();
     }

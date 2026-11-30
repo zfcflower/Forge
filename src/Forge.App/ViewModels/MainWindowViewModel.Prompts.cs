@@ -69,16 +69,16 @@ internal sealed partial class MainWindowViewModel
         {
             composition.Notifications.Notify(
                 NotificationLevel.Info,
-                SessionStrings.PromptsReloadSkippedTitle,
-                SessionStrings.PromptsReloadSkipped,
+                SessionStrings.SessionPromptsReloadSkippedTitleText(),
+                SessionStrings.SessionPromptsReloadSkippedText(),
                 "prompts-reload-skipped:" + session.SessionId);
             return;
         }
 
         composition.Notifications.Notify(
             NotificationLevel.Success,
-            SessionStrings.PromptsReloadedTitle,
-            SessionStrings.PromptsReloaded,
+            SessionStrings.SessionPromptsReloadedTitleText(),
+            SessionStrings.SessionPromptsReloadedText(),
             "prompts-reloaded:" + session.SessionId);
     }
 }

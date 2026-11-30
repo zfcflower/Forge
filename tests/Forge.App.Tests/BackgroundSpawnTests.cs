@@ -228,7 +228,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 Assert.StartsWith(SessionReplies.Marker, receipt.Text, StringComparison.Ordinal);
                 Assert.Contains("状态:已停止", receipt.Text, StringComparison.Ordinal);
                 Assert.DoesNotContain("原因未知", receipt.Text, StringComparison.Ordinal);
-                Assert.Contains(SessionStrings.SubAgentStoppedByUser, receipt.Text, StringComparison.Ordinal);
+                Assert.Contains(SessionStrings.SubagentStoppedByUser, receipt.Text, StringComparison.Ordinal);
             }
             finally
             {

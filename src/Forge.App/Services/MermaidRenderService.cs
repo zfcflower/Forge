@@ -109,7 +109,7 @@ internal sealed class MermaidPicture
         Svg = svg;
         if (owner.Picture is null)
         {
-            throw new InvalidOperationException(Loc.Instance[MermaidStrings.EmptyPicture]);
+            throw new InvalidOperationException(MermaidStrings.MermaidEmptyPicture);
         }
     }
 
@@ -267,13 +267,13 @@ internal sealed partial class MermaidRenderService
         // Svg.Skia (whose loaders could resolve it), and the diagram fails instead of fetching.
         if (HasExternalReference(concrete))
         {
-            return MermaidRenderResult.Failed(MermaidRenderFailure.Internal, Loc.Instance[MermaidStrings.ExternalReference]);
+            return MermaidRenderResult.Failed(MermaidRenderFailure.Internal, MermaidStrings.MermaidExternalReference);
         }
 
         var skSvg = SKSvg.CreateFromSvg(concrete);
         if (skSvg.Picture is not { } picture || !(picture.CullRect.Width > 0) || !(picture.CullRect.Height > 0))
         {
-            return MermaidRenderResult.Failed(MermaidRenderFailure.Internal, Loc.Instance[MermaidStrings.EmptyPicture]);
+            return MermaidRenderResult.Failed(MermaidRenderFailure.Internal, MermaidStrings.MermaidEmptyPicture);
         }
 
         return MermaidRenderResult.Rendered(new MermaidPicture(skSvg, concrete));

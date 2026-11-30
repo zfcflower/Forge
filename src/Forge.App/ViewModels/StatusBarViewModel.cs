@@ -17,7 +17,7 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
 {
     private readonly IApprovalCounter? approvals;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
-    private string hostStateKey = ShellStrings.HostStartingKey;
+    private string hostStateKey = ShellStrings.Keys.StatusHostStarting;
     private LocText hostDetail;
     private LocText providerStatus;
     private int? mcpConfigured;
@@ -94,20 +94,20 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
     }
 
     public string PluginsText => pluginCount is { } plugins && toolCount is { } tools
-        ? ShellStrings.Plugins(plugins, tools)
-        : ShellStrings.PluginsUnknown;
+        ? ShellStrings.StatusPlugins(TextFormat.Number(plugins), TextFormat.Number(tools))
+        : ShellStrings.StatusPluginsUnknown;
 
     public string ProviderText => providerStatus.IsEmpty
-        ? ShellStrings.ProviderUnknown
-        : ShellStrings.ProviderText(providerStatus);
+        ? ShellStrings.StatusProviderUnknown
+        : ShellStrings.StatusProvider(providerStatus);
 
     public string McpText => mcpConfigured is { } configured
-        ? mcpReady is { } ready ? ShellStrings.McpState(configured, ready) : ShellStrings.Mcp(configured)
-        : ShellStrings.McpNone;
+        ? mcpReady is { } ready ? ShellStrings.StatusMcpState(TextFormat.Number(configured), TextFormat.Number(ready)) : ShellStrings.Mcp(configured)
+        : ShellStrings.StatusMcpNone;
 
     public string ApprovalsText => approvalCount is { } count
         ? ShellStrings.Approvals(count)
-        : ShellStrings.ApprovalsUnknown;
+        : ShellStrings.StatusApprovalsUnknown;
 
     public string WorkspaceText { get; }
 
@@ -148,10 +148,10 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         IsHostFailed = status == HostStatus.Failed;
         hostStateKey = status switch
         {
-            HostStatus.Running => ShellStrings.HostRunningKey,
-            HostStatus.Starting => ShellStrings.HostStartingKey,
-            HostStatus.Failed => ShellStrings.HostFailedKey,
-            _ => ShellStrings.HostStoppedKey,
+            HostStatus.Running => ShellStrings.Keys.StatusHostRunning,
+            HostStatus.Starting => ShellStrings.Keys.StatusHostStarting,
+            HostStatus.Failed => ShellStrings.Keys.StatusHostFailed,
+            _ => ShellStrings.Keys.StatusHostStopped,
         };
 
         hostDetail = detail is { IsEmpty: false } text && !string.IsNullOrWhiteSpace(text.Resolve()) ? text : default;
@@ -179,7 +179,7 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
     {
         if (processId is { } id && IsHostRunning)
         {
-            SetDetail(new LocText(ShellStrings.ProcessIdKey, TextFormat.Id(id)));
+            SetDetail(ShellStrings.StatusProcessIdText(TextFormat.Id(id)));
         }
     }
 

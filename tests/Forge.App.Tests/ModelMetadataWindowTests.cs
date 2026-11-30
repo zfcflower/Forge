@@ -607,7 +607,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
             Assert.Contains("inherited", line.Classes);
             Assert.Same(Resource(win, "TextSecondaryBrush"), Display(cell).Foreground);
             Assert.Same(Resource(win, "TiffanyTintBrush"), line.Background);
-            Assert.Equal(ProviderStrings.MetadataSourceServerText().Resolve(), row.ContextWindowTooltip);
+            Assert.Equal(ProviderStrings.ProvidersMetaSourceServerText().Resolve(), row.ContextWindowTooltip);
 
             // A number of the user's own takes over the cell: full ink, the mint surface, and the section the save writes.
             row.ContextWindow = 150000;
@@ -695,7 +695,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
             var inheritedCell = Cell(table, inherited, "context");
             Assert.True(inherited.ContextWindowInherited);
             Assert.Equal("150000", Display(inheritedCell).Text);
-            Assert.Equal(ProviderStrings.MetadataSourceGlobalText().Resolve(), inherited.ContextWindowTooltip);
+            Assert.Equal(ProviderStrings.ProvidersMetaSourceGlobalText().Resolve(), inherited.ContextWindowTooltip);
             Assert.Same(Resource(win, "TiffanyTintBrush"), Line(inheritedCell).Background);
 
             // A window the user named for one model is not touched by the global one - and it wears the mint surface.
@@ -714,7 +714,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
             Assert.Null(restored.ContextWindow);
             Assert.True(restored.ContextWindowInherited);
             Assert.Equal("150000", Display(restoredCell).Text);
-            Assert.Equal(ProviderStrings.MetadataSourceGlobalText().Resolve(), restored.ContextWindowTooltip);
+            Assert.Equal(ProviderStrings.ProvidersMetaSourceGlobalText().Resolve(), restored.ContextWindowTooltip);
 
             return Task.CompletedTask;
         }

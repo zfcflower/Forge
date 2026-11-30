@@ -73,19 +73,19 @@ internal sealed partial class PaletteViewModel
             return;
         }
 
-        SetPreview(title, string.IsNullOrEmpty(text) ? Loc.Instance[PaletteStrings.PreviewEmpty] : text);
+        SetPreview(title, string.IsNullOrEmpty(text) ? PaletteStrings.PalettePreviewEmpty : text);
     }
 
     /// <summary>The heading of the preview pane: the kind of row plus what it points at.</summary>
     private static string PreviewTitleFor(PaletteItem item) => item.Kind switch
     {
-        PaletteItemKind.ContentLine => Loc.Instance[PaletteStrings.PreviewContent] + " · " +
-            Loc.Instance.Format(PaletteStrings.PreviewAroundLine, TextFormat.Number(item.Line)),
-        PaletteItemKind.Session => Loc.Instance[PaletteStrings.PreviewSession],
-        PaletteItemKind.Command => Loc.Instance[PaletteStrings.PreviewCommand],
-        PaletteItemKind.Symbol => Loc.Instance[PaletteStrings.PreviewSymbol] + " · " + item.Title,
-        PaletteItemKind.Notice => Loc.Instance[PaletteStrings.PreviewNotice],
-        _ => Loc.Instance[PaletteStrings.PreviewFile],
+        PaletteItemKind.ContentLine => PaletteStrings.PalettePreviewContent + " · " +
+            PaletteStrings.PalettePreviewAroundLine(TextFormat.Number(item.Line)),
+        PaletteItemKind.Session => PaletteStrings.PalettePreviewSession,
+        PaletteItemKind.Command => PaletteStrings.PalettePreviewCommand,
+        PaletteItemKind.Symbol => PaletteStrings.PalettePreviewSymbol + " · " + item.Title,
+        PaletteItemKind.Notice => PaletteStrings.PalettePreviewNotice,
+        _ => PaletteStrings.PalettePreviewFile,
     };
 
     /// <summary>The preview of a row that needs no file: its own fields already say everything there is to say.</summary>

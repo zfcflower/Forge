@@ -25,7 +25,7 @@
               Command="{Binding RefreshCommand}"
               Content="{Binding RefreshText}"
               AutomationProperties.AutomationId="extensions-refresh"
-              AutomationProperties.Name="{Binding [Extensions.Settings.Refresh], Source={x:Static loc:Loc.Instance}}" />
+              AutomationProperties.Name="{Binding [extensions.settings.refresh], Source={x:Static loc:Loc.Instance}}" />
     </Grid>
 
     <Border Classes="notice" IsVisible="{Binding HasUnavailableText}">
@@ -67,33 +67,33 @@
                           Margin="0,0,6,6"
                           IsVisible="{Binding CanEnable}"
                           Command="{Binding EnableCommand}"
-                          Content="{Binding [Extensions.Settings.Enable], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.enable], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-enable" />
                   <Button Classes="outline"
                           Margin="0,0,6,6"
                           IsVisible="{Binding CanDisable}"
                           Command="{Binding DisableCommand}"
-                          Content="{Binding [Extensions.Settings.Disable], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.disable], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-disable" />
                   <Button Classes="flat"
                           Margin="0,0,6,6"
                           Foreground="{DynamicResource StatusErrorBrush}"
                           IsVisible="{Binding ShowDelete}"
                           Command="{Binding DeleteCommand}"
-                          Content="{Binding [Extensions.Settings.Delete], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.delete], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-delete" />
                   <Button Classes="flat"
                           Margin="0,0,6,6"
                           Foreground="{DynamicResource StatusErrorBrush}"
                           IsVisible="{Binding ShowConfirmDelete}"
                           Command="{Binding ConfirmDeleteCommand}"
-                          Content="{Binding [Extensions.Settings.DeleteConfirm], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.deleteConfirm], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-delete-confirm" />
                   <Button Classes="outline"
                           Margin="0,0,6,6"
                           IsVisible="{Binding ShowConfirmDelete}"
                           Command="{Binding CancelDeleteCommand}"
-                          Content="{Binding [Extensions.Settings.Cancel], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.cancel], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-delete-cancel" />
                 </WrapPanel>
               </StackPanel>
@@ -103,7 +103,7 @@
       </ItemsControl>
       <TextBlock Classes="caption"
                  IsVisible="{Binding ShowInstalledEmpty}"
-                 Text="{Binding [Extensions.Settings.NoInstalled], Source={x:Static loc:Loc.Instance}}" />
+                 Text="{Binding [extensions.settings.noInstalled], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
     <!-- Repository: browse a repo.json index, install or update a package, or install a local zip. -->
@@ -114,7 +114,7 @@
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
         <TextBox Grid.Row="0"
                  Grid.Column="0"
-                 PlaceholderText="{Binding [Extensions.Settings.RepositoryUrl], Source={x:Static loc:Loc.Instance}}"
+                 PlaceholderText="{Binding [extensions.settings.repositoryUrl], Source={x:Static loc:Loc.Instance}}"
                  Text="{Binding RepositoryUrl, Mode=TwoWay}"
                  AutomationProperties.AutomationId="extensions-repository-url" />
         <Button Grid.Row="0"
@@ -130,7 +130,7 @@
                 Margin="0,4,0,0"
                 HorizontalContentAlignment="Left"
                 Click="OnInstallLocalZipClick"
-                Content="{Binding [Extensions.Settings.InstallLocalZip], Source={x:Static loc:Loc.Instance}}"
+                Content="{Binding [extensions.settings.installLocalZip], Source={x:Static loc:Loc.Instance}}"
                 AutomationProperties.AutomationId="extensions-install-local-zip" />
       </Grid>
       <Border Classes="notice error" IsVisible="{Binding HasRepositoryProblem}">
@@ -154,7 +154,7 @@
                           Margin="4,0,0,0"
                           IsVisible="{Binding IsInstalling}"
                           Command="{Binding CancelCommand}"
-                          Content="{Binding [Extensions.Settings.RepositoryCancel], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.repositoryCancel], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-repository-cancel" />
                 </Grid>
                 <TextBlock Classes="caption" Text="{Binding Title}" />
@@ -175,7 +175,7 @@
       </ItemsControl>
       <TextBlock Classes="caption"
                  IsVisible="{Binding ShowRepositoryEmpty}"
-                 Text="{Binding [Extensions.Settings.RepositoryNoPackages], Source={x:Static loc:Loc.Instance}}" />
+                 Text="{Binding [extensions.settings.repositoryNoPackages], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
     <!-- Staged drafts: each one opens the same approval card the agent would have shown. -->
@@ -192,7 +192,7 @@
                   <Button Grid.Column="2"
                           Classes="outline"
                           Command="{Binding OpenCommand}"
-                          Content="{Binding [Extensions.Settings.OpenCard], Source={x:Static loc:Loc.Instance}}"
+                          Content="{Binding [extensions.settings.openCard], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-open-card" />
                 </Grid>
                 <TextBlock Classes="caption" Text="{Binding KindText}" />
@@ -208,7 +208,7 @@
       </ItemsControl>
       <TextBlock Classes="caption"
                  IsVisible="{Binding ShowPendingEmpty}"
-                 Text="{Binding [Extensions.Settings.NoPending], Source={x:Static loc:Loc.Instance}}" />
+                 Text="{Binding [extensions.settings.noPending], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
     <!-- Remembered rules, grouped by scope, each one revocable. -->
@@ -230,7 +230,7 @@
                       <Button Grid.Column="1"
                               Classes="link"
                               Command="{Binding RevokeCommand}"
-                              Content="{Binding [Extensions.Settings.Revoke], Source={x:Static loc:Loc.Instance}}"
+                              Content="{Binding [extensions.settings.revoke], Source={x:Static loc:Loc.Instance}}"
                               AutomationProperties.AutomationId="extensions-revoke" />
                     </Grid>
                   </DataTemplate>
@@ -242,7 +242,7 @@
       </ItemsControl>
       <TextBlock Classes="caption"
                  IsVisible="{Binding ShowRulesEmpty}"
-                 Text="{Binding [Extensions.Settings.NoRules], Source={x:Static loc:Loc.Instance}}" />
+                 Text="{Binding [extensions.settings.noRules], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
   </StackPanel>
 </UserControl>

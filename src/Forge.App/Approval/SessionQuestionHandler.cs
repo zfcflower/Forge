@@ -73,8 +73,8 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
 
         notifications.Notify(
             NotificationLevel.Warning,
-            new LocText(QuestionsStrings.NotifyTitleKey),
-            new LocText(QuestionsStrings.NotifyBodyKey, cardTitle, request.Questions.Count > 0 ? request.Questions[0].Prompt : string.Empty),
+            QuestionsStrings.QuestionsNotifyTitleText(),
+            QuestionsStrings.QuestionsNotifyBodyText(cardTitle, request.Questions.Count > 0 ? request.Questions[0].Prompt : string.Empty),
             "question:" + card.Id);
         try
         {

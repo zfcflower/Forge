@@ -27,11 +27,11 @@ internal static class AutomationText
 
     public static string DisplayName(AutomationDefinition definition) => definition.Id switch
     {
-        BuiltInAutomations.QuotaResume => Loc.Instance[AutomationSettingsStrings.BuiltInQuotaResumeKey],
-        BuiltInAutomations.CiChain => Loc.Instance[AutomationSettingsStrings.BuiltInCiChainKey],
-        BuiltInAutomations.SessionWatch => Loc.Instance[AutomationSettingsStrings.BuiltInSessionWatchKey],
-        BuiltInAutomations.ModelCatalogRefresh => Loc.Instance[AutomationSettingsStrings.BuiltInModelCatalogKey],
-        BuiltInAutomations.Housekeeping => Loc.Instance[AutomationSettingsStrings.BuiltInHousekeepingKey],
+        BuiltInAutomations.QuotaResume => AutomationSettingsStrings.AutomationsSettingsBuiltinQuotaResume,
+        BuiltInAutomations.CiChain => AutomationSettingsStrings.AutomationsSettingsBuiltinCiChain,
+        BuiltInAutomations.SessionWatch => AutomationSettingsStrings.AutomationsSettingsBuiltinSessionWatch,
+        BuiltInAutomations.ModelCatalogRefresh => AutomationSettingsStrings.AutomationsSettingsBuiltinModelCatalog,
+        BuiltInAutomations.Housekeeping => AutomationSettingsStrings.AutomationsSettingsBuiltinHousekeeping,
         _ => definition.Name,
     };
 
@@ -42,13 +42,13 @@ internal static class AutomationText
 
     public static string DayName(DayOfWeek day) => Loc.Instance[day switch
     {
-        DayOfWeek.Monday => AutomationSettingsStrings.DayMondayKey,
-        DayOfWeek.Tuesday => AutomationSettingsStrings.DayTuesdayKey,
-        DayOfWeek.Wednesday => AutomationSettingsStrings.DayWednesdayKey,
-        DayOfWeek.Thursday => AutomationSettingsStrings.DayThursdayKey,
-        DayOfWeek.Friday => AutomationSettingsStrings.DayFridayKey,
-        DayOfWeek.Saturday => AutomationSettingsStrings.DaySaturdayKey,
-        _ => AutomationSettingsStrings.DaySundayKey,
+        DayOfWeek.Monday => AutomationSettingsStrings.Keys.AutomationsSettingsDayMon,
+        DayOfWeek.Tuesday => AutomationSettingsStrings.Keys.AutomationsSettingsDayTue,
+        DayOfWeek.Wednesday => AutomationSettingsStrings.Keys.AutomationsSettingsDayWed,
+        DayOfWeek.Thursday => AutomationSettingsStrings.Keys.AutomationsSettingsDayThu,
+        DayOfWeek.Friday => AutomationSettingsStrings.Keys.AutomationsSettingsDayFri,
+        DayOfWeek.Saturday => AutomationSettingsStrings.Keys.AutomationsSettingsDaySat,
+        _ => AutomationSettingsStrings.Keys.AutomationsSettingsDaySun,
     }];
 
     /// <summary>Monday first, the way a week reads in a settings page.</summary>
@@ -67,17 +67,17 @@ internal static class AutomationText
             case AutomationTriggerKind.Hourly:
                 var minute = trigger.Minute.ToString(CultureInfo.InvariantCulture);
                 return trigger.IntervalHours <= 1
-                    ? loc.Format(AutomationSettingsStrings.TriggerHourlyOneKey, minute)
-                    : loc.Format(AutomationSettingsStrings.TriggerHourlyManyKey, trigger.IntervalHours.ToString(CultureInfo.InvariantCulture), minute);
+                    ? loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsTriggerHourlyOne, minute)
+                    : loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsTriggerHourlyMany, trigger.IntervalHours.ToString(CultureInfo.InvariantCulture), minute);
             case AutomationTriggerKind.Daily:
-                return loc.Format(AutomationSettingsStrings.TriggerDailyKey, times);
+                return loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsTriggerDaily, times);
             case AutomationTriggerKind.Weekly:
                 var days = string.Join(
-                    loc[AutomationSettingsStrings.DaySeparatorKey],
+                    loc[AutomationSettingsStrings.Keys.AutomationsSettingsDaySeparator],
                     WeekOrder.Where(trigger.Days.Contains).Select(DayName));
-                return loc.Format(AutomationSettingsStrings.TriggerWeeklyKey, days, times);
+                return loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsTriggerWeekly, days, times);
             default:
-                return loc.Format(AutomationSettingsStrings.TriggerCronKey, trigger.Cron ?? string.Empty);
+                return loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsTriggerCron, trigger.Cron ?? string.Empty);
         }
     }
 
@@ -86,9 +86,9 @@ internal static class AutomationText
     {
         if (definition.Triggers.Count == 0)
         {
-            return Loc.Instance[IsEventOnly(definition.Id)
-                ? AutomationSettingsStrings.TriggerEventKey
-                : AutomationSettingsStrings.TriggerManualKey];
+            return IsEventOnly(definition.Id)
+                ? AutomationSettingsStrings.AutomationsSettingsTriggerEvent
+                : AutomationSettingsStrings.AutomationsSettingsTriggerManual;
         }
 
         return string.Join("; ", definition.Triggers.Select(Summarize));
@@ -96,22 +96,22 @@ internal static class AutomationText
 
     public static string Status(AutomationRunStatus status) => Loc.Instance[status switch
     {
-        AutomationRunStatus.Running => AutomationSettingsStrings.StatusRunningKey,
-        AutomationRunStatus.WaitingIdle => AutomationSettingsStrings.StatusWaitingIdleKey,
-        AutomationRunStatus.WaitingQuota => AutomationSettingsStrings.StatusWaitingQuotaKey,
-        AutomationRunStatus.Completed => AutomationSettingsStrings.StatusCompletedKey,
-        AutomationRunStatus.Failed => AutomationSettingsStrings.StatusFailedKey,
-        AutomationRunStatus.Cancelled => AutomationSettingsStrings.StatusCancelledKey,
-        AutomationRunStatus.Interrupted => AutomationSettingsStrings.StatusInterruptedKey,
-        _ => AutomationSettingsStrings.StatusSkippedKey,
+        AutomationRunStatus.Running => AutomationSettingsStrings.Keys.AutomationsSettingsStatusRunning,
+        AutomationRunStatus.WaitingIdle => AutomationSettingsStrings.Keys.AutomationsSettingsStatusWaitingIdle,
+        AutomationRunStatus.WaitingQuota => AutomationSettingsStrings.Keys.AutomationsSettingsStatusWaitingQuota,
+        AutomationRunStatus.Completed => AutomationSettingsStrings.Keys.AutomationsSettingsStatusCompleted,
+        AutomationRunStatus.Failed => AutomationSettingsStrings.Keys.AutomationsSettingsStatusFailed,
+        AutomationRunStatus.Cancelled => AutomationSettingsStrings.Keys.AutomationsSettingsStatusCancelled,
+        AutomationRunStatus.Interrupted => AutomationSettingsStrings.Keys.AutomationsSettingsStatusInterrupted,
+        _ => AutomationSettingsStrings.Keys.AutomationsSettingsStatusSkipped,
     }];
 
     public static string Source(AutomationTriggerSource source) => Loc.Instance[source switch
     {
-        AutomationTriggerSource.Schedule => AutomationSettingsStrings.SourceScheduleKey,
-        AutomationTriggerSource.CatchUp => AutomationSettingsStrings.SourceCatchUpKey,
-        AutomationTriggerSource.Manual => AutomationSettingsStrings.SourceManualKey,
-        AutomationTriggerSource.Event => AutomationSettingsStrings.SourceEventKey,
-        _ => AutomationSettingsStrings.SourceChainKey,
+        AutomationTriggerSource.Schedule => AutomationSettingsStrings.Keys.AutomationsSettingsSourceSchedule,
+        AutomationTriggerSource.CatchUp => AutomationSettingsStrings.Keys.AutomationsSettingsSourceCatchUp,
+        AutomationTriggerSource.Manual => AutomationSettingsStrings.Keys.AutomationsSettingsSourceManual,
+        AutomationTriggerSource.Event => AutomationSettingsStrings.Keys.AutomationsSettingsSourceEvent,
+        _ => AutomationSettingsStrings.Keys.AutomationsSettingsSourceChain,
     }];
 }

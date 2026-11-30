@@ -73,13 +73,13 @@ public sealed class ResourceInspectorViewModelTests
         source.PromptReload = PromptReloadState.TurnRunning;
         source.Raise();
         Assert.False(window.ReloadCommand.CanExecute(null));
-        Assert.Equal(ResourceInspectorStrings.PromptsTurnRunning, window.ReloadBlockedReason);
+        Assert.Equal(ResourceInspectorStrings.ResourcesPromptsTurnRunning, window.ReloadBlockedReason);
         window.ReloadCommand.Execute(null);
 
         source.PromptReload = PromptReloadState.AutomationRunning;
         source.Raise();
         Assert.False(window.ReloadCommand.CanExecute(null));
-        Assert.Equal(ResourceInspectorStrings.PromptsAgentRunning, window.ReloadBlockedReason);
+        Assert.Equal(ResourceInspectorStrings.ResourcesPromptsAgentRunning, window.ReloadBlockedReason);
         window.ReloadCommand.Execute(null);
         Assert.Equal(0, reloads);
 

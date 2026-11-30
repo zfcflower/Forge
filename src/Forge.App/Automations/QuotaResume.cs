@@ -100,7 +100,7 @@ internal sealed class QuotaResumeRunner(
         var note = QuotaNote.Parse(await state.GetStateAsync(QuotaNote.RunPrefix + context.Run.Occurrence, ct).ConfigureAwait(false));
         if (sessionId is null || note is null)
         {
-            return AutomationRunOutcome.Failed(AutomationStrings.NoTargetText);
+            return AutomationRunOutcome.Failed(AutomationStrings.AutomationsRunNoTarget);
         }
 
         try
@@ -133,8 +133,8 @@ internal sealed class QuotaResumeRunner(
                     case MailboxStatus.Completed:
                         notifications.Notify(
                             NotificationLevel.Success,
-                            AutomationStrings.QuotaResumedTitle,
-                            AutomationStrings.QuotaResumedBody(note.Title),
+                            AutomationStrings.AutomationsQuotaResumedTitleText(),
+                            AutomationStrings.AutomationsQuotaResumedBodyText(note.Title),
                             "quota-resumed:" + sessionId);
                         return AutomationRunOutcome.Completed();
                     case MailboxStatus.Withdrawn:
@@ -153,14 +153,14 @@ internal sealed class QuotaResumeRunner(
 
                 if (round >= MaxRounds)
                 {
-                    return AutomationRunOutcome.Failed(AutomationStrings.QuotaAgain(latest.Message));
+                    return AutomationRunOutcome.Failed(AutomationStrings.AutomationsQuotaAgain(latest.Message));
                 }
 
                 note = latest with { Title = note.Title };
                 await state.SetStateAsync(QuotaNote.RunPrefix + context.Run.Occurrence, note.Serialize(), ct).ConfigureAwait(false);
                 var resumeAt = ResumeAtFor(latest.ResetAt);
                 await context.UpdateAsync(
-                        run => run with { Status = AutomationRunStatus.WaitingQuota, ResumeAt = resumeAt, Message = AutomationStrings.QuotaAgain(latest.Message) },
+                        run => run with { Status = AutomationRunStatus.WaitingQuota, ResumeAt = resumeAt, Message = AutomationStrings.AutomationsQuotaAgain(latest.Message) },
                         ct)
                     .ConfigureAwait(false);
             }

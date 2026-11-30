@@ -332,7 +332,7 @@ internal sealed partial class PanelTabStrip : TemplatedControl
     private ContextMenu BuildContextMenu(TabModel tab)
     {
         var menu = new ContextMenu();
-        var open = new MenuItem { Header = ShellStrings.OpenInNewWindow };
+        var open = new MenuItem { Header = ShellStrings.WorkbenchOpenInNewWindow };
         open.Click += (_, _) => Layout?.FloatTab(tab);
         menu.Items.Add(open);
 
@@ -341,14 +341,14 @@ internal sealed partial class PanelTabStrip : TemplatedControl
             return menu;
         }
 
-        var close = new MenuItem { Header = ShellStrings.CloseTab };
+        var close = new MenuItem { Header = ShellStrings.WorkbenchCloseTab };
         close.Click += (_, _) => CloseTab(tab);
         // The tab's live state flips while this menu sits on its header (a run ends, a history tab is resumed), so
         // the close offer follows the state at the moment the menu opens, not the moment the strip built it.
         menu.Opening += (_, _) => close.IsVisible = !TabModel.BlocksUserClose(tab);
         menu.Items.Add(close);
 
-        var closeOthers = new MenuItem { Header = ShellStrings.CloseOtherTabs };
+        var closeOthers = new MenuItem { Header = ShellStrings.WorkbenchCloseOtherTabs };
         closeOthers.Click += (_, _) => _ = CloseOtherTabsAsync(tab);
         menu.Items.Add(closeOthers);
         return menu;

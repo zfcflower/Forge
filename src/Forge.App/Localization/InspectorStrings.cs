@@ -1,0 +1,122 @@
+namespace Forge.App.Localization;
+
+internal static partial class InspectorStrings
+{
+    /// <summary>The "全部" tab's accessible name with its badge count: "全部文件（348）" / "All files (348)". The number is
+    /// an ungrouped identifier, matching the badge it stands in for.</summary>
+    public static string FilesAllCountName(int count) =>
+        FilesAllCountName(FilesAllName, TextFormat.Id(count));
+
+    /// <summary>The "已改动" tab's accessible name with its badge count: "已改动文件（12）" / "Changed files (12)".</summary>
+    public static string FilesChangedCountName(int count) =>
+        FilesChangedCountName(FilesChangedName, TextFormat.Id(count));
+
+    /// <summary>"12 个文件 · 按轮次/未提交改动/全部改动".</summary>
+    public static string ChangesSummaryLine(int files, bool byTurn, bool allChanges = false) =>
+        ChangesSummary(            ChangesSummaryFilesText(files),             Loc.Instance[allChanges ? Keys.ChangesAll : byTurn ? Keys.ChangesByTurn : Keys.ChangesUncommitted]);
+
+    /// <summary>"第 3 轮 · 12:30:45" for one entry of the by-turn picker.</summary>
+    public static LocText ChangeTurnLabel(int turn, DateTimeOffset startedAt) =>
+        ChangesTurnText(TextFormat.Number(turn), TextFormat.Clock(startedAt));
+
+    /// <summary>One diff file header: the path and its added/removed line counts.</summary>
+    public static string FileDiffHeader(string path, int added, int removed) =>
+        ChangesFileHeader(path, TextFormat.Number(added), TextFormat.Number(removed));
+
+    /// <summary>"1/3": how many of a group's steps are done, out of all of them (grouped counts).</summary>
+    public static string TodoProgress(int done, int total) =>
+        TodoGroupProgress(TextFormat.Id(done), TextFormat.Id(total));
+
+    /// <summary>"4 个步骤" / "4 steps": the step count of a folded group in the done section.</summary>
+    public static LocText TodoGroupSteps(int count) =>
+        TodoGroupStepsText(TextFormat.Number(count));
+
+    /// <summary>"1 条意见" / "1 comment", "3 条意见" / "3 comments".</summary>
+    public static LocText ReviewSummary(int comments) =>
+        ReviewSummaryText(comments);
+
+    /// <summary>"L12" or "L12–14": line numbers are identifiers, never grouped.</summary>
+    public static string ReviewLine(int start, int end) =>
+        start == end
+            ? ReviewLine(TextFormat.Id(start))
+            : ReviewLineRange(TextFormat.Id(start), TextFormat.Id(end));
+
+    /// <summary>"已解决 · 已发送" / "Resolved · Sent".</summary>
+    public static string ReviewStatusLine(bool resolved, bool sent) =>
+        ReviewStatus(resolved ? ReviewResolved : ReviewUnresolved, sent ? ReviewSent : ReviewDraft);
+
+    /// <summary>The agent's answer to a comment, "Agent(提问):…" / "Agent (asks): …"; empty when it has not answered.</summary>
+    public static string ReviewReplyLine(string? verdict, string? text)
+    {
+        if (string.IsNullOrWhiteSpace(verdict))
+        {
+            return string.Empty;
+        }
+
+        var name = verdict switch
+        {
+            "apply" => ReviewReplyApply,
+            "push_back" => ReviewReplyPushBack,
+            "clarify" => ReviewReplyClarify,
+            _ => verdict,
+        };
+        return ReviewReply(name, text ?? string.Empty);
+    }
+
+    /// <summary>"12 份规格" / "12 specs".</summary>
+    public static LocText SpecCount(int count) => SpecCountText(count);
+
+    /// <summary>"3 处引用" / "3 references".</summary>
+    public static LocText EditorLspReferences(int count) =>
+        FilesEditorLspReferencesCountText(count);
+
+    /// <summary>"只显示前 2000 条" / "Only the first 2,000 are shown".</summary>
+    public static LocText ProblemsTruncatedRows(int rows) => ProblemsTruncatedText(TextFormat.Number(rows));
+
+    /// <summary>"修复所选 3 条" / "Fix 3 problems": the hand-off button carries its own scope.</summary>
+    public static LocText ProblemsFixSelectedCount(int count) =>
+        ProblemsFixSelectedCountText(count);
+
+    /// <summary>"新建 Worker 会话，修复所选 3 条": what the enabled hand-off button will do.</summary>
+    public static LocText ProblemsFixStart(int count) =>
+        ProblemsFixStartText(count);
+
+    /// <summary>"修复以下 3 条诊断：" — the draft's opening line.</summary>
+    public static LocText ProblemsDraftIntro(int count) =>
+        ProblemsDraftIntroText(count);
+
+    /// <summary>"- [错误] dom/2-obj.js:67:19 — ts(2339) Property …" — one problem of the draft.</summary>
+    public static LocText ProblemsDraftLine(string severity, string path, int line, int column, string code, string message) =>
+        ProblemsDraftLineText(            severity,             LocText.Literal(path),             TextFormat.Id(line),             TextFormat.Id(column),             LocText.Literal(code.Length == 0 ? message : code + " " + message));
+
+    /// <summary>"…另有 4 条已略去。" / "…4 more are left out."</summary>
+    public static LocText ProblemsDraftOmitted(int count) =>
+        ProblemsDraftOmittedText(count);
+
+    /// <summary>"C#(CS0168)": the rule with its source, or just the rule when the server names no source.</summary>
+    public static string ProblemsRowCodeLine(string? source, string code) =>
+        string.IsNullOrEmpty(source) ? code : ProblemsRowCode(source, code);
+
+    /// <summary>"<c>line</c>:<c>column</c>": both are identifiers, never grouped.</summary>
+    public static string EditorLspReferenceLocation(int line, int column) =>
+        FilesEditorLspReferencesLocation(TextFormat.Id(line), TextFormat.Id(column));
+
+    /// <summary>The git status description of a changed file; shown as the row's tooltip.</summary>
+    public static LocText ChangeDescription(bool staged, bool unstaged) =>
+        new(staged && unstaged ? Keys.FilesStatusStagedAndUnstaged : staged ? Keys.FilesStatusStaged : Keys.FilesStatusWorkingTree);
+
+    /// <summary>"文件不存在：<c>path</c>" — the path itself is not translated.</summary>
+    public static LocText FileMissing(string path) => FilesMissingText(LocText.Literal(path));
+
+    /// <summary>"文件过大，无法显示：<c>bytes</c> 字节" / "File too large to display: <c>bytes</c> bytes".</summary>
+    public static LocText FileTooLarge(long bytes) => FilesTooLargeText(TextFormat.Number(bytes));
+
+    /// <summary>"只显示前 <c>lines</c> 行。" / "Only the first <c>lines</c> lines are shown.".</summary>
+    public static LocText LinesTruncated(int lines) => FilesTruncatedText(TextFormat.Number(lines));
+
+    /// <summary>"文件监视不可用：<c>message</c>" — the OS message is inserted as is.</summary>
+    public static LocText WatchUnavailable(string message) => FilesWatchUnavailableText(LocText.Literal(message));
+
+    public static LocText FileCopyFailed(string message) => FilesCopyFailedText(LocText.Literal(message));
+
+}

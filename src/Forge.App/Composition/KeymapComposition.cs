@@ -34,7 +34,7 @@ internal static class KeymapComposition
 
         settings.Add(new SettingsSection(
             SettingsSectionIds.Keymap,
-            KeymapStrings.SettingsTitleKey,
+            KeymapStrings.Keys.KeymapSettingsTitle,
             SettingsSectionIds.KeymapOrder,
             new KeymapSettingsSectionViewModel(preferences),
             SettingsGroups.Interface,

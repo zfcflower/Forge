@@ -40,7 +40,7 @@ public sealed class TurnRetryTests
         var card = target.BeginTurn(At);
         card.Prompt = ComposerPrompt.FromText(prompt);
         beforeFinish?.Invoke(card);
-        target.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.TurnFailed("the provider refused the request"));
+        target.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.TurnFailedText("the provider refused the request"));
         return card;
     }
 
@@ -147,7 +147,7 @@ public sealed class TurnRetryTests
         var transcript = Transcript();
         transcript.AddUserMessage("ship it", At);
         transcript.BeginTurn(At).Prompt = ComposerPrompt.FromText("ship it");
-        transcript.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.Stopped);
+        transcript.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.SessionStoppedText());
 
         Assert.False(transcript.Current!.CanRetry);
     }
@@ -209,7 +209,7 @@ public sealed class TurnRetryTests
         transcript.AddUserMessage("investigate", At);
         var card = transcript.BeginTurn(At);
         card.Prompt = ComposerPrompt.FromText("investigate");
-        transcript.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.TurnFailed("the provider refused the request"));
+        transcript.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.TurnFailedText("the provider refused the request"));
 
         Assert.False(card.CanRetry);
     }
@@ -231,7 +231,7 @@ public sealed class TurnRetryViewTests
         transcript.AddUserMessage("ship it", At);
         var card = transcript.BeginTurn(At);
         card.Prompt = ComposerPrompt.FromText("ship it");
-        transcript.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.TurnFailed("the provider refused the request"));
+        transcript.EndTurn(TimeSpan.FromSeconds(1), SessionStrings.TurnFailedText("the provider refused the request"));
 
         var window = new Window { Width = 640, Height = 240, Content = new ContentControl { Content = card.FootnoteRow } };
         window.Show();
@@ -242,7 +242,7 @@ public sealed class TurnRetryViewTests
             .Single(candidate => AutomationProperties.GetAutomationId(candidate) == "turn-retry");
 
         // A key that never got registered renders as "[turn.retry]", which no visibility assertion would catch.
-        Assert.Equal(Loc.Instance[SessionStrings.TurnRetryKey], button.Content);
+        Assert.Equal(SessionStrings.TurnRetry, button.Content);
         Assert.True(button.IsVisible);
 
         // The owning session refused it after all (it became busy, or a resume run attached): the same row has to hide it.
@@ -284,7 +284,7 @@ public sealed class TurnRetryViewTests
         // would show the retry that replays the bash command.
         var button = Assert.Single(visible);
         Assert.Equal("turn-resume", AutomationProperties.GetAutomationId(button));
-        Assert.Equal(Loc.Instance[SessionStrings.TurnResumeKey], button.Content);
+        Assert.Equal(SessionStrings.TurnResume, button.Content);
 
         // The footnote carries the attempts: the user who only sees "429" would never learn it was tried five times.
         Assert.Equal(

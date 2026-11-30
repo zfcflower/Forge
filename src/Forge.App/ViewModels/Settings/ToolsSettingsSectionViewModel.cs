@@ -19,8 +19,8 @@ internal sealed class ToolRowViewModel : ObservableObject
         CanToggle = descriptor.Origin == ToolOrigin.BuiltIn && descriptor.CanDisable && preferences is not null;
         isEnabled = preferences?.IsToolEnabled(descriptor.Name) ?? true;
         Detail = descriptor.Origin != ToolOrigin.BuiltIn
-            ? (descriptor.Source is { Length: > 0 } source ? source + " · " : string.Empty) + InstrumentsStrings.ToolsFollowsSource
-            : descriptor.CanDisable ? string.Empty : InstrumentsStrings.ToolsRequired;
+            ? (descriptor.Source is { Length: > 0 } source ? source + " · " : string.Empty) + InstrumentsStrings.SettingsToolsFollowsSource
+            : descriptor.CanDisable ? string.Empty : InstrumentsStrings.SettingsToolsRequired;
     }
 
     public ToolDescriptor Descriptor { get; }
@@ -92,7 +92,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    public string Hint => InstrumentsStrings.ToolsSectionHint;
+    public string Hint => InstrumentsStrings.SettingsToolsHint;
 
     public ObservableCollection<ToolGroupViewModel> Groups { get; } = [];
 
@@ -171,11 +171,11 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
     // ---------------------------------------------------------------- context footprint: what one tool result may put into the conversation
 
-    public string LimitsTitle => ToolsLimitsStrings.Section;
+    public string LimitsTitle => ToolsLimitsStrings.ToolsLimitsSection;
 
-    public string BashCaptureLabel => ToolsLimitsStrings.BashCapture;
+    public string BashCaptureLabel => ToolsLimitsStrings.ToolsLimitsBashCapture;
 
-    public string BashCaptureHint => ToolsLimitsStrings.BashCaptureHint;
+    public string BashCaptureHint => ToolsLimitsStrings.ToolsLimitsBashCaptureHint;
 
     public int MinBashCaptureKilobytes => AppPreferences.MinToolsBashCaptureKilobytes;
 
@@ -192,13 +192,13 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         }
     }
 
-    public string GrepResultsLabel => ToolsLimitsStrings.GrepResults;
+    public string GrepResultsLabel => ToolsLimitsStrings.ToolsLimitsGrepResults;
 
-    public string GrepResultsHint => ToolsLimitsStrings.GrepResultsHint;
+    public string GrepResultsHint => ToolsLimitsStrings.ToolsLimitsGrepResultsHint;
 
-    public string IgnoredDirectoriesLabel => ToolsLimitsStrings.IgnoredDirectories;
+    public string IgnoredDirectoriesLabel => ToolsLimitsStrings.ToolsLimitsIgnoredDirectories;
 
-    public string IgnoredDirectoriesHint => ToolsLimitsStrings.IgnoredDirectoriesHint;
+    public string IgnoredDirectoriesHint => ToolsLimitsStrings.ToolsLimitsIgnoredDirectoriesHint;
 
     /// <summary>Directory names a search skips below the path it was given (comma separated); read back from the preference.</summary>
     public string IgnoredDirectories
@@ -226,8 +226,8 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         }
     }
 
-    public string SpillLabel => ToolsLimitsStrings.Spill;
-    public string SpillHint => ToolsLimitsStrings.SpillHint;
+    public string SpillLabel => ToolsLimitsStrings.ToolsLimitsSpill;
+    public string SpillHint => ToolsLimitsStrings.ToolsLimitsSpillHint;
     public int MinSpillChars => AppPreferences.MinChatArtifactSpillChars;
 
     public int MaxSpillChars => AppPreferences.MaxChatArtifactSpillChars;
@@ -243,9 +243,9 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         }
     }
 
-    public string PreviewLabel => ToolsLimitsStrings.Preview;
+    public string PreviewLabel => ToolsLimitsStrings.ToolsLimitsPreview;
 
-    public string PreviewHint => ToolsLimitsStrings.PreviewHint;
+    public string PreviewHint => ToolsLimitsStrings.ToolsLimitsPreviewHint;
 
     public int MinPreviewChars => AppPreferences.MinChatArtifactPreviewChars;
 
@@ -378,13 +378,13 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
     // ---------------------------------------------------------------- tool permission: the global mode behind every approval
 
     /// <summary>Heading of the permission block at the top of the page.</summary>
-    public string PermissionHeading => InstrumentsStrings.ToolsPermissionHeading;
+    public string PermissionHeading => InstrumentsStrings.SettingsToolsPermissionHeading;
 
-    public string PermissionWorkspaceLabel => InstrumentsStrings.ToolsPermissionWorkspace;
+    public string PermissionWorkspaceLabel => InstrumentsStrings.SettingsToolsPermissionWorkspace;
 
-    public string PermissionAllLabel => InstrumentsStrings.ToolsPermissionAll;
+    public string PermissionAllLabel => InstrumentsStrings.SettingsToolsPermissionAll;
 
-    public string PermissionHint => InstrumentsStrings.ToolsPermissionHint;
+    public string PermissionHint => InstrumentsStrings.SettingsToolsPermissionHint;
 
     /// <summary>
     /// "Workspace authorization" (the default): selected while the stored token is not
@@ -480,12 +480,12 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
         if (extension.Count > 0)
         {
-            groups.Add(new ToolGroupViewModel(InstrumentsStrings.ToolsGroupExtensionTools, Sorted(extension)));
+            groups.Add(new ToolGroupViewModel(InstrumentsStrings.SettingsToolsGroupExtensionTools, Sorted(extension)));
         }
 
         if (mcp.Count > 0)
         {
-            groups.Add(new ToolGroupViewModel(InstrumentsStrings.ToolsGroupMcp, Sorted(mcp)));
+            groups.Add(new ToolGroupViewModel(InstrumentsStrings.SettingsToolsGroupMcp, Sorted(mcp)));
         }
 
         return groups;

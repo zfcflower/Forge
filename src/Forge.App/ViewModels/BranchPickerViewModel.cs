@@ -150,7 +150,7 @@ internal sealed class BranchPickerViewModel : ObservableObject
     public string SelectedBranchName => selectedBranch?.Name ?? string.Empty;
 
     public string CompareBranchLabel => selectedBranch is null
-        ? Loc.Instance[InspectorStrings.ChangesCompareBranchPlaceholder]
+        ? InspectorStrings.ChangesCompareBranchPlaceholder
         : InspectorStrings.ChangesCompareBranchLabel(selectedBranch.Name);
 
     /// <summary>

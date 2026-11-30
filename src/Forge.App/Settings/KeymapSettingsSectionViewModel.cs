@@ -40,7 +40,7 @@ internal sealed class KeymapRowViewModel : ObservableObject
     public string DefaultGestureText => KeymapGesture.Format(Action.DefaultGesture);
 
     /// <summary>The “default {0}” label shown next to an override; formatted at call time for the current language.</summary>
-    public string DefaultGestureLabel => KeymapStrings.DefaultGesture(DefaultGestureText);
+    public string DefaultGestureLabel => KeymapStrings.KeymapDefaultGesture(DefaultGestureText);
 
     /// <summary>True when a stored override differs from the catalog; resetting removes it.</summary>
     public bool IsOverridden => owner.IsOverridden(Action.Id);
@@ -117,17 +117,17 @@ internal sealed class KeymapSettingsSectionViewModel : ObservableObject, IDispos
     /// The section's own texts. Each one reads the resolved static (<see cref="KeymapStrings"/>) rather than the key
     /// constant: a property that returned <c>keymap.hint</c> would draw the key itself into the page.
     /// </summary>
-    public string Hint => KeymapStrings.Hint;
+    public string Hint => KeymapStrings.KeymapHint;
 
-    public string SearchPlaceholder => KeymapStrings.SearchPlaceholder;
+    public string SearchPlaceholder => KeymapStrings.KeymapSearchPlaceholder;
 
-    public string WindowScopeHeading => KeymapStrings.ScopeWindow;
+    public string WindowScopeHeading => KeymapStrings.KeymapScopeWindow;
 
-    public string EditorScopeHeading => KeymapStrings.ScopeEditor;
+    public string EditorScopeHeading => KeymapStrings.KeymapScopeEditor;
 
-    public string ViewScopeHeading => KeymapStrings.ScopeView;
+    public string ViewScopeHeading => KeymapStrings.KeymapScopeView;
 
-    public string ResetAllText => KeymapStrings.ResetAll;
+    public string ResetAllText => KeymapStrings.KeymapResetAll;
 
     /// <summary>The search box: filters this page only, matching the action name and its current gesture text.</summary>
     public string SearchText
@@ -198,11 +198,11 @@ internal sealed class KeymapSettingsSectionViewModel : ObservableObject, IDispos
 
     public bool HasConflict => captureConflictText.Length > 0;
 
-    public string CapturePrompt => KeymapStrings.CapturePrompt;
+    public string CapturePrompt => KeymapStrings.KeymapCapturePrompt;
 
-    public string ConfirmText => KeymapStrings.CaptureConfirm;
+    public string ConfirmText => KeymapStrings.KeymapCaptureConfirm;
 
-    public string CancelText => KeymapStrings.CaptureCancel;
+    public string CancelText => KeymapStrings.KeymapCaptureCancel;
 
     /// <summary>Re-syncs every row from the live preferences; the settings page calls it when the section is selected.</summary>
     public void Reload()
@@ -269,7 +269,7 @@ internal sealed class KeymapSettingsSectionViewModel : ObservableObject, IDispos
         var conflictId = KeymapApplier.FindConflict(captureRow.Action.Id, captureGesture);
         CaptureConflictText = conflictId is null
             ? string.Empty
-            : KeymapStrings.Conflict(KeymapStrings.ActionName(KeymapCatalog.Find(conflictId)!.DisplayNameKey));
+            : KeymapStrings.KeymapConflict(KeymapStrings.ActionName(KeymapCatalog.Find(conflictId)!.DisplayNameKey));
         ConfirmCaptureCommand.NotifyCanExecuteChanged();
     }
 

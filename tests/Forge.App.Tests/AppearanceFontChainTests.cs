@@ -1,5 +1,6 @@
 using Avalonia.Media;
 using Forge.App.Appearance;
+using Forge.App.Localization;
 using Forge.App.Preferences;
 using Xunit;
 
@@ -60,7 +61,7 @@ public sealed class AppearanceFontChainTests
 
         // A reloaded section keeps the explicit "no family picked" state instead of restoring the default chain.
         var reloaded = new AppPreferences();
-        reloaded.ApplyLoaded(new PreferencesSection { UiFontFamily = string.Empty }, UiLanguage.System);
+        reloaded.ApplyLoaded(new PreferencesSection { UiFontFamily = string.Empty }, Localization.Loc.System);
         Assert.Equal(string.Empty, reloaded.UiFontFamily);
     }
 

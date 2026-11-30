@@ -236,6 +236,6 @@ internal static class NotebookPreviewReader
             cut--;
         }
 
-        return string.Concat(text.AsSpan(0, cut), PreviewStrings.TruncatedMarker);
+        return string.Concat(text.AsSpan(0, cut), PreviewStrings.FilesPreviewTruncated);
     }
 }

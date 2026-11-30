@@ -85,13 +85,13 @@ internal sealed class FilesSettingsSectionViewModel : ObservableObject, IDisposa
 
     public decimal MaxImageMegabytes => AppPreferences.MaxFilesImagePreviewMaxMegabytes;
 
-    public string PreviewRowsLabel => Loc.Instance[PreviewStrings.SettingsRowsKey];
+    public string PreviewRowsLabel => PreviewStrings.FilesPreviewSettingsRows;
 
-    public string NotebookOutputLabel => Loc.Instance[PreviewStrings.SettingsNotebookKilobytesKey];
+    public string NotebookOutputLabel => PreviewStrings.FilesPreviewSettingsNotebookKilobytes;
 
-    public string ImageLimitLabel => Loc.Instance[PreviewStrings.SettingsImageLimitKey];
+    public string ImageLimitLabel => PreviewStrings.FilesPreviewSettingsImageLimit;
 
-    public string Hint => Loc.Instance[PreviewStrings.SettingsHintKey];
+    public string Hint => PreviewStrings.FilesPreviewSettingsHint;
 
     /// <summary>Re-reads the labels the view binds to, like every other section with localized text.</summary>
     private void OnLanguageChanged(object? sender, EventArgs e)

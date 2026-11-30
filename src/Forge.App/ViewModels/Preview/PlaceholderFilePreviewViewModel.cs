@@ -60,17 +60,17 @@ internal sealed class PlaceholderFilePreviewViewModel : FilePreviewViewModel
 
     public bool HasLfsVersion => LfsVersion is not null;
 
-    public string? LfsSizeText => LfsSize is { } size ? PreviewStrings.ByteSize(TextFormat.Number(size)) : null;
+    public string? LfsSizeText => LfsSize is { } size ? PreviewStrings.FilesPreviewSize(TextFormat.Number(size)) : null;
 
     public static PlaceholderFilePreviewViewModel ForLfs(string path, long byteSize, ReadOnlySpan<byte> firstBytes) =>
-        new(path, System.IO.Path.GetFileName(path), byteSize, new LocText(PreviewStrings.LfsReasonKey), PreviewStrings.LfsCaptionKey, LfsPointerParser.Parse(firstBytes));
+        new(path, System.IO.Path.GetFileName(path), byteSize, PreviewStrings.FilesPreviewLfsReasonText(), PreviewStrings.Keys.FilesPreviewLfsCaption, LfsPointerParser.Parse(firstBytes));
 
     public static PlaceholderFilePreviewViewModel ForBinary(string path, long byteSize) =>
-        new(path, System.IO.Path.GetFileName(path), byteSize, new LocText(PreviewStrings.BinaryReasonKey), PreviewStrings.BinaryCaptionKey);
+        new(path, System.IO.Path.GetFileName(path), byteSize, PreviewStrings.FilesPreviewBinaryReasonText(), PreviewStrings.Keys.FilesPreviewBinaryCaption);
 
     public static PlaceholderFilePreviewViewModel ForPdf(string path, long byteSize) =>
-        new(path, System.IO.Path.GetFileName(path), byteSize, new LocText(PreviewStrings.PdfReasonKey), PreviewStrings.PdfCaptionKey);
+        new(path, System.IO.Path.GetFileName(path), byteSize, PreviewStrings.FilesPreviewPdfReasonText(), PreviewStrings.Keys.FilesPreviewPdfCaption);
 
     public static PlaceholderFilePreviewViewModel ForImageTooLarge(string path, long byteSize, int limitBytes) =>
-        new(path, System.IO.Path.GetFileName(path), byteSize, PreviewStrings.ImageTooLargeReason(limitBytes / FilePreviewSettings.BytesPerMiB), PreviewStrings.ImageTooLargeCaptionKey);
+        new(path, System.IO.Path.GetFileName(path), byteSize, PreviewStrings.ImageTooLargeReason(limitBytes / FilePreviewSettings.BytesPerMiB), PreviewStrings.Keys.FilesPreviewImageTooLargeCaption);
 }

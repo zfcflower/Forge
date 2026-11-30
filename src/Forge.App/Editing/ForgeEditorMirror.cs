@@ -129,6 +129,6 @@ internal sealed class ForgeEditorMirror : IDisposable
         }
 
         IsFaulted = true;
-        model.ReportEditorFault(new LocText(InspectorStrings.FilesEditorDesynced));
+        model.ReportEditorFault(InspectorStrings.FilesEditorDesyncedText());
     }
 }

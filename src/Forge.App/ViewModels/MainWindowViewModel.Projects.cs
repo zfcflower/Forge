@@ -29,12 +29,12 @@ internal sealed partial class MainWindowViewModel
         // A picker rather than three buttons: the project panel's title bar already carries refresh and new-session, and a
         // fourth icon would say nothing about what it does.
         var choice = await dialogs.PickAsync(
-                ProjectFlowStrings.AddTitle,
-                ProjectFlowStrings.AddQuestion,
+                ProjectFlowStrings.ProjectFlowAddTitle,
+                ProjectFlowStrings.ProjectFlowAddQuestion,
                 [
-                    new PickEntry(ProjectFlowStrings.AddExisting),
-                    new PickEntry(ProjectFlowStrings.AddClone),
-                    new PickEntry(ProjectFlowStrings.AddCreate),
+                    new PickEntry(ProjectFlowStrings.ProjectFlowAddExisting),
+                    new PickEntry(ProjectFlowStrings.ProjectFlowAddClone),
+                    new PickEntry(ProjectFlowStrings.ProjectFlowAddCreate),
                 ])
             .ConfigureAwait(true);
 
@@ -63,7 +63,7 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        var folder = await dialogs.PickFolderAsync(ShellStrings.PickRepositoryTitle).ConfigureAwait(true);
+        var folder = await dialogs.PickFolderAsync(ShellStrings.DialogPickRepository).ConfigureAwait(true);
         if (string.IsNullOrWhiteSpace(folder))
         {
             return;
@@ -73,10 +73,10 @@ internal sealed partial class MainWindowViewModel
         if (!isRepository)
         {
             var confirmed = await dialogs.ConfirmAsync(
-                    ShellStrings.NotRepositoryTitle,
-                    ShellStrings.NotRepositoryMessage(folder),
-                    ShellStrings.GitInit,
-                    ShellStrings.Cancel)
+                    ShellStrings.DialogNotRepositoryTitle,
+                    ShellStrings.DialogNotRepositoryMessage(folder),
+                    ShellStrings.DialogGitInit,
+                    ShellStrings.DialogCancel)
                 .ConfigureAwait(true);
             if (!confirmed)
             {
@@ -86,7 +86,7 @@ internal sealed partial class MainWindowViewModel
             var init = await Task.Run(() => composition.Git.RunAsync(folder, ["init"], ct), ct).ConfigureAwait(true);
             if (!init.Success)
             {
-                Status.SetWorkspaceProblem(ShellStrings.GitInitFailed(init.StandardError.Trim()));
+                Status.SetWorkspaceProblem(ShellStrings.DiagGitInitFailedText(init.StandardError.Trim()));
                 return;
             }
         }
@@ -142,7 +142,7 @@ internal sealed partial class MainWindowViewModel
         {
             composition.Notifications.Notify(
                 NotificationLevel.Error,
-                new LocText(ProjectFlowStrings.AddFailedTitleKey),
+                ProjectFlowStrings.ProjectFlowAddFailedTitleText(),
                 ProjectFlowStrings.AddFailed(exception.Message),
                 "project-add-failed");
             return;

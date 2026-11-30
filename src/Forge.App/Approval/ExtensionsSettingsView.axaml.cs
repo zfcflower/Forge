@@ -68,7 +68,7 @@ public partial class ExtensionsSettingsView : UserControl
         {
             picked = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = Loc.Instance[ExtensionsStrings.SettingsInstallLocalZip],
+                Title = ExtensionsStrings.ExtensionsSettingsInstallLocalZip,
                 AllowMultiple = false,
                 FileTypeFilter = [new FilePickerFileType("ZIP") { Patterns = ["*.zip"] }],
             }).ConfigureAwait(true);

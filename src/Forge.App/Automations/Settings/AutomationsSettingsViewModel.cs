@@ -85,25 +85,25 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
 
     public bool ShowsNoRuns => SelectedRow is not null && Runs.Count == 0;
 
-    public string Title => Loc.Instance[AutomationSettingsStrings.SectionTitleKey];
+    public string Title => AutomationSettingsStrings.AutomationsSettingsSectionTitle;
 
-    public string GlobalHint => Loc.Instance[AutomationSettingsStrings.GlobalHintKey];
+    public string GlobalHint => AutomationSettingsStrings.AutomationsSettingsGlobalHint;
 
-    public string GlobalStatusText => Loc.Instance[IsRunning ? AutomationSettingsStrings.RunningKey : AutomationSettingsStrings.PausedKey];
+    public string GlobalStatusText => IsRunning ? AutomationSettingsStrings.AutomationsSettingsGlobalRunning : AutomationSettingsStrings.AutomationsSettingsGlobalPaused;
 
-    public string NewText => Loc.Instance[AutomationSettingsStrings.NewKey];
+    public string NewText => AutomationSettingsStrings.AutomationsSettingsListNew;
 
-    public string NextLabel => Loc.Instance[AutomationSettingsStrings.NextKey];
+    public string NextLabel => AutomationSettingsStrings.AutomationsSettingsListNext;
 
-    public string LastLabel => Loc.Instance[AutomationSettingsStrings.LastKey];
+    public string LastLabel => AutomationSettingsStrings.AutomationsSettingsListLast;
 
-    public string RunsTitle => Loc.Instance[AutomationSettingsStrings.RunsTitleKey];
+    public string RunsTitle => AutomationSettingsStrings.AutomationsSettingsRunsTitle;
 
-    public string RunsNoneText => Loc.Instance[AutomationSettingsStrings.RunsNoneKey];
+    public string RunsNoneText => AutomationSettingsStrings.AutomationsSettingsRunsNone;
 
-    public string RunsSelectHint => Loc.Instance[AutomationSettingsStrings.RunsSelectHintKey];
+    public string RunsSelectHint => AutomationSettingsStrings.AutomationsSettingsRunsSelectHint;
 
-    public string OpenSessionText => Loc.Instance[AutomationSettingsStrings.RunsOpenKey];
+    public string OpenSessionText => AutomationSettingsStrings.AutomationsSettingsRunsOpen;
 
     /// <summary>The global switch: true = schedules fire, false = paused (<see cref="AutomationConfig.Paused"/>).</summary>
     public bool IsRunning
@@ -150,7 +150,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             repositoryProjects = [];
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
         }
 
         await RefreshAsync(cancellationToken).ConfigureAwait(true);
@@ -179,7 +179,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
         }
 
         ApplyEngineState();
@@ -241,12 +241,8 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
                 ? Loc.Instance.Format(key, [.. error.MessageArgs])
                 : error.Message;
             ConfigErrors.Add(error.Index < 0
-                ? Loc.Instance.Format(AutomationSettingsStrings.ConfigFileErrorKey, message)
-                : Loc.Instance.Format(
-                    AutomationSettingsStrings.ConfigErrorKey,
-                    (error.Index + 1).ToString(CultureInfo.InvariantCulture),
-                    error.Id ?? "?",
-                    message));
+                ? AutomationSettingsStrings.AutomationsSettingsListConfigFileError(message)
+                : AutomationSettingsStrings.AutomationsSettingsListConfigError(                    (error.Index + 1).ToString(CultureInfo.InvariantCulture),                     error.Id ?? "?",                     message));
         }
 
         OnPropertyChanged(nameof(HasConfigErrors));
@@ -255,12 +251,12 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
     private string NextText(AutomationDefinition definition) =>
         engine.NextFireTime(definition.Id) is { } next
             ? AutomationText.Moment(next)
-            : Loc.Instance[AutomationSettingsStrings.NoneKey];
+            : AutomationSettingsStrings.AutomationsSettingsListNone;
 
     private string LastStatusText(string automationId) =>
         lastRuns.TryGetValue(automationId, out var run)
             ? AutomationText.Status(run.Status) + " " + AutomationText.Moment(run.StartedAt)
-            : Loc.Instance[AutomationSettingsStrings.NeverRanKey];
+            : AutomationSettingsStrings.AutomationsSettingsListNeverRan;
 
     /// <summary>Loads the run history of the selected row.</summary>
     public async Task LoadRunsAsync(CancellationToken cancellationToken = default)
@@ -282,7 +278,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
             return;
         }
 
@@ -381,13 +377,13 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
             Problem = result.Status switch
             {
                 AutomationStartStatus.Started => null,
-                AutomationStartStatus.Busy => Loc.Instance[AutomationSettingsStrings.StartBusyKey],
-                _ => Loc.Instance.Format(AutomationSettingsStrings.StartRefusedKey, result.Status.ToString()),
+                AutomationStartStatus.Busy => AutomationSettingsStrings.AutomationsSettingsListStartBusy,
+                _ => AutomationSettingsStrings.AutomationsSettingsListStartRefused(result.Status.ToString()),
             };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
         }
     }
 
@@ -415,7 +411,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
         }
     }
 
@@ -437,7 +433,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
         }
     }
 
@@ -455,7 +451,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         }
         catch (Exception exception)
         {
-            Problem = Loc.Instance.Format(AutomationSettingsStrings.ActionFailedKey, exception.Message);
+            Problem = AutomationSettingsStrings.AutomationsSettingsListActionFailed(exception.Message);
         }
     }
 

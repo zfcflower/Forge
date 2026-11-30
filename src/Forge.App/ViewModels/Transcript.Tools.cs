@@ -136,7 +136,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// The card's one body line: what went in, or — for a call that carries no input — what came out. The status is never
     /// this line: the card's own status icon already says it.
     /// </summary>
-    public string CardBody => isAwaitingApproval ? SessionStrings.ToolAwaitingApproval.Resolve()
+    public string CardBody => isAwaitingApproval ? SessionStrings.ToolAwaitingApprovalText().Resolve()
         : IsQuestionCard ? QuestionSummary
         : IsRunning && HasLiveOutput ? LiveTailLine
         : HasInput ? Headline
@@ -273,7 +273,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// <summary>The note under a cut result ("first 24000 of 90000 characters"); empty when nothing was cut.</summary>
     public string ResultNote =>
         hasResult && result.Resolve() is { Length: > ResultDisplayLimit } full
-            ? SessionStrings.ToolResultCut(ResultDisplayLimit, full.Length)
+            ? SessionStrings.TurnToolResultCut(ResultDisplayLimit, full.Length)
             : string.Empty;
 
     public bool HasResultNote => ResultNote.Length > 0;
@@ -329,7 +329,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// </summary>
     public double ResultMaxHeight => isResultExpanded ? double.PositiveInfinity : 200;
 
-    public string ResultToggleText => isResultExpanded ? SessionStrings.ToolShowLess : SessionStrings.ToolShowMore;
+    public string ResultToggleText => isResultExpanded ? SessionStrings.TurnToolShowLess : SessionStrings.TurnToolShowMore;
 
     public RelayCommand ToggleResultCommand => toggleResultCommand ??= new RelayCommand(() => IsResultExpanded = !IsResultExpanded);
 
@@ -339,7 +339,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// </summary>
     public bool HasArtifact => artifactId.Length > 0 && ArtifactOpener.Handler is not null;
 
-    public string OpenArtifactLabel => SessionStrings.ToolOpenFullResult;
+    public string OpenArtifactLabel => SessionStrings.TurnToolOpenFullResult;
 
     public RelayCommand OpenArtifactCommand => openArtifactCommand ??= new RelayCommand(OpenArtifact);
 
@@ -593,8 +593,8 @@ internal sealed class LiveToolViewModel : NotifyingObject
     /// language switch reaches the label and a child that is still starting resolves as soon as its tab exists.
     /// </summary>
     public string AgentLabel => string.Equals(AgentId, "root", StringComparison.Ordinal)
-        ? ResourceInspectorStrings.RootAgent
-        : agentKind() is { Length: > 0 } kind ? kind : ResourceInspectorStrings.ChildAgent;
+        ? ResourceInspectorStrings.ResourcesAgentRoot
+        : agentKind() is { Length: > 0 } kind ? kind : ResourceInspectorStrings.ResourcesAgentChild;
 
     public bool IsRunning => isRunning;
 

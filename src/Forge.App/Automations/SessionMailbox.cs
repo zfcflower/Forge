@@ -79,12 +79,12 @@ internal sealed class SessionMailbox : ISessionMailbox
         {
             return new MailboxResult(
                 MailboxStatus.Withdrawn,
-                mayOpen ? AutomationStrings.SessionUnavailableText : AutomationStrings.SessionClosedText);
+                mayOpen ? AutomationStrings.AutomationsSessionUnavailable : AutomationStrings.AutomationsSessionClosed);
         }
 
         if (session.IsAutomationClosed)
         {
-            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.SessionUnavailableText);
+            return new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionUnavailable);
         }
 
         if (!session.IsAutomationIdle)
@@ -97,7 +97,7 @@ internal sealed class SessionMailbox : ISessionMailbox
             return new MailboxResult(MailboxStatus.Cancelled);
         }
 
-        return await session.RunAutomationTurnAsync(message.Text, AutomationStrings.OriginNotice(message.Origin), message.Agent).ConfigureAwait(true);
+        return await session.RunAutomationTurnAsync(message.Text, AutomationStrings.AutomationsSessionOriginText(message.Origin), message.Agent).ConfigureAwait(true);
     }
 }
 
@@ -113,7 +113,7 @@ internal sealed class SessionChildAgentLauncher(IAutomationHost host, IUiThread 
                           ?? await host.OpenAsync(request.ParentSessionId, ct).ConfigureAwait(true);
             if (session is null || session.IsAutomationClosed)
             {
-                throw new InvalidOperationException(AutomationStrings.SessionUnavailableText);
+                throw new InvalidOperationException(AutomationStrings.AutomationsSessionUnavailable);
             }
 
             return session.LaunchChildAsync(request.Kind, request.Task, ct);

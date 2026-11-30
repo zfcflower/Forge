@@ -93,7 +93,7 @@ internal sealed partial class FileDiffViewModel : ObservableObject, IDiffFileIte
 
     public int KeptCount => blocks.Count(static block => block.IsKept);
 
-    public string KeptSummary => ChangesReviewStrings.KeptSummary(KeptCount, blocks.Count);
+    public string KeptSummary => ChangesReviewStrings.ChangesReviewKept(TextFormat.Number(KeptCount), TextFormat.Number(blocks.Count));
 
     public bool HasBlocks => blocks.Count > 0;
 
