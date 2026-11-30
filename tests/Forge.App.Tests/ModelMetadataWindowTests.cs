@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
@@ -777,14 +778,33 @@ public sealed class ModelMetadataWindowTests : IDisposable
         var middle = cell.TranslatePoint(new Point(cell.Bounds.Width / 2, cell.Bounds.Height / 2), window)!.Value;
 
         // A cell the window cannot be clicked at (scrolled out, laid out past the client area, a shifted scale) makes the
-        // click a no-op and leaves the "no field" assert below saying nothing about why.
+        // click a no-op, and so does a press the platform never delivered; both leave the "no field" assert below saying
+        // nothing about which of the two happened.
         Assert.True(
             window.Bounds.Contains(middle),
             $"the click at {middle} lands outside the window {window.Bounds} "
             + $"(client {window.ClientSize}, scaling {window.RenderScaling}); the cell occupies {cell.Bounds}");
-        window.MouseDown(middle, MouseButton.Left);
-        window.MouseUp(middle, MouseButton.Left);
-        SharedUi.Settle(window);
+
+        var table = cell.FindAncestorOfType<TableView>();
+        Assert.NotNull(table);
+        var presses = 0;
+        void OnPressed(object? sender, PointerPressedEventArgs e) => presses++;
+        table.AddHandler(InputElement.PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        try
+        {
+            window.MouseDown(middle, MouseButton.Left);
+            window.MouseUp(middle, MouseButton.Left);
+            SharedUi.Settle(window);
+        }
+        finally
+        {
+            table.RemoveHandler(InputElement.PointerPressedEvent, OnPressed);
+        }
+
+        Assert.True(
+            presses > 0,
+            $"the click at {middle} on the cell {cell.Bounds} never reached the table; the hit test there finds "
+            + $"{window.InputHitTest(middle)?.GetType().Name ?? "nothing"}");
     }
 
     /// <summary>Sends one key to the window and lets the layout settle.</summary>
