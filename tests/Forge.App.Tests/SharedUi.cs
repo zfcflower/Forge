@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Threading;
 using Xunit;
 
@@ -46,6 +49,17 @@ internal static class SharedUi
 
         Dispatcher.UIThread.RunJobs();
     }
+
+    /// <summary>
+    /// The chain from <paramref name="visual"/> up to its window with the two flags that decide whether a hit test may enter
+    /// it. A click that lands nowhere is either a clip or a hit-test switch somewhere on this chain.
+    /// </summary>
+    internal static string Chain(Visual visual) =>
+        string.Join(
+            " < ",
+            visual.GetVisualAncestors().Take(10).Select(ancestor =>
+                $"{ancestor.GetType().Name}({ancestor.Bounds}, visible {ancestor.IsVisible}, "
+                + $"hit {(ancestor as InputElement)?.IsHitTestVisible}, clips {ancestor.ClipToBounds})"));
 
     internal static void Start() => session = HeadlessUnitTestSession.StartNew(typeof(App));
 
