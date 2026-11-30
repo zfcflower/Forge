@@ -277,7 +277,7 @@ internal sealed partial class FileDocumentViewModel
         editorMirror?.Dispose();
         editorMirror = null;
         OnPropertyChanged(nameof(IsEditorFaulted));
-        session = null;
+        SetSession(null);
         openWorkspace = null;
         isEditing = false;
         editText = string.Empty;
@@ -543,6 +543,36 @@ internal sealed partial class FileDocumentViewModel
         lspOpening = OpenInLspAsync(pool, workspace, doc, cts);
     }
 
+    /// <summary>Follows the session's state, so a server that gives up after the file was opened updates the banner and the status line too.</summary>
+    private void SetSession(LanguageSession? value)
+    {
+        if (ReferenceEquals(session, value))
+        {
+            return;
+        }
+
+        if (session is { } old)
+        {
+            old.StateChanged -= OnSessionStateChanged;
+        }
+
+        session = value;
+        if (value is not null)
+        {
+            value.StateChanged += OnSessionStateChanged;
+        }
+    }
+
+    private void OnSessionStateChanged(object? sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(session, sender))
+            {
+                SetLspStatus(StatusFor(session));
+                UpdateLspBanner(session);
+            }
+        });
+
     private async Task OpenInLspAsync(LanguageSessionPool pool, string workspace, TextDocument doc, CancellationTokenSource cts)
     {
         var ct = cts.Token;
@@ -555,7 +585,7 @@ internal sealed partial class FileDocumentViewModel
                 return;
             }
 
-            session = opened;
+            SetSession(opened);
             SetLspStatus(StatusFor(opened));
             UpdateLspBanner(opened);
         }
@@ -568,7 +598,7 @@ internal sealed partial class FileDocumentViewModel
             AppLogs.File.ZLogWarning($"language server unavailable: {exception.Message}");
             if (ReferenceEquals(document, doc))
             {
-                session = null;
+                SetSession(null);
                 SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
             }
         }
@@ -577,7 +607,7 @@ internal sealed partial class FileDocumentViewModel
             AppLogs.File.ZLogWarning($"unexpected language server open failure: {exception.Message}");
             if (ReferenceEquals(document, doc))
             {
-                session = null;
+                SetSession(null);
                 SetLspStatus(new LocText(InspectorStrings.FilesLspUnavailable, LocText.Literal(exception.Message)));
             }
         }
