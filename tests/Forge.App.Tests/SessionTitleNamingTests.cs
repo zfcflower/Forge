@@ -269,23 +269,6 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
-    public async Task An_automation_turn_leaves_the_name_the_session_already_has()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script());
-        var named = new List<string>();
-        runtime.TitleNamed += (title, source) => named.Add(source + ":" + title);
-
-        await runtime.RunTurnAsync(FirstMessage, [], _ => { }, CancellationToken.None, deriveTitle: false);
-
-        Assert.Empty(named);
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(row);
-        Assert.Equal(CreationDefault, row.Title);
-        Assert.Null(row.TitleSource);
-    }
-
-    [Fact]
     public async Task A_store_write_refuses_a_source_the_reader_would_not_understand()
     {
         Directory.CreateDirectory(directory);

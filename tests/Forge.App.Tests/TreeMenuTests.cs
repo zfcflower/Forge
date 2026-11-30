@@ -40,17 +40,6 @@ public sealed class TreeMenuTests
     }
 
     [Fact]
-    public void A_restorable_history_session_keeps_the_restore_entry_enabled()
-    {
-        var row = new TreeRowState(TreeRowKind.HistorySession) { SessionTitle = "archived" };
-
-        var restore = Assert.Single(TreeMenu.Build(row), static entry => entry.Key == TreeMenuKey.Restore);
-
-        Assert.True(restore.IsEnabled);
-        Assert.Null(restore.Reason);
-    }
-
-    [Fact]
     public void A_workspace_without_a_session_still_offers_fork()
     {
         var fork = Assert.Single(

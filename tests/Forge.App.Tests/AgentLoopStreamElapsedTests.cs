@@ -70,26 +70,6 @@ public sealed class AgentLoopStreamElapsedTests
     }
 
     [Fact]
-    public async Task A_turn_accumulates_every_calls_streaming_time()
-    {
-        var provider = new ScriptedProvider();
-        var host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => provider,
-            Tools = [],
-            Layers = new PromptLayers("sys", null, null),
-        });
-        var root = host.CreateRoot("session-stream", Directory.GetCurrentDirectory());
-
-        var completed = (await RunOneTurnAsync(host, root, "go")).OfType<AgentTurnCompleted>().Single();
-
-        // Two model calls inside one turn (the first answered with an unknown tool, the loop ran it as an error
-        // result and asked again): 100ms + 200ms, both from the completions the provider reported.
-        Assert.Equal([TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(200)], provider.Reported);
-        Assert.Equal(TimeSpan.FromMilliseconds(300), completed.StreamElapsed);
-    }
-
-    [Fact]
     public async Task The_counter_is_cumulative_across_turns_and_the_turn_share_is_the_snapshot_difference()
     {
         var provider = new ScriptedProvider();

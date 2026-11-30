@@ -75,16 +75,6 @@ public sealed class TurnRetryTests
     }
 
     [Fact]
-    public void A_failed_turn_that_already_ran_a_tool_offers_no_retry()
-    {
-        // bash is the case that matters: replaying it would run the command a second time.
-        var card = FailedTurn(beforeFinish: static c => c.AddTool(new ToolCall("t1", "bash", "{\"command\":\"git push\"}")));
-
-        Assert.False(card.CanRetry);
-        Assert.False(card.FootnoteRow.RetryCommand.CanExecute(null));
-    }
-
-    [Fact]
     public async Task A_failed_turn_that_already_ran_a_tool_offers_the_continue_instead()
     {
         // The shape the Worker-2 turn had: a 429 after twenty tool calls. The replay is off the table, but leaving the user

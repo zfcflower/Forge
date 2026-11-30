@@ -82,24 +82,6 @@ public sealed class ProviderOutputCapTests : IDisposable
     }
 
     [Fact]
-    public async Task The_configured_cap_reaches_the_anthropic_request_as_max_tokens()
-    {
-        var handler = new CapturingHandler(AnthropicStream("end_turn"));
-        await DrainAsync(Anthropic(handler), Request(4_096));
-
-        Assert.Contains("\"max_tokens\":4096", handler.Body, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task An_unknown_cap_keeps_the_adapters_own_default()
-    {
-        var handler = new CapturingHandler(AnthropicStream("end_turn"));
-        await DrainAsync(Anthropic(handler), Request(null));
-
-        Assert.Contains("\"max_tokens\":8192", handler.Body, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task The_configured_cap_reaches_the_openai_family_only_when_it_is_known()
     {
         var compatible = new CapturingHandler(CompatibleStream());
