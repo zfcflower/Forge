@@ -13,7 +13,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 ## 边界
 
 - 规格树文件写入被限制在所属工作区内;创建/更新/删除前解析符号链接与 junction 的真实目标,越界即拒绝。评审意见不入仓库,另存应用数据目录 SQLite(见「评审意见存储」),不受此工作区守卫约束。
-- 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。规格的查找与修改走 `grep`/`edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。
+- 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。按代码路径找规格与按节读取见「规格按需读取」,修改走 `edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。
 - 另有 6 个 git 工具(实现于 `Git/`,由 App 组合根构造、经 `AgentRuntimeServices.Git` 注入,不走 `Forge.Abstractions` 契约):`git_status`/`git_log`/`git_diff`/`git_fetch` 只读,`git_branch`/`git_sync` 写;`git_log` 可带 `paths` 与 `patch`(逐提交附 diff,只含这些路径)——解决冲突前读两边来历就靠它,PR syncing 指引与 `git_sync` 描述都指向它,而 `bash` 的 `git log` 一律转给它;副作用按工具名固定划分(`git_fetch` 只读、`git_sync` 含写),拉取策略与网络超时仅来自用户设置,不接受工具参数。`GitCli.GetDiffSnapshotAsync` 返回 `GitDiffSnapshot(Text, Files)`:一次 git 调用同时给出 diff 文本与解析后的文件,给“既要文本又要文件清单”的调用方(评审变更集)用,`GetDiffAsync` 改为它的 `.Files`,所以解析/补未跟踪的逻辑只有一份;`GitCli.EmptyTreeSha` 是 `public`(根提交的评审要与空树对比,常量只能有一份定义)。
 - **评审变更集的 git 侧(`Git/ReviewChangeSetSource.cs`)属于 App,不在这里。** 它只调本模块的公开 API,不把 git 叶子能力拉到 Core(见 forge-app / forge-core)。
 - PR 工具同理(经 `AgentRuntimeServices.PullRequestTools` 注入):`pr_view`/`pr_workflow`/`pr_checks`/`pr_ci_log`/`pr_comments`/`review_comments` 只读,`pr_create`/`pr_sync`/`pr_edit`/`pr_comment_reply`/`pr_comment_resolve`/`review_comment_resolve` 写,`pr_screenshots` 执行(`ToolSideEffect.Execute`)。工具与 UI 只依赖 `IPrPlatform` 接口;`GitHubPlatform`(基于 `GhCli`)是唯一实现,只做 GitHub。**没有工具会合并 PR 或把它标记为可评审**:`MergePullRequestAsync` 与 `MarkPullRequestReadyAsync` 只由 UI 在用户点击后调用,接口给两者的默认实现都直接拒绝,所以平台不支持时调用方拿到的是一句明确答复而不是空实现。`pr_create` 的 `body` 为空白时按“没给”处理,描述由计划摘要渲染(见 forge-core 的工具参数约定)。
@@ -43,6 +43,14 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 
 **规格只读。** `SpecGraph` 只读索引(按文件大小 + 修改时间发现变化),不创建、不改写、不删除规格文件;规格由 Agent 经 `edit`/`write` 修改。
 
+**规格按需读取,不整份读。** `spec_get` 取 `id` 或 `path` 之一(两者都给或都不给即报错):
+
+- `path`(绝对或相对工作区,越界报错)答复拥有它的规格,最近者在前,结果描述最近者,其余以 `outer_owners` 列出(id/title/path/rules,至多 8 个);无人拥有时返回非错误的说明文本。
+- 拥有关系按整段路径前缀判定:规格的 `paths` 列表字段(工作区相对前缀,只做前缀,不支持通配)声明时用它,否则就是规格文件所在目录。排序为「最长前缀 → `parent` 树更深 → id `Ordinal`」。
+- 默认返回大纲(`##` 及更深标题与各节行数,围栏代码块内的 `#` 不算标题),`section` 改为返回该节正文(含子节,标题不分大小写);没有该节时报错并列出全部节名。
+- 有 `## Rules` 节(二级、名字不分大小写)时恒附其正文 `rules`;没有就不附,不退化成全文。
+- 标题扫描在本模块自写:App 的 Markdown 解析器属于 `Forge.App`,本模块不能反向依赖。
+
 **规格 frontmatter 往返无损。** 列表解析与序列化互逆(引号、逗号、转义);解析器不支持的语法保留 `RawText` 原样回写,不静默重写。
 
 **AOT 兼容。** 工具 JSON 输出走反射无关的 `JsonPayload`;持久化的 `DiffAnchor` 走 `WorkspaceJsonContext` 源生成。五个主程序项目 `IsAotCompatible=true`,分析器 0 警告。
@@ -57,7 +65,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 - (4) 正文 `## Testing` 非空且非空话(最小长度 + 禁用词)。
 - (5) **本会话计划的分组步骤全部 done**——只算 `GroupId` 非空的条目,待排散项(`GroupId` 为 null)是用户排队的原始输入、不是本次计划的步骤,所以不拦;拒绝时列出未完成步骤的 id 与标题(最多 10 条,超出写 `... and N more`,标题压平换行并截到 120 字符),并告诉模型去做完或 `todo remove`。
 
-第五道是编排的机械节点之一(另一个是步骤完成门禁,见 forge-core)。五道闸门都是固定行为,不可配置(原 `gatesEnabled` 参数已删除)。
+第五道是编排的机械节点之一(另一个是步骤完成门禁,见 forge-core)。五道闸门都是固定行为,不可配置(原 `gatesEnabled` 参数已删除);**唯一的追加**是计划批准:偏好 `planApprovalRequired` 开启时,第五道还要求用户对当前计划摘要与步骤集合的批准有效(`PlanApproval`,契约与拒绝文案见 forge-core「计划批准」「批准闸门」),**即使会话从没写过步骤**;偏好经 `PrTools` 构造时注入的 `Func<bool>` 每次调用读取,关闭时第五道与此前一致。
 
 闸门通过后重读 HEAD 与工作树,再把推送钉死到被审阅的提交:`GitPushOptions.SourceCommit` 把 refspec 写成 `<sha>:refs/heads/<branch>` 并在 push 前再核一次 HEAD,闸门之后落到 HEAD 的新提交不可能被发布——即 gate-to-push 竞态被拒绝而非静默发布;`-u` 对 sha refspec 不生效,由 `WriteUpstreamAsync` 成功后补写 `branch.<n>.remote`/`branch.<n>.merge`。`pr_sync` 拒绝没有 PR 的分支,按分支既有历史选 rebase 或 merge,冲突停下交 Agent 解,成功后带 lease 推送。
 

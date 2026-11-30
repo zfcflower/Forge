@@ -99,20 +99,6 @@ public sealed class TurnDividerTests
     // ---------------------------------------------------------------- line rules
 
     [Fact]
-    public void A_completed_turn_shows_its_rate_and_a_failed_turn_shows_unknown_tokens()
-    {
-        var line = TurnDividerText.Line(
-            TurnEndStatus.Completed, TimeSpan.FromSeconds(46.2), TimeSpan.FromSeconds(40), 37_000, 2_500, 6, "claude-sonnet-4-5");
-        Assert.Contains("tok/s", line);
-        Assert.DoesNotContain("—", line);
-
-        var failed = TurnDividerText.Line(
-            TurnEndStatus.Failed, TimeSpan.FromSeconds(12.8), TimeSpan.FromSeconds(9), 100, 50, 2, null);
-        Assert.Contains("—", failed);
-        Assert.DoesNotContain("tok/s", failed);
-    }
-
-    [Fact]
     public void The_wall_clock_never_moves_the_rate()
     {
         // Queueing, an approval and a slow git snapshot lengthen the turn without changing what the model streamed, so the

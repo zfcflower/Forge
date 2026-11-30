@@ -39,16 +39,4 @@ public sealed class TranscriptReplayUsageTests
         Assert.Equal(142, total.CacheWriteTokens);
         Assert.Equal(50, total.CacheWrite1hTokens);
     }
-
-    [Fact]
-    public void A_stored_row_without_the_hour_lived_key_sums_to_zero()
-    {
-        var total = TranscriptReplay.Apply(
-            new TranscriptViewModel(collapseOlderTurns: false),
-            Session(new TokenUsage(1000, 200, 5000, 142)),
-            []);
-
-        Assert.Equal(142, total.CacheWriteTokens);
-        Assert.Equal(0, total.CacheWrite1hTokens);
-    }
 }

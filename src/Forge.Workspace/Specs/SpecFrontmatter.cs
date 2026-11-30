@@ -30,10 +30,11 @@ public sealed class SpecFrontmatter
     public const string ImplementsField = "implements";
     public const string CoversField = "covers";
     public const string TagsField = "tags";
+    public const string PathsField = "paths";
 
     private static readonly HashSet<string> ListFields = new(StringComparer.Ordinal)
     {
-        DependsOnField, ReferencesField, ImplementsField, CoversField, TagsField,
+        DependsOnField, ReferencesField, ImplementsField, CoversField, TagsField, PathsField,
     };
 
     private readonly Dictionary<string, int> indexByName;
@@ -82,6 +83,9 @@ public sealed class SpecFrontmatter
     public IReadOnlyList<string> Covers => List(CoversField);
 
     public IReadOnlyList<string> Tags => List(TagsField);
+
+    /// <summary>The code paths this spec owns, when they are not the directory its file sits in (see SpecGraph.FindOwnersAsync).</summary>
+    public IReadOnlyList<string> Paths => List(PathsField);
 
     /// <summary>True for fields whose value is always a list, so callers never render them as a bare scalar.</summary>
     public static bool IsListField(string name) => ListFields.Contains(name);

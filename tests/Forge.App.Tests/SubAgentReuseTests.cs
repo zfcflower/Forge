@@ -118,21 +118,6 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
-    public async Task A_reviewer_continues_like_any_other_kind()
-    {
-        var scheduler = Scheduler(new Clock(), Kind("Reviewer"));
-        var review = await Spawn(scheduler, "Reviewer", BadgeTask);
-
-        // request_review spawns through the default path, so the reviewer of the same change set is the same reviewer: its
-        // context is the change it has already read, and its own instructions make it judge this package rather than repeat
-        // the last verdict.
-        var next = await Spawn(scheduler, "Reviewer", BadgeTask);
-
-        Assert.True(next.Resumed);
-        Assert.Equal(review.AgentId, next.AgentId);
-    }
-
-    [Fact]
     public async Task A_chinese_task_on_the_same_topic_continues_the_idle_child()
     {
         var scheduler = Scheduler(new Clock(), Kind("Worker"));

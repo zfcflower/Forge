@@ -58,6 +58,22 @@ public sealed class SpecContractTests
         Assert.Empty(Occurrences("src/Forge.App", ["*.cs"], ["DllImport", "LibraryImport"]));
     }
 
+    /// <summary>
+    /// forge-app 「TODO 与计划面板」: the plan panel writes the user's approval record and nothing else of the plan - never the
+    /// summary, a step's status or title, the checklist's shape, or a step commit. Those belong to the agent's <c>todo</c> calls.
+    /// </summary>
+    [Fact]
+    public void The_plan_panel_writes_no_plan_content_or_step_state()
+    {
+        string[] writes =
+        [
+            "SetPlanSummaryAsync", ".UpdateAsync(", ".AddAsync(", ".RemoveAsync(", ".MoveAsync(", ".PromoteAsync(",
+            "FindOrCreateGroupAsync", "SetCommitResultAsync",
+        ];
+
+        Assert.Empty(Occurrences("src/Forge.App/ViewModels", ["PlanPanel*.cs"], writes));
+    }
+
     /// <summary>forge-app 「边界」 and architecture.md: the Native AOT closure carries no Roslyn and no script compiler or executor.</summary>
     [Fact]
     public void The_app_closure_carries_no_compiler_or_script_executor()

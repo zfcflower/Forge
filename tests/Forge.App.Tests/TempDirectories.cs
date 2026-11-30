@@ -49,7 +49,10 @@ internal static class TempDirectories
     /// rather than in a swallowed exception.<para>
     /// The retries are the remaining known reasons a scratch directory outlives its test - a read-only file (a git object is
     /// one) and a pooled SQLite handle. The pool is process-global, so it is cleared only once removal has already failed;
-    /// clearing it for every test would race every store running in another collection.</para>
+    /// clearing it for every test would race every store running in another collection.<para>
+    /// The retries are spaced: a handle that is being released right now - a store read still finishing behind a refresh the
+    /// store's change raised - closes a moment later, and retries that ran back to back inside one microsecond lost that race
+    /// and called a closed-just-afterwards handle a leak.</para>
     /// </summary>
     internal static void Delete(string path)
     {
@@ -69,7 +72,7 @@ internal static class TempDirectories
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                if (attempt == 4)
+                if (attempt == 5)
                 {
                     throw new InvalidOperationException(
                         $"the test's scratch directory '{path}' could not be removed: {exception.Message}. " +
@@ -85,6 +88,8 @@ internal static class TempDirectories
                 {
                     SqliteConnection.ClearAllPools();
                 }
+
+                Thread.Sleep(200);
             }
         }
     }

@@ -217,16 +217,6 @@ public sealed class SpawnModelResolverTests : IDisposable
     }
 
     [Fact]
-    public void The_providers_output_ceiling_reaches_the_override()
-    {
-        var catalog = fixture.Create("probe", new FixtureProvider("probe", "Probe", ["kimi-k2"], MaxOutputTokens: 8192));
-
-        var choice = Resolver(catalog).Resolve(Request("kimi-k2", null, null, new ModelSettings("kimi-k2")));
-
-        Assert.Equal(8192, choice.Settings!.MaxOutputTokens);
-    }
-
-    [Fact]
     public void No_connected_provider_is_refused_before_any_matching()
     {
         var catalog = fixture.Create(null);

@@ -55,6 +55,15 @@
     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding [agents.review.stepRequiredHint], Source={x:Static loc:Loc.Instance}}" />
 
     <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding [agents.plan.approvalRequired], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding PlanApprovalRequired, Mode=TwoWay}"
+                AutomationProperties.AutomationId="agents-plan-approval-required"
+                AutomationProperties.Name="{Binding [agents.plan.approvalRequired], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding [agents.plan.approvalRequiredHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
       <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding [agents.review.autoFix], Source={x:Static loc:Loc.Instance}}" />
       <CheckBox Grid.Column="1"
                 IsChecked="{Binding ReviewAutoFix, Mode=TwoWay}"

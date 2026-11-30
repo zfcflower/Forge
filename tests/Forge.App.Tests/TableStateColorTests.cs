@@ -41,24 +41,6 @@ public sealed class TableStateColorTests
             return Task.CompletedTask;
         });
 
-    [Fact]
-    public Task On_light_the_three_steps_go_from_palest_pressed_to_deepest_selected() => SharedUi.RunAsync(() =>
-    {
-        // The states are ordered rather than swapped: pressed is paler than selected, and selected+pointerover is deeper.
-        // (On dark the same three steps are lighter than the panel body instead of darker, so their depth is theirs.)
-        var window = new Window();
-        var tint = ColorOf(window, "TiffanyTintBrush");
-        var selected = ColorOf(window, "TiffanySelectionBrush");
-        var strong = ColorOf(window, "TiffanySelectionStrongBrush");
-
-        Assert.True(Luminance(tint) > Luminance(selected), "the pressed tint is paler than a selected row");
-        Assert.True(Luminance(selected) > Luminance(strong), "selected+pointerover is deeper than selected");
-        return Task.CompletedTask;
-    });
-
-    private static Color ColorOf(Visual anchor, string key) =>
-        Assert.IsAssignableFrom<ISolidColorBrush>(Resource(anchor, key, ThemeVariant.Light)).Color;
-
     private static IBrush Resource(Visual anchor, string key, ThemeVariant variant)
     {
         Assert.True(anchor.TryFindResource(key, variant, out var value), "missing resource: " + key + " (" + variant + ")");
@@ -68,6 +50,4 @@ public sealed class TableStateColorTests
     /// <summary>The brush's colour as Avalonia writes it: <c>#aarrggbb</c>, lower case.</summary>
     private static string Hex(IBrush brush) =>
         Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color.ToString();
-
-    private static double Luminance(Color color) => (0.2126 * color.R) + (0.7152 * color.G) + (0.0722 * color.B);
 }

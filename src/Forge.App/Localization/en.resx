@@ -79,6 +79,12 @@
   <data name="agents.review.stepRequiredHint" feature="agentSettings" xml:space="preserve">
     <value>On: a todo step with code changes cannot be completed without an approving review of those changes and a verification that is not "not verified". Off: the agent may complete steps without review. Read on every completion attempt, so it applies at once.</value>
   </data>
+  <data name="agents.plan.approvalRequired" feature="agentSettings" xml:space="preserve">
+    <value>Require plan approval</value>
+  </data>
+  <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
+    <value>On: the agent cannot start a step of a plan group (or finish one it never started), reopen a finished one, or open a pull request, until you approve the plan summary and its steps in the plan panel; changing either one withdraws the approval. Off (default): nothing waits for approval. Read on every attempt, so it applies at once.</value>
+  </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>Fix review findings automatically</value>
   </data>
@@ -5028,6 +5034,63 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.status.failed" feature="plan" xml:space="preserve">
     <value>Could not read this plan: {0}</value>
+  </data>
+  <data name="plan.approval.heading" feature="plan" xml:space="preserve">
+    <value>Approval</value>
+  </data>
+  <data name="plan.approval.pending" feature="plan" xml:space="preserve">
+    <value>Waiting for your approval. Until you approve, the agent cannot start a step of this plan, reopen one, or open a pull request.</value>
+  </data>
+  <data name="plan.approval.approved" feature="plan" xml:space="preserve">
+    <value>Approved {0}</value>
+  </data>
+  <data name="plan.approval.noSummary" feature="plan" xml:space="preserve">
+    <value>Nothing to approve yet: the agent has not written a plan summary.</value>
+  </data>
+  <data name="plan.approval.approve" feature="plan" xml:space="preserve">
+    <value>Approve this plan</value>
+  </data>
+  <data name="plan.approval.revoke" feature="plan" xml:space="preserve">
+    <value>Revoke approval</value>
+  </data>
+  <data name="plan.approval.reject" feature="plan" xml:space="preserve">
+    <value>Send back</value>
+  </data>
+  <data name="plan.approval.rejectReason" feature="plan" xml:space="preserve">
+    <value>Why is the plan sent back? The agent receives this.</value>
+  </data>
+  <data name="plan.approval.stale" feature="plan" xml:space="preserve">
+    <value>The plan changed while you were reading it. Read it again, then approve.</value>
+  </data>
+  <data name="plan.approval.toldApproved" feature="plan" xml:space="preserve">
+    <value>Plan approved; the agent was told.</value>
+  </data>
+  <data name="plan.approval.toldRevoked" feature="plan" xml:space="preserve">
+    <value>Approval revoked; the agent was told.</value>
+  </data>
+  <data name="plan.approval.toldRejected" feature="plan" xml:space="preserve">
+    <value>Plan sent back with your reason.</value>
+  </data>
+  <data name="plan.approval.notTold" feature="plan" xml:space="preserve">
+    <value>Recorded, but the agent was not told: the composer holds unsent text, or the session cannot take a message right now. Send it a message yourself when it can.</value>
+  </data>
+  <data name="plan.review.plain" feature="plan" xml:space="preserve">
+    <value>Review: {0}</value>
+  </data>
+  <data name="plan.review.rounds.one" feature="plan" xml:space="preserve">
+    <value>Review: {1} · {0} round of changes so far</value>
+  </data>
+  <data name="plan.review.rounds.other" feature="plan" xml:space="preserve">
+    <value>Review: {1} · {0} rounds of changes so far</value>
+  </data>
+  <data name="plan.review.approve" feature="plan" xml:space="preserve">
+    <value>approved</value>
+  </data>
+  <data name="plan.review.requestChanges" feature="plan" xml:space="preserve">
+    <value>changes requested</value>
+  </data>
+  <data name="plan.review.unstructured" feature="plan" xml:space="preserve">
+    <value>no verdict</value>
   </data>
   <data name="prComments.title" feature="prComments" xml:space="preserve">
     <value>Review comments</value>

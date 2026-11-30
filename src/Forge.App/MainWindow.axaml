@@ -162,10 +162,21 @@
                   ToolTip.Tip="{Binding [plan.tooltip], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.AutomationId="plan-open"
                   AutomationProperties.Name="{Binding [plan.title], Source={x:Static loc:Loc.Instance}}">
-            <wc:FluentIcon Data="{StaticResource IconPlan}"
-                           Width="15"
-                           Height="15"
-                           Foreground="{DynamicResource TextMutedBrush}" />
+            <Panel>
+              <wc:FluentIcon Data="{StaticResource IconPlan}"
+                             Width="15"
+                             Height="15"
+                             Foreground="{DynamicResource TextMutedBrush}" />
+              <!-- The plan waits for the user's approval. -->
+              <Ellipse Width="7"
+                       Height="7"
+                       Margin="0,-3,-5,0"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Top"
+                       Fill="{DynamicResource StatusWarningBrush}"
+                       IsVisible="{Binding PlanAwaitsApproval}"
+                       AutomationProperties.AutomationId="plan-awaits-approval" />
+            </Panel>
           </Button>
           <!-- Terminal and settings are actions too, so they sit in the same cluster; only the caption buttons change glyph
           size (13 / 12), never their box. -->

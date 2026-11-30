@@ -120,6 +120,7 @@ internal sealed class AppPreferences : ObservableObject
     public const bool DefaultOrchestrationEnabled = true;
     public const bool DefaultReviewToolEnabled = true;
     public const bool DefaultStepReviewRequired = true;
+    public const bool DefaultPlanApprovalRequired = false;
     public const bool DefaultReviewAutoFix = true;
     public const int MinReviewAutoFixMaxRounds = 1;
     public const int MaxReviewAutoFixMaxRounds = 10;
@@ -307,6 +308,7 @@ internal sealed class AppPreferences : ObservableObject
     private bool orchestrationEnabled = DefaultOrchestrationEnabled;
     private bool reviewToolEnabled = DefaultReviewToolEnabled;
     private bool stepReviewRequired = DefaultStepReviewRequired;
+    private bool planApprovalRequired = DefaultPlanApprovalRequired;
     private bool reviewAutoFix = DefaultReviewAutoFix;
     private int reviewAutoFixMaxRounds = DefaultReviewAutoFixMaxRounds;
     private bool idleArchiveEnabled = DefaultIdleArchiveEnabled;
@@ -576,9 +578,15 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>
     /// Whether a checklist step that changed code needs an approving review and a real verification before it may be marked
     /// done. Read on every attempt, so turning it off applies to the next one. (<c>pr_create</c>'s own five gates are not
-    /// configurable.)
+    /// configurable; <see cref="PlanApprovalRequired"/> only adds to the fifth.)
     /// </summary>
     public bool StepReviewRequired { get => stepReviewRequired; set => Set(ref stepReviewRequired, value); }
+
+    /// <summary>
+    /// Whether a plan's steps (and <c>pr_create</c>) wait for the user's approval of the plan summary and its steps, given
+    /// in the plan panel. Off by default; read on every update that starts or finishes a step, so a change applies to the next one.
+    /// </summary>
+    public bool PlanApprovalRequired { get => planApprovalRequired; set => Set(ref planApprovalRequired, value); }
 
     /// <summary>
     /// Whether the agent fixes the findings of a "request changes" review itself and asks for another review; off, it
@@ -1028,6 +1036,7 @@ internal sealed class AppPreferences : ObservableObject
         // The old master switch (workflowGatesEnabled) became three independent settings; an old file that turned it off keeps
         // the step gate off (its pr_create half is now fixed behaviour).
         stepReviewRequired = section.StepReviewRequired ?? section.WorkflowGatesEnabled ?? DefaultStepReviewRequired;
+        planApprovalRequired = section.PlanApprovalRequired ?? DefaultPlanApprovalRequired;
         reviewAutoFix = section.ReviewAutoFix ?? DefaultReviewAutoFix;
         reviewAutoFixMaxRounds = section.ReviewAutoFixMaxRounds is { } reviewRounds
             ? Math.Clamp(reviewRounds, MinReviewAutoFixMaxRounds, MaxReviewAutoFixMaxRounds)
@@ -1188,6 +1197,7 @@ internal sealed class AppPreferences : ObservableObject
             OrchestrationEnabled = orchestrationEnabled,
             ReviewToolEnabled = reviewToolEnabled,
             StepReviewRequired = stepReviewRequired,
+            PlanApprovalRequired = planApprovalRequired,
             ReviewAutoFix = reviewAutoFix,
             ReviewAutoFixMaxRounds = reviewAutoFixMaxRounds,
             IdleArchiveEnabled = idleArchiveEnabled,
@@ -1623,6 +1633,9 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("stepReviewRequired")]
     public bool? StepReviewRequired { get; set; }
+
+    [JsonPropertyName("planApprovalRequired")]
+    public bool? PlanApprovalRequired { get; set; }
 
     [JsonPropertyName("reviewAutoFix")]
     public bool? ReviewAutoFix { get; set; }

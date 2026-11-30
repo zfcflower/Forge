@@ -103,6 +103,12 @@ internal sealed record AgentRuntimeServices(
     public Func<bool>? StepReviewRequired { get; set; }
 
     /// <summary>
+    /// Whether a plan's steps and <c>pr_create</c> need the user's approval of the plan (<c>preferences.planApprovalRequired</c>),
+    /// read on every attempt. Null = off.
+    /// </summary>
+    public Func<bool>? PlanApprovalRequired { get; set; }
+
+    /// <summary>
     /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>). Read when a host is built,
     /// like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without the tool there is no
     /// step gate either (nothing could earn the verdict). Null = on.
@@ -2070,6 +2076,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 Reviews = !gitToolsOn || (services.ReviewToolEnabled is { } reviewToolEnabled && !reviewToolEnabled()) ? null : services.Reviews,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
                 StepGatesEnabled = services.StepReviewRequired,
+                PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,
                 ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,

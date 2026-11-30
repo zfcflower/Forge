@@ -32,21 +32,28 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         + "done commits every uncommitted change in the worktree as that step, so set it only when the step is finished and verified; a failed commit does not undo done, so fix the cause and set done again. "
         + "Read git_log before writing commit_subject and follow the repo's style; without one the item title is used. summary becomes the commit body and the step's entry in the PR plan; verification records how the step was verified and stays out of the commit message. "
         + "Where the host runs the workflow gates, done is checked first: a step that changed code (uncommitted worktree changes, or a commit of its own) needs an approving review verdict from request_review with its step_id plus a real verification; a step that changed nothing passes; a step that leaves done needs a new review before it can be done again. "
-        + "plan_summary_set stores the plan summary (Summary, Changes and Testing sections) that becomes the PR description; plan_summary_get reads it.";
+        + "plan_summary_set stores the plan summary (Summary, Changes and Testing sections) that becomes the PR description; plan_summary_get reads it. "
+        + "Where the user requires plan approval, a step can start (in_progress, or done without having been started) or be reopened only while the user has approved the current plan summary and group steps in the plan panel (a step already in progress may still be finished); a loose item must be promoted first. Write the summary and add every step, then tell the user the plan awaits approval and end the turn instead of asking with ask_user.";
 
     private readonly ITodoStore store;
     private readonly IStepCommitter? committer;
     private readonly StepGate? gate;
+    private readonly Func<bool>? planApprovalRequired;
 
     /// <param name="store">The session's checklist.</param>
     /// <param name="committer">Commits a step when it is marked done; null leaves step commits to the host application.</param>
     /// <param name="gate">Checks that a step changing code was reviewed and verified before it can be done; null = no gate.</param>
-    public TodoTool(ITodoStore store, IStepCommitter? committer = null, StepGate? gate = null)
+    /// <param name="planApprovalRequired">
+    /// Asked before every update that starts or finishes a step: true makes that update need the user's approval of the plan
+    /// (<see cref="PlanApproval"/>). Null or false = no approval gate, behaving as before it existed.
+    /// </param>
+    public TodoTool(ITodoStore store, IStepCommitter? committer = null, StepGate? gate = null, Func<bool>? planApprovalRequired = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
         this.committer = committer;
         this.gate = gate;
+        this.planApprovalRequired = planApprovalRequired;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
@@ -123,6 +130,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
                         summary,
                         verification,
                         context.WorkingDirectory,
+                        context.AgentDepth,
                         ct)
                     .ConfigureAwait(false),
                 "remove" => await RemoveAsync(context.SessionId, id, ct).ConfigureAwait(false),
@@ -308,6 +316,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         string? summary,
         string? verification,
         string workingDirectory,
+        int agentDepth,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -338,6 +347,12 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         if (before is null)
         {
             return NotInSession(id);
+        }
+
+        // The approval gate runs first: an unapproved plan refuses before any review or git evidence is looked at.
+        if (await CheckPlanApprovalAsync(sessionId, before, parsed, title, agentDepth, ct).ConfigureAwait(false) is { } unapproved)
+        {
+            return unapproved;
         }
 
         var finishes = parsed == TodoStatus.Done
@@ -388,6 +403,51 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
 
         return new ToolResult(builder.ToString());
+    }
+
+    /// <summary>
+    /// The plan approval gate. A loose item is never part of the approved plan, so the agent can neither start nor finish
+    /// one: it has to promote it into a group first. A step of a group is judged when the update starts work - from pending
+    /// or paused to in_progress or done, or a done step reopened; a step already in progress may be finished, and a done
+    /// step may say done again (the commit retry). The plan is judged as the update would leave it, so a title changed in the
+    /// same call cannot start a step under the approval of its old title. A session driven as a user's own child
+    /// (<c>AgentDepth</c> above 0) is not gated: the user is the one driving it. Returns the refusal, or null when the update
+    /// may go on.
+    /// </summary>
+    private async ValueTask<ToolResult?> CheckPlanApprovalAsync(
+        string sessionId,
+        TodoItem before,
+        TodoStatus? target,
+        string? newTitle,
+        int agentDepth,
+        CancellationToken ct)
+    {
+        if (agentDepth > 0 || planApprovalRequired is not { } required || !required()
+            || target is not (TodoStatus.InProgress or TodoStatus.Done) || before.Status == target)
+        {
+            return null;
+        }
+
+        if (before.GroupId is null)
+        {
+            return new ToolResult(
+                $"#{before.Id} is a loose item, and loose items are not part of the approved plan. Promote it into a group, add its steps with that group, then wait for the user to approve the plan.",
+                IsError: true);
+        }
+
+        if (before.Status == TodoStatus.InProgress)
+        {
+            return null;
+        }
+
+        var summary = await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        var items = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
+        var state = PlanApproval.Evaluate(
+            summary,
+            newTitle is null
+                ? items
+                : [.. items.Select(item => string.Equals(item.Id, before.Id, StringComparison.Ordinal) ? item with { Title = newTitle } : item)]);
+        return state == PlanApprovalState.Approved ? null : new ToolResult(PlanApproval.Refusal(state), IsError: true);
     }
 
     /// <summary>

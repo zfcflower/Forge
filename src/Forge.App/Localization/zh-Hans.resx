@@ -79,6 +79,12 @@
   <data name="agents.review.stepRequiredHint" feature="agentSettings" xml:space="preserve">
     <value>开：把有代码改动的 todo 步骤标为完成前，必须有针对当前改动的通过评审，且 verification 不能是“未验证”。关：Agent 可以不经评审直接完成步骤。每次尝试完成时读取，立即生效。</value>
   </data>
+  <data name="agents.plan.approvalRequired" feature="agentSettings" xml:space="preserve">
+    <value>计划须经批准</value>
+  </data>
+  <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
+    <value>开:在计划面板里批准计划摘要和步骤之前,Agent 不能开始计划分组里的步骤(或完成没开始过的步骤)、不能重开已完成的步骤,也不能创建 PR;摘要或步骤任何一处改动都会使批准失效。关(默认):不需要批准。每次尝试时读取,立即生效。</value>
+  </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>评审意见自动修复</value>
   </data>
@@ -4956,6 +4962,60 @@
   </data>
   <data name="plan.status.failed" feature="plan" xml:space="preserve">
     <value>读不到这个计划:{0}</value>
+  </data>
+  <data name="plan.approval.heading" feature="plan" xml:space="preserve">
+    <value>审批</value>
+  </data>
+  <data name="plan.approval.pending" feature="plan" xml:space="preserve">
+    <value>等待你的批准。批准之前,Agent 不能开始这个计划的步骤、不能重开步骤,也不能创建 PR。</value>
+  </data>
+  <data name="plan.approval.approved" feature="plan" xml:space="preserve">
+    <value>已批准 {0}</value>
+  </data>
+  <data name="plan.approval.noSummary" feature="plan" xml:space="preserve">
+    <value>还没有可批准的内容:Agent 尚未写计划摘要。</value>
+  </data>
+  <data name="plan.approval.approve" feature="plan" xml:space="preserve">
+    <value>批准这个计划</value>
+  </data>
+  <data name="plan.approval.revoke" feature="plan" xml:space="preserve">
+    <value>撤销批准</value>
+  </data>
+  <data name="plan.approval.reject" feature="plan" xml:space="preserve">
+    <value>打回</value>
+  </data>
+  <data name="plan.approval.rejectReason" feature="plan" xml:space="preserve">
+    <value>为什么打回?这段话会发给 Agent。</value>
+  </data>
+  <data name="plan.approval.stale" feature="plan" xml:space="preserve">
+    <value>你阅读期间计划变了。请重新阅读后再批准。</value>
+  </data>
+  <data name="plan.approval.toldApproved" feature="plan" xml:space="preserve">
+    <value>计划已批准,已通知 Agent。</value>
+  </data>
+  <data name="plan.approval.toldRevoked" feature="plan" xml:space="preserve">
+    <value>已撤销批准,已通知 Agent。</value>
+  </data>
+  <data name="plan.approval.toldRejected" feature="plan" xml:space="preserve">
+    <value>计划已连同你的理由打回。</value>
+  </data>
+  <data name="plan.approval.notTold" feature="plan" xml:space="preserve">
+    <value>已记录,但没能通知 Agent:输入框里有未发送的内容,或会话此刻不能接收消息。等它可以时请自己给它发一条消息。</value>
+  </data>
+  <data name="plan.review.plain" feature="plan" xml:space="preserve">
+    <value>评审:{0}</value>
+  </data>
+  <data name="plan.review.rounds.other" feature="plan" xml:space="preserve">
+    <value>评审:{1} · 已修改 {0} 轮</value>
+  </data>
+  <data name="plan.review.approve" feature="plan" xml:space="preserve">
+    <value>已通过</value>
+  </data>
+  <data name="plan.review.requestChanges" feature="plan" xml:space="preserve">
+    <value>要求修改</value>
+  </data>
+  <data name="plan.review.unstructured" feature="plan" xml:space="preserve">
+    <value>无结论</value>
   </data>
   <data name="prComments.title" feature="prComments" xml:space="preserve">
     <value>PR 评论</value>
