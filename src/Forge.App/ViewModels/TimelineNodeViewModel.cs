@@ -88,7 +88,7 @@ internal enum TimelineNodeState
     /// <summary>Nothing is happening: an outline icon in the secondary colour.</summary>
     Idle,
 
-    /// <summary>A call or a stream is still running: a filled icon in the accent colour, pulsing unless motion is reduced.</summary>
+    /// <summary>A call or a stream is still running: a filled icon in the accent colour, pulsing.</summary>
     Running,
 
     /// <summary>The call failed: a filled icon in the danger colour.</summary>

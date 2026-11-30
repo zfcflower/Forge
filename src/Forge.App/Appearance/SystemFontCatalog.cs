@@ -8,7 +8,8 @@ namespace Forge.App.Appearance;
 /// <summary>
 /// Installed font family names for the appearance settings. The first request enumerates on the thread pool; the same
 /// task is returned afterwards (no second enumeration). Names are distinct and sorted ordinal-ignore-case. A failing
-/// enumeration yields an empty list and a <c>Trace</c> line, never an exception: the user can still type a family.
+/// enumeration yields an empty list and a <c>Trace</c> line, never an exception: the picker then offers nothing and the
+/// group keeps its stored chain (and its "restore defaults").
 /// </summary>
 internal sealed class SystemFontCatalog
 {
@@ -52,7 +53,7 @@ internal sealed class SystemFontCatalog
         }
         catch (Exception exception)
         {
-            // A font backend problem must not take the settings page down; an empty list only means the user types.
+            // A font backend problem must not take the settings page down; an empty list only means there is nothing to pick.
             AppLogs.Appearance.ZLogWarning($"the system font families could not be enumerated: {exception.Message}");
             return [];
         }

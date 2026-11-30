@@ -55,6 +55,9 @@
   <CornerRadius x:Key="RadiusSm">4</CornerRadius>
   <CornerRadius x:Key="RadiusMd">8</CornerRadius>
   <CornerRadius x:Key="RadiusLg">12</CornerRadius>
+  <!-- A capsule: large enough that every edge is a half circle whatever the control's height, so the track and its chosen
+       segment are round ends rather than "rounded rectangles of some radius". -->
+  <CornerRadius x:Key="RadiusPill">999</CornerRadius>
 
   <BoxShadows x:Key="ShadowSm">0 1 2 0 #20000000</BoxShadows>
   <BoxShadows x:Key="ShadowMd">0 8 24 -8 #33000000</BoxShadows>
@@ -473,10 +476,10 @@
 
   </ResourceDictionary.ThemeDictionaries>
 
-  <!-- Fonts. These static values are the defaults (the designer and a test without an applier use them);
-       AppearanceApplier replaces them at runtime with the values from the preferences.
-       Both chains name fonts that ship with the OS: the app embeds no font of its own, so every family the user types
-       in the appearance settings comes from the system catalog or from the OS defaults these chains end in. -->
+  <!-- Fonts. These static values are the fallback for a host without an applier (the designer, the bench, most headless
+       tests); AppearanceApplier replaces them at runtime with the per-OS chains of AppPreferences. They are deliberately
+       the cross-platform agreement rather than one platform's pair: a static value has to resolve to something on every OS,
+       and every family here ships with at least one of them. The app embeds no font of its own. -->
   <FontFamily x:Key="FontUi">Segoe UI, PingFang SC, Microsoft YaHei, sans-serif</FontFamily>
   <FontFamily x:Key="FontMono">Consolas, Cascadia Mono, Menlo, monospace</FontFamily>
 

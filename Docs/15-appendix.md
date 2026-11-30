@@ -134,7 +134,6 @@
 | 步骤完成门禁 | 改了代码的 TODO 步骤标 done 前必须已有 approve 结论与有效 verification |
 | 出货（ship） | 分支的发布/PR/合并一组动作，位于文件面板第 1 行 git 头 |
 | 已查看 / 已保留 | diff 审阅的两种标记，按会话存在 `reviews.db` |
-| 减少动画 | `appearance` 分区的全局动效闸门，树与时间轴都读它 |
 | 首启向导 | 三步覆盖层（语言、提供商、通知权限），由 `ui_state` 决定是否显示 |
 | 资源窗口 | 一眼看全当前会话的自动化子 Agent、MCP 服务器、工具与提示词占用 |
 | 编排（orchestration） | 五份内置技能 + 根 Agent 的 per-task 路由，开关 `orchestrationEnabled` |

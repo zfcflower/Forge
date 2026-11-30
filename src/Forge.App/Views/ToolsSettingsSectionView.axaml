@@ -196,7 +196,7 @@
                    Classes="mono"
                    HorizontalAlignment="Stretch"
                    Text="{Binding TerminalFontFamily, Mode=TwoWay}"
-                   PlaceholderText="{Binding [appearance.family.placeholder], Source={x:Static loc:Loc.Instance}}"
+                   PlaceholderText="{Binding [terminal.settings.fontFamily.placeholder], Source={x:Static loc:Loc.Instance}}"
                    AutomationProperties.AutomationId="settings-terminal-font-family"
                    AutomationProperties.Name="{Binding [terminal.settings.fontFamily], Source={x:Static loc:Loc.Instance}}" />
         </Grid>

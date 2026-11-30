@@ -1,0 +1,268 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:appearance="using:Forge.App.Appearance"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             x:Class="Forge.App.Appearance.FamilyTagField"
+             x:DataType="appearance:FontGroupViewModel">
+  <UserControl.Styles>
+    <!-- The field reuses the appearance section's form geometry (hairline frame plus its own bottom edge) instead of inventing
+         a second look for "a control holding tags". The class `open` is the focused state: the picker is the field's popup,
+         so while it is open the frame is the brand one and the bottom edge stands aside, exactly as the combo box does. -->
+    <Style Selector="Border.font-field">
+      <Setter Property="Background" Value="{DynamicResource TextControlBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrush}" />
+      <Setter Property="BorderThickness" Value="{StaticResource FieldFrameThickness}" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="5,4,8,4" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Border.font-field:pointerover">
+      <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushPointerOver}" />
+    </Style>
+    <Style Selector="Border.font-field.open">
+      <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushFocused}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.font-tag">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="Padding" Value="6,0,1,0" />
+    </Style>
+    <!-- A family this system does not have: the colour steps back to the muted ink and the frame goes away, so the dashed
+         outline next to it is the whole shape. It stays in the chain (it may exist on the machine the chain came from). -->
+    <Style Selector="Border.font-tag.missing">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.font-tag.missing TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+    <Style Selector="Border.font-tag TextBlock">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Rectangle.font-tag-missing">
+      <Setter Property="Stroke" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="StrokeThickness" Value="1" />
+      <Setter Property="StrokeDashArray" Value="2,2" />
+      <Setter Property="RadiusX" Value="4" />
+      <Setter Property="RadiusY" Value="4" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+
+    <Style Selector="Button.tag-remove">
+      <Setter Property="Width" Value="13" />
+      <Setter Property="Height" Value="13" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.tag-remove /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.tag-remove:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    </Style>
+
+    <Style Selector="TextBlock.font-placeholder">
+      <Setter Property="Foreground" Value="{DynamicResource TextControlPlaceholderForeground}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="Margin" Value="1,0,0,0" />
+    </Style>
+
+    <!-- The dropdown arrow is the ComboBox's own (IconDropdownChevron, a full-box chevron on its 2048 grid) at 12x12: the
+         24-grid icons drawn at 8 px lose their stroke to sub-pixel, which read as a missing arrow. The field's 8 px right
+         padding is the gap to the frame, and the arrow inks itself brand while the picker is open, as a focused combo does. -->
+    <Style Selector="PathIcon.font-caret">
+      <Setter Property="Foreground" Value="{DynamicResource ComboBoxDropDownGlyphForeground}" />
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.font-field.open PathIcon.font-caret">
+      <Setter Property="Foreground" Value="{DynamicResource ComboBoxDropDownGlyphForegroundFocused}" />
+    </Style>
+
+    <!-- The picker wears the one popup card of the app (Controls.axaml: FlyoutPresenter, MenuFlyoutPresenter, ToolTip): the card
+         surface, the 1 px grey border and the button radius. Fluent's ComboBox drop-down keys are not the contract - they are
+         the surface of one framework template, and a picker of our own has to read like every other flyout here. -->
+    <Style Selector="Border.font-pop">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
+    </Style>
+    <Style Selector="TextBox.font-search">
+      <Setter Property="Margin" Value="0,0,0,6" />
+      <Setter Property="MinHeight" Value="28" />
+    </Style>
+    <Style Selector="Button.font-row">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.font-row /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    </Style>
+    <Style Selector="Button.font-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    </Style>
+    <!-- A full chain greys the rows the way a disabled control reads, so "cannot add" is visible before the click. -->
+    <Style Selector="Button.font-row:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+    <Style Selector="Border.font-order">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="{DynamicResource BrandTintStrongBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="8,0,0,0" />
+    </Style>
+    <Style Selector="Border.font-order TextBlock">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel>
+    <!-- The whole field is the picker's hit area; the tags' own buttons mark their presses handled, so a click on ✕ does not
+         open the dropdown behind it. -->
+    <Border x:Name="Field"
+            Classes="font-field"
+            Focusable="True"
+            PointerPressed="OnFieldPressed"
+            KeyDown="OnFieldKeyDown"
+            AutomationProperties.AutomationId="appearance-family-field"
+            AutomationProperties.Name="{Binding FamilyLabel}">
+      <Grid ColumnDefinitions="*,Auto">
+        <ItemsControl Grid.Column="0"
+                      ItemsSource="{Binding Tags}"
+                      IsVisible="{Binding HasTags}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="appearance:FontFamilyItem">
+              <Grid>
+                <Border Classes="font-tag" Classes.missing="{Binding !Installed}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <TextBlock Text="{Binding Name}" FontFamily="{Binding Font}" />
+                    <Button Classes="tag-remove"
+                            Click="OnRemoveTag"
+                            AutomationProperties.AutomationId="appearance-family-tag-remove"
+                            AutomationProperties.Name="{Binding Name}">
+                      <wc:FluentIcon Data="{StaticResource IconClose}" Width="8" Height="8" />
+                    </Button>
+                  </StackPanel>
+                </Border>
+                <Rectangle Classes="font-tag-missing" IsVisible="{Binding !Installed}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <TextBlock Grid.Column="0"
+                   Classes="font-placeholder"
+                   IsVisible="{Binding !HasTags}"
+                   Text="{Binding EmptyText}" />
+
+        <PathIcon Grid.Column="1" Classes="font-caret" Data="{StaticResource IconDropdownChevron}" />
+      </Grid>
+    </Border>
+
+    <!-- The frame's heaviest line, its own element exactly as in the text field and combo box themes. -->
+    <Border x:Name="Edge"
+            Height="1"
+            Margin="1,0"
+            VerticalAlignment="Bottom"
+            Background="{DynamicResource FieldEdgeBrush}" />
+
+    <Popup x:Name="Picker"
+           Placement="BottomEdgeAlignedLeft"
+           IsLightDismissEnabled="True"
+           Opened="OnPickerOpened"
+           Closed="OnPickerClosed">
+      <Border Classes="font-pop" Width="420">
+        <DockPanel>
+          <TextBox x:Name="Search"
+                   DockPanel.Dock="Top"
+                   Classes="font-search"
+                   PlaceholderText="{Binding SearchHint}"
+                   Text="{Binding Filter, Mode=TwoWay}"
+                   KeyDown="OnSearchKeyDown"
+                   AutomationProperties.AutomationId="appearance-family-search"
+                   AutomationProperties.Name="{Binding SearchHint}" />
+
+          <TextBlock DockPanel.Dock="Bottom"
+                     Classes="caption"
+                     Margin="4,6,4,2"
+                     TextWrapping="Wrap"
+                     Text="{Binding PickerHint}" />
+          <TextBlock DockPanel.Dock="Bottom"
+                     Classes="caption"
+                     Margin="4,6,4,2"
+                     IsVisible="{Binding ShowsLoading}"
+                     Text="{Binding [appearance.family.loading], Source={x:Static loc:Loc.Instance}}" />
+          <TextBlock DockPanel.Dock="Bottom"
+                     Classes="caption"
+                     Margin="4,6,4,2"
+                     IsVisible="{Binding ShowsNoMatch}"
+                     Text="{Binding [appearance.family.noMatch], Source={x:Static loc:Loc.Instance}}" />
+
+          <ScrollViewer MaxHeight="248" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding CanAdd}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="appearance:FontFamilyItem">
+                  <Button Classes="font-row"
+                          Click="OnPickFamily"
+                          AutomationProperties.AutomationId="appearance-family-option"
+                          AutomationProperties.Name="{Binding Name}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0"
+                                 Text="{Binding Name}"
+                                 FontFamily="{Binding Font}"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" />
+                      <Border Grid.Column="1" Classes="font-order" IsVisible="{Binding IsSelected}">
+                        <TextBlock Text="{Binding Order}" />
+                      </Border>
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Popup>
+  </Panel>
+</UserControl>

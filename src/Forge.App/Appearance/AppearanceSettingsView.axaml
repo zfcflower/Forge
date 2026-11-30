@@ -6,84 +6,93 @@
              x:DataType="appearance:AppearanceSettingsViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <!-- The theme switch is a segmented control: a quiet track holding three segments, the chosen one filled with the brand
-         tint and its label inked with the brand action colour. Only the track and the chosen segment carry a fill, so the
-         control reads as one choice rather than three buttons. -->
-    <Style Selector="Button.segment">
-      <Setter Property="MinHeight" Value="26" />
+    <!-- The theme switch is one capsule: the track is the pale brand tint with the brand's own hairline round it, and the
+         chosen segment is filled with the brand action colour and inked with its on-brand colour. The segment keeps the other
+         two's weight - the fill is the emphasis, a heavier glyph would be a second one. Pill radii, so the ends are round
+         rather than merely rounded. -->
+    <Style Selector="Border.capsule">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.capsule-segment">
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="MinWidth" Value="62" />
       <Setter Property="Padding" Value="14,0" />
       <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="Button.segment:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <!-- The ink sits on the content presenter, not on the button: Fluent's own hover/pressed rules paint that presenter's
+         foreground, and a value set on the button would only be the inherited one it overrides. With the ink here, every
+         state keeps its own colour instead of turning dark on a dark brand fill. -->
+    <Style Selector="Button.capsule-segment /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <!-- Declared after the hover rule: the chosen segment keeps the brand tint under the pointer. -->
-    <Style Selector="Button.segment.selected /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Style Selector="Button.capsule-segment:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <Style Selector="Button.segment.selected">
-      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Style Selector="Button.capsule-segment:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <!-- Declared after the hover and pressed rules: the chosen segment keeps the brand fill and its own ink under the pointer. -->
+    <Style Selector="Button.capsule-segment.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
     </Style>
   </UserControl.Styles>
   <StackPanel Spacing="{StaticResource Space4}">
 
-    <!-- Theme: the whole window's light/dark variant, pinned or following the OS. -->
+    <!-- Theme: the whole window's light/dark variant, pinned or following the OS. The group's heading names the choice, so the
+         capsule sits straight under it and the row carries no label of its own. -->
     <StackPanel Spacing="{StaticResource Space2}">
       <TextBlock Classes="h2" Text="{Binding [appearance.theme.title], Source={x:Static loc:Loc.Instance}}" />
-      <Grid ColumnDefinitions="*,Auto">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding [appearance.theme.mode], Source={x:Static loc:Loc.Instance}}" />
-        <Border Grid.Column="1"
-                Background="{DynamicResource SurfaceSubtleBrush}"
-                CornerRadius="{StaticResource RadiusMd}"
-                Padding="2">
-          <StackPanel Orientation="Horizontal" Spacing="2">
-            <Button Classes="segment"
-                    Classes.selected="{Binding IsThemeSystem}"
-                    Command="{Binding ThemeSystemCommand}"
-                    Content="{Binding [appearance.theme.system], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="appearance-theme-system"
-                    AutomationProperties.Name="{Binding [appearance.theme.system], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="segment"
-                    Classes.selected="{Binding IsThemeLight}"
-                    Command="{Binding ThemeLightCommand}"
-                    Content="{Binding [appearance.theme.light], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="appearance-theme-light"
-                    AutomationProperties.Name="{Binding [appearance.theme.light], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="segment"
-                    Classes.selected="{Binding IsThemeDark}"
-                    Command="{Binding ThemeDarkCommand}"
-                    Content="{Binding [appearance.theme.dark], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="appearance-theme-dark"
-                    AutomationProperties.Name="{Binding [appearance.theme.dark], Source={x:Static loc:Loc.Instance}}" />
-          </StackPanel>
-        </Border>
-      </Grid>
+      <Border Classes="capsule">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <Button Classes="capsule-segment"
+                  Classes.selected="{Binding IsThemeSystem}"
+                  Command="{Binding ThemeSystemCommand}"
+                  Content="{Binding [appearance.theme.system], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="appearance-theme-system"
+                  AutomationProperties.Name="{Binding [appearance.theme.system], Source={x:Static loc:Loc.Instance}}" />
+          <Button Classes="capsule-segment"
+                  Classes.selected="{Binding IsThemeLight}"
+                  Command="{Binding ThemeLightCommand}"
+                  Content="{Binding [appearance.theme.light], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="appearance-theme-light"
+                  AutomationProperties.Name="{Binding [appearance.theme.light], Source={x:Static loc:Loc.Instance}}" />
+          <Button Classes="capsule-segment"
+                  Classes.selected="{Binding IsThemeDark}"
+                  Command="{Binding ThemeDarkCommand}"
+                  Content="{Binding [appearance.theme.dark], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="appearance-theme-dark"
+                  AutomationProperties.Name="{Binding [appearance.theme.dark], Source={x:Static loc:Loc.Instance}}" />
+        </StackPanel>
+      </Border>
     </StackPanel>
 
-    <!-- Interface font: the tree, tabs, chat and buttons. -->
+    <!-- Interface font: the tree, tabs, chat and buttons. The field holds the family chain as tags, in order. -->
     <StackPanel Spacing="{StaticResource Space2}">
       <TextBlock Classes="h2" Text="{Binding Ui.Title}" />
 
       <StackPanel Spacing="2">
         <TextBlock Classes="label" Text="{Binding Ui.FamilyLabel}" />
-        <AutoCompleteBox x:Name="UiFamilyBox"
-                         ItemsSource="{Binding Ui.Families}"
-                         FilterMode="Contains"
-                         Text="{Binding Ui.FamilyText}"
-                         PlaceholderText="{Binding [appearance.family.placeholder], Source={x:Static loc:Loc.Instance}}"
-                         AutomationProperties.AutomationId="appearance-ui-family"
-                         AutomationProperties.Name="{Binding Ui.FamilyLabel}"
-                         SelectionChanged="OnFamilySelectionChanged"
-                         LostFocus="OnFamilyLostFocus" />
+        <appearance:FamilyTagField DataContext="{Binding Ui}" AutomationProperties.AutomationId="appearance-ui-family" />
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding Ui.EffectiveText}"
+                   AutomationProperties.AutomationId="appearance-ui-family-effective" />
       </StackPanel>
 
       <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
@@ -121,15 +130,11 @@
 
       <StackPanel Spacing="2">
         <TextBlock Classes="label" Text="{Binding Code.FamilyLabel}" />
-        <AutoCompleteBox x:Name="CodeFamilyBox"
-                         ItemsSource="{Binding Code.Families}"
-                         FilterMode="Contains"
-                         Text="{Binding Code.FamilyText}"
-                         PlaceholderText="{Binding [appearance.family.placeholder], Source={x:Static loc:Loc.Instance}}"
-                         AutomationProperties.AutomationId="appearance-code-family"
-                         AutomationProperties.Name="{Binding Code.FamilyLabel}"
-                         SelectionChanged="OnFamilySelectionChanged"
-                         LostFocus="OnFamilyLostFocus" />
+        <appearance:FamilyTagField DataContext="{Binding Code}" AutomationProperties.AutomationId="appearance-code-family" />
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding Code.EffectiveText}"
+                   AutomationProperties.AutomationId="appearance-code-family-effective" />
       </StackPanel>
 
       <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
@@ -159,19 +164,6 @@
                    FontSize="{Binding Code.PreviewSize}"
                    AutomationProperties.AutomationId="appearance-code-preview" />
       </Border>
-    </StackPanel>
-
-    <!-- Motion: the one switch for looping animations, shared by the running agent's tree glyph and the chat timeline node. -->
-    <StackPanel Spacing="{StaticResource Space2}">
-      <TextBlock Classes="h2"
-                 Text="{Binding [appearance.motion.title], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox IsChecked="{Binding ReduceMotion, Mode=TwoWay}"
-                Content="{Binding [appearance.reduceMotion], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="appearance-reduce-motion"
-                AutomationProperties.Name="{Binding [appearance.reduceMotion], Source={x:Static loc:Loc.Instance}}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding [appearance.reduceMotionHint], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
   </StackPanel>

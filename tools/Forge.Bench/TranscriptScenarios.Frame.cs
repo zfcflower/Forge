@@ -517,17 +517,16 @@ internal static partial class TranscriptScenarios
         /// <summary>
         /// The self-drawn timeline gutter, checked on pixels: the axis is the 1 px line at x = 7 (the node's centre, the node
         /// being a 14 px slot on the left of the 26 px column), the node's icon ink stays inside its 14 x 14 slot 6 px from the
-        /// top, the node-less header draws one line through the slot, the still waiting ring reaches beyond the slot, and the
-        /// icon takes the theme's colours. Fails with the first pixels that are wrong.
+        /// top, the node-less header draws one line through the slot, and the icon takes the theme's colours. A waiting node's
+        /// ring is not checked: it always ripples now, so its size depends on when the frame was captured. Fails with the first
+        /// pixels that are wrong.
         /// </summary>
         private async Task<string> GutterPixelsAsync()
         {
             const int Width = 26;
             const int Height = 60;
-            var reduced = Forge.App.ViewModels.TreeMotion.ReducedMotion;
             try
             {
-                Forge.App.ViewModels.TreeMotion.ReducedMotion = true;
                 // The middle row of three: a node above and one below it, so the row decides top and bottom lines itself.
                 var middle = await MiddleGutterAsync(role: Forge.App.Views.TimelineRowRole.Item, Height).ConfigureAwait(true);
                 var gutter = middle.Gutter;
@@ -584,14 +583,6 @@ internal static partial class TranscriptScenarios
                 Expect($"icon pixels equal the templated icon's (worst channel difference {worst})", worst <= 8);
                 Expect("icon ink uses the muted text colour", Enumerable.Range(6, 14).SelectMany(y => Enumerable.Range(0, 14).Select(x => node(x, y))).Any(c => c.A > 150 && Math.Abs(c.R - ink.R) <= 3 && Math.Abs(c.G - ink.G) <= 3));
 
-                // A node waiting for the user, motion reduced: a still ring (18.9 across) around the node.
-                gutter = new Forge.App.Views.TimelineGutter { Kind = TimelineNodeKind.Approval, IsRunning = true };
-                host = new Border { Width = Width, Height = Height, Child = gutter };
-                window.Content = host;
-                window.UpdateLayout();
-                var ring = Capture(gutter, Width, Height);
-                Expect("still ring reaches past the node slot", Enumerable.Range(0, Height).Any(y => Enumerable.Range(14, 12).Any(x => ring(x, y).A > 40)));
-
                 // The node's colours follow the state.
                 gutter = new Forge.App.Views.TimelineGutter { Kind = TimelineNodeKind.Command, IsFailing = true };
                 host = new Border { Width = Width, Height = Height, Child = gutter };
@@ -611,7 +602,6 @@ internal static partial class TranscriptScenarios
             }
             finally
             {
-                Forge.App.ViewModels.TreeMotion.ReducedMotion = reduced;
                 window.Content = null;
             }
         }

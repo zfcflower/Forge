@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Forge.App.Appearance;
 using Forge.App.Localization;
 using Forge.App.Preferences;
 using Forge.App.Terminal.Vt;
@@ -353,7 +354,7 @@ internal sealed partial class TerminalControl : Control
     private void UpdateMetrics()
     {
         var preferences = Source?.Preferences;
-        var family = FontFamily.Parse(FontFamilyOf(preferences));
+        var family = FontFamilyChain.Parse(FontFamilyOf(preferences));
         var size = FontSizeOf(preferences);
         regular = new Typeface(family, FontStyle.Normal, FontWeight.Normal);
         bold = new Typeface(family, FontStyle.Normal, FontWeight.Bold);
