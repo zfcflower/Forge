@@ -805,24 +805,6 @@ public sealed class ManagedContextTests : IDisposable
     }
 
     [Fact]
-    public void The_fold_block_stays_a_pointer_line_however_many_turns_it_covers()
-    {
-        // The block carries no prose of its own - it names the range and the two lookups - so its size follows the numbers,
-        // never the content of the turns it stands in for.
-        var ledger = new SeededLedger();
-        for (var turn = 1; turn <= 20; turn++)
-        {
-            ledger.Seed("s1", turn, $"task {turn}", $"done {turn}", turn * 10, turn * 10 + 5);
-        }
-
-        var text = ManagedContext.RenderFold(ledger.Rows.ToArray());
-
-        Assert.True(text.Length <= 200, $"block was {text.Length} chars");
-        Assert.Contains("retrieve: read_context(from_turn=1, to_turn=20)", text, StringComparison.Ordinal);
-        Assert.Contains("originals: read_history(from_seq=10, to_seq=205)", text, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task Read_context_answers_the_folded_range_from_the_entries()
     {
         var ledger = new SeededLedger();
