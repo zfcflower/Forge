@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.RegularExpressions;
 using Forge.IO;
 
 namespace Forge.Workspace;
@@ -11,9 +9,7 @@ namespace Forge.Workspace;
 /// </summary>
 public sealed class SpecGraph
 {
-    private const int MaxGrepLimit = 1000;
     private const int MaxGraphDepth = 10;
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -59,68 +55,73 @@ public sealed class SpecGraph
         return snapshot.Ordered.Select(static entry => entry.Summary).ToArray();
     }
 
-    /// <summary>
-    /// Substring or regex search over spec file text, optionally narrowed by frontmatter metadata. Matches are
-    /// paged in a stable order (path, then line); <see cref="SpecGrepPage.Total"/> counts every match.
-    /// </summary>
-    public async Task<SpecGrepPage> GrepAsync(SpecGrepQuery query, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentException.ThrowIfNullOrWhiteSpace(query.Pattern);
-        await EnsureLoadedAsync(ct).ConfigureAwait(false);
-
-        var limit = Math.Clamp(query.Limit, 1, MaxGrepLimit);
-        var offset = Math.Max(0, query.Offset);
-        var matches = new List<SpecMatch>();
-        var total = 0;
-
-        Regex? regex = null;
-        if (query.Regex)
-        {
-            var regexOptions = RegexOptions.CultureInvariant | (query.IgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
-            regex = new Regex(query.Pattern, regexOptions, RegexTimeout);
-        }
-
-        var comparison = query.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        foreach (var entry in snapshot.Ordered)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!MatchesMetadata(entry, query))
-            {
-                continue;
-            }
-
-            var lineNumber = 0;
-            foreach (var line in TextLines.Split(entry.RawText))
-            {
-                lineNumber++;
-                var isMatch = regex is null
-                    ? line.Contains(query.Pattern, comparison)
-                    : regex.IsMatch(line);
-                if (!isMatch)
-                {
-                    continue;
-                }
-
-                if (total >= offset && matches.Count < limit)
-                {
-                    matches.Add(new SpecMatch(entry.Id, entry.RelativePath, lineNumber, line));
-                }
-
-                total++;
-            }
-        }
-
-        var next = offset + matches.Count < total ? offset + matches.Count : (int?)null;
-        return new SpecGrepPage(matches, total, next);
-    }
-
     /// <summary>One spec with its declared links resolved and the links pointing back at it.</summary>
     public async Task<SpecNodeView?> GetAsync(string id, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         await EnsureLoadedAsync(ct).ConfigureAwait(false);
         return BuildView(snapshot, id);
+    }
+
+    /// <summary>
+    /// The specs that own <paramref name="path"/> (absolute, or relative to the workspace root), nearest first. A spec owns the
+    /// prefixes its <c>paths</c> field lists, or, without that field, the directory its own file sits in; ownership is by whole
+    /// path segments. Nearest is the longest owning prefix, then the deeper spec in the <c>parent</c> tree, then the id.
+    /// </summary>
+    /// <exception cref="ArgumentException">The path is outside the workspace.</exception>
+    public async Task<IReadOnlyList<SpecNodeView>> FindOwnersAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var full = Path.GetFullPath(path, WorkspaceRoot);
+        if (!WorkspacePath.IsUnder(full, WorkspaceRoot))
+        {
+            throw new ArgumentException($"'{path}' is outside the workspace '{WorkspaceRoot}'.");
+        }
+
+        var relative = WorkspacePath.RelativeTo(WorkspaceRoot, full);
+        await EnsureLoadedAsync(ct).ConfigureAwait(false);
+        var current = snapshot;
+        return current.Ordered
+            .Select(entry => (Entry: entry, Scope: LongestOwningScope(entry, relative)))
+            .Where(static owner => owner.Scope >= 0)
+            .OrderByDescending(static owner => owner.Scope)
+            .ThenByDescending(owner => ParentDepth(current, owner.Entry))
+            .ThenBy(static owner => owner.Entry.Id, StringComparer.Ordinal)
+            .Select(owner => BuildView(current, owner.Entry.Id)!)
+            .ToArray();
+    }
+
+    /// <summary>The length of the longest prefix of <paramref name="relative"/> this spec owns, or -1 when it owns none.</summary>
+    private static int LongestOwningScope(SpecEntry entry, string relative)
+    {
+        IEnumerable<string> scopes = entry.Frontmatter.Paths.Count > 0
+            ? entry.Frontmatter.Paths
+            : [Path.GetDirectoryName(entry.RelativePath) ?? string.Empty];
+        var longest = -1;
+        foreach (var declared in scopes)
+        {
+            var scope = WorkspacePath.NormalizeRelative(declared.Trim()).TrimEnd('/');
+            var owns = scope.Length == 0
+                || (relative.StartsWith(scope, WorkspacePath.Comparison)
+                    && (relative.Length == scope.Length || relative[scope.Length] == '/'));
+            if (owns)
+            {
+                longest = Math.Max(longest, scope.Length);
+            }
+        }
+
+        return longest;
+    }
+
+    private static int ParentDepth(Snapshot current, SpecEntry entry)
+    {
+        var depth = 0;
+        for (var parent = entry.Frontmatter.Parent; !string.IsNullOrWhiteSpace(parent) && depth <= MaxGraphDepth; depth++)
+        {
+            parent = FindById(current, parent)?.Frontmatter.Parent;
+        }
+
+        return depth;
     }
 
     /// <summary>Bounded slice of the spec tree: descendants, ancestors, or the links of one edge kind in both directions.</summary>
@@ -403,7 +404,7 @@ public sealed class SpecGraph
             }
         }
 
-        return new SpecNodeView(entry.Summary, entry.Frontmatter, forward, reverse);
+        return new SpecNodeView(entry.Summary, entry.Frontmatter, forward, reverse, entry.Body);
     }
 
     private static IEnumerable<(SpecEdgeKind Kind, string Target)> DeclaredLinks(SpecEntry entry)
@@ -607,31 +608,6 @@ public sealed class SpecGraph
 
     private static SpecEntry? FindById(Snapshot current, string id) =>
         current.ById.TryGetValue(id, out var entries) && entries.Count > 0 ? entries[0] : null;
-
-    private static bool MatchesMetadata(SpecEntry entry, SpecGrepQuery query)
-    {
-        if (query.Type is not null && !string.Equals(entry.Frontmatter.Type, query.Type, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (query.Tag is not null && !entry.Frontmatter.Tags.Contains(query.Tag, StringComparer.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (query.Parent is not null && !string.Equals(entry.Frontmatter.Parent, query.Parent, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        if (query.DependsOn is not null && !entry.Frontmatter.DependsOn.Contains(query.DependsOn, StringComparer.Ordinal))
-        {
-            return false;
-        }
-
-        return true;
-    }
 
     private sealed record SpecEntry
     {

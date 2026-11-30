@@ -13,7 +13,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 ## 边界
 
 - 规格树文件写入被限制在所属工作区内;创建/更新/删除前解析符号链接与 junction 的真实目标,越界即拒绝。评审意见不入仓库,另存应用数据目录 SQLite(见「评审意见存储」),不受此工作区守卫约束。
-- 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。规格的查找与修改走 `grep`/`edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。
+- 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。按代码路径找规格与按节读取见「规格按需读取」,修改走 `edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。
 - 另有 6 个 git 工具(实现于 `Git/`,由 App 组合根构造、经 `AgentRuntimeServices.Git` 注入,不走 `Forge.Abstractions` 契约):`git_status`/`git_log`/`git_diff`/`git_fetch` 只读,`git_branch`/`git_sync` 写;`git_log` 可带 `paths` 与 `patch`(逐提交附 diff,只含这些路径)——解决冲突前读两边来历就靠它,PR syncing 指引与 `git_sync` 描述都指向它,而 `bash` 的 `git log` 一律转给它;副作用按工具名固定划分(`git_fetch` 只读、`git_sync` 含写),拉取策略与网络超时仅来自用户设置,不接受工具参数。`GitCli.GetDiffSnapshotAsync` 返回 `GitDiffSnapshot(Text, Files)`:一次 git 调用同时给出 diff 文本与解析后的文件,给“既要文本又要文件清单”的调用方(评审变更集)用,`GetDiffAsync` 改为它的 `.Files`,所以解析/补未跟踪的逻辑只有一份;`GitCli.EmptyTreeSha` 是 `public`(根提交的评审要与空树对比,常量只能有一份定义)。
 - **评审变更集的 git 侧(`Git/ReviewChangeSetSource.cs`)属于 App,不在这里。** 它只调本模块的公开 API,不把 git 叶子能力拉到 Core(见 forge-app / forge-core)。
 - PR 工具同理(经 `AgentRuntimeServices.PullRequestTools` 注入):`pr_view`/`pr_workflow`/`pr_checks`/`pr_ci_log`/`pr_comments`/`review_comments` 只读,`pr_create`/`pr_sync`/`pr_edit`/`pr_comment_reply`/`pr_comment_resolve`/`review_comment_resolve` 写,`pr_screenshots` 执行(`ToolSideEffect.Execute`)。工具与 UI 只依赖 `IPrPlatform` 接口;`GitHubPlatform`(基于 `GhCli`)是唯一实现,只做 GitHub。**没有工具会合并 PR 或把它标记为可评审**:`MergePullRequestAsync` 与 `MarkPullRequestReadyAsync` 只由 UI 在用户点击后调用,接口给两者的默认实现都直接拒绝,所以平台不支持时调用方拿到的是一句明确答复而不是空实现。`pr_create` 的 `body` 为空白时按“没给”处理,描述由计划摘要渲染(见 forge-core 的工具参数约定)。
@@ -42,6 +42,14 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 **按轮次改动。** `SnapshotTreeAsync` 把本 worktree 真实索引复制到 `<系统临时目录>/forge-snapshot-<pid>-<guid>.index`,以 `GIT_INDEX_FILE` + `GIT_OPTIONAL_LOCKS=0` 执行 `add --all` + `write-tree`,`finally` 删除副本:用户索引、HEAD、分支、refs、stash 不变,唯一副作用是未引用对象(gc 回收);同内容同哈希。文件名带进程号,因为 `dotnet test` 会并行跑多个测试程序集并共用同一个系统临时目录,按进程归属才能断言本进程没有残留,而不会把别的进程(例如 App 测试里 `TurnCheckpointService` 的在途快照)算成泄漏。本仓约 70 ms,一万文件约 80–120 ms。轮次改动 = 相邻两棵树的 diff(`GetTreeDiffAsync`/`GetTreeDiffTextAsync`/`GetTreeChangesAsync`)。每轮改动文件数**不入 `turn_metrics`**：树对树 diff 是权威，UI 需要时按 `(session_id, turn)` join 懒算（git-only，General 会话无此读数，不落库不复制）。
 
 **规格只读。** `SpecGraph` 只读索引(按文件大小 + 修改时间发现变化),不创建、不改写、不删除规格文件;规格由 Agent 经 `edit`/`write` 修改。
+
+**规格按需读取,不整份读。** `spec_get` 取 `id` 或 `path` 之一(两者都给或都不给即报错):
+
+- `path`(绝对或相对工作区,越界报错)答复拥有它的规格,最近者在前,结果描述最近者,其余以 `outer_owners` 列出(id/title/path/rules,至多 8 个);无人拥有时返回非错误的说明文本。
+- 拥有关系按整段路径前缀判定:规格的 `paths` 列表字段(工作区相对前缀,只做前缀,不支持通配)声明时用它,否则就是规格文件所在目录。排序为「最长前缀 → `parent` 树更深 → id `Ordinal`」。
+- 默认返回大纲(`##` 及更深标题与各节行数,围栏代码块内的 `#` 不算标题),`section` 改为返回该节正文(含子节,标题不分大小写);没有该节时报错并列出全部节名。
+- 有 `## Rules` 节(二级、名字不分大小写)时恒附其正文 `rules`;没有就不附,不退化成全文。
+- 标题扫描在本模块自写:App 的 Markdown 解析器属于 `Forge.App`,本模块不能反向依赖。
 
 **规格 frontmatter 往返无损。** 列表解析与序列化互逆(引号、逗号、转义);解析器不支持的语法保留 `RawText` 原样回写,不静默重写。
 
