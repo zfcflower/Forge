@@ -8,7 +8,8 @@
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
     <StyleInclude Source="avares://Forge.App/Resources/TreeStyles.axaml" />
 
-    <!-- The severity mark is a line, not a dot: 3 px wide, as tall as the row's two lines, one colour per severity. -->
+    <!-- The severity mark is a line, not a dot: 3 px wide, as tall as the row's two lines minus their breathing room, one
+         colour per severity. It is the row's leading mark inside the surface, at the same 6 px inset the trees give theirs. -->
     <Style Selector="Border.problem-bar">
       <Setter Property="Width" Value="3" />
       <Setter Property="CornerRadius" Value="1.5" />
@@ -26,38 +27,17 @@
       <Setter Property="Background" Value="{DynamicResource TextMutedBrush}" />
     </Style>
 
-    <!-- One row is two lines: where it is (name, directory, position, rule) and what it says, on a single ellipsised line;
-         the whole message is the row's tooltip. -->
-    <Style Selector="TextBlock.problem-file">
+    <!-- The first line is where it is (name, directory) and which rule (position, code). Its four pieces have three sizes and
+         have to sit on ONE baseline: a block's baseline follows its own font size and two blocks of different sizes only share
+         a centre, so every piece is its own block at the line's 14 px with the size that shows on the run inside it - four
+         identical line boxes, four identical baselines (SPEC「问题面板 · 每行」). -->
+    <Style Selector="TextBlock.problem-line">
       <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
       <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="TextWrapping" Value="NoWrap" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-
-    <Style Selector="TextBlock.problem-dir">
-      <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="TextWrapping" Value="NoWrap" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-
-    <Style Selector="TextBlock.problem-location">
-      <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-      <Setter Property="TextWrapping" Value="NoWrap" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-
-    <Style Selector="TextBlock.problem-code">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="TextWrapping" Value="NoWrap" />
-      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Top" />
     </Style>
 
     <Style Selector="TextBlock.problem-message">
@@ -67,19 +47,14 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
 
-    <!-- The row's own band is horizontal padding inside the list's 8 px, and the pick is the only background it wears: the
-         list's selection stays blank, exactly like the changed-files tree (a Button inside the row swallows the press). -->
+    <!-- The list's 8 px is the panel body's padding (SPEC「面板内边距」), so neither the item nor the row surface adds padding
+         of its own: the row paints and hits edge to edge inside it, and the pick is the only background it wears - the list's
+         selection stays blank, exactly like the changed-files tree (a Button inside the row swallows the press). -->
     <Style Selector="ListBoxItem">
-      <Setter Property="Padding" Value="0,1" />
+      <Setter Property="Padding" Value="0" />
     </Style>
     <Style Selector="ListBoxItem:selected Border.tree-row-content">
       <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.tree-row-hit">
-      <Setter Property="MinHeight" Value="36" />
-    </Style>
-    <Style Selector="Border.tree-row-content">
-      <Setter Property="Padding" Value="0,2" />
     </Style>
   </UserControl.Styles>
 
@@ -172,50 +147,74 @@
       </ListBox.ItemsPanel>
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="vm:ProblemRowViewModel">
-          <Border Classes="tree-row">
+          <!-- The button is the whole row - the severity bar and the 1 px bands between rows included - so every pixel of it is
+               the same gesture: a strip the row's own button did not cover made a click do nothing at all and the Shift+click
+               after it extend from a stale anchor (SPEC「问题面板 · 选择与打开是同一个手势」). The painted surface is the tree's
+               row content, 1 px inside the button. -->
+          <Button Classes="tree-row-hit"
+                  Click="OnRowClick"
+                  AutomationProperties.AutomationId="problem-row"
+                  AutomationProperties.ItemStatus="{Binding PickedStatus}"
+                  AutomationProperties.Name="{Binding Description}">
             <ToolTip.Tip>
               <TextBlock Text="{Binding Message}" TextWrapping="Wrap" MaxWidth="420" />
             </ToolTip.Tip>
-            <Grid ColumnDefinitions="Auto,*">
-              <Border Classes="problem-bar"
-                      Classes.warning="{Binding IsWarning}"
-                      Classes.information="{Binding IsInformation}"
-                      Classes.hint="{Binding IsHint}" />
-              <Border Grid.Column="1"
-                      Classes="tree-row-content"
-                      Classes.picked="{Binding IsPicked}">
-                <Button Classes="tree-row-hit"
-                        Click="OnRowClick"
-                        AutomationProperties.AutomationId="problem-row"
-                        AutomationProperties.ItemStatus="{Binding PickedStatus}"
-                        AutomationProperties.Name="{Binding Description}">
-                  <Grid RowDefinitions="Auto,Auto"
-                        ColumnDefinitions="*,Auto"
-                        ColumnSpacing="8"
-                        Margin="2,1,4,1">
-                    <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                      <TextBlock Classes="problem-file" Text="{Binding FileName}" />
-                      <TextBlock Classes="problem-dir" Text="{Binding Directory}" IsVisible="{Binding HasDirectory}" />
+            <Border Classes="tree-row-content"
+                    Classes.picked="{Binding IsPicked}"
+                    Margin="0,1">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <Border Classes="problem-bar"
+                        Classes.warning="{Binding IsWarning}"
+                        Classes.information="{Binding IsInformation}"
+                        Classes.hint="{Binding IsHint}" />
+                <Grid Grid.Column="1" RowDefinitions="Auto,Auto" Margin="0,3,6,3">
+                  <!-- The first line: name and directory on the left, position and rule code on the right, all four blocks at
+                       the line's font size so they share one baseline (the sizes that show ride on their runs). -->
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                      <TextBlock Classes="problem-line"
+                                 Text="{Binding FileName}"
+                                 AutomationProperties.AutomationId="problem-file" />
+                      <TextBlock Grid.Column="1"
+                                 Classes="problem-line"
+                                 IsVisible="{Binding HasDirectory}"
+                                 AutomationProperties.AutomationId="problem-dir">
+                        <Run Text="{Binding Directory}"
+                             FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextMutedBrush}" />
+                      </TextBlock>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                      <TextBlock Classes="problem-line" AutomationProperties.AutomationId="problem-location">
+                        <Run Text="{Binding Location}"
+                             FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}" />
+                      </TextBlock>
+                      <!-- The gap lives on the code block's own margin, not in a run's text: a collapsed block then leaves no
+                           trailing space behind the position on a diagnostic whose server names no rule. -->
+                      <TextBlock Classes="problem-line"
+                                 Margin="8,0,0,0"
+                                 IsVisible="{Binding HasCode}"
+                                 AutomationProperties.AutomationId="problem-code">
+                        <Run Text="{Binding Code}"
+                             FontSize="{DynamicResource FontSizeXs}"
+                             Foreground="{DynamicResource TextMutedBrush}" />
+                      </TextBlock>
                     </StackPanel>
-                    <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                      <TextBlock Classes="problem-location" Text="{Binding Location}" />
-                      <TextBlock Classes="problem-code" Text="{Binding Code}" />
-                    </StackPanel>
-                    <TextBlock Grid.Row="1"
-                               Grid.ColumnSpan="2"
-                               Classes="problem-message"
-                               Text="{Binding Message}" />
                   </Grid>
-                </Button>
-              </Border>
-            </Grid>
-          </Border>
+                  <TextBlock Grid.Row="1"
+                             Classes="problem-message"
+                             Text="{Binding Message}" />
+                </Grid>
+              </Grid>
+            </Border>
+          </Button>
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
 
     <TextBlock Grid.Row="1"
-               Margin="12,12"
+               Margin="8"
                HorizontalAlignment="Center"
                VerticalAlignment="Top"
                MaxWidth="280"

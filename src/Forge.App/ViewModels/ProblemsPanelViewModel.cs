@@ -732,6 +732,9 @@ internal sealed class ProblemRowViewModel(WorkspaceDiagnostic diagnostic) : Obse
         ? InspectorStrings.ProblemsRowCode(Diagnostic.Source, code)
         : string.Empty;
 
+    /// <summary>True while the row's first line has a rule code to print after the position.</summary>
+    public bool HasCode => Code.Length > 0;
+
     public string SeverityText => Loc.Instance[Diagnostic.Severity switch
     {
         DiagnosticSeverity.Error => InspectorStrings.EditorLspSeverityError,
