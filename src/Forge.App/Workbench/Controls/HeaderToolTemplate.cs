@@ -40,7 +40,6 @@ internal sealed class HeaderToolTemplate : IDataTemplate
         {
             Icon = WorkbenchIcons.Find(tool.IconKey),
             Command = tool.Command,
-            IconSize = tool.IconSize,
             IsAccent = tool.IsAccent,
         };
         ToolTip.SetTip(button, tool.Tooltip);

@@ -1,8 +1,13 @@
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.ViewModels;
+using ZLogger;
 
 namespace Forge.App.Views;
 
@@ -80,4 +85,33 @@ public partial class ComposerToolbar : UserControl
     /// </summary>
     private void OnEffortReleased(object? sender, RoutedEventArgs e) =>
         (DataContext as ComposerViewModel)?.SnapEffort();
+
+    /// <summary>
+    /// Copies the provider id and the model id as two labelled lines, which is what the tools want separately: the provider goes
+    /// to the models tool's filter, the model id is passed on exactly as listed. A failed copy is a log line: the picker stays
+    /// open and the user can retry.
+    /// </summary>
+    private void OnModelCopyClick(object? sender, RoutedEventArgs e)
+    {
+        var row = sender as StyledElement;
+        var id = (row?.DataContext as ComposerModelOption)?.ClipboardText;
+        if (id is not { Length: > 0 } || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        _ = CopyAsync(clipboard, id);
+    }
+
+    private static async Task CopyAsync(IClipboard clipboard, string text)
+    {
+        try
+        {
+            await clipboard.SetTextAsync(text).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+        {
+            AppLogs.Composer.ZLogWarning($"copying the model id failed: {exception.Message}");
+        }
+    }
 }

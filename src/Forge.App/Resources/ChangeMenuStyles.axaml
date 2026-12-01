@@ -32,4 +32,13 @@
     <Setter Property="Opacity" Value="0.5" />
   </Style>
 
+  <!-- Inside a band row the picker is one of the band's 24 px boxes, like its tabs and icons: at its own 26 px floor it
+       stretched to the row's 28 px and lost the 2 px margin every other control in that row keeps. Declared after the base
+       rule above, because the later of two matching styles is the one that wins. -->
+  <Style Selector="Border.band Button.change-picker">
+    <Setter Property="Height" Value="24" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
 </Styles>

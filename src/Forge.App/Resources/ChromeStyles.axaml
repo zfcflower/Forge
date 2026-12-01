@@ -64,50 +64,68 @@
 
 
 
-  <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-
+  <!-- A band tab: the one selection control of a panel band (全部 / 已改动, 全部 / 错误 / …, 拆分 / 内联). Every band draws
+       it at one geometry — a 24 px chip centred in the band's 28 px row (1.5 px above and below: the band's bottom hairline
+       keeps one of the 28), 8 px of side padding — because the row used to stretch the same tab to the full row height in
+       two bands and centre it at 24 in the third, and the three bands then read at three rhythms. The chip reserves its
+       1 px edge at rest (transparent), so selecting one never shifts the tabs beside it. -->
   <Style Selector="Button.tab">
-    <Setter Property="MinHeight" Value="28" />
-    <Setter Property="Padding" Value="{StaticResource PaddingControl}" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="FontWeight" Value="Medium" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
-  </Style>
-
-  <Style Selector="Button.tab">
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="MinHeight" Value="24" />
-    <Setter Property="Padding" Value="8,2" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Cursor" Value="Hand" />
   </Style>
 
-  <Style Selector="Button.tab.selected">
+  <!-- Hover and press paint the same 1 px hairline the selected chip wears: the chip that appears under the pointer is the
+       chip the click will leave behind, so the tab never changes shape between the two states. (The edge is reserved at rest,
+       so adding it here costs no layout.) -->
+  <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+  </Style>
+
+  <Style Selector="Button.tab:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+  </Style>
+
+  <!-- Selected: the chip lifts off the band — the panel body's white, one hairline, the small shadow the segmented switch
+       already wears — and the ink takes the accent. Declared after the two state rules above on purpose: a hovered or
+       pressed selected chip must keep its face and its ink instead of falling back to the quiet states. -->
+  <Style Selector="Button.tab.selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BoxShadow" Value="{StaticResource ShadowSm}" />
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>
 
   <!-- A count badge: the number a tab (or any chrome row) owns, as a neutral pill so the accent colour stays with the
-       selected item rather than with every count on the row. Inside a selected tab it flips to the panel surface with
-       accent digits, reading as part of the accent chip instead of a second emphasis. Geometry follows the sub-agent run
-       badge (16px pill, 10px semibold digits), which is the same "this row owns a count" reading. -->
+       selected item rather than with every count on the row. Inside a selected tab it flips to the brand tint with accent
+       digits and a hairline of the same hue, reading as part of the accent chip instead of a second emphasis — the white
+       pill it used to be had no edge at all on the chip's white face. Geometry follows the sub-agent run badge (a pill
+       that grows with its digits, 10 px semibold), which is the same "this row owns a count" reading. -->
   <!-- The pill grows with its digits (no fixed height or line height: those clipped the glyphs and pushed them off centre);
        the text is centred on both axes. -->
   <Style Selector="Border.count-badge">
     <Setter Property="MinWidth" Value="18" />
-    <Setter Property="MinHeight" Value="16" />
-    <Setter Property="Padding" Value="5,1" />
-    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="18" />
+    <Setter Property="Padding" Value="5,0" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="Background" Value="{DynamicResource CountBadgeBrush}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
@@ -121,11 +139,84 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
+  <!-- The ring is a real 1 px border that the resting pill reserves as transparent: the tint has no edge on the chip's
+       white face, and a border added only when selected would grow the pill and shift the tab beside it. -->
   <Style Selector="Button.tab.selected Border.count-badge">
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
   </Style>
 
   <Style Selector="Button.tab.selected Border.count-badge > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <!-- A band inside a panel: one 28 px chrome row with the panel band's fill and a single bottom hairline, its content
+       inset 8 px. The inspector's four band rows (the files panel's scope row and its git scope row, the artifacts
+       panel's scope row, the problems panel's severity band) and the changes view's own bar wear it, so a row is a row
+       everywhere instead of four copies of the same setters. Everything a band holds is 24 px tall and centred in it. -->
+  <Style Selector="Border.band">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+
+  <!-- An icon button inside a band: the icon tier's 28 px box would fill a 28 px band edge to edge and lose the 2 px its
+       tabs keep, so a band's icons take a 24 px box and clear both floors the way `Button.title-box` does. -->
+  <Style Selector="Button.band-icon">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- A band toggle (the changes view's wrap switch): off is a quiet icon like its neighbours, on wears the very chip a
+       selected tab wears — inside a band "selected" is one look whether the thing is a tab or a switch, and the outlined
+       white box it used to be was the only bordered control in an otherwise flat row. -->
+  <Style Selector="ToggleButton.band-toggle">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="ToggleButton.band-toggle /template/ ContentPresenter#PART_Face">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.band-toggle:pointerover /template/ ContentPresenter#PART_Face">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.band-toggle:pressed /template/ ContentPresenter#PART_Face">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.band-toggle:checked /template/ ContentPresenter#PART_Face">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="{StaticResource ShadowSm}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="ToggleButton.band-toggle:checked:pointerover /template/ ContentPresenter#PART_Face">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="{StaticResource ShadowSm}" />
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 

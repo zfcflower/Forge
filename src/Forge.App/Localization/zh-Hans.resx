@@ -2404,9 +2404,6 @@
   <data name="git.dock.discardStash" feature="git" xml:space="preserve">
     <value>改为储藏，稍后再取回</value>
   </data>
-  <data name="git.dock.resultCommitted" feature="git" xml:space="preserve">
-    <value>已提交。</value>
-  </data>
   <data name="git.dock.resultAmended" feature="git" xml:space="preserve">
     <value>已追加到上次提交。</value>
   </data>
@@ -4564,6 +4561,21 @@
   </data>
   <data name="notifications.title.gitCommitted" feature="notifications" xml:space="preserve">
     <value>已提交</value>
+  </data>
+  <data name="notifications.title.gitDone" feature="notifications" xml:space="preserve">
+    <value>Git 操作完成</value>
+  </data>
+  <data name="notifications.title.gitFetched" feature="notifications" xml:space="preserve">
+    <value>已抓取</value>
+  </data>
+  <data name="notifications.title.gitPulled" feature="notifications" xml:space="preserve">
+    <value>已拉取</value>
+  </data>
+  <data name="notifications.title.gitPushed" feature="notifications" xml:space="preserve">
+    <value>已推送</value>
+  </data>
+  <data name="notifications.title.gitRefreshFailed" feature="notifications" xml:space="preserve">
+    <value>读取 Git 状态失败</value>
   </data>
   <data name="notifications.title.hostUnavailable" feature="notifications" xml:space="preserve">
     <value>扩展宿主不可用</value>
@@ -6895,6 +6907,9 @@
   </data>
   <data name="session.composer.pin" feature="session" xml:space="preserve">
     <value>固定到顶部</value>
+  </data>
+  <data name="session.composer.copyModelId" feature="session" xml:space="preserve">
+    <value>复制提供商/模型 ID</value>
   </data>
   <data name="session.composer.pinnedSection" feature="session" xml:space="preserve">
     <value>收藏</value>

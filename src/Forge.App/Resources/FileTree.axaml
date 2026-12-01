@@ -5,7 +5,6 @@
   <!-- The file tree's row anatomy, shared by every panel that lists files: the files panel's 全部 tab and the artifacts
        panel. One template means the two trees cannot drift apart in indentation, icons, hit target or the named dot.
        The tree itself (virtualized flat list + one row menu) is Views/FileTreeList.cs. -->
-
   <!-- One indent step, sized by the mark; the guide line is centred in the chevron slot so it lines up under the
        ancestor's chevron. -->
   <DataTemplate x:Key="IndentGuideTemplate" x:DataType="vm:IndentMark">
@@ -23,8 +22,17 @@
     </Border>
   </DataTemplate>
 
+  <!-- One row. The git decoration rides on the row itself (the `st-*` classes: the status letter of a changed file and
+       the one colour a folder with changed files below it takes); a row of a panel that carries no status map - the
+       artifacts tree - binds every one of them false and draws exactly the same row it always did. -->
   <DataTemplate x:Key="FileNodeTemplate" x:DataType="vm:FileNodeViewModel">
-    <Border Classes="tree-row">
+    <Border Classes="tree-row"
+            Classes.st-added="{Binding IsAdded}"
+            Classes.st-modified="{Binding IsModified}"
+            Classes.st-deleted="{Binding IsDeleted}"
+            Classes.st-renamed="{Binding IsRenamed}"
+            Classes.st-conflicted="{Binding IsConflicted}"
+            Classes.st-folder="{Binding HoldsChanges}">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <ItemsControl Grid.Column="0"
                       VerticalAlignment="Stretch"
@@ -41,7 +49,7 @@
                   Command="{Binding ToggleCommand}"
                   AutomationProperties.AutomationId="file-row"
                   AutomationProperties.Name="{Binding Name}">
-            <Grid ColumnDefinitions="Auto,Auto,*">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto">
               <Border Grid.Column="0" Width="10" Margin="6,0,0,0">
                 <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
                                Classes="tree-chevron"
@@ -56,10 +64,18 @@
                              Data="{Binding Icon}"
                              Margin="6,0,4,0" />
               <TextBlock Grid.Column="2"
+                         Classes="tree-name"
                          Text="{Binding Name}"
                          TextWrapping="NoWrap"
                          VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis" />
+              <!-- The status letter: the same 12 px slot at the row's right edge the 已改动 tree puts its own letters in,
+                   so switching tabs keeps the letters in one column. Empty (and so invisible) for a folder and for a file
+                   git reports as unchanged. -->
+              <TextBlock Grid.Column="3"
+                         Classes="mono tree-status"
+                         Text="{Binding StatusLetter}"
+                         AutomationProperties.AutomationId="file-row-status" />
             </Grid>
           </Button>
         </Border>

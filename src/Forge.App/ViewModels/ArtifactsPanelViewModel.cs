@@ -245,7 +245,7 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
         var expanded = new HashSet<string>(expandedPaths, StringComparer.OrdinalIgnoreCase);
         foreach (var entry in index.List(string.Empty))
         {
-            var node = new FileNodeViewModel(entry, index, actions, 0, null, OnExpansionChanged);
+            var node = new FileNodeViewModel(entry, index, FileStatusMap.None, actions, 0, null, OnExpansionChanged);
             Expand(node, expanded);
             built.Add(node);
         }

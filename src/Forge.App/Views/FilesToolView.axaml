@@ -15,8 +15,9 @@
   </UserControl.Styles>
   <UserControl.Resources>
     <!-- The 已改动 tree: the same row anatomy as the 全部 tree (chevron, indent guides, icon, name) plus the diff counts
-         at the right edge, then its status letter (A added, M modified, D deleted, R renamed, U untracked - one colour each); a
-         folder shows how many changed files it holds instead. A picked row (Ctrl/Shift+click) wears the selection background. -->
+         at the right edge, then its status letter (A added, M modified, D deleted, R renamed, C copied - one colour each; an
+         untracked file is an added one and reads A); a folder shows how many changed files it holds instead. A picked row
+         (Ctrl/Shift+click) wears the selection background. -->
     <DataTemplate x:Key="ChangedNodeTemplate" x:DataType="vm:ChangedTreeNodeViewModel">
       <Border Classes="tree-row">
         <Grid ColumnDefinitions="Auto,*">
@@ -94,7 +95,6 @@
                              Classes.st-modified="{Binding IsStatusModified}"
                              Classes.st-deleted="{Binding IsStatusDeleted}"
                              Classes.st-renamed="{Binding IsStatusRenamed}"
-                             Classes.st-untracked="{Binding IsStatusUntracked}"
                              Text="{Binding StatusLetter}"
                              IsVisible="{Binding !IsDirectory}"
                              AutomationProperties.AutomationId="changed-status" />
@@ -108,14 +108,10 @@
   </UserControl.Resources>
 
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Background="Transparent">
-    <!-- The scope row (全部 / 已改动): one line of panel chrome, so it is exactly one panel title bar high and wears the
-         same band as the two git rows at the bottom of the panel. The row fixes its height and drops its vertical padding,
-         so the 26 px icon tools on its right edge fit under the 1 px divider without being clipped. -->
-    <Border Grid.Row="0"
-            Classes="toolbar"
-            Height="28"
-            Padding="8,0"
-            Background="{DynamicResource PanelBandBrush}">
+    <!-- The scope row (全部 / 已改动): the band every panel row wears (28 px, PanelBandBrush, one bottom hairline), the
+         same one the two git rows at the bottom of the panel sit on. Its tabs and its fold-all tool are the band's own
+         24 px boxes, so the row reads at one margin above and below. -->
+    <Border Grid.Row="0" Classes="band">
       <Grid ColumnDefinitions="*,Auto">
         <!-- Each tab carries its own count: the panel no longer spells both numbers out in a summary after the buttons. A
              badge is never hidden, so an idle session reads "已改动 0" rather than leaving the reader to guess. -->
@@ -153,7 +149,7 @@
         <!-- The 全部 tab's fold-all tool: the file tree keeps its open folders between refreshes, so this is how the
              reader closes all of them at once (it only shows while at least one is open). -->
         <Button Grid.Column="1"
-                Classes="ghost icon"
+                Classes="ghost icon band-icon"
                 Command="{Binding CollapseAllFilesCommand}"
                 IsVisible="{Binding ShowCollapseAllButton}"
                 ToolTip.Tip="{Binding [changes.picker.collapseAll], Source={x:Static loc:Loc.Instance}}"
@@ -162,7 +158,7 @@
           <wc:FluentIcon Data="{StaticResource IconArrowCollapseAll}" Width="14" Height="14" />
         </Button>
         <Button Grid.Column="1"
-                Classes="ghost icon"
+                Classes="ghost icon band-icon"
                 Command="{Binding ToggleChangedFoldingCommand}"
                 IsVisible="{Binding ShowFoldingButton}"
                 ToolTip.Tip="{Binding FoldingToggleText}"
@@ -183,10 +179,8 @@
     </Border>
 
     <Border Grid.Row="1"
-            Classes="toolbar"
-            Height="28"
+            Classes="band"
             Padding="6,0"
-            Background="{DynamicResource PanelBandBrush}"
             IsVisible="{Binding ShowSharedChanges}">
       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
         <Button x:Name="ScopePicker"
@@ -586,19 +580,19 @@
     </Border>
     <!-- The bottom git block (the dock over the branch row): readouts and sync verbs sit under the file list, not on top of it -
          the list is what the panel is for, and a header of two git rows pushed it down on every session with a repository.
-         This row carries the branch of the active session at the left, the three sync verbs at the right, and the numbers on
-         the two verbs that change something. Fetch carries no number because it only makes the others current. -->
+         This row carries the branch of the active session at the left and the three sync verbs at the right, with the numbers
+         on the two verbs that change something. Fetch carries no number because it only makes the others current.
+         No text line: every outcome of every verb - including this row's own refusals and a failed re-read - is announced
+         through the notification center, so the 28 px line never has to hold git's stderr or borrow space from the branch. -->
     <Border Grid.Row="5"
             Classes="git-row"
-            Classes.bad="{Binding Git.MessageIsError}"
             IsVisible="{Binding Git.HasRepository}"
             ToolTip.Tip="{Binding Git.BranchTooltip}"
             ClipToBounds="True"
             AutomationProperties.AutomationId="git-status-row"
             AutomationProperties.Name="{Binding Git.RowAutomationName}">
-      <!-- Layout rule: the three verbs and the details link are docked to the right edge first, so they are never
-           clipped; the message is docked next (bounded), and the branch name fills whatever is left and truncates. At the
-           inspector's 200px minimum the branch (then the message) gives way — the verbs always stay clickable. -->
+      <!-- Layout rule: the three verbs are docked to the right edge first, so they are never clipped; the branch name fills
+           whatever is left and truncates. At the inspector's 200px minimum the branch gives way - the verbs stay clickable. -->
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
           <Button Classes="git-row-action"
@@ -668,19 +662,6 @@
                          AutomationProperties.AccessibilityView="Raw" />
             </StackPanel>
           </Button>
-        </StackPanel>
-
-        <!-- The row's one line, bounded so it can never push the verbs out: the last operation's outcome or the last
-             re-read's failure. A failed fetch/pull/push is not here — it is a notification, which does not time out. -->
-        <StackPanel DockPanel.Dock="Right"
-                    Orientation="Horizontal"
-                    Margin="6,0,0,0"
-                    MaxWidth="150"
-                    VerticalAlignment="Center"
-                    IsVisible="{Binding Git.HasMessage}">
-          <TextBlock Classes="git-row-message"
-                     Text="{Binding Git.MessageText}"
-                     ToolTip.Tip="{Binding Git.MessageText}" />
         </StackPanel>
 
         <wc:FluentIcon DockPanel.Dock="Left"

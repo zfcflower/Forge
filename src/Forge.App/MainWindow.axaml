@@ -115,10 +115,11 @@
                   ToolTip.Tip="{Binding [shell.searchPlaceholder], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.Name="{Binding [shell.search], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.AutomationId="shell-search">
+            <!-- Every tool of this cluster takes the icon button's own ink; naming a colour on one of them painted two
+                 greys into one row (SPEC 控件形态「一行里的图标按钮是一个簇」). -->
             <wc:FluentIcon Data="{StaticResource IconSearch}"
                            Width="15"
-                           Height="15"
-                           Foreground="{DynamicResource TextMutedBrush}" />
+                           Height="15" />
           </Button>
           <!-- Reload prompts of the active session: a session reads templates, agents, skills and AGENTS.md once, so an edit
                on disk reaches it only through this button (a hot reload; the prompt cache is lost once). The dot says a
@@ -132,8 +133,7 @@
             <Grid>
               <wc:FluentIcon Data="{StaticResource IconRefresh}"
                              Width="15"
-                             Height="15"
-                             Foreground="{DynamicResource TextMutedBrush}" />
+                             Height="15" />
               <Ellipse Width="7"
                        Height="7"
                        Margin="0,-2,-3,0"
@@ -153,8 +153,7 @@
             <Panel>
               <wc:FluentIcon Data="{StaticResource IconPlan}"
                              Width="15"
-                             Height="15"
-                             Foreground="{DynamicResource TextMutedBrush}" />
+                             Height="15" />
               <!-- The plan waits for the user's approval. -->
               <Ellipse Width="7"
                        Height="7"

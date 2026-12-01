@@ -12,15 +12,11 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,*" Background="Transparent">
-    <!-- The scope row (本次会话 / 所有会话) is the files panel's scope row: the same 28 px toolbar band with the same 1 px
-         bottom line, the same tab buttons, and one count badge per tab (so the row no longer spells a total out in words).
-         On its right edge sits the eye that hides the files no reply ever pointed at. No refresh button: the panel's watcher
-         rebuilds the tree by itself. -->
-    <Border Grid.Row="0"
-            Classes="toolbar"
-            Height="28"
-            Padding="8,0"
-            Background="{DynamicResource PanelBandBrush}">
+    <!-- The scope row (本次会话 / 所有会话) is the band every panel wears: 28 px, the same 1 px bottom line, the same tab
+         buttons, and one count badge per tab (so the row no longer spells a total out in words). On its right edge sits
+         the eye that hides the files no reply ever pointed at - the band's own 24 px box, like its tabs. No refresh
+         button: the panel's watcher rebuilds the tree by itself. -->
+    <Border Grid.Row="0" Classes="band">
       <Grid ColumnDefinitions="*,Auto,Auto">
         <StackPanel Orientation="Horizontal" Spacing="4">
           <Button Classes="tab"
@@ -60,7 +56,7 @@
         <!-- The eye narrows the all-sessions tree; this session's own view is already only what its replies named, so the
              button has nothing to hide there and stays away. -->
         <Button Grid.Column="2"
-                Classes="ghost icon"
+                Classes="ghost icon band-icon"
                 IsVisible="{Binding IsAllSessions}"
                 Command="{Binding ToggleEyeCommand}"
                 ToolTip.Tip="{Binding EyeTip}"

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Xunit;
 
@@ -77,6 +78,19 @@ public sealed class TitleBarIconSpacingTests
         Assert.Equal(15, Glyph(Button(window, "prompts-reload")).Bounds.Width);
         Assert.Equal(new Size(13, 13), Glyph(Button(window, "window-minimize")).Bounds.Size);
         Assert.Equal(new Size(12, 12), Glyph(Button(window, "window-close")).Bounds.Size);
+
+        // One ink for the row's tools: the three quiet verbs used to name `TextMutedBrush` while the terminal and settings
+        // took the icon button's own colour, so the same cluster drew two greys. Settings is the reference: it never named
+        // a colour of its own.
+        var settingsInk = Glyph(Button(window, "open-settings")).Foreground;
+        Assert.NotNull(settingsInk);
+        foreach (var id in new[] { "shell-search", "prompts-reload", "plan-open", "terminal-open" })
+        {
+            var ink = Glyph(Button(window, id)).Foreground;
+            Assert.True(
+                ink is ISolidColorBrush actual && settingsInk is ISolidColorBrush expected && actual.Color == expected.Color,
+                $"'{id}' draws its glyph in another ink than the settings button");
+        }
 
         // As tall as the caption glyph plus a pixel above and below, on the row's own centre line, in the dividers' colour.
         var minimize = Button(window, "window-minimize");

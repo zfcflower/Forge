@@ -101,14 +101,13 @@ public sealed class ChangedFilePickTests
     }
 
     [Fact]
-    public void An_untracked_file_reads_U_and_a_deleted_one_D_each_with_its_own_status_flag()
+    public void A_new_file_reads_A_even_when_git_does_not_track_it_yet_and_a_deleted_one_D()
     {
         var tree = new ChangedFileTree(_ => { });
         tree.Replace([File("new.txt", FileDiffStatus.Added), File("gone.txt", FileDiffStatus.Deleted), File("edit.txt")]);
-        tree.SetUntracked(new HashSet<string> { "new.txt" });
 
-        Assert.Equal("U", Row(tree, "new.txt").StatusLetter);
-        Assert.True(Row(tree, "new.txt").IsStatusUntracked);
+        Assert.Equal("A", Row(tree, "new.txt").StatusLetter);
+        Assert.True(Row(tree, "new.txt").IsStatusAdded);
         Assert.Equal("D", Row(tree, "gone.txt").StatusLetter);
         Assert.True(Row(tree, "gone.txt").IsStatusDeleted);
         Assert.Equal("M", Row(tree, "edit.txt").StatusLetter);

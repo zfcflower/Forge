@@ -43,52 +43,56 @@
                 Classes.leaving="{Binding IsLeaving}"
                 IsHitTestVisible="{Binding IsSticky}"
                 AutomationProperties.AutomationId="notification-toast">
-          <Grid ColumnDefinitions="3,*">
-            <!-- The level bar: full height of the card, so the severity reads before the text does. -->
-            <Border Classes="toast-level" AutomationProperties.AutomationId="notification-level-bar" />
+          <!-- The clip host (see Resources/ToastStyles.axaml): the level bar is full height against the card's left edge, so
+               it has to be cut by the corner radius — and the card itself cannot clip, or the shadow goes with it. -->
+          <Border Classes="toast-clip">
+            <Grid ColumnDefinitions="3,*">
+              <!-- The level bar: full height of the card, so the severity reads before the text does. -->
+              <Border Classes="toast-level" AutomationProperties.AutomationId="notification-level-bar" />
 
-            <StackPanel Grid.Column="1" Margin="10,8" Spacing="2">
-              <Grid ColumnDefinitions="*,Auto,Auto">
-                <TextBlock Classes="toast-level-text"
-                           Text="{Binding LevelText}"
-                           AutomationProperties.AutomationId="notification-level" />
-                <Border Grid.Column="1"
-                        Classes="toast-count"
-                        Margin="8,0,0,0"
-                        IsVisible="{Binding HasCount}"
-                        AutomationProperties.AutomationId="notification-count">
-                  <TextBlock Text="{Binding CountText}"
-                             HorizontalAlignment="Center"
-                             AutomationProperties.AutomationId="notification-count-text" />
-                </Border>
-                <!-- The only way a toast without a stay ever goes away. -->
-                <Button Grid.Column="2"
-                        Classes="toast-dismiss"
-                        Margin="6,0,0,0"
-                        IsVisible="{Binding IsSticky}"
-                        Command="{Binding DismissCommand}"
-                        ToolTip.Tip="{Binding [notifications.dismiss], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.AutomationId="notification-dismiss"
-                        AutomationProperties.Name="{Binding [notifications.dismiss], Source={x:Static loc:Loc.Instance}}">
-                  <wc:FluentIcon Data="{StaticResource IconClose}"
-                                 Width="9"
-                                 Height="9"
-                                 AutomationProperties.AccessibilityView="Raw" />
-                </Button>
-              </Grid>
+              <StackPanel Grid.Column="1" Margin="10,8" Spacing="2">
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                  <TextBlock Classes="toast-level-text"
+                             Text="{Binding LevelText}"
+                             AutomationProperties.AutomationId="notification-level" />
+                  <Border Grid.Column="1"
+                          Classes="toast-count"
+                          Margin="8,0,0,0"
+                          IsVisible="{Binding HasCount}"
+                          AutomationProperties.AutomationId="notification-count">
+                    <TextBlock Text="{Binding CountText}"
+                               HorizontalAlignment="Center"
+                               AutomationProperties.AutomationId="notification-count-text" />
+                  </Border>
+                  <!-- The only way a toast without a stay ever goes away. -->
+                  <Button Grid.Column="2"
+                          Classes="toast-dismiss"
+                          Margin="6,0,0,0"
+                          IsVisible="{Binding IsSticky}"
+                          Command="{Binding DismissCommand}"
+                          ToolTip.Tip="{Binding [notifications.dismiss], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="notification-dismiss"
+                          AutomationProperties.Name="{Binding [notifications.dismiss], Source={x:Static loc:Loc.Instance}}">
+                    <wc:FluentIcon Data="{StaticResource IconClose}"
+                                   Width="9"
+                                   Height="9"
+                                   AutomationProperties.AccessibilityView="Raw" />
+                  </Button>
+                </Grid>
 
-              <TextBlock Classes="toast-title"
-                         Text="{Binding Title}"
-                         AutomationProperties.AutomationId="notification-title" />
-              <!-- The body is cut at four lines, so the full text of a long stderr is one hover away. -->
-              <TextBlock Classes="toast-body"
-                         Text="{Binding Body}"
-                         ToolTip.Tip="{Binding Body}"
-                         MaxLines="4"
-                         TextTrimming="CharacterEllipsis"
-                         AutomationProperties.AutomationId="notification-body" />
-            </StackPanel>
-          </Grid>
+                <TextBlock Classes="toast-title"
+                           Text="{Binding Title}"
+                           AutomationProperties.AutomationId="notification-title" />
+                <!-- The body is cut at four lines, so the full text of a long stderr is one hover away. -->
+                <TextBlock Classes="toast-body"
+                           Text="{Binding Body}"
+                           ToolTip.Tip="{Binding Body}"
+                           MaxLines="4"
+                           TextTrimming="CharacterEllipsis"
+                           AutomationProperties.AutomationId="notification-body" />
+              </StackPanel>
+            </Grid>
+          </Border>
         </Border>
       </DataTemplate>
     </ItemsControl.ItemTemplate>

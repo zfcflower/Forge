@@ -1,21 +1,25 @@
 name: CI
 
+# Run by hand, on purpose: `gh workflow run ci.yml --ref <branch>` (or Actions › CI › Run workflow), optionally
+# narrowed to one job with `-f jobs=test` / `-f jobs=aot`. Nothing runs on push and nothing runs on a pull request,
+# so CI is not a merge gate any more: judge a branch by the run you started plus the local suite (Docs/13 §13.5).
+# No concurrency group either: `jobs=test` followed by `jobs=aot` on the same branch is deliberate, and a group would
+# either cancel the first run or make the second wait for it.
+#
 # The gates the specs name for cross-platform confidence:
 #   * three-OS JIT build + full test matrix (ubuntu / windows / macos) - this is the only place the
 #     POSIX process-ownership, PTY and shell paths, and the macOS-only branches, are ever executed.
-#   * a Windows Native AOT publish smoke check (AOT analyzer warnings are errors; the artifact must exist).
-# The three-platform AOT publish matrix the specs also name is NOT wired yet: macOS/Linux publish has never
-# run anywhere, so it stays an explicit follow-up rather than a permanently red job here.
+#   * a three-OS Native AOT publish smoke check (windows / ubuntu / macos): the AOT analyzer warnings are errors and
+#     each platform's own artifact must exist. macOS/Linux publish runs nowhere else.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    inputs:
+      jobs:
+        description: Which jobs to run
+        type: choice
+        default: all
+        options: [all, test, aot]
 
 # Avalonia's build task reports one telemetry record per Avalonia build and prints a licence notice on every build. A
 # runner carries no Avalonia licence, which is the case where the opt-out is honoured; a Trial/Community ticket on a
@@ -26,6 +30,9 @@ env:
 jobs:
   test:
     name: test (${{ matrix.os }})
+    # Fail-open on purpose: a dispatch that sends no input (a bare `gh workflow run`, an API call) runs both jobs;
+    # `-f jobs=aot` is the only way to skip this one.
+    if: inputs.jobs != 'aot'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -33,8 +40,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      # checkout v7 / setup-dotnet v6 are the node24-native majors: the node20 ones (v4) still run, but every job logs a
+      # "Node.js 20 is deprecated" annotation because GitHub forces them onto node24. Bumping down again brings it back.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
       - name: Report SDK
@@ -48,17 +57,25 @@ jobs:
         run: dotnet test Forge.slnx --no-build --output normal -- --long-running 300
 
   publish-aot:
-    name: aot publish (windows)
-    runs-on: windows-latest
+    name: aot publish (${{ matrix.os }})
+    if: inputs.jobs != 'test'
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
+      # No -r: PublishAot implies SelfContained, so the publish takes its RID from the runner it runs on. An explicit
+      # RID per matrix entry would be one more thing to keep in step with whatever architecture a -latest image ships.
       - name: Publish Forge.App (Native AOT)
         run: dotnet publish src/Forge.App -c Release
-      - name: Verify the published executable
+      - name: Verify the published executable (windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $exe = Get-ChildItem -Path src/Forge.App/bin/Release -Recurse -Filter Forge.App.exe |
@@ -66,3 +83,12 @@ jobs:
           if ($null -eq $exe) { throw 'AOT publish produced no Forge.App.exe' }
           "{0} ({1:N1} MiB)" -f $exe.FullName, ($exe.Length / 1MB) | Write-Host
           if ($exe.Length -lt 10MB) { throw "published executable is implausibly small: $($exe.Length) bytes" }
+      - name: Verify the published executable (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          exe=$(find src/Forge.App/bin/Release -path '*publish*' -type f -name Forge.App | head -n 1)
+          if [ -z "$exe" ]; then echo 'AOT publish produced no Forge.App'; exit 1; fi
+          size=$(stat -f%z "$exe" 2>/dev/null || stat -c%s "$exe")
+          echo "$exe ($((size / 1048576)) MiB)"
+          if [ "$size" -lt 10485760 ]; then echo "published executable is implausibly small: $size bytes"; exit 1; fi

@@ -94,12 +94,6 @@ internal sealed partial class GitSyncViewModel
 
     public bool HasChanges => changes.Count > 0;
 
-    /// <summary>What <see cref="ApplyChanges"/> last read, for the tree: it marks the files git does not track yet.</summary>
-    public IReadOnlyList<GitStatusEntry> WorkingTree => changes;
-
-    /// <summary>Raised after the dirty set changed (a full read or a status read).</summary>
-    public event Action? WorkingTreeChanged;
-
     /// <summary>
     /// The changed files the dock's commit, amend, stash and discard act on: the picked ones, or all of them when nothing (or
     /// everything, or only files that are no longer dirty) is picked.
@@ -439,7 +433,6 @@ internal sealed partial class GitSyncViewModel
 
         RaiseTexts();
         NotifyCommands();
-        WorkingTreeChanged?.Invoke();
     }
 
     // ---------------------------------------------------------------- the writes
@@ -535,18 +528,20 @@ internal sealed partial class GitSyncViewModel
                         .ConfigureAwait(false);
                 }
 
-                return GitRemoteResult.Ok(GitStrings.GitDockResultCommitted);
-            })
+                // An empty success: the commit speaks for itself in the toast below, with the subject, so the write's own
+                // notice stays silent rather than announcing "committed" twice.
+                return GitRemoteResult.Ok(string.Empty);
+            }, GitAction.Commit)
             .ConfigureAwait(true);
 
         // Only the worktree that committed continues: if another one was attached meanwhile, its form and its branch are not ours.
-        if (state.Result.Failure != GitRemoteFailureKind.None)
+        if (state.Outcome.IsFailure)
         {
             return;
         }
 
-        // The row's own line is easy to miss while the workbench shows something else, and a commit is the one write the
-        // user waits to hear back from: say it with the subject, whichever worktree is attached now.
+        // The commit is easy to miss while the workbench shows something else, and it is the one write the user waits to hear
+        // back from: say it with the subject, whichever worktree is attached now.
         notifications.Notify(
             NotificationLevel.Success,
             NotificationsStrings.NotificationsTitleGitCommittedText(),
@@ -580,7 +575,7 @@ internal sealed partial class GitSyncViewModel
                         paths?.Renamed)
                     .ConfigureAwait(false);
                 return GitRemoteResult.Ok(GitStrings.GitDockResultAmended);
-            })
+            }, GitAction.Commit)
             .ConfigureAwait(true);
     }
 
@@ -591,7 +586,7 @@ internal sealed partial class GitSyncViewModel
             {
                 await git.StashAsync(paths is null ? directory : await RootOfAsync(directory, token).ConfigureAwait(false), paths?.Paths, token).ConfigureAwait(false);
                 return GitRemoteResult.Ok(GitStrings.GitDockResultStashed);
-            })
+            }, GitAction.None)
             .ConfigureAwait(true);
     }
 
@@ -635,9 +630,9 @@ internal sealed partial class GitSyncViewModel
                 }
 
                 return GitRemoteResult.Ok(GitStrings.GitDockResultDiscarded);
-            })
+            }, GitAction.None)
             .ConfigureAwait(true);
-        if (IsCurrent(state) && state.Result.Failure == GitRemoteFailureKind.None)
+        if (IsCurrent(state) && !state.Outcome.IsFailure)
         {
             ResetDock();
         }

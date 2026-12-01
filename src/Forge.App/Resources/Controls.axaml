@@ -34,7 +34,8 @@
     <Setter Property="TextWrapping" Value="NoWrap" />
   </Style>
 
-  <!-- The thinking row: one step up from the caption it replaces (12 px, weight 500), still quieter than the reply. -->
+  <!-- The thinking row: one step up from the caption it replaces (12 px, weight 500), still quieter than the reply. The ink is
+       the secondary grey, set on the two titles below (the opened block names it itself). -->
   <Style Selector="TextBlock.thinking-line">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
     <Setter Property="FontWeight" Value="Medium" />
@@ -145,6 +146,13 @@
        do not match. -->
   <Style Selector="Button.link TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <!-- The thinking row's title is not a link's ink: it is a quiet heading that says what the block below holds, and the brand
+       colour made the transcript's one word of chrome read as something to follow. Declared after the link rule because that
+       rule reaches the same TextBlock and the later of two equal selectors wins. -->
+  <Style Selector="Button.link TextBlock.thinking-line">
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
   </Style>
 
 

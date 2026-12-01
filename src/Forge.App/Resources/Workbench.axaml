@@ -10,8 +10,9 @@
   <controls:HeaderToolTemplate x:Key="WorkbenchHeaderToolTemplate" />
 
   <!-- A transparent icon button that sizes itself to its icon: a 14 px icon inside 2 px of padding is the 20x20 minimum
-       title-bar button, and a 24 px icon makes a 28 px one, exactly the height of the panel title bar. Icons are filled
-       Fluent System Icons, so a solid state is the `_filled` variant of the same glyph rather than a fill switch. -->
+       title-bar button, exactly the height of the panel title bar. Icons are filled Fluent System Icons, so a solid state is
+       the `_filled` variant of the same glyph rather than a fill switch. One size only - a larger icon would make a larger
+       box and put two rhythms in one title bar. -->
   <ControlTheme x:Key="{x:Type controls:PanelIconButton}" TargetType="controls:PanelIconButton">
     <Setter Property="Padding" Value="2" />
     <Setter Property="MinWidth" Value="20" />
@@ -30,6 +31,8 @@
                 Padding="{TemplateBinding Padding}">
           <controls:FluentIcon Name="PART_Icon"
                                Data="{TemplateBinding Icon}"
+                               Width="14"
+                               Height="14"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center" />

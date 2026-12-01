@@ -10,13 +10,22 @@
        repeated notification. The card keeps its width, so a long text wraps (or is cut) instead of pushing the stack
        around. -->
   <!-- 通知不上壳（它是消息，不是卡片，见 src/Forge.App/SPEC.md「独立窗口与窗口级浮层」）：外框仍走同一条标准——
-       方角、1 px `BorderBrush`、一枚 `ShadowMd`。不裁剪：`ClipToBounds` 会把自己的阴影一起裁掉，而方角不再需要它。 -->
+       `RadiusMd`(8)、1 px `BorderBrush`、一枚 `ShadowMd`。阴影与描边挂在裁剪层外：`ClipToBounds` 会把自己的阴影一起裁掉。 -->
   <Style Selector="Border.toast">
     <Setter Property="Width" Value="380" />
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
+  </Style>
+
+  <!-- 裁剪层：同半径、无底色无描边，只做一件事——把贴满左缘的 3 px 等级条收进圆角。它必须与阴影宿主分开（壳的
+       `PART_Shadow` / `PART_Frame` 同一个理由）；也不给等级条自己写 `8,0,0,8`，3 px 宽的形状承载 8 px 半径会画出
+       被压扁的弧。 -->
+  <Style Selector="Border.toast-clip">
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="ClipToBounds" Value="True" />
   </Style>
 
   <!-- The level bar and the level word: one colour per severity, taken from the semantic tokens. The base rule is the

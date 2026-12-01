@@ -9,12 +9,14 @@
              Focusable="True">
 
   <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
     <StyleInclude Source="avares://Forge.App/Resources/DiffStyles.axaml" />
+    <!-- The footer strip: the panel band's fill under the diff, with its own 4 px breathing because it carries 28 px
+         buttons. The top bar is not this class - it is `Border.band`, the very row the inspector's bands wear. -->
     <Style Selector="Border.changes-bar">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="Padding" Value="10,4" />
-      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="Padding" Value="8,4" />
     </Style>
     <Style Selector="TextBlock.changes-added">
       <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
@@ -39,8 +41,11 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
-    <!-- Top bar: scope · base · files · +/− · viewed | ↑ ↓ | wrap | split|inline | stacked|single -->
-    <Border Classes="changes-bar" BorderThickness="0,0,0,1">
+    <!-- Top bar: the same band row the inspector's panels wear (28 px, PanelBandBrush, one bottom hairline), so scope ·
+         files · +/− · viewed on the left and the view switches on the right line up with the rest of the chrome. Its
+         switches are the band's own tabs, not a segmented pill: inside a band one selected look serves tabs and switches
+         alike. -->
+    <Border Classes="band">
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" ClipToBounds="True">
           <TextBlock Text="{Binding ScopeLabel}"
@@ -70,27 +75,26 @@
                      AutomationProperties.AutomationId="changes-viewed" />
         </StackPanel>
 
-        <!-- Three file-navigation icons are one cluster (2 px apart); the two segmented switches that follow are separate
-             groups, so each brings its own margin up to the 8 px group break. -->
+        <!-- Two file-navigation icons and the wrap switch are one cluster (2 px apart); the two single-choice pairs that
+             follow are separate groups, so each brings its own margin up to the 8 px group break. -->
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button Classes="ghost icon"
+          <Button Classes="ghost icon band-icon"
                   Command="{Binding PreviousFileCommand}"
                   ToolTip.Tip="{Binding [changes.previousFile], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.AutomationId="changes-previous-file"
                   AutomationProperties.Name="{Binding [changes.previousFile], Source={x:Static loc:Loc.Instance}}">
             <wc:FluentIcon Data="{StaticResource IconChevronUp}" Width="14" Height="14" />
           </Button>
-          <Button Classes="ghost icon"
+          <Button Classes="ghost icon band-icon"
                   Command="{Binding NextFileCommand}"
                   ToolTip.Tip="{Binding [changes.nextFile], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.AutomationId="changes-next-file"
                   AutomationProperties.Name="{Binding [changes.nextFile], Source={x:Static loc:Loc.Instance}}">
             <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="14" Height="14" />
           </Button>
-          <!-- A toggle must wear a toggle's tier: `ToggleButton.outline` is the alias that lands on ForgeToggleButton,
-               so "on" has a look. A Button-tier class here (`ghost icon`) would hand the control ForgeIconButton, which has
-               no checked state at all. -->
-          <ToggleButton Classes="outline"
+          <!-- The wrap switch keeps the toggle tier's template but wears the band's own two states: off is a quiet icon
+               beside the two arrows, on is the chip a selected tab wears (`ToggleButton.band-toggle`). -->
+          <ToggleButton Classes="band-toggle"
                         IsChecked="{Binding WordWrap, Mode=OneWay}"
                         Command="{Binding ToggleWrapCommand}"
                         ToolTip.Tip="{Binding [changes.review.wrap], Source={x:Static loc:Loc.Instance}}"
@@ -98,38 +102,36 @@
                         AutomationProperties.Name="{Binding [changes.review.wrap], Source={x:Static loc:Loc.Instance}}">
             <wc:FluentIcon Data="{StaticResource IconWrap}" Width="14" Height="14" />
           </ToggleButton>
-          <Border Classes="segmented"
-                  Margin="6,0,0,0"
-                  AutomationProperties.Name="{Binding [changes.review.viewMode.name], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal">
-              <Button Classes="segment"
-                      Classes.selected="{Binding IsSplit}"
-                      Command="{Binding SplitModeCommand}"
-                      AutomationProperties.AutomationId="changes-mode-split"
-                      Content="{Binding [changes.review.split], Source={x:Static loc:Loc.Instance}}" />
-              <Button Classes="segment"
-                      Classes.selected="{Binding IsInline}"
-                      Command="{Binding InlineModeCommand}"
-                      AutomationProperties.AutomationId="changes-mode-inline"
-                      Content="{Binding [changes.review.inline], Source={x:Static loc:Loc.Instance}}" />
-            </StackPanel>
-          </Border>
+          <StackPanel Orientation="Horizontal"
+                      Spacing="2"
+                      Margin="6,0,0,0"
+                      AutomationProperties.Name="{Binding [changes.review.viewMode.name], Source={x:Static loc:Loc.Instance}}">
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsSplit}"
+                    Command="{Binding SplitModeCommand}"
+                    AutomationProperties.AutomationId="changes-mode-split"
+                    Content="{Binding [changes.review.split], Source={x:Static loc:Loc.Instance}}" />
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsInline}"
+                    Command="{Binding InlineModeCommand}"
+                    AutomationProperties.AutomationId="changes-mode-inline"
+                    Content="{Binding [changes.review.inline], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
           <Border Width="1" Height="16" Margin="6,0" Background="{DynamicResource BorderBrush}" />
-          <Border Classes="segmented"
-                  AutomationProperties.Name="{Binding [changes.review.layout.name], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal">
-              <Button Classes="segment"
-                      Classes.selected="{Binding IsStacked}"
-                      Command="{Binding StackedLayoutCommand}"
-                      AutomationProperties.AutomationId="changes-layout-stacked"
-                      Content="{Binding [changes.review.stacked], Source={x:Static loc:Loc.Instance}}" />
-              <Button Classes="segment"
-                      Classes.selected="{Binding IsSingle}"
-                      Command="{Binding SingleLayoutCommand}"
-                      AutomationProperties.AutomationId="changes-layout-single"
-                      Content="{Binding [changes.review.single], Source={x:Static loc:Loc.Instance}}" />
-            </StackPanel>
-          </Border>
+          <StackPanel Orientation="Horizontal"
+                      Spacing="2"
+                      AutomationProperties.Name="{Binding [changes.review.layout.name], Source={x:Static loc:Loc.Instance}}">
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsStacked}"
+                    Command="{Binding StackedLayoutCommand}"
+                    AutomationProperties.AutomationId="changes-layout-stacked"
+                    Content="{Binding [changes.review.stacked], Source={x:Static loc:Loc.Instance}}" />
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsSingle}"
+                    Command="{Binding SingleLayoutCommand}"
+                    AutomationProperties.AutomationId="changes-layout-single"
+                    Content="{Binding [changes.review.single], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
         </StackPanel>
       </Grid>
     </Border>

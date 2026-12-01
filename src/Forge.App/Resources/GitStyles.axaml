@@ -9,17 +9,14 @@
        tree, so every band of the panel lines up with the chrome around it. Its type is body size, regular weight: the
        branch is a value, not a heading, and bold at this size turned the row into a second title. One place answers
        "which branch, how far from the remote, and what can I do about it". Numbers ride on the two verbs that change
-       something; the fetch verb has none because it only makes them current. -->
+       something; the fetch verb has none because it only makes them current. No text line and no failure tint: what a verb
+       did is a toast, so this row cannot grow a second line over the branch name. -->
   <Style Selector="Border.git-row">
     <Setter Property="Height" Value="28" />
     <Setter Property="Padding" Value="8,0,4,0" />
     <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="0,1,0,0" />
-  </Style>
-
-  <Style Selector="Border.git-row.bad">
-    <Setter Property="Background" Value="{DynamicResource ErrorBubbleBrush}" />
   </Style>
 
   <Style Selector="wc|FluentIcon.git-row-branch-icon">
@@ -35,18 +32,6 @@
     <Setter Property="TextWrapping" Value="NoWrap" />
     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-
-  <Style Selector="TextBlock.git-row-message">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    <Setter Property="TextWrapping" Value="NoWrap" />
-    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-
-  <Style Selector="Border.git-row.bad TextBlock.git-row-message">
-    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
   <Style Selector="Button.git-row-action">
@@ -232,9 +217,6 @@
   </Style>
   <Style Selector="TextBlock.change-status.st-renamed">
     <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
-  </Style>
-  <Style Selector="TextBlock.change-status.st-untracked">
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
   <!-- A folder's right edge: how many changed files it holds. -->

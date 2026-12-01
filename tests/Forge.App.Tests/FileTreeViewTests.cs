@@ -23,6 +23,10 @@ public sealed class FileTreeViewTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("forge-file-tree-").FullName;
 
+    /// <summary>The one tree built over a real repository: git objects are read-only, so <see cref="TempDirectories"/> owns
+    /// that directory's removal (it clears the attribute and retries, which <see cref="Directory.Delete(string, bool)"/> does not).</summary>
+    private readonly string statusRepo = TempDirectories.Create("forge-file-tree-status-");
+
     public void Dispose()
     {
         try
@@ -32,6 +36,8 @@ public sealed class FileTreeViewTests : IDisposable
         catch (IOException)
         {
         }
+
+        TempDirectories.Delete(statusRepo);
     }
 
     [Fact]
@@ -266,6 +272,63 @@ public sealed class FileTreeViewTests : IDisposable
         await row.PasteAsync(TestContext.Current.CancellationToken);
         var copied = Path.Combine(worktree, ".forge", "context", "report - copy2.md");
         Assert.True(File.Exists(copied), "the paste has to land beside the row it was invoked on");
+    }
+
+    [Fact]
+    public Task The_all_tree_marks_each_changed_file_with_its_letter_and_a_folder_holding_one_with_its_own_colour() => SharedUi.RunAsync(async () =>
+    {
+        var repo = statusRepo;
+        Directory.CreateDirectory(Path.Combine(repo, "src"));
+        File.WriteAllText(Path.Combine(repo, "README.md"), "one");
+        File.WriteAllText(Path.Combine(repo, "src", "kept.cs"), "one");
+        Git(repo, "init", "-q");
+        Git(repo, "config", "user.email", "t@t");
+        Git(repo, "config", "user.name", "t");
+        Git(repo, "add", "-A");
+        Git(repo, "commit", "-q", "-m", "init");
+
+        // One modified file, one untracked (so added) file, one deleted file: the three letters the tree distinguishes.
+        File.WriteAllText(Path.Combine(repo, "src", "kept.cs"), "two");
+        File.WriteAllText(Path.Combine(repo, "src", "new.cs"), "new");
+        File.Delete(Path.Combine(repo, "README.md"));
+
+        using var panel = new FilesPanelViewModel(new GitCli(), _ => { }, _ => { }, _ => { });
+        panel.Attach(new PanelContext("session", repo, null));
+        await panel.RefreshAsync(TestContext.Current.CancellationToken);
+
+        var folder = panel.Rows.Single(row => row.Name == "src");
+        Assert.True(folder.HoldsChanges, "a folder holding a changed file has to say so");
+        Assert.Equal(string.Empty, folder.StatusLetter);
+        folder.IsExpanded = true;
+        Assert.Equal("M", panel.Rows.Single(row => row.Name == "kept.cs").StatusLetter);
+        Assert.Equal("A", panel.Rows.Single(row => row.Name == "new.cs").StatusLetter);
+        Assert.Equal("D", panel.Rows.Single(row => row.Name == "README.md").StatusLetter);
+
+        var window = new Window { Width = 460, Height = 560, Content = new FilesToolView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        // The letter is the column at the row's right edge (the slot the 已改动 tree uses), never a suffix on the name,
+        // and it wears its own status colour.
+        var letter = window.GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => AutomationProperties.GetAutomationId(text) == "file-row-status" && text.Text == "M");
+        var right = letter.TranslatePoint(new Point(letter.Bounds.Width, 0), window)!.Value.X;
+        Assert.True(right > window.Width - 30, $"the status letter ends at {right}, far from the row's right edge ({window.Width})");
+        Assert.True(window.TryFindResource("StatusWarningBrush", window.ActualThemeVariant, out var modified));
+        Assert.Same(modified, letter.Foreground);
+
+        // The folder takes the one "something below here changed" colour, not a status colour of its own.
+        var folderName = window.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "src");
+        Assert.True(window.TryFindResource("StatusInfoBrush", window.ActualThemeVariant, out var info));
+        Assert.Same(info, folderName.Foreground);
+
+        window.Close();
+    });
+
+    private static void Git(string directory, params string[] arguments)
+    {
+        var result = new GitCli().RunAsync(directory, arguments, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        Assert.True(result.Success, $"git {string.Join(' ', arguments)} failed: {result.StandardError}");
     }
 
     private static FileNodeViewModel ChildOf(FileNodeViewModel folder)

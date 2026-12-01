@@ -59,13 +59,10 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,*,Auto,Auto" Background="Transparent">
-    <!-- The severity band: one 28 px panel-chrome line with a segmented tab per severity, each carrying its own count, exactly
-         like the files panel's 全部 / 已改动 row. There is no refresh button - a publish refreshes this list by itself. -->
-    <Border Grid.Row="0"
-            Classes="toolbar"
-            Height="28"
-            Padding="8,0"
-            Background="{DynamicResource PanelBandBrush}">
+    <!-- The severity band: the band row every panel wears (28 px, PanelBandBrush, one bottom hairline) with a tab per
+         severity, each carrying its own count, exactly like the files panel's 全部 / 已改动 row. There is no refresh
+         button - a publish refreshes this list by itself. -->
+    <Border Grid.Row="0" Classes="band">
       <ScrollViewer x:Name="BandScroll"
                     HorizontalScrollBarVisibility="Hidden"
                     VerticalScrollBarVisibility="Disabled">
