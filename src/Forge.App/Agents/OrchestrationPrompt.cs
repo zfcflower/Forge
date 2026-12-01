@@ -4,6 +4,22 @@ using Forge.App.Services;
 
 namespace Forge.App.Agents;
 
+/// <summary>One skill's line in the index, and the file it came from.</summary>
+internal sealed record OrchestrationSkillLine(string Name, string Path, SkillScope Scope, string IndexText);
+
+/// <summary>
+/// The orchestration block split into the pieces it is composed of, so a reader can size and link each part instead of
+/// only the whole. <see cref="Text"/> is exactly <see cref="Lead"/> + every skill's line + <see cref="Tail"/>.
+/// </summary>
+internal sealed record OrchestrationBreakdown(
+    string Text,
+    string Lead,
+    string Tail,
+    IReadOnlyList<OrchestrationSkillLine> Skills)
+{
+    public static OrchestrationBreakdown Empty { get; } = new(string.Empty, string.Empty, string.Empty, []);
+}
+
 /// <summary>
 /// The default orchestration's prompt text: the index of the skills this session can load and the per-task routing rule
 /// that sends new work through them. It is appended to the <b>root</b> agent's role text, never to the system layer: the
@@ -39,13 +55,20 @@ internal static class OrchestrationPrompt
     /// The block to append to the root agent's role, or an empty string when there is nothing to inject (no skills
     /// discovered, or no router among them). Skill names are listed in the catalog's own order, which is ordinal.
     /// </summary>
-    public static string Build(IReadOnlyList<SlashEntry> skills)
+    public static string Build(IReadOnlyList<SlashEntry> skills) => Describe(skills).Text;
+
+    /// <summary>
+    /// The block together with the pieces it was composed from: the fixed lead (the <c>&lt;skills&gt;</c> header), the
+    /// routing tail, and one line per skill. The resource window sizes and links them one by one, so the row it heads and
+    /// its breakdown are the same text split up, never two renderings that can drift.
+    /// </summary>
+    public static OrchestrationBreakdown Describe(IReadOnlyList<SlashEntry> skills)
     {
         ArgumentNullException.ThrowIfNull(skills);
 
         var router = false;
         var index = new StringBuilder(256);
-        var count = 0;
+        var lines = new List<OrchestrationSkillLine>(skills.Count);
         foreach (var skill in skills)
         {
             if (!skill.IsSkill)
@@ -53,20 +76,23 @@ internal static class OrchestrationPrompt
                 continue;
             }
 
-            count++;
             router |= string.Equals(skill.Name, RouterSkillName, StringComparison.OrdinalIgnoreCase);
-            index.Append("- ").Append(skill.Name);
+            var line = new StringBuilder(64 + skill.Name.Length + skill.Description.Length);
+            line.Append("- ").Append(skill.Name);
             if (skill.Description.Length > 0)
             {
-                index.Append(" — ").Append(skill.Description);
+                line.Append(" — ").Append(skill.Description);
             }
 
-            index.Append('\n');
+            line.Append('\n');
+            var text = line.ToString();
+            index.Append(text);
+            lines.Add(new OrchestrationSkillLine(skill.Name, skill.Path, skill.Scope, text));
         }
 
-        return count == 0 || !router
-            ? string.Empty
-            : Header + "\n\n" + index + Routing;
+        return lines.Count == 0 || !router
+            ? OrchestrationBreakdown.Empty
+            : new OrchestrationBreakdown(Header + "\n\n" + index + Routing, Header + "\n\n", Routing, lines);
     }
 
     /// <summary>

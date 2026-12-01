@@ -365,6 +365,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>The prompt layers of the host being built, kept so the resource window can size them.</summary>
     private PromptLayers? builtLayers;
 
+    /// <summary>The files those layers and the system slot's override were read from, kept for the resource window's links.</summary>
+    private PromptSourceFiles promptFiles = PromptSourceFiles.Empty;
+
+    /// <summary>The orchestration block split into the parts it is composed of, kept so the window can list the skills it names.</summary>
+    private OrchestrationBreakdown orchestrationBreakdown = OrchestrationBreakdown.Empty;
+
     /// <summary>The model a default root runs on, kept so the decorated root definition is the same agent as the undecorated one.</summary>
     private ModelSettings rootModel;
 
@@ -2029,6 +2035,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // No template text from the user means the built-in one; which built-in text depends on what the request claims, so the
         // two never contradict each other.
         var systemSlot = templates.Slot(PromptSlotIds.System);
+        // A blank slot file is no override: the row must not link a file whose text is not the one in context.
+        var systemFile = string.IsNullOrWhiteSpace(systemSlot) ? null : templates.SlotPath(PromptSlotIds.System);
         if (string.IsNullOrWhiteSpace(systemSlot) && services.ClaimsOfficialIdentity is { } claims && !claims())
         {
             systemSlot = BuiltInPrompts.SystemNamed;
@@ -2036,16 +2044,27 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         var mainModel = services.AgentDefaults?.Invoke(AgentIds.Main) ?? services.Model;
         var subAgents = CurrentSubAgentLimits();
-        var layers = LayerSources.Resolve(systemSlot, AgentRuntimeServices.UserDirectory(), Session.WorkspacePath);
+        var userDirectory = AgentRuntimeServices.UserDirectory();
+        // One read gives both the text and the file it came from, so a layer's row can never link another layer's path.
+        var resolved = LayerSources.ResolveWithFiles(systemSlot, userDirectory, Session.WorkspacePath);
+        var layers = resolved.Layers;
         Volatile.Write(ref builtLayers, layers);
+        Volatile.Write(ref promptFiles, new PromptSourceFiles(
+            systemFile,
+            resolved.GlobalAgentPath,
+            resolved.ProjectAgentPath,
+            Session.WorkspacePath,
+            userDirectory is null ? null : Path.GetDirectoryName(userDirectory)));
 
         // One orchestration snapshot per host, like the templates above: the skill index and the routing rule are bytes
         // in the root's cached prefix, so they must not move under a running turn. The product's own skills are the
         // lowest-priority source, so a workspace or user skill of the same name is the one the index lists.
         rootModel = mainModel;
+        var breakdown = OrchestrationPrompt.Describe(DiscoverSkills());
         orchestration = services.OrchestrationEnabled is { } orchestrationEnabled && !orchestrationEnabled()
             ? string.Empty
-            : OrchestrationPrompt.Build(DiscoverSkills());
+            : breakdown.Text;
+        Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
         chatRendering = ChatRenderingPrompt.Build();
         specToolsOn = orchestration.Length > 0 || WorkspaceHasSpecs(Session.WorkspacePath);
         gitToolsOn = !IsGeneralSession();
@@ -2286,7 +2305,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         var (builtIns, external) = current.AllTools;
         var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), [.. builtIns, .. external]);
-        return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(Volatile.Read(ref builtLayers), orchestration, chatRendering));
+        return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
+            Volatile.Read(ref builtLayers),
+            Volatile.Read(ref orchestrationBreakdown),
+            chatRendering,
+            Volatile.Read(ref promptFiles)));
     }
 
     // ISessionToolScope: what the router reads. The tool set is the live one (built-ins plus the current external tools).
