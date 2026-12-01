@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:set="using:Forge.App.ViewModels.Settings"
+             xmlns:views="using:Forge.App.Views"
              xmlns:loc="using:Forge.App.Localization"
              xmlns:sys="using:System"
              x:Class="Forge.App.Views.McpSettingsView"
@@ -46,24 +47,22 @@
                 AutomationProperties.Name="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}">
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft">
-              <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding Presets}" Margin="8">
+              <ScrollViewer Classes="menu-body">
+                <ItemsControl ItemsSource="{Binding Presets}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="set:McpPresetOptionViewModel">
-                      <Button Classes="flat"
-                              HorizontalAlignment="Stretch"
-                              HorizontalContentAlignment="Stretch">
+                      <views:MenuRow Command="{Binding ApplyCommand}">
                         <StackPanel Spacing="1">
                           <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Text="{Binding Title}" />
+                            <TextBlock Classes="menu-label" Text="{Binding Title}" />
                             <Border Classes="mcp-badge" IsVisible="{Binding NeedsPath}">
                               <TextBlock Classes="caption"
                                          Text="{Binding [settings.mcp.preset.needsPath], Source={x:Static loc:Loc.Instance}}" />
                             </Border>
                           </StackPanel>
-                          <TextBlock Classes="caption" Text="{Binding Description}" TextWrapping="Wrap" />
+                          <TextBlock Classes="menu-hint" Text="{Binding Description}" TextWrapping="Wrap" />
                         </StackPanel>
-                      </Button>
+                      </views:MenuRow>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -335,8 +334,6 @@
             <TextBox Grid.Column="1"
                      Classes="multiline"
                      Text="{Binding Editor.ArgsText, Mode=TwoWay}"
-                     AcceptsReturn="True"
-                     TextWrapping="Wrap"
                      PlaceholderText="{Binding [settings.mcp.editor.argsPlaceholder], Source={x:Static loc:Loc.Instance}}"
                      AutomationProperties.AutomationId="mcp-editor-args"
                      AutomationProperties.Name="{Binding [settings.mcp.editor.args], Source={x:Static loc:Loc.Instance}}" />
@@ -426,19 +423,18 @@
                        Text="{Binding [settings.mcp.editor.readOnlyTools], Source={x:Static loc:Loc.Instance}}" />
             <TextBox Grid.Column="1"
                      Classes="multiline"
-                     Text="{Binding Editor.ReadOnlyToolsText, Mode=TwoWay}"
-                     AcceptsReturn="True"
-                     TextWrapping="Wrap" />
+                     Text="{Binding Editor.ReadOnlyToolsText, Mode=TwoWay}" />
           </Grid>
 
           <Grid ColumnDefinitions="150,*" Margin="0,2">
             <TextBlock Classes="label"
                        VerticalAlignment="Center"
                        Text="{Binding [settings.mcp.editor.timeout], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     MinWidth="140"
-                     HorizontalAlignment="Left"
-                     Text="{Binding Editor.TimeoutText, Mode=TwoWay}" />
+            <NumericUpDown Grid.Column="1"
+                           Value="{Binding Editor.TimeoutSeconds, Mode=TwoWay}"
+                           FormatString="0.###"
+                           Minimum="0"
+                           Maximum="{x:Static set:McpServerEditorViewModel.MaxTimeoutBound}" />
           </Grid>
 
           <Grid ColumnDefinitions="150,*" Margin="0,2">
@@ -564,12 +560,9 @@
                    VerticalAlignment="Center"
                    Text="{Binding [settings.mcp.pref.requestTimeout], Source={x:Static loc:Loc.Instance}}" />
         <NumericUpDown Grid.Column="1"
-                       MinWidth="120"
-                       HorizontalAlignment="Left"
                        Minimum="5"
                        Maximum="600"
                        Increment="5"
-                       FormatString="0"
                        Value="{Binding McpRequestTimeoutSeconds, Mode=TwoWay}"
                        AutomationProperties.AutomationId="mcp-request-timeout"
                        AutomationProperties.Name="{Binding [settings.mcp.pref.requestTimeout], Source={x:Static loc:Loc.Instance}}" />
@@ -583,12 +576,8 @@
                    VerticalAlignment="Center"
                    Text="{Binding [settings.mcp.pref.reconnectDelay], Source={x:Static loc:Loc.Instance}}" />
         <NumericUpDown Grid.Column="1"
-                       MinWidth="120"
-                       HorizontalAlignment="Left"
                        Minimum="1"
                        Maximum="60"
-                       Increment="1"
-                       FormatString="0"
                        Value="{Binding McpReconnectInitialDelaySeconds, Mode=TwoWay}"
                        AutomationProperties.AutomationId="mcp-reconnect-delay"
                        AutomationProperties.Name="{Binding [settings.mcp.pref.reconnectDelay], Source={x:Static loc:Loc.Instance}}" />
@@ -602,12 +591,9 @@
                    VerticalAlignment="Center"
                    Text="{Binding [settings.mcp.pref.toolLimit], Source={x:Static loc:Loc.Instance}}" />
         <NumericUpDown Grid.Column="1"
-                       MinWidth="120"
-                       HorizontalAlignment="Left"
                        Minimum="0"
                        Maximum="1000"
                        Increment="10"
-                       FormatString="0"
                        Value="{Binding McpToolSearchLimit, Mode=TwoWay}"
                        AutomationProperties.AutomationId="mcp-tool-limit"
                        AutomationProperties.Name="{Binding [settings.mcp.pref.toolLimit], Source={x:Static loc:Loc.Instance}}" />
@@ -621,12 +607,9 @@
                    VerticalAlignment="Center"
                    Text="{Binding [settings.mcp.pref.stderrLines], Source={x:Static loc:Loc.Instance}}" />
         <NumericUpDown Grid.Column="1"
-                       MinWidth="120"
-                       HorizontalAlignment="Left"
                        Minimum="20"
                        Maximum="2000"
                        Increment="20"
-                       FormatString="0"
                        Value="{Binding McpStderrTailLines, Mode=TwoWay}"
                        AutomationProperties.AutomationId="mcp-stderr-lines"
                        AutomationProperties.Name="{Binding [settings.mcp.pref.stderrLines], Source={x:Static loc:Loc.Instance}}" />

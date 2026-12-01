@@ -104,7 +104,6 @@
                        Minimum="{x:Static appearance:FontGroupViewModel.MinSizeDecimal}"
                        Maximum="{x:Static appearance:FontGroupViewModel.MaxSizeDecimal}"
                        Increment="{x:Static appearance:FontGroupViewModel.SizeStepDecimal}"
-                       FormatString="0"
                        AutomationProperties.AutomationId="appearance-ui-size"
                        AutomationProperties.Name="{Binding Ui.SizeLabel}" />
         <Button Classes="link"
@@ -146,7 +145,6 @@
                        Minimum="{x:Static appearance:FontGroupViewModel.MinSizeDecimal}"
                        Maximum="{x:Static appearance:FontGroupViewModel.MaxSizeDecimal}"
                        Increment="{x:Static appearance:FontGroupViewModel.SizeStepDecimal}"
-                       FormatString="0"
                        AutomationProperties.AutomationId="appearance-code-size"
                        AutomationProperties.Name="{Binding Code.SizeLabel}" />
         <Button Classes="link"

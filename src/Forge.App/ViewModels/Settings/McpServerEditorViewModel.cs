@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.Windows.Input;
 using ICommand = System.Windows.Input.ICommand;
 using Forge.Abstractions;
@@ -82,8 +81,7 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
     private string workingDirectoryText;
     private string urlText;
     private string readOnlyToolsText;
-    private string timeoutText;
-    private bool timeoutInvalid;
+    private decimal? timeoutSeconds;
     private bool saveToProject;
 
     /// <param name="globalNames">
@@ -125,7 +123,7 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
         }
 
         readOnlyToolsText = string.Join("\n", entry.ReadOnlyTools);
-        timeoutText = entry.TimeoutSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? string.Empty;
+        timeoutSeconds = (decimal?)entry.TimeoutSeconds;
         saveToProject = projectPath is not null &&
                         string.Equals(entry.SourcePath, projectPath, StringComparison.Ordinal);
         AddEnvCommand = new RelayCommand(AddEnvRow);
@@ -285,17 +283,24 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
         }
     }
 
-    public string TimeoutText
+    /// <summary>The server's call timeout in seconds; empty means the MCP default. A number field: the box carries the
+    /// domain's own ceiling, and a zero or a negative is reported by <see cref="Forge.Mcp"/>'s validation rather than by the
+    /// field, because "no timeout" and "a timeout of nothing" are not the same thing to tell a user.</summary>
+    public decimal? TimeoutSeconds
     {
-        get => timeoutText;
+        get => timeoutSeconds;
         set
         {
-            if (Set(ref timeoutText, value ?? string.Empty))
+            if (Set(ref timeoutSeconds, value))
             {
                 RefreshIssues();
             }
         }
     }
+
+    /// <summary><see cref="Forge.Mcp.McpConfigLoader.MaxTimeoutSeconds"/> as the number field takes it (its <c>Maximum</c> is
+    /// a <c>decimal</c>; the domain states the ceiling as seconds, so the cast is the only widening here).</summary>
+    public const decimal MaxTimeoutBound = (decimal)McpConfigLoader.MaxTimeoutSeconds;
 
     public string GlobalTargetText => McpSettingsStrings.TargetGlobal(globalPath);
 
@@ -347,7 +352,7 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
             Env = PairsOf(EnvRows),
             Headers = PairsOf(HeaderRows),
             ReadOnlyTools = SplitLines(readOnlyToolsText),
-            TimeoutSeconds = ParseTimeout(),
+            TimeoutSeconds = (double?)timeoutSeconds,
         };
         return entry.Normalized();
     }
@@ -360,11 +365,6 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
         foreach (var issue in entry.Validate())
         {
             lines.Add(McpSettingsStrings.IssueText(issue));
-        }
-
-        if (timeoutInvalid)
-        {
-            lines.Add(McpSettingsStrings.SettingsMcpValidationTimeoutNumber);
         }
 
         Issues.Clear();
@@ -427,24 +427,6 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
             OnPropertyChanged(nameof(HasShadowWarning));
             OnPropertyChanged(nameof(ShadowWarningText));
         }
-    }
-
-    private double? ParseTimeout()
-    {
-        timeoutInvalid = false;
-        var text = timeoutText.Trim();
-        if (text.Length == 0)
-        {
-            return null;
-        }
-
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-        {
-            timeoutInvalid = true;
-            return null;
-        }
-
-        return seconds;
     }
 
     private static string? BlankToNull(string text) => string.IsNullOrWhiteSpace(text) ? null : text;

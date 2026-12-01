@@ -214,7 +214,7 @@ public sealed class ComposerHistoryTests : IDisposable
             Assert.IsAssignableFrom<ISolidColorBrush>(Resource(row, "SurfaceHoverBrush")).Color,
             Assert.IsAssignableFrom<ISolidColorBrush>(row.Background).Color);
         var surface = block.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
-            .First(presenter => presenter.Name == "PART_ContentPresenter");
+            .First(presenter => presenter.Name is "PART_Face" or "PART_ContentPresenter");
         Assert.True(
             surface.Background is not ISolidColorBrush hover || hover.Color.A == 0,
             "the block painted a second background inside the row's hover fill");
@@ -285,7 +285,11 @@ public sealed class ComposerHistoryTests : IDisposable
             ? value
             : throw new InvalidOperationException("no resource " + key);
 
-    /// <summary>Opens the history flyout and returns its rows, in the order the list shows them.</summary>
+    /// <summary>
+    /// Opens the history flyout and returns its rows, in the order the list shows them. A row here is the standard row
+    /// surface (`menu-row`) around a bare fill-target button and the two actions - the row itself is not the control that
+    /// takes the click, which is why it is a Border and not a MenuRow.
+    /// </summary>
     private static Border[] OpenRows(Button trigger, Window window)
     {
         trigger.Flyout!.ShowAt(trigger);
@@ -293,7 +297,7 @@ public sealed class ComposerHistoryTests : IDisposable
         var list = window.GetVisualDescendants().OfType<ItemsControl>()
             .First(control => AutomationProperties.GetAutomationId(control) == "composer-history-list");
         return list.GetVisualDescendants().OfType<Border>()
-            .Where(border => border.Classes.Contains("composer-history-row"))
+            .Where(border => border.Classes.Contains("menu-row"))
             .ToArray();
     }
 

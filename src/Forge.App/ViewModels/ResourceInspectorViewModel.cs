@@ -288,9 +288,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public string Title => ResourceInspectorStrings.ResourcesTitle;
 
-    public string CloseLabel => ResourceInspectorStrings.ResourcesClose;
 
-    public string CloseTooltip => ResourceInspectorStrings.ResourcesCloseTooltip;
 
     public string AgentsTitle => ResourceInspectorStrings.ResourcesAgentsTitle;
 

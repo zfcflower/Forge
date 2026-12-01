@@ -53,19 +53,15 @@
                              Classes="tree-icon"
                              Data="{Binding Icon}"
                              Margin="6,0,4,0" />
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button Classes="link"
-                        HorizontalAlignment="Left"
-                        HorizontalContentAlignment="Left"
-                        Command="{Binding OpenCommand}"
-                        Content="{Binding Title}"
-                        AutomationProperties.AutomationId="spec-row"
-                        AutomationProperties.Name="{Binding Title}" />
-                <TextBlock Classes="caption"
-                           VerticalAlignment="Center"
-                           IsVisible="{Binding HasStatus}"
-                           Text="{Binding Status}" />
-              </StackPanel>
+              <Button Grid.Column="2"
+                      Classes="link"
+                      VerticalAlignment="Center"
+                      HorizontalAlignment="Left"
+                      HorizontalContentAlignment="Left"
+                      Command="{Binding OpenCommand}"
+                      Content="{Binding Title}"
+                      AutomationProperties.AutomationId="spec-row"
+                      AutomationProperties.Name="{Binding Title}" />
             </Grid>
           </Border>
         </Grid>

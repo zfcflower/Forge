@@ -9,15 +9,14 @@
        bar down the left edge, the level word, the title, up to four lines of body text and the xN badge of a merged
        repeated notification. The card keeps its width, so a long text wraps (or is cut) instead of pushing the stack
        around. -->
+  <!-- 通知不上壳（它是消息，不是卡片，见 src/Forge.App/SPEC.md「独立窗口与窗口级浮层」）：外框仍走同一条标准——
+       方角、1 px `BorderBrush`、一枚 `ShadowMd`。不裁剪：`ClipToBounds` 会把自己的阴影一起裁掉，而方角不再需要它。 -->
   <Style Selector="Border.toast">
     <Setter Property="Width" Value="380" />
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
-    <!-- The level bar runs into the rounded corners; the card clips it. -->
-    <Setter Property="ClipToBounds" Value="True" />
   </Style>
 
   <!-- The level bar and the level word: one colour per severity, taken from the semantic tokens. The base rule is the
@@ -95,10 +94,12 @@
   </Style>
 
   <Style Selector="Button.toast-dismiss:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
   </Style>
 
   <Style Selector="Button.toast-dismiss:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
   </Style>
 

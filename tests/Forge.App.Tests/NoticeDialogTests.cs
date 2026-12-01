@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Forge.App.Views;
+using Forge.App.Workbench.Controls;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -17,8 +19,12 @@ public sealed class NoticeDialogTests
     {
         var content = ShellDialogs.NoticeContent("1 个会话的工作区目录已不存在，已标为已移除。", out var ok);
 
-        var row = Assert.IsType<StackPanel>(content.Children[^1]);
-        Assert.Same(ok, Assert.Single(row.Children));
+        // The body is the message and nothing else: the one button lives in the footer band, so a notice can never grow a
+        // second action beside the acknowledge.
+        Assert.DoesNotContain(content.Children, static child => child is Button);
+        var dialog = DialogFrame.Create("notice", 460, content, DialogFrame.Row(ok));
+        var shell = Assert.IsType<WindowShell>(dialog.Content);
+        Assert.Same(ok, Assert.Single(Assert.IsType<StackPanel>(shell.Footer).Children));
         Assert.True(ok.IsDefault);
 
         // Esc must answer it too: with no cancel button, the acknowledge button is the dialog's cancel.

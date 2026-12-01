@@ -206,27 +206,6 @@
 
   <UserControl.Styles>
     <!-- The pinned queue field is drawn as one of the rows: flat, with no Fluent TextBox chrome on hover or focus. -->
-    <Style Selector="TextBox.todo-input">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="MinHeight" Value="22" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style Selector="TextBox.todo-input:pointerover /template/ Border#PART_BorderElement">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <Style Selector="TextBox.todo-input:focus /template/ Border#PART_BorderElement">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <!-- The row is the frame: no field border and no field's bottom edge. -->
-    <Style Selector="TextBox.todo-input /template/ Border#PART_EdgeLine">
-      <Setter Property="IsVisible" Value="False" />
-    </Style>
-
     <!-- Rows and group rows share their surface geometry; only a row is interactive (hover, focus, drag, delete). -->
     <Style Selector="Border.todo-row, Border.todo-group-row">
       <Setter Property="MinHeight" Value="28" />
@@ -291,6 +270,7 @@
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.todo-retry:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
     </Style>
 
@@ -306,6 +286,7 @@
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.todo-done-group:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
 
@@ -327,7 +308,7 @@
                      HorizontalAlignment="Center" VerticalAlignment="Center"
                      Foreground="{DynamicResource TextMutedBrush}" />
       <TextBox Grid.Column="1"
-               Classes="todo-input"
+               Classes="row-input"
                Text="{Binding NewTitle, Mode=TwoWay}"
                PlaceholderText="{Binding [todo.addPlaceholder], Source={x:Static loc:Loc.Instance}}"
                AutomationProperties.AutomationId="new-task"

@@ -43,8 +43,6 @@
                  VerticalAlignment="Center"
                  Text="{Binding [updates.settings.frequency], Source={x:Static loc:Loc.Instance}}" />
       <ComboBox Grid.Column="1"
-                MinWidth="170"
-                HorizontalAlignment="Left"
                 ItemsSource="{Binding Frequencies}"
                 SelectedItem="{Binding SelectedFrequency, Mode=TwoWay}"
                 AutomationProperties.AutomationId="updates-frequency"
@@ -62,8 +60,6 @@
                  VerticalAlignment="Center"
                  Text="{Binding [updates.settings.channel], Source={x:Static loc:Loc.Instance}}" />
       <ComboBox Grid.Column="1"
-                MinWidth="170"
-                HorizontalAlignment="Left"
                 ItemsSource="{Binding Channels}"
                 SelectedItem="{Binding SelectedChannel, Mode=TwoWay}"
                 AutomationProperties.AutomationId="updates-channel"

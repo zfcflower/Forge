@@ -2,6 +2,7 @@
         xmlns:wc="using:Forge.App.Workbench.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:views="using:Forge.App.Views"
              x:Class="Forge.App.Views.FinishedSubAgentsHeaderView"
              x:DataType="vm:FinishedSubAgentsViewModel">
   <UserControl.Styles>
@@ -22,27 +23,12 @@
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.finished-menu:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
     <Style Selector="Button.finished-menu:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
-    </Style>
-    <!-- One finished agent per row, in the geometry of the app's menus: full width, no border, no selection state, and its
-         own rectangle painted only while the pointer is on it - the same `SurfaceHoverBrush` every flyout menu row takes.
-         The name is a single line that trims to the row. -->
-    <Style Selector="Button.finished-row">
-      <Setter Property="MinHeight" Value="28" />
-      <Setter Property="Padding" Value="6,3" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.finished-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
   </UserControl.Styles>
 
@@ -65,9 +51,7 @@
     <Button.Flyout>
       <Flyout Placement="BottomEdgeAlignedRight">
         <!-- A menu, not a list box: no selection survives the click, so the rows are buttons and the flyout closes on one. -->
-        <ScrollViewer MaxHeight="320"
-                      HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Classes="menu-body">
           <ItemsControl ItemsSource="{Binding Items}"
                         MinWidth="260"
                         MaxWidth="320"
@@ -77,9 +61,7 @@
               <DataTemplate x:DataType="vm:SubAgentViewModel">
                 <!-- Stretch is the row's hit area: a button left-aligns to its text by default, which left the blank end of a
                      short task outside the row - it neither lit under the pointer nor opened the agent. -->
-                <Button Classes="finished-row"
-                        HorizontalAlignment="Stretch"
-                        Click="OnAgentClick"
+                <views:MenuRow Click="OnAgentClick"
                         AutomationProperties.Name="{Binding HistoryName}"
                         AutomationProperties.HelpText="{Binding StatusText}"
                         ToolTip.Tip="{Binding HistoryToolTip}">
@@ -100,6 +82,7 @@
                          it, and the row's tooltip carries the whole task, so a name that runs past the edge is still
                          readable in full. -->
                     <TextBlock Grid.Column="1"
+                               Classes="menu-label"
                                Margin="8,0,0,0"
                                Text="{Binding HistoryName}"
                                TextWrapping="NoWrap"
@@ -107,7 +90,7 @@
                                VerticalAlignment="Center"
                                ToolTip.Tip="{Binding HistoryToolTip}" />
                   </Grid>
-                </Button>
+                </views:MenuRow>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>

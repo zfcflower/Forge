@@ -15,12 +15,8 @@
                  VerticalAlignment="Center"
                  Text="{Binding [resources.settings.tailLines], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="{Binding MinTailLines}"
                      Maximum="{Binding MaxTailLines}"
-                     Increment="1"
-                     FormatString="0"
                      Value="{Binding TailLines, Mode=TwoWay}"
                      AutomationProperties.AutomationId="inspector-tail-lines"
                      AutomationProperties.Name="{Binding [resources.settings.tailLines], Source={x:Static loc:Loc.Instance}}" />

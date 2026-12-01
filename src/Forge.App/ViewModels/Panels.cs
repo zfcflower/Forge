@@ -2435,8 +2435,6 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
 
     public required string Title { get; init; }
 
-    public required string Status { get; init; }
-
     public required string FullPath { get; init; }
 
     public required string Id { get; init; }
@@ -2454,8 +2452,6 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
     public IReadOnlyList<SpecNodeViewModel> Children => children;
 
     public bool HasToggle => children.Count > 0;
-
-    public bool HasStatus => Status.Length > 0;
 
     public RelayCommand ToggleCommand { get; }
 
@@ -2644,7 +2640,6 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
             {
                 Id = node.Id,
                 Title = node.Title ?? node.Id,
-                Status = node.Status ?? string.Empty,
                 FullPath = Path.Combine(root, node.Path.Replace('/', Path.DirectorySeparatorChar)),
                 OpenFile = openFile,
             };

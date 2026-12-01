@@ -1,7 +1,6 @@
 ---
 id: forge-mcp
 type: module-design
-status: draft
 title: Forge.Mcp
 parent: forge-architecture
 ---

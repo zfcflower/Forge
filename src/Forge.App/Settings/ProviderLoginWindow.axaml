@@ -1,20 +1,25 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:settings="using:Forge.App.Settings"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
         x:Class="Forge.App.Settings.ProviderLoginWindow"
         x:DataType="settings:ProviderLoginViewModel"
         Title="{Binding Title}"
-        Width="480"
+        Width="520"
         SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        MaxHeight="{x:Static wc:WindowShell.DialogMaxHeight}"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1">
   <Window.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
   </Window.Styles>
-  <Grid RowDefinitions="Auto,Auto" Margin="18,16">
-    <StackPanel Grid.Row="0" Spacing="12">
+  <wc:WindowShell HeaderTitle="{Binding $parent[Window].Title}" BodyScrolls="True">
+    <wc:WindowShell.Body>
+    <StackPanel Spacing="12">
 
       <!-- Claude Code is missing: say what to install and where. -->
       <StackPanel Spacing="8" IsVisible="{Binding ClaudeNotInstalled}">
@@ -145,13 +150,15 @@
                  Text="{Binding Error}"
                  AutomationProperties.AutomationId="provider-login-error" />
     </StackPanel>
-
-    <Grid Grid.Row="1" Margin="0,16,0,0">
-      <Button Classes="ghost"
-              HorizontalAlignment="Left"
-              Command="{Binding CancelCommand}"
-              Content="{Binding CancelText}"
-              AutomationProperties.AutomationId="provider-login-cancel" />
-    </Grid>
-  </Grid>
+    </wc:WindowShell.Body>
+    <wc:WindowShell.Footer>
+      <StackPanel Classes="footer-actions">
+        <Button Classes="ghost"
+                IsCancel="True"
+                Command="{Binding CancelCommand}"
+                Content="{Binding CancelText}"
+                AutomationProperties.AutomationId="provider-login-cancel" />
+      </StackPanel>
+    </wc:WindowShell.Footer>
+  </wc:WindowShell>
 </Window>

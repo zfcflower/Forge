@@ -17,12 +17,8 @@
                  VerticalAlignment="Center"
                  Text="{Binding [agents.maxParallel], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="{Binding MinParallel}"
                      Maximum="{Binding MaxParallelLimit}"
-                     Increment="1"
-                     FormatString="0"
                      Value="{Binding MaxParallel, Mode=TwoWay}"
                      AutomationProperties.AutomationId="agents-max-parallel"
                      AutomationProperties.Name="{Binding [agents.maxParallel], Source={x:Static loc:Loc.Instance}}" />
@@ -75,12 +71,8 @@
     <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
       <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding [agents.review.maxRounds], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="{Binding MinReviewRounds}"
                      Maximum="{Binding MaxReviewRounds}"
-                     Increment="1"
-                     FormatString="0"
                      IsEnabled="{Binding ReviewAutoFix}"
                      Value="{Binding ReviewAutoFixMaxRounds, Mode=TwoWay}"
                      AutomationProperties.AutomationId="agents-review-max-rounds"
@@ -95,12 +87,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [chat.settings.thumbnailEdge], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="{x:Static set:ChatSettingsSectionViewModel.MinThumbnailEdgeDecimal}"
                      Maximum="{x:Static set:ChatSettingsSectionViewModel.MaxThumbnailEdgeDecimal}"
                      Increment="16"
-                     FormatString="0"
                      Value="{Binding Chat.ThumbnailEdge, Mode=TwoWay}"
                      AutomationProperties.AutomationId="chat-thumbnail-edge"
                      AutomationProperties.Name="{Binding [chat.settings.thumbnailEdge], Source={x:Static loc:Loc.Instance}}" />
@@ -141,12 +130,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [chat.settings.mermaidTimeout], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="{x:Static set:ChatSettingsSectionViewModel.MinMermaidTimeoutDecimal}"
                      Maximum="{x:Static set:ChatSettingsSectionViewModel.MaxMermaidTimeoutDecimal}"
                      Increment="100"
-                     FormatString="0"
                      Value="{Binding Chat.MermaidTimeoutMilliseconds, Mode=TwoWay}"
                      AutomationProperties.AutomationId="chat-mermaid-timeout"
                      AutomationProperties.Name="{Binding [chat.settings.mermaidTimeout], Source={x:Static loc:Loc.Instance}}" />

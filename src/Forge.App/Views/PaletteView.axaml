@@ -9,27 +9,8 @@
              AutomationProperties.AutomationId="palette">
 
   <UserControl.Styles>
-    <!-- The scrim takes the whole workbench row: a click anywhere outside the card closes the palette, and the dimmed
-         workbench behind it makes clear that typing goes to the palette. -->
-    <Style Selector="Border.palette-scrim">
-      <Setter Property="Background" Value="{DynamicResource BackdropScrimBrush}" />
-    </Style>
-
-    <!-- One elevated card, centred horizontally and pinned near the top, so the list grows downward over the workbench
-         instead of jumping around as the result count changes. The width is a cap, not a size: in a window narrower
-         than the card it shrinks to the window minus the side margins instead of being cut off at both edges. -->
-    <Style Selector="Border.palette-card">
-      <Setter Property="MaxWidth" Value="920" />
-      <Setter Property="MaxHeight" Value="600" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="VerticalAlignment" Value="Top" />
-      <Setter Property="Margin" Value="24,56,24,24" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
-      <Setter Property="BoxShadow" Value="{DynamicResource ShadowMd}" />
-    </Style>
+    <!-- The card's frame (radius, one shadow, 1 px rule) is the shell's; the surface behind it takes the click that
+         dismisses the palette and does not dim what is behind it. -->
 
     <!-- Source strip: a flat row of words; the selected one carries the accent so the current source reads at a glance. -->
     <Style Selector="ListBox.palette-sources">
@@ -53,7 +34,7 @@
     <!-- The query line is the palette's only text input, and it is the stock one: 28 px, Fluent's padding and the typed
          13 px, so it reads as the same control as every other input in the app. Only the outer margin is the palette's. -->
     <Style Selector="TextBox.palette-query">
-      <Setter Property="Margin" Value="14,10,14,6" />
+      <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
 
     <!-- Result rows: no chrome of their own, one accent-tinted row for the selection. -->
@@ -106,13 +87,22 @@
   </UserControl.Styles>
 
   <Panel x:Name="Surface">
-    <Border Classes="palette-scrim" PointerPressed="OnScrimPointerPressed" AutomationProperties.AutomationId="palette-scrim" />
+    <Border Background="Transparent" PointerPressed="OnScrimPointerPressed" AutomationProperties.AutomationId="palette-scrim" />
 
-    <Border Classes="palette-card" AutomationProperties.AutomationId="palette-card">
-      <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <wc:WindowShell Frame="Overlay"
+                    CloseCommand="{Binding CloseCommand}"
+                    HeaderTitle="{Binding [palette.automation.name], Source={x:Static loc:Loc.Instance}}"
+                    MaxWidth="920"
+                    MaxHeight="600"
+                    Margin="24,56,24,24"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Top"
+                    AutomationProperties.AutomationId="palette-card">
+      <wc:WindowShell.Body>
+      <Grid RowDefinitions="Auto,Auto,*">
 
-        <!-- Header: the five sources with their gestures, and the close affordance. -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="14,10,10,0">
+        <!-- Sources: the five gestures, as a flat strip under the header. -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,0">
           <ListBox Grid.Column="0"
                    Classes="palette-sources"
                    ItemsSource="{Binding Sources}"
@@ -135,14 +125,6 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-
-          <Button Grid.Column="1"
-                  Classes="icon"
-                  Command="{Binding CloseCommand}"
-                  AutomationProperties.AutomationId="palette-close"
-                  AutomationProperties.Name="{Binding [palette.hint.close], Source={x:Static loc:Loc.Instance}}">
-            <wc:FluentIcon Data="{StaticResource IconClose}" Width="14" Height="14" />
-          </Button>
         </Grid>
 
         <TextBox Grid.Row="1"
@@ -217,9 +199,12 @@
             </Grid>
           </Border>
         </Grid>
+      </Grid>
+      </wc:WindowShell.Body>
 
-        <!-- Footer: the keys that drive the list on the left, what is being listed on the right. -->
-        <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" Margin="14,6,14,10">
+      <!-- Footer: the keys that drive the list on the left, what is being listed on the right. -->
+      <wc:WindowShell.Footer>
+        <Grid ColumnDefinitions="Auto,*,Auto">
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
             <TextBlock Classes="caption" Text="{Binding [palette.hint.navigate], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Classes="caption" Text="{Binding [palette.hint.open], Source={x:Static loc:Loc.Instance}}" />
@@ -233,7 +218,7 @@
                      Text="{Binding StatusText}"
                      AutomationProperties.AutomationId="palette-status" />
         </Grid>
-      </Grid>
-    </Border>
+      </wc:WindowShell.Footer>
+    </wc:WindowShell>
   </Panel>
 </UserControl>

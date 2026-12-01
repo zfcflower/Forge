@@ -1,0 +1,348 @@
+<!--
+  按钮系统：一个自有模板 + 四档配色 × 两个标准高度 + 危险态。唯一的事实源，
+  见 src/Forge.App/SPEC.md 「控件形态 › 按钮」。
+
+  为什么自己写模板：Fluent 的悬停/按下/禁用规则挂在它自己的内容层部件名上（`/template/` 那三条），它们会把内容层的
+  底色、边框**和字色**一起刷成 Fluent 那一套。我们的内容层叫 PART_Face，名字不同 → 那些规则按名字命不中，
+  "漏写一态就被它刷成灰字/黑图标"从构造上不会发生。守卫：`ButtonTierInkTests.The_button_template_uses_its_own_part_name`。
+
+  高度只有两档：ButtonHeightLarge = 32（面板/对话框/设置页）与 ButtonHeightSmall = 28（行内/卡片内/弹层，
+  与面板标题栏、作用域行、git 行同高）。品牌两档的 TextBlock 标签墨只能留在主题外面（全局 TextBlock 样式优先级高于继承）。
+-->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <Styles.Resources>
+
+    <!-- 基础主题：几何 + 模板。四档只覆盖颜色，尺寸主题只覆盖高度/内距/字号。 -->
+    <ControlTheme x:Key="ForgeButton" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Padding" Value="{StaticResource PaddingControl}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <!-- PART_Face 是本模板唯一被状态规则改画的内容层；名字与 Fluent 的内容层不同，所以它的状态样式一套都进不来。 -->
+          <ContentPresenter x:Name="PART_Face"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}"
+                            Foreground="{TemplateBinding Foreground}"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+
+    <!-- 尺寸：两个标准高度。四档各取其一或两者都要，取决于用在哪。 -->
+
+    <!-- ① 无底无框（今天 Button.flat）：安静的、行内动作。 -->
+    <ControlTheme x:Key="ForgeFlatButton" TargetType="Button" BasedOn="{StaticResource ForgeButton}">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Style Selector="^:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+      </Style>
+      <Style Selector="^:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+      </Style>
+      <Style Selector="^:disabled /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+
+    <!-- ② 白底灰边（今天的 Button.ghost / Button.outline 是这一档的两个尺寸）。 -->
+    <ControlTheme x:Key="ForgeOutlinedButton" TargetType="Button" BasedOn="{StaticResource ForgeButton}">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Style Selector="^:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      </Style>
+      <Style Selector="^:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+        <!-- The pressed fill is the divider's own grey: naming the same colour here would erase the 1px edge. -->
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderPressedBrush}" />
+      </Style>
+      <Style Selector="^:disabled /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+
+    <!-- ③ 品牌浅底 + 品牌边（今天的 Button.tinted）：品牌强调，但不是这一屏的主操作。 -->
+    <ControlTheme x:Key="ForgeTintedButton" TargetType="Button" BasedOn="{StaticResource ForgeButton}">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Style Selector="^:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      </Style>
+      <Style Selector="^:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+      </Style>
+      <Style Selector="^:disabled /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+
+    <!-- ④ 品牌实心（今天的 Button.primary）：一屏只有一个，底色/字色成对，深色主题压深以托住白字。 -->
+    <ControlTheme x:Key="ForgePrimaryButton" TargetType="Button" BasedOn="{StaticResource ForgeButton}">
+      <Setter Property="Background" Value="{DynamicResource BrandFillBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandFillEdgeBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
+      <Style Selector="^:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandFillHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandFillEdgeBrush}" />
+      </Style>
+      <Style Selector="^:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandFillPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandFillEdgeBrush}" />
+      </Style>
+      <Style Selector="^:disabled /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandFillEdgeBrush}" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+
+    <!-- 危险态没有主题：唯一的危险按钮是 git dock 的分体按钮，它要按分支状态在 tinted / danger 之间来回换，
+         换主题等于每帧重建模板，所以那一只在 Resources/GitStyles.axaml 里用类规则画（同一套四态颜色）。 -->
+
+    <!-- 尺寸叶子：每个配色要在哪一档用，就取对应的一只。今天用到的组合只有下面 8 个。 -->
+    <ControlTheme x:Key="ForgePrimaryLarge" TargetType="Button" BasedOn="{StaticResource ForgePrimaryButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightLarge}" />
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgePrimarySmall" TargetType="Button" BasedOn="{StaticResource ForgePrimaryButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgeOutlinedLarge" TargetType="Button" BasedOn="{StaticResource ForgeOutlinedButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightLarge}" />
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgeOutlinedSmall" TargetType="Button" BasedOn="{StaticResource ForgeOutlinedButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgeTintedSmall" TargetType="Button" BasedOn="{StaticResource ForgeTintedButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgeTintedLarge" TargetType="Button" BasedOn="{StaticResource ForgeTintedButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightLarge}" />
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgeFlatSmall" TargetType="Button" BasedOn="{StaticResource ForgeFlatButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ForgeFlatLarge" TargetType="Button" BasedOn="{StaticResource ForgeFlatButton}">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightLarge}" />
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+    </ControlTheme>
+
+
+    <!-- 开关：ToggleButton 也穿同一套模板（TargetType 不同，所以只能复制一份模板，不能 BasedOn）。
+         未选 = outlined 小档，选中 = 品牌浅底 + 品牌边（"这就是开"的既有表面）。四个状态都写齐，理由同四档。 -->
+    <ControlTheme x:Key="ForgeToggleButton" TargetType="ToggleButton">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter x:Name="PART_Face"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}"
+                            Foreground="{TemplateBinding Foreground}"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:unchecked /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      </Style>
+      <Style Selector="^:unchecked:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      </Style>
+      <Style Selector="^:unchecked:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderPressedBrush}" />
+      </Style>
+      <Style Selector="^:checked /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      </Style>
+      <Style Selector="^:checked:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      </Style>
+      <Style Selector="^:checked:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+
+
+    <!-- 图标按钮：不走四档（它没有文字、也没有底色），但同一份模板、同一套状态。class 里同时挂 `ghost icon` 的地方
+         靠别名顺序落在这一只上——图标按钮的悬停/按下是图标自己的两档灰，不是描边档的。 -->
+    <ControlTheme x:Key="ForgeIconButton" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="MinWidth" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter x:Name="PART_Face"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}"
+                            Foreground="{TemplateBinding Foreground}"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:pointerover /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+      </Style>
+      <Style Selector="^:pressed /template/ ContentPresenter#PART_Face">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+      </Style>
+      <Style Selector="^:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+      </Style>
+    </ControlTheme>
+
+  </Styles.Resources>
+
+  <!-- 作者侧写法不变：视图继续写 Classes="primary|ghost|outline|tinted|flat"，这 5 行把 class 指到主题。
+       （若 Avalonia 不允许 Style 设 Theme，就改成视图写 Theme={StaticResource ForgePrimaryLarge}，其余设计不变。） -->
+  <Style Selector="Button.primary">
+    <Setter Property="Theme" Value="{StaticResource ForgePrimaryLarge}" />
+  </Style>
+  <Style Selector="Button.ghost">
+    <Setter Property="Theme" Value="{StaticResource ForgeOutlinedLarge}" />
+  </Style>
+  <Style Selector="Button.outline">
+    <Setter Property="Theme" Value="{StaticResource ForgeOutlinedSmall}" />
+  </Style>
+  <Style Selector="Button.tinted">
+    <Setter Property="Theme" Value="{StaticResource ForgeTintedSmall}" />
+  </Style>
+  <Style Selector="Button.flat">
+    <Setter Property="Theme" Value="{StaticResource ForgeFlatSmall}" />
+  </Style>
+
+  <!-- 品牌两档的标签字色：全局 TextBlock 样式会把 TextBlock 字色写成正文色，样式优先级高于继承，主题里改不动，
+       所以这两条必须留在主题外面（各一行）。flat 同理。 -->
+  <Style Selector="Button.primary TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
+  </Style>
+  <Style Selector="Button.tinted TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+  <Style Selector="Button.flat TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+  </Style>
+
+  <!-- Last among the aliases: a control that wears two of them (`ghost icon`) takes the later one, and an icon button
+       must keep its own geometry and its own two greys. -->
+  <Style Selector="Button.icon">
+    <Setter Property="Theme" Value="{StaticResource ForgeIconButton}" />
+  </Style>
+
+  <Style Selector="ToggleButton.outline">
+    <Setter Property="Theme" Value="{StaticResource ForgeToggleButton}" />
+  </Style>
+</Styles>

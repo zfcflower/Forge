@@ -18,23 +18,44 @@ public sealed class ForgeAppUiCollection : ICollectionFixture<SharedHeadlessFixt
 // collection serialises them onto its one thread.
 internal static class SharedUi
 {
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(120);
     private static HeadlessUnitTestSession? session;
+
+    /// <summary>The test whose body outlived the budget: it still holds the one UI thread, so no later UI test can run.</summary>
+    private static string? wedgedBy;
 
     public static HeadlessUnitTestSession Session =>
         session ?? throw new InvalidOperationException(
             "The shared headless session is only available inside the forge-app-ui collection; mark the test class [Collection(\"forge-app-ui\")].");
 
-    /// <summary>Runs <paramref name="body"/> on the shared UI thread under a 120 s budget.</summary>
+    /// <summary>
+    /// Runs <paramref name="body"/> on the shared UI thread under a 120 s budget. The budget is kept here and never handed
+    /// to <c>Dispatch</c>: when that token fires, Avalonia blocks the UI thread on the unfinished body, and the test, every
+    /// UI test after it and the session's shutdown then hang without a word until the CI job is cancelled.
+    /// </summary>
     internal static async Task RunAsync(Func<Task> body)
     {
-        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-        await Session.Dispatch(
+        if (wedgedBy is not null)
+        {
+            throw new InvalidOperationException($"the shared UI thread is still held by {wedgedBy}, which ran past {Budget}");
+        }
+
+        var run = Session.Dispatch(
             async () =>
             {
                 await body();
                 return 0;
             },
-            budget.Token);
+            CancellationToken.None);
+        try
+        {
+            await run.WaitAsync(Budget);
+        }
+        catch (TimeoutException)
+        {
+            wedgedBy = TestContext.Current.Test?.TestDisplayName ?? "a UI test";
+            throw;
+        }
     }
 
     /// <summary>Lays <paramref name="window"/> out and ticks the headless renderer <paramref name="passes"/> times, then drains the queue.</summary>
@@ -66,13 +87,14 @@ internal static class SharedUi
     /// <summary>
     /// Stops the session and waits for its dispatcher thread to finish. Must be awaited, never blocked on: xunit v3
     /// disposes the collection fixture on a thread its own synchronization context owns, and blocking there deadlocks
-    /// the session's shutdown (the tests all pass, then the process never exits).
+    /// the session's shutdown (the tests all pass, then the process never exits). A wedged session is left as it is: its
+    /// thread never finishes, and being a pool thread it does not keep the process alive.
     /// </summary>
     internal static async ValueTask StopAsync()
     {
         var current = session;
         session = null;
-        if (current is not null)
+        if (current is not null && wedgedBy is null)
         {
             await current.DisposeAsync();
         }

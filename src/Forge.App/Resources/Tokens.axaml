@@ -91,6 +91,11 @@
        classes bind this key, so `Button.primary`/`ghost`/`icon`/`tab`/`link`, `change-picker` and the git row's action
        buttons all move together; the framework's plain buttons keep `ControlCornerRadius`. -->
   <CornerRadius x:Key="ButtonCornerRadius">5</CornerRadius>
+  <!-- The two standard button heights (SPEC, 「控件形态 › 按钮」): the large tier for panels/dialogs/settings pages, the
+       small one for rows, cards and popups - the same 28 as a panel title bar, the scope row and the git row, so a small
+       button sits level with the chrome around it. -->
+  <sys:Double x:Key="ButtonHeightLarge">32</sys:Double>
+  <sys:Double x:Key="ButtonHeightSmall">28</sys:Double>
   <sys:Double x:Key="TextControlThemeMinHeight">28</sys:Double>
   <!-- 10 on both sides, like the field the prototype draws. Fluent's own default keeps 6 on the right for a clear button
        a plain TextBox does not have. -->
@@ -110,6 +115,45 @@
   <sys:Double x:Key="RadioButtonMinHeight">24</sys:Double>
   <!-- The default interface size. AppearanceApplier replaces it at runtime with the scaled preference. -->
   <sys:Double x:Key="ControlContentThemeFontSize">13</sys:Double>
+
+  <!-- The flyout menu: one card, one row, one set of numbers for all of them. `Resources/MenuStyles.axaml` is the only
+       consumer; the specification's "弹层一个样" section is the authority for these values.
+
+       A menu's rows stop 16 px short of the card's right edge (`MenuScrollGutter`, Fluent's `ScrollBarSize`) so the bar
+       never lands on a row: Avalonia's scroll bar is an overlay (the Fluent ScrollViewer lets the content span both
+       columns), and reserving the strip in every menu - scrolling or not - is what keeps a menu from narrowing by 16 px
+       the moment its content starts to scroll. `MenuPadding` is the card's inset on the other three sides. -->
+  <Thickness x:Key="MenuPadding">4</Thickness>
+  <Thickness x:Key="MenuBorderThickness">1</Thickness>
+  <Thickness x:Key="MenuScrollGutter">0,0,16,0</Thickness>
+  <sys:Double x:Key="MenuMaxHeight">360</sys:Double>
+  <!-- A body that shares its card with a pinned block (the model picker's search row and effort dial) caps lower, so the
+       card as a whole still fits the space it drops into. -->
+  <sys:Double x:Key="MenuMaxHeightCompact">220</sys:Double>
+  <sys:Double x:Key="MenuRowMinHeight">28</sys:Double>
+  <Thickness x:Key="MenuRowPadding">8,3</Thickness>
+  <Thickness x:Key="MenuGroupPadding">8,6,8,2</Thickness>
+  <Thickness x:Key="MenuSubgroupPadding">8,4,8,0</Thickness>
+  <Thickness x:Key="MenuNotePadding">8,4</Thickness>
+  <Thickness x:Key="MenuSearchMargin">0,0,0,4</Thickness>
+  <Thickness x:Key="MenuDividerMargin">8,4</Thickness>
+
+  <!-- Fluent's own menu keys, pinned. A MenuFlyoutPresenter, a ContextMenu and the submenu popup inside every MenuItem
+       template bind these, so without an app value the framework's geometry reaches the one place a style cannot: the
+       padding would be Fluent's 0 / 0,0 and the rows Fluent's 11,4,11,7. The brushes are aliases in each theme, so a
+       framework menu and a hand-built one read from the same token.
+       Every one of them is an alias of a `Menu*` token, never a second copy of its number: change `MenuRowPadding` and the
+       framework's rows move with the hand-built ones. Guard: `The_menu_sheet_pins_every_framework_menu_key`. -->
+  <!-- The one that actually pads a framework menu: both presenters' templates pad their root Border with this, and
+       MenuFlyoutPresenter ignores its own `Padding` entirely - which is why a MenuFlyout card read as 0 for as long as the
+       inset only existed on the control. -->
+  <StaticResource x:Key="FlyoutBorderThemePadding" ResourceKey="MenuPadding" />
+  <StaticResource x:Key="MenuFlyoutPresenterThemePadding" ResourceKey="MenuPadding" />
+  <StaticResource x:Key="MenuFlyoutPresenterBorderThemeThickness" ResourceKey="MenuBorderThickness" />
+  <!-- Nothing is held for the scroll bar: it is an overlay, and a reserved column showed as dead space on every short menu. -->
+  <Thickness x:Key="MenuFlyoutScrollerMargin">0</Thickness>
+  <StaticResource x:Key="MenuFlyoutItemThemePaddingNarrow" ResourceKey="MenuRowPadding" />
+  <StaticResource x:Key="MenuFlyoutSeparatorThemePadding" ResourceKey="MenuDividerMargin" />
 
   <!-- Semantic tokens, one dictionary per theme variant. The two dictionaries must define exactly the same key set:
        a key missing from one theme is a rendering bug that only shows up after a theme switch. -->
@@ -154,6 +198,10 @@
            type, dark has to name a fill dark enough for white type instead of reusing the bright `BrandActionBrush`. Values
            here are the action tier's own, so the light theme is unchanged. -->
       <SolidColorBrush x:Key="BrandFillBrush" Color="#067A76" />
+      <!-- The filled tier's 1 px edge: a deeper step of the same teal, so the button keeps a rim against both a white card and
+           the light mint that used to be its border. Deeper than the pressed fill on purpose - an edge that matches the press
+           would disappear exactly while the user is holding it. -->
+      <SolidColorBrush x:Key="BrandFillEdgeBrush" Color="#04413E" />
       <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#066E6A" />
       <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#055E5A" />
       <SolidColorBrush x:Key="TextOnBrandFillBrush" Color="#FFFFFF" />
@@ -201,10 +249,6 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FAFAFA" />
       <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#FBFCFD" />
       <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF" />
-      <!-- A menu's second level (the MenuItem submenu popup) template-binds these Fluent keys; without an app value it keeps
-           Fluent's grey and reads as a different surface from the menu it grew out of. -->
-      <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#CFD7DA" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#FCFDFD" />
       <!-- A band inside a panel (the file panel's git rows and its scope row): one step lighter than the chrome above them,
            one step deeper than the panel body, so the band reads as part of the panel without disappearing into it. -->
@@ -212,6 +256,10 @@
       <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#EDF3F4" />
       <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#E8F8F7" />
       <SolidColorBrush x:Key="SurfaceInputBrush" Color="#FFFFFF" />
+      <!-- An input that cannot be edited: one step below the white field and the same grey the panel band wears, so an
+           inert field reads as part of the surface it has stopped accepting text on. It is a token rather than Fluent's
+           own disabled wash because disabled is one of a field's six states and must follow the theme with the other five. -->
+      <SolidColorBrush x:Key="SurfaceInputDisabledBrush" Color="#F3F7F8" />
       <!-- The reply card of the transcript: a neutral near-white one step below the white page, so a long answer reads as a
            single surface without competing with the turn beside it. -->
       <SolidColorBrush x:Key="AssistantCardBrush" Color="#FBFCFD" />
@@ -242,6 +290,9 @@
            divider and its pressed state equals the stronger outline is preserved by using the two same values. -->
       <SolidColorBrush x:Key="BorderBrush" Color="#CFD7DA" />
       <SolidColorBrush x:Key="BorderStrongBrush" Color="#C3CDD0" />
+      <!-- The edge of an outlined button under the pointer's press: the pressed fill IS the divider grey, so naming the same
+           colour here would erase the 1 px line. One step deeper instead. -->
+      <SolidColorBrush x:Key="BorderPressedBrush" Color="#AAB4B9" />
       <!-- A divider that separates two parts of one surface rather than two surfaces (the home page's rule under the
            wordmark): one step lighter than BorderBrush, which stays the line between panels and regions. -->
       <SolidColorBrush x:Key="DividerSubtleBrush" Color="#E3E8EA" />
@@ -266,7 +317,12 @@
       <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="BorderStrongBrush" />
       <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="BorderStrongBrush" />
       <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="BorderBrush" />
-      <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="BrandActionBrush" />
+      <!-- The dropdown reads its own Fluent keys for the rest of the disabled state, not the TextControl* ones: without
+           these three the one disabled dropdown in the app still painted Fluent's translucent grey while the disabled
+           number field beside it took the Forge tokens. Placeholder and chevron share the type token. -->
+      <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="SurfaceInputDisabledBrush" />
+      <StaticResource x:Key="ComboBoxForegroundDisabled" ResourceKey="TextDisabledBrush" />
+      <StaticResource x:Key="ComboBoxDropDownGlyphForegroundDisabled" ResourceKey="TextDisabledBrush" />
       <!-- The fill and the type inside a field are Forge's too: SurfaceInputBrush (white in light, one step below the body
            in dark) instead of Fluent's translucent wash, TextPrimaryBrush instead of pure black, and the muted grey for the
            placeholder and the dropdown's chevron. Hover and focus keep the same fill - the prototype changes only the line
@@ -274,9 +330,13 @@
       <StaticResource x:Key="TextControlBackground" ResourceKey="SurfaceInputBrush" />
       <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SurfaceInputBrush" />
       <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="SurfaceInputBrush" />
+      <!-- Disabled is the sixth state, and the only pair Fluent used to answer for: the fill steps one below the field and
+           the type takes the token that is already exempt from contrast (see TextDisabledBrush). -->
+      <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="SurfaceInputDisabledBrush" />
       <StaticResource x:Key="TextControlForeground" ResourceKey="TextPrimaryBrush" />
       <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="TextPrimaryBrush" />
       <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="TextControlForegroundDisabled" ResourceKey="TextDisabledBrush" />
       <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="TextMutedBrush" />
       <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="TextMutedBrush" />
       <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="TextMutedBrush" />
@@ -331,6 +391,19 @@
       <SolidColorBrush x:Key="SyntaxVariableBrush" Color="#001080" />
       <SolidColorBrush x:Key="SyntaxPreprocessorBrush" Color="#AF00DB" />
 
+      <!-- A menu's Fluent keys are aliases of the tokens the hand-built menu rows use, not copies of their values: one
+           source per colour. The presenter pair reaches every MenuFlyout, every ContextMenu and the submenu popup inside
+           each MenuItem template; the item keys reach the four row states and the input-gesture text. -->
+      <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="CardBackgroundBrush" />
+      <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="BorderBrush" />
+      <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="SurfaceHoverBrush" />
+      <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="IconButtonHoverBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForeground" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForegroundPointerOver" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForegroundPressed" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForegroundDisabled" ResourceKey="TextDisabledBrush" />
+      <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="TextMutedBrush" />
+
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Dark">
@@ -370,6 +443,7 @@
            button keeps an edge. Marks that stay small and dark on the bright mint (check squares, count discs, the composer's
            send arrow) keep using `BrandActionBrush`/`TextOnBrandBrush`. -->
       <SolidColorBrush x:Key="BrandFillBrush" Color="#0B7C78" />
+      <SolidColorBrush x:Key="BrandFillEdgeBrush" Color="#053E3B" />
       <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#0F817D" />
       <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#075F5C" />
       <SolidColorBrush x:Key="TextOnBrandFillBrush" Color="#FFFFFF" />
@@ -394,14 +468,15 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#121617" />
       <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#181E20" />
       <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1C2224" />
-      <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#1C2224" />
-      <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#3A4447" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#242C2E" />
       <SolidColorBrush x:Key="PanelBandBrush" Color="#121A1B" />
       <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#293235" />
       <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#193332" />
       <!-- The one surface that goes the other way in dark: an input sits below the card it lives on. -->
       <SolidColorBrush x:Key="SurfaceInputBrush" Color="#161D1F" />
+      <!-- One step deeper still, at the panel band's value: a field that has stopped accepting text sinks away from the
+           card instead of rising off it. -->
+      <SolidColorBrush x:Key="SurfaceInputDisabledBrush" Color="#121A1B" />
       <!-- The reply card keeps the light theme's relationship: one step below the card it sits on, above the page. -->
       <SolidColorBrush x:Key="AssistantCardBrush" Color="#181E20" />
 
@@ -424,6 +499,7 @@
 
       <SolidColorBrush x:Key="BorderBrush" Color="#3A4447" />
       <SolidColorBrush x:Key="BorderStrongBrush" Color="#465256" />
+      <SolidColorBrush x:Key="BorderPressedBrush" Color="#5A6A6F" />
       <SolidColorBrush x:Key="DividerSubtleBrush" Color="#2C3437" />
 
       <!-- The table's own states: pressed and selected rows are the Tiffany accent, not the brand mint - the requested blue
@@ -442,14 +518,21 @@
       <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="BorderStrongBrush" />
       <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="BorderStrongBrush" />
       <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="BorderBrush" />
-      <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="BrandActionBrush" />
+      <!-- The dropdown reads its own Fluent keys for the rest of the disabled state, not the TextControl* ones: without
+           these three the one disabled dropdown in the app still painted Fluent's translucent grey while the disabled
+           number field beside it took the Forge tokens. Placeholder and chevron share the type token. -->
+      <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="SurfaceInputDisabledBrush" />
+      <StaticResource x:Key="ComboBoxForegroundDisabled" ResourceKey="TextDisabledBrush" />
+      <StaticResource x:Key="ComboBoxDropDownGlyphForegroundDisabled" ResourceKey="TextDisabledBrush" />
       <!-- Same aliases as the light dictionary: the two theme dictionaries must define the identical key set. -->
       <StaticResource x:Key="TextControlBackground" ResourceKey="SurfaceInputBrush" />
       <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SurfaceInputBrush" />
       <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="SurfaceInputBrush" />
+      <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="SurfaceInputDisabledBrush" />
       <StaticResource x:Key="TextControlForeground" ResourceKey="TextPrimaryBrush" />
       <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="TextPrimaryBrush" />
       <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="TextControlForegroundDisabled" ResourceKey="TextDisabledBrush" />
       <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="TextMutedBrush" />
       <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="TextMutedBrush" />
       <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="TextMutedBrush" />
@@ -488,6 +571,16 @@
       <SolidColorBrush x:Key="SyntaxFunctionBrush" Color="#DCDCAA" />
       <SolidColorBrush x:Key="SyntaxVariableBrush" Color="#9CDCFE" />
       <SolidColorBrush x:Key="SyntaxPreprocessorBrush" Color="#C586C0" />
+
+      <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="CardBackgroundBrush" />
+      <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="BorderBrush" />
+      <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="SurfaceHoverBrush" />
+      <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="IconButtonHoverBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForeground" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForegroundPointerOver" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForegroundPressed" ResourceKey="TextPrimaryBrush" />
+      <StaticResource x:Key="MenuFlyoutItemForegroundDisabled" ResourceKey="TextDisabledBrush" />
+      <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="TextMutedBrush" />
 
     </ResourceDictionary>
 

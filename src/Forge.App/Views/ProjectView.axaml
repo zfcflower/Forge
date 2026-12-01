@@ -151,6 +151,8 @@
                     <!-- A repository project without a remote: one click pairs it with one (a URL, or a new GitHub repository
                          through gh); the button is gone once a remote exists. -->
                     <Button Grid.Column="6"
+                            MinHeight="0"
+                            MinWidth="0"
                             Classes="ghost icon tree-tool"
                             Width="22"
                             Height="22"
@@ -167,6 +169,8 @@
                        so the glyph and the tooltip tell them apart instead of sharing one plus. On a workspace row it is the
                        menu's first group (5.3): the view runs its one enabled entry, or shows the group as a small menu. -->
                   <Button Grid.Column="3"
+                          MinHeight="0"
+                          MinWidth="0"
                           Classes="ghost icon tree-plus"
                           Width="22"
                           Height="22"

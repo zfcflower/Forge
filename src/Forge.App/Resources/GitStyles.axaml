@@ -63,10 +63,12 @@
   </Style>
 
   <Style Selector="Button.git-row-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
   </Style>
 
   <Style Selector="Button.git-row-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
   </Style>
 
@@ -147,7 +149,8 @@
     <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
-  <Style Selector="Button.tinted.git-split-main.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.tinted.git-split-caret.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <!-- Both halves now wear the shared button template (Resources/Buttons.axaml), so the hover paint has to name its part. -->
+  <Style Selector="Button.tinted.git-split-main.danger:pointerover /template/ ContentPresenter#PART_Face, Button.tinted.git-split-caret.danger:pointerover /template/ ContentPresenter#PART_Face">
     <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
@@ -173,25 +176,6 @@
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
     <Setter Property="TextWrapping" Value="Wrap" />
-  </Style>
-
-  <Style Selector="Button.git-ship-item">
-    <Setter Property="MinHeight" Value="30" />
-    <Setter Property="Padding" Value="10,4" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Left" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
-
-  <Style Selector="Button.git-ship-item:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-
-  <Style Selector="Button.git-ship-item.disabled">
-    <Setter Property="Opacity" Value="0.55" />
-    <Setter Property="Cursor" Value="Arrow" />
   </Style>
 
   <!-- A stopped rebase/merge: the only blocking state the panel shows, so it is the only place the danger bar is used. -->

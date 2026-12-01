@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using Avalonia.Controls;
 using Forge.App.Composition;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -10,31 +9,17 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// The settings surface: the registry of sections (<see cref="SettingsSections"/>) and the left column that lists them,
 /// grouped into <c>AGENT</c> / <c>界面</c> / <c>系统</c>. The window itself is <see cref="SettingsWindow"/>, opened by the
-/// shell; this type owns what a page owns — the selection, the navigation's collapsed state and the reload of the shell's
-/// own diagnostics rows.
+/// shell; this type owns what a page owns — the selection and the reload of the shell's own diagnostics rows.
 /// <para>Section bodies are rendered by the app-level DataTemplate for their view model type, so a feature adds its
 /// settings without editing the window. Section headings are <see cref="Loc"/> keys and refresh on
 /// <see cref="Loc.LanguageChanged"/>.</para>
 /// </summary>
 internal sealed class SettingsViewModel : ObservableObject, IDisposable
 {
-    /// <summary>Below this window width the section column folds into an icon rail; the user can also fold it by hand.</summary>
-    public const double AutoCollapseWidth = 880;
-
-    /// <summary>Width of the full section column, in DIPs.</summary>
-    public const double ExpandedNavWidth = 280;
-
-    /// <summary>Width of the collapsed icon rail, in DIPs.</summary>
-    public const double CollapsedNavWidth = 48;
-
     private readonly AppComposition composition;
     private readonly PathsSettingsSectionViewModel paths;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool isOpen;
-    private bool autoCollapsed;
-
-    /// <summary>The user's own choice: <c>null</c> follows the window width, otherwise it wins over it.</summary>
-    private bool? manualCollapsed;
     private SettingsSection? selectedSection;
 
     public SettingsViewModel(AppComposition composition)
@@ -109,29 +94,9 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// The section column folded into an icon rail. A narrowed window folds it by itself; <see cref="ToggleNav"/> records an
-    /// explicit choice that then wins in both directions, so the toggle can also expand the rail inside a narrow window
-    /// instead of offering a button that does nothing.
-    /// </summary>
-    public bool IsNavCollapsed => manualCollapsed ?? autoCollapsed;
-
-    /// <summary>The left column's width as a grid length, so the window can bind a column definition to it.</summary>
-    public GridLength NavWidth => new(IsNavCollapsed ? CollapsedNavWidth : ExpandedNavWidth);
-
-    /// <summary>Headings are meaningless in the rail and are hidden there.</summary>
-    public bool ShowNavTitles => !IsNavCollapsed;
-
-    /// <summary>The expanded mirror, so the title row can show the icon of the direction the button goes.</summary>
-    public bool IsNavExpanded => !IsNavCollapsed;
-
-    public string NavToggleTip => IsNavCollapsed ? CoreStrings.SettingsExpandNav : CoreStrings.SettingsCollapseNav;
-
     public string Title => CoreStrings.SettingsTitle;
 
     public string ReloadText => CoreStrings.SettingsReload;
-
-    public string CloseText => CoreStrings.SettingsClose;
 
     /// <summary>Raised when the window's close affordance is used; the window closes itself and clears <see cref="IsOpen"/>.</summary>
     public event EventHandler? CloseRequested;
@@ -146,41 +111,6 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         await composition.ReloadProviderAsync(cancellationToken).ConfigureAwait(true);
         RevealSelected();
-    }
-
-    /// <summary>
-    /// The window's client width changed: fold the column below <see cref="AutoCollapseWidth"/> and unfold it above, without
-    /// disturbing a fold the user asked for.
-    /// </summary>
-    public void UpdateAvailableWidth(double width)
-    {
-        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0)
-        {
-            return;
-        }
-
-        var collapsed = width < AutoCollapseWidth;
-        if (collapsed == autoCollapsed)
-        {
-            return;
-        }
-
-        var wasCollapsed = IsNavCollapsed;
-        autoCollapsed = collapsed;
-        if (IsNavCollapsed != wasCollapsed)
-        {
-            RaiseNavState();
-        }
-    }
-
-    /// <summary>
-    /// The title row's toggle: records the user's choice for the column's state. It flips whatever is on screen, so in a
-    /// narrow window it can expand the rail as well as fold it.
-    /// </summary>
-    public void ToggleNav()
-    {
-        manualCollapsed = !IsNavCollapsed;
-        RaiseNavState();
     }
 
     /// <summary>
@@ -254,12 +184,12 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         NavGroups.Clear();
         foreach (var groupId in SettingsGroups.All)
         {
-            var group = new SettingsNavGroupViewModel(groupId, ShowNavTitles);
+            var group = new SettingsNavGroupViewModel(groupId);
             foreach (var section in Sections.Items)
             {
                 if (string.Equals(section.Group, groupId, StringComparison.Ordinal))
                 {
-                    var item = new SettingsNavItemViewModel(section, ShowNavTitles)
+                    var item = new SettingsNavItemViewModel(section)
                     {
                         IsSelected = string.Equals(section.Id, selectedId, StringComparison.Ordinal),
                     };
@@ -272,18 +202,6 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
                 NavGroups.Add(group);
             }
         }
-    }
-
-    private void RaiseNavState()
-    {
-        OnPropertyChanged(nameof(IsNavCollapsed));
-        OnPropertyChanged(nameof(IsNavExpanded));
-        OnPropertyChanged(nameof(NavWidth));
-        OnPropertyChanged(nameof(ShowNavTitles));
-        OnPropertyChanged(nameof(NavToggleTip));
-
-        // The headings are part of the column's items, so the rail rebuilds them rather than hiding each one by binding.
-        RebuildNav();
     }
 
     /// <summary>
@@ -315,8 +233,6 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(ReloadText));
-        OnPropertyChanged(nameof(CloseText));
-        OnPropertyChanged(nameof(NavToggleTip));
 
         foreach (var section in Sections.Items)
         {

@@ -44,6 +44,7 @@
       </Setter>
     </Style>
     <Style Selector="Button.home-card:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
     </Style>
@@ -52,6 +53,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
     </Style>
     <Style Selector="Button.home-card.tint:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
       <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
     </Style>

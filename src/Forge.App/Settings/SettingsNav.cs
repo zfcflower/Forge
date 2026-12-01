@@ -15,11 +15,10 @@ internal sealed class SettingsNavItemViewModel : ViewModels.ObservableObject
 {
     private bool isSelected;
 
-    public SettingsNavItemViewModel(SettingsSection section, bool showTitle)
+    public SettingsNavItemViewModel(SettingsSection section)
     {
         ArgumentNullException.ThrowIfNull(section);
         Section = section;
-        ShowTitle = showTitle;
         Icon = ResolveIcon(section.IconKey);
     }
 
@@ -28,9 +27,6 @@ internal sealed class SettingsNavItemViewModel : ViewModels.ObservableObject
     public string Id => Section.Id;
 
     public string Title => Section.Title;
-
-    /// <summary>False in the collapsed rail, where only the glyph fits (the title moves to the row's tooltip).</summary>
-    public bool ShowTitle { get; }
 
     /// <summary>The glyph, or <c>null</c> for a section that did not name one (the row then shows text only).</summary>
     public Geometry? Icon { get; }
@@ -63,10 +59,9 @@ internal sealed class SettingsNavItemViewModel : ViewModels.ObservableObject
 /// </summary>
 internal sealed class SettingsNavGroupViewModel : ViewModels.ObservableObject
 {
-    public SettingsNavGroupViewModel(string id, bool showTitle)
+    public SettingsNavGroupViewModel(string id)
     {
         Id = id;
-        ShowTitle = showTitle;
     }
 
     public string Id { get; }
@@ -74,9 +69,6 @@ internal sealed class SettingsNavGroupViewModel : ViewModels.ObservableObject
     public string Title => Loc.Instance[SettingsGroups.TitleKey(Id)];
 
     public ObservableCollection<SettingsNavItemViewModel> Items { get; } = [];
-
-    /// <summary>False in the collapsed rail, where the headings would waste the little width there is.</summary>
-    public bool ShowTitle { get; }
 
     internal void RaiseTitle() => OnPropertyChanged(nameof(Title));
 }

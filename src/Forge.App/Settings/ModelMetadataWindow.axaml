@@ -11,7 +11,9 @@
         MinHeight="400"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1">
   <!-- The settings sheet (buttons, headings, the field themes) is attached to the two small subtrees that need it - the
        title and the footer - instead of the window: every element in scope pays a match against each of its rules, and the
        table realizes a few hundred elements per screen for nothing (bench: table.metadata.open, ~87 ms of it). -->
@@ -19,19 +21,12 @@
     <Style Selector="TextBlock.meta-header">
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
-    <!-- A number cell is the app's one number field (stepper and all), sized for the column instead of the 130 px the stock
-         theme asks for: the cell is 94-120 px wide and the table already owns the layout. Its format is the column's -
-         whole numbers for the window, up to six decimals for a price, the same digits InputRules accepts - and an empty box
-         stays empty: a null value formats to nothing, not to "0". -->
-    <Style Selector="NumericUpDown.meta-cell">
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="MinWidth" Value="0" />
-      <Setter Property="Padding" Value="6,4" />
-      <!-- The control refuses a value outside its bounds and keeps the typed text, so the bounds are the whole number line:
-           a negative or a zero window is InputRules' call (red cell, save blocked), not a silently dropped keystroke. -->
-      <Setter Property="Minimum" Value="0" />
-      <Setter Property="Maximum" Value="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
-    </Style>
+    <!-- A number cell is the app's one number field (stepper and all) wearing `.cell-field`, the table variant: the column
+         owns the layout, so the field fills it and drops the 120 px floor. Its format is the column's - whole numbers for the
+         window, up to six decimals for a price, the same digits InputRules accepts - and an empty box stays empty: a null
+         value formats to nothing, not to "0". The bounds are the field's own rather than a style: the control refuses a value
+         outside them and keeps the typed text, so they are the whole number line - a negative or a zero window is InputRules'
+         call (red cell, save blocked), not a silently dropped keystroke. -->
     <!-- The cell keeps the field's bottom edge: without it the box looked cut off by the row line underneath. -->
     <Style Selector="Border.meta-line">
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -293,81 +288,68 @@
          template state back over the value when it is first realized - measured: the stored window came back as "" after the
          window was shown). -->
     <DataTemplate x:Key="MetaContextEditor" x:DataType="settings:ModelMetadataRowViewModel">
-      <NumericUpDown Classes="meta-cell"
+      <NumericUpDown Classes="cell-field"
                      Classes.invalid="{Binding HasContextWindowError}"
                      ToolTip.Tip="{Binding ContextWindowTooltip}"
                      Value="{Binding ContextWindow, Mode=TwoWay}"
-                     FormatString="0">
-        <NumericUpDown.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-        </NumericUpDown.Styles>
-      </NumericUpDown>
+                     Minimum="0"
+                     Maximum="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
     </DataTemplate>
     <DataTemplate x:Key="MetaMaxOutputEditor" x:DataType="settings:ModelMetadataRowViewModel">
-      <NumericUpDown Classes="meta-cell"
+      <NumericUpDown Classes="cell-field"
                      Classes.invalid="{Binding HasMaxOutputError}"
                      ToolTip.Tip="{Binding MaxOutputTooltip}"
                      Value="{Binding MaxOutput, Mode=TwoWay}"
-                     FormatString="0">
-        <NumericUpDown.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-        </NumericUpDown.Styles>
-      </NumericUpDown>
+                     Minimum="0"
+                     Maximum="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
     </DataTemplate>
     <DataTemplate x:Key="MetaInputEditor" x:DataType="settings:ModelMetadataRowViewModel">
-      <NumericUpDown Classes="meta-cell"
+      <NumericUpDown Classes="cell-field"
                      Classes.invalid="{Binding InputPriceInvalid}"
                      ToolTip.Tip="{Binding InputPriceTooltip}"
                      Value="{Binding Input, Mode=TwoWay}"
-                     FormatString="0.######">
-        <NumericUpDown.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-        </NumericUpDown.Styles>
-      </NumericUpDown>
+                     FormatString="0.######"
+                     Minimum="0"
+                     Maximum="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
     </DataTemplate>
     <DataTemplate x:Key="MetaOutputEditor" x:DataType="settings:ModelMetadataRowViewModel">
-      <NumericUpDown Classes="meta-cell"
+      <NumericUpDown Classes="cell-field"
                      Classes.invalid="{Binding OutputPriceInvalid}"
                      ToolTip.Tip="{Binding OutputPriceTooltip}"
                      Value="{Binding Output, Mode=TwoWay}"
-                     FormatString="0.######">
-        <NumericUpDown.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-        </NumericUpDown.Styles>
-      </NumericUpDown>
+                     FormatString="0.######"
+                     Minimum="0"
+                     Maximum="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
     </DataTemplate>
     <DataTemplate x:Key="MetaCacheReadEditor" x:DataType="settings:ModelMetadataRowViewModel">
-      <NumericUpDown Classes="meta-cell"
+      <NumericUpDown Classes="cell-field"
                      Classes.invalid="{Binding CacheReadPriceInvalid}"
                      ToolTip.Tip="{Binding CacheReadPriceTooltip}"
                      Value="{Binding CacheRead, Mode=TwoWay}"
-                     FormatString="0.######">
-        <NumericUpDown.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-        </NumericUpDown.Styles>
-      </NumericUpDown>
+                     FormatString="0.######"
+                     Minimum="0"
+                     Maximum="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
     </DataTemplate>
     <DataTemplate x:Key="MetaCacheWriteEditor" x:DataType="settings:ModelMetadataRowViewModel">
-      <NumericUpDown Classes="meta-cell"
+      <NumericUpDown Classes="cell-field"
                      Classes.invalid="{Binding CacheWritePriceInvalid}"
                      ToolTip.Tip="{Binding CacheWritePriceTooltip}"
                      Value="{Binding CacheWrite, Mode=TwoWay}"
-                     FormatString="0.######">
-        <NumericUpDown.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-        </NumericUpDown.Styles>
-      </NumericUpDown>
+                     FormatString="0.######"
+                     Minimum="0"
+                     Maximum="{x:Static settings:ModelMetadataRowViewModel.MaxCellValue}" />
     </DataTemplate>
   </Window.Resources>
 
-  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="18,16">
-    <StackPanel Grid.Row="0" Spacing="4">
-      <StackPanel.Styles>
-        <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-      </StackPanel.Styles>
-      <TextBlock Classes="h2" Text="{Binding Title}" />
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Intro}" />
-    </StackPanel>
+  <wc:WindowShell HeaderTitle="{Binding $parent[Window].Title}">
+    <wc:WindowShell.Body>
+    <Grid RowDefinitions="Auto,*,Auto">
+      <StackPanel Grid.Row="0" Spacing="4">
+        <StackPanel.Styles>
+          <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+        </StackPanel.Styles>
+        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Intro}" />
+      </StackPanel>
 
     <!-- The frame is the control's own border, so it cannot sit a pixel off the last row or column; VerticalAlignment=Top
          makes it hug the rows instead of running to the bottom of the window (more rows than fit still fill and scroll). -->
@@ -392,8 +374,10 @@
                IsVisible="{Binding !HasRows}"
                TextWrapping="Wrap"
                Text="{Binding EmptyText}" />
-
-    <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,14,0,0">
+    </Grid>
+    </wc:WindowShell.Body>
+    <wc:WindowShell.Footer>
+    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
       <Grid.Styles>
         <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
       </Grid.Styles>
@@ -411,5 +395,6 @@
       <Button Grid.Column="4" Classes="ghost" Command="{Binding ResetCommand}" Content="{Binding ResetText}" />
       <Button Grid.Column="5" Classes="primary" Command="{Binding SaveCommand}" Content="{Binding SaveText}" AutomationProperties.AutomationId="model-metadata-save" />
     </Grid>
-  </Grid>
+    </wc:WindowShell.Footer>
+  </wc:WindowShell>
 </Window>

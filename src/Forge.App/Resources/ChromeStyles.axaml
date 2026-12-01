@@ -9,10 +9,10 @@
        or TextBlock costs every control of those types a match when it attaches, and the transcript builds hundreds of
        rows (see src/Forge.App/SPEC.md, transcript scroll). The classes used inside the transcript rows (ghost, icon, link,
        caption, label, muted, mono, the row and bubble borders, the tree chevron) stay in `Controls.axaml`. -->
-
-  <!-- The form controls (text field, dropdown, number field) live in their own sheet: three control themes, because each
-       needs a bottom edge that is its own element. Everything else a panel, a dialog or a settings page styles is here. -->
-  <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
+  <!-- The form controls (text field, dropdown, number field) are NOT here: `Resources/FieldStyles.axaml` is application-wide
+       (see App.axaml), so every subtree already has it and including it again per subtree would apply the three
+       ControlThemes - and their flyout resource - twice wherever this sheet lands. Everything else a panel, a dialog or a
+       settings page styles is here. -->
 
   <!-- The one heading above a block of content (a settings group, a dialog's title): 14 px bold. Bold, not SemiBold - the
        CJK faces in the default chain have no 600 and would resolve SemiBold to 700 anyway, splitting the weight by script. -->
@@ -28,23 +28,6 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
-  <!-- Tier 4 of the one button system (see the module SPEC, 「控件形态」): a brand fill with no border of its own. The scale
-       gives it three stops - `BrandFillBrush` at rest, `BrandFillHoverBrush` under the pointer, `BrandFillPressedBrush` while
-       pressed - because a filled button cannot borrow the grey hover tints the two outlined tiers use. It is the fill/ink
-       pair, not the action tier, so the dark theme can hold white words on it. -->
-  <Style Selector="Button.primary">
-    <Setter Property="MinHeight" Value="32" />
-    <Setter Property="Padding" Value="12,4" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
-    <Setter Property="FontWeight" Value="Medium" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Background" Value="{DynamicResource BrandFillBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-  </Style>
 
   <!-- Session breadcrumbs (W16b): flat text buttons on the transcript header, muted until hovered; the separator and
        the current session segment are plain text. Shared by SessionView and SubAgentView. -->
@@ -78,24 +61,11 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
-  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandFillHoverBrush}" />
-  </Style>
 
-  <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandFillPressedBrush}" />
-  </Style>
 
-  <!-- A label that is a TextBlock (an icon beside the word) is painted by the app's TextBlock style in the body colour,
-       not by the button's own Foreground: on the brand fill that meant near-black type in the light theme (#1D2129 on
-       #067A76) and, on dark, type that read as black on the light mint. The two filled tiers therefore name their label ink,
-       so the label follows the tier like a string label does. One grey ink covers both outlines; these two are the only tiers
-       whose ink differs from it. -->
-  <Style Selector="Button.primary TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource TextOnBrandFillBrush}" />
-  </Style>
 
   <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
   </Style>
 
@@ -159,69 +129,17 @@
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
-  <!-- Tier 3 of the one button system: a brand border and a brand label on the brand tint. Its three stops stay inside the
-       mint family - the tint at rest, one step deeper under the pointer, border and label inked deepest while pressed - so a
-       brand-outlined button never borrows the grey hover tints of the neutral tier. The composer's own copy of the look sits
-       in `Views/ComposerStyles.axaml`: that sheet carries the composer's row geometry, so the two do not share one selector. -->
-  <Style Selector="Button.tinted">
-    <Setter Property="MinHeight" Value="26" />
-    <Setter Property="Padding" Value="8,3" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-  </Style>
 
-  <Style Selector="Button.tinted:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
-  </Style>
 
-  <Style Selector="Button.tinted:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
 
-  <Style Selector="Button.tinted TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
 
-  <!-- The same neutral palette as `Button.ghost` in the small geometry: white fill, the divider's 1 px border, primary
-       label. `ghost` is the medium size of this one look (panels, dialogs, settings pages); this is the size a row or a
-       card uses, so a button can sit level with 26 px chrome without a second set of colours. -->
-  <Style Selector="Button.outline">
-    <Setter Property="MinHeight" Value="26" />
-    <Setter Property="Padding" Value="8,3" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-  </Style>
 
-  <Style Selector="Button.outline:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-  </Style>
 
-  <Style Selector="Button.outline:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-  </Style>
 
-  <Style Selector="Button.outline:disabled, Button.tinted:disabled">
-    <Setter Property="Opacity" Value="0.45" />
-    <Setter Property="Cursor" Value="Arrow" />
-  </Style>
+
+
+
+
 
   <Style Selector="Border.card">
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />

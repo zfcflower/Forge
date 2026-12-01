@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
              xmlns:ap="using:Forge.App.Approval"
              xmlns:loc="using:Forge.App.Localization"
              x:Class="Forge.App.Approval.ApprovalQueueOverlay"
@@ -362,49 +363,31 @@
     </DataTemplate>
   </UserControl.DataTemplates>
 
-  <Border Background="{DynamicResource CardBackgroundBrush}"
-          BorderBrush="{DynamicResource BorderBrush}"
-          BorderThickness="1"
-          CornerRadius="{StaticResource RadiusMd}"
-          BoxShadow="{StaticResource ShadowMd}">
-    <Grid RowDefinitions="Auto,Auto">
-      <Button Classes="link"
-              Padding="10,6"
-              HorizontalAlignment="Stretch"
-              HorizontalContentAlignment="Stretch"
-              Command="{Binding ToggleCommand}"
-              AutomationProperties.AutomationId="approval-queue-toggle"
-              AutomationProperties.Name="{Binding [extensions.queue.title], Source={x:Static loc:Loc.Instance}}">
-        <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-          <TextBlock Classes="h2"
-                     VerticalAlignment="Center"
-                     Text="{Binding [extensions.queue.title], Source={x:Static loc:Loc.Instance}}" />
-          <Border Grid.Column="1"
-                  Margin="6,0,0,0"
-                  Padding="5,0"
-                  MinWidth="18"
-                  CornerRadius="{StaticResource RadiusSm}"
-                  Background="{DynamicResource BrandTintBrush}"
-                  VerticalAlignment="Center">
-            <TextBlock Classes="caption"
-                       Text="{Binding CountText}"
-                       HorizontalAlignment="Center"
-                       Foreground="{DynamicResource BrandActionBrush}" />
-          </Border>
-          <TextBlock Grid.Column="3"
-                     Classes="caption"
-                     VerticalAlignment="Center"
-                     Text="{Binding ToggleText}" />
-        </Grid>
-      </Button>
+  <wc:WindowShell Frame="Overlay"
+                  CompactHeader="True"
+                  HideBody="{Binding !IsExpanded}"
+                  HeaderTitle="{Binding [extensions.queue.title], Source={x:Static loc:Loc.Instance}}"
+                  MaxHeight="620">
+    <wc:WindowShell.HeaderActions>
+      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <Border Classes="count-badge">
+          <TextBlock Text="{Binding CountText}" AutomationProperties.AutomationId="approval-queue-count" />
+        </Border>
+        <Button Classes="icon title-box"
+                Command="{Binding ToggleCommand}"
+                ToolTip.Tip="{Binding ToggleText}"
+                AutomationProperties.AutomationId="approval-queue-toggle"
+                AutomationProperties.Name="{Binding [extensions.queue.title], Source={x:Static loc:Loc.Instance}}">
+          <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="13" Height="13" />
+        </Button>
+      </StackPanel>
+    </wc:WindowShell.HeaderActions>
 
-      <ScrollViewer Grid.Row="1"
-                    IsVisible="{Binding IsExpanded}"
-                    MaxHeight="560"
-                    Padding="8,0,8,8"
+    <wc:WindowShell.Body>
+      <ScrollViewer MaxHeight="560"
                     VerticalScrollBarVisibility="Auto">
         <ItemsControl ItemsSource="{Binding Items}" />
       </ScrollViewer>
-    </Grid>
-  </Border>
+    </wc:WindowShell.Body>
+  </wc:WindowShell>
 </UserControl>

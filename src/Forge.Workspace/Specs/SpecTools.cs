@@ -236,7 +236,6 @@ public sealed class SpecTools
                         ["id"] = node.Node.Id,
                         ["type"] = node.Node.Type,
                         ["title"] = node.Node.Title,
-                        ["status"] = node.Node.Status,
                         ["path"] = node.Node.Path,
                         ["depth"] = node.Depth,
                     })
@@ -360,7 +359,6 @@ internal static class SpecToolJson
         ["id"] = view.Node.Id,
         ["type"] = view.Node.Type,
         ["title"] = view.Node.Title,
-        ["status"] = view.Node.Status,
         ["path"] = view.Node.Path,
         ["frontmatter"] = view.Frontmatter.Fields.ToDictionary(
             static field => field.Name,

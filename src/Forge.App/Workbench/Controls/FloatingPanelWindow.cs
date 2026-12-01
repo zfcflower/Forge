@@ -26,8 +26,8 @@ internal sealed class FloatingPanelWindow : Window
     private ContentControl? previewContent;
     private Border? previewColumn;
     private PanelSplitter? previewSplitter;
-    private PanelIconButton? dockButton;
-    private TextBlock? titleLabel;
+    private Button? dockButton;
+    private WindowShell? shell;
     private TabGroupModel? watchedPreview;
     private TabModel? watchedTab;
     private readonly List<TabModel> watchedPreviewTabs = [];
@@ -55,7 +55,8 @@ internal sealed class FloatingPanelWindow : Window
         Width = geometry.Width > 0 ? geometry.Width : WorkbenchMetrics.FloatingTabWidth;
         Height = geometry.Height > 0 ? geometry.Height : WorkbenchMetrics.FloatingTabHeight;
         WindowStartupLocation = geometry.IsUnplaced ? WindowStartupLocation.CenterOwner : WindowStartupLocation.Manual;
-        Content = BuildContent();
+        shell = (WindowShell)BuildContent();
+        Content = shell;
         PositionChanged += OnPositionChanged;
         SizeChanged += OnSizeChanged;
         layout.PropertyChanged += OnLayoutPropertyChanged;
@@ -142,49 +143,30 @@ internal sealed class FloatingPanelWindow : Window
         }
     }
 
-    private Control BuildContent()
+    private Control BuildContent() => new WindowShell
     {
-        var grid = new Grid { RowDefinitions = new RowDefinitions($"{PanelChrome.TitleBarHeight},*") };
-        grid.Children.Add(BuildTitleBar());
-        var body = BuildPageBody();
-        Grid.SetRow(body, 1);
-        grid.Children.Add(body);
+        HeaderTitle = WindowTitle,
+        HeaderActions = BuildHeaderActions(),
+        // A floating page is a real window: it can be maximized (double press included) but not minimized - it has no
+        // taskbar entry, so a minimized page would be a page nobody can bring back.
+        CanMaximize = true,
+        // A floating page is a panel, not a form: it runs to the frame like the workbench does.
+        BodyBleed = true,
+        Body = BuildPageBody(),
+    };
 
-        // A 1 px frame around the whole floating window: with BorderOnly decorations the OS chrome is barely
-        // visible, so the frame is what separates the floating panel from whatever is behind it.
-        var frame = new Border { Child = grid, BorderThickness = new Thickness(1) };
-        WorkbenchResources.Link(frame, Border.BorderBrushProperty, "BorderBrush");
-        return frame;
-    }
-
-    private Control BuildTitleBar()
+    /// <summary>
+    /// The header's tool cluster: the group's tools, then the dock button that sends the page back to its group. The title,
+    /// the frame and the drag rule are the shell's (see src/Forge.App/SPEC.md, 「独立窗口与窗口级浮层」).
+    /// </summary>
+    private Control BuildHeaderActions()
     {
-        var bar = new Border
+        var dock = new Button { Classes = { "icon", "title-box" }, VerticalAlignment = VerticalAlignment.Center };
+        dock.Content = new FluentIcon
         {
-            Height = PanelChrome.TitleBarHeight,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(8, 0, 4, 0),
-        };
-        WorkbenchResources.Link(bar, Border.BackgroundProperty, "PanelTitleBarBrush");
-        WorkbenchResources.Link(bar, Border.BorderBrushProperty, "BorderBrush");
-
-        var label = new TextBlock
-        {
-            Name = "PART_Title",
-            Text = Title,
-            FontWeight = FontWeight.Bold,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap,
-        };
-        WorkbenchResources.Link(label, TextBlock.FontSizeProperty, "FontSizeBase");
-        WorkbenchResources.Link(label, TextBlock.ForegroundProperty, "TextSecondaryBrush");
-
-        var dock = new PanelIconButton
-        {
-            Icon = WorkbenchIcons.Find(Application.Current, "IconDockBack"),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
+            Data = WorkbenchIcons.Find(Application.Current, "IconDockBack"),
+            Width = 15,
+            Height = 15,
         };
         ToolTip.SetTip(dock, ShellStrings.WorkbenchDockBack);
         AutomationProperties.SetAutomationId(dock, "floating-" + item.Id + "-dock");
@@ -194,12 +176,15 @@ internal sealed class FloatingPanelWindow : Window
 
         // A page window keeps the title row the files panel had before the group existed: the page's name, the group's tools,
         // the dock button - the preview column beside it already says which page this is.
-        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
-        content.Children.Add(label);
-        titleLabel = label;
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         if (item.Tab.Group is { } owner)
         {
-            var tools = new ItemsControl
+            actions.Children.Add(new ItemsControl
             {
                 ItemsSource = owner.HeaderTools,
                 ItemTemplate = new HeaderToolTemplate(),
@@ -211,21 +196,12 @@ internal sealed class FloatingPanelWindow : Window
                     Orientation = Orientation.Horizontal,
                     Spacing = 2,
                 }),
-            };
-            Grid.SetColumn(tools, 1);
-            content.Children.Add(tools);
+            });
         }
 
-        Grid.SetColumn(dock, 2);
-        content.Children.Add(dock);
-        bar.Child = content;
-
-        // The window drops the system title bar, so this bar is what drags it and what a double click maximizes.
-        bar.PointerPressed += OnTitleBarPointerPressed;
-        return bar;
+        actions.Children.Add(dock);
+        return actions;
     }
-
-    private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e) => WindowCaption.Handle(this, e);
 
     /// <summary>
     /// The window's body: the page on the right and, when it rode along, the preview column on the left. A tab that did not take
@@ -352,9 +328,9 @@ internal sealed class FloatingPanelWindow : Window
             AutomationProperties.SetName(button, ShellStrings.WorkbenchDockBack);
         }
 
-        if (titleLabel is not null)
+        if (shell is not null)
         {
-            titleLabel.Text = WindowTitle;
+            shell.HeaderTitle = WindowTitle;
         }
     }
 
@@ -371,10 +347,10 @@ internal sealed class FloatingPanelWindow : Window
         {
             Title = tab.Title;
             AutomationProperties.SetName(this, tab.Title);
-            if (titleLabel is not null)
+            if (shell is not null)
             {
                 // The row's own label is what the user reads: a language switch retitles the tab and this window has to follow.
-                titleLabel.Text = tab.Title;
+                shell.HeaderTitle = tab.Title;
             }
         }
 

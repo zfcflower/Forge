@@ -2674,6 +2674,27 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         !disposed && !isReadOnlyView && !isRunning && !gating && !compacting && !isHandingOver && !HasAutomationBanner;
 
     /// <summary>
+    /// Sends <paramref name="text"/> under <paramref name="orchestration"/> as a turn of its own, past the composer: the home
+    /// page's flow cards, whose click or dialog was the user's confirmation. A session that cannot run a turn now is left as it is.
+    /// </summary>
+    public async Task StartFlowAsync(string text, OrchestrationChoice orchestration)
+    {
+        if (!IsRetryableTurn())
+        {
+            return;
+        }
+
+        try
+        {
+            await RunTurnAsync(new ComposerPrompt(text, [], orchestration)).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            OnSendFailed(exception);
+        }
+    }
+
+    /// <summary>
     /// Replays the failed turn: the same text and attachments the user sent, as one new user message and one new turn, through
     /// the ordinary turn path — so the turn gate, the queue's pause state and every failure path stay exactly as they are.
     /// </summary>

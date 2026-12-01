@@ -1,7 +1,6 @@
 ---
 id: forge-ipc
 type: module-design
-status: draft
 title: Forge.Ipc
 parent: forge-architecture
 ---

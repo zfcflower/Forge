@@ -1,0 +1,223 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:Forge.App.Workbench.Controls"
+        xmlns:loc="using:Forge.App.Localization">
+
+  <!-- 独立窗口与浮层的唯一骨架（见 src/Forge.App/SPEC.md「独立窗口与浮层」）。窗口只填槽位：标题、动作簇、边栏、
+       正文、页脚。颜色、内边距、滚动条留白、拖动规则、窗口三键都在这里，视图里不再出现这些数字。 -->
+
+  <Styles.Resources>
+    <ControlTheme x:Key="{x:Type controls:WindowShell}" TargetType="controls:WindowShell">
+      <Setter Property="SidebarWidth" Value="280" />
+      <Setter Property="CanClose" Value="True" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <!-- 阴影宿主与裁剪宿主必须分开：ClipToBounds 会把自己的绘制（含 BoxShadow）一起裁掉，阴影就落在边界
+               外、显示不出来。窗口帧两样都不设（圆角、阴影、缩放边由 DWM 画），浮层帧才在外层挂圆角与阴影。 -->
+          <Border Name="PART_Shadow">
+          <Border Name="PART_Frame"
+                  Background="{DynamicResource WindowBackgroundBrush}"
+                  ClipToBounds="True">
+            <Grid RowDefinitions="Auto,*,Auto">
+
+              <!-- 标题行：40 px 的 chrome 带，左 16 起、右 8 收；窗口帧的空白处就是拖动区（WindowShell.OnPointerPressed）。 -->
+              <Border Name="PART_Header"
+                      Grid.Row="0"
+                      Background="{DynamicResource PanelTitleBarBrush}"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="16,0,16,0">
+                  <ContentPresenter Name="PART_Leading"
+                                    Grid.Column="0"
+                                    IsVisible="False"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    Content="{TemplateBinding HeaderLeading}" />
+                  <TextBlock Name="PART_Title"
+                             Grid.Column="1"
+                             VerticalAlignment="Center"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             Text="{TemplateBinding HeaderTitle}" />
+                  <TextBlock Name="PART_Subtitle"
+                             Grid.Column="2"
+                             Margin="8,0,0,0"
+                             VerticalAlignment="Center"
+                             IsVisible="False"
+                             FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             Text="{TemplateBinding HeaderSubtitle}" />
+                  <StackPanel Grid.Column="3"
+                              Orientation="Horizontal"
+                              Spacing="2"
+                              Margin="8,0,0,0"
+                              VerticalAlignment="Center">
+                    <ContentPresenter Name="PART_Actions"
+                                      IsVisible="False"
+                                      VerticalAlignment="Center"
+                                      Content="{TemplateBinding HeaderActions}" />
+                    <Button Name="PART_Minimize"
+                            Classes="icon title-box"
+                            IsVisible="{TemplateBinding CanMinimize}"
+                            ToolTip.Tip="{Binding [window.minimize], Source={x:Static loc:Loc.Instance}}"
+                            AutomationProperties.AutomationId="window-minimize"
+                            AutomationProperties.Name="{Binding [window.minimize], Source={x:Static loc:Loc.Instance}}">
+                      <controls:FluentIcon Data="{StaticResource IconMinimize}" Width="13" Height="13" />
+                    </Button>
+                    <Button Name="PART_Maximize"
+                            Classes="icon title-box"
+                            IsVisible="{TemplateBinding CanMaximize}"
+                            ToolTip.Tip="{TemplateBinding MaximizeLabel}"
+                            AutomationProperties.AutomationId="window-maximize"
+                            AutomationProperties.Name="{TemplateBinding MaximizeLabel}">
+                      <Panel>
+                        <controls:FluentIcon Name="PART_MaxIcon" Data="{StaticResource IconMaximize}" Width="13" Height="13" />
+                        <controls:FluentIcon Name="PART_RestoreIcon" Data="{StaticResource IconRestore}" Width="13" Height="13" IsVisible="False" />
+                      </Panel>
+                    </Button>
+                    <Button Name="PART_Close"
+                            Classes="icon title-box"
+                            IsVisible="{TemplateBinding CanClose}"
+                            ToolTip.Tip="{Binding [window.close], Source={x:Static loc:Loc.Instance}}"
+                            AutomationProperties.AutomationId="window-close"
+                            AutomationProperties.Name="{Binding [window.closeWindow], Source={x:Static loc:Loc.Instance}}">
+                      <controls:FluentIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
+                    </Button>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <!-- 正文：边栏（可选）与纸面。右侧 4 是滚动条自己的留白，滚动内容再留 12，两者相加正好是正文的 16。 -->
+              <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto">
+                <!-- 边栏：底色与右线由壳给，内边距 16,12 与滚动条留白 4+12 也在这里，窗口只填列表本身。 -->
+                <Border Name="PART_Sidebar"
+                        Grid.Column="0"
+                        Width="{TemplateBinding SidebarWidth}"
+                        IsVisible="False"
+                        Background="{DynamicResource SidebarBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="0,0,1,0">
+                  <ScrollViewer Margin="0,0,4,0"
+                                VerticalScrollBarVisibility="Auto"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <ContentPresenter Margin="16,12,12,12"
+                                      HorizontalContentAlignment="Stretch"
+                                      Content="{TemplateBinding Sidebar}" />
+                  </ScrollViewer>
+                </Border>
+                <!-- 正文：不滚动时就是一个普通的展示器（多一层 ScrollViewer 会给自滚动的表格多一次布局趟，它会把这趟
+                     当成用户滚动）；滚动时才换成带 4+12 留白的滚动区。 -->
+                <Border Name="PART_Body"
+                        Grid.Column="1"
+                        Background="{DynamicResource CardBackgroundBrush}"
+                        Padding="16">
+                  <Grid>
+                    <ContentPresenter Name="PART_BodyPlain"
+                                      HorizontalContentAlignment="Stretch"
+                                      VerticalContentAlignment="Stretch" />
+                    <ScrollViewer Name="PART_Scroll"
+                                  IsVisible="False"
+                                  Padding="0,0,12,0"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                      <ContentPresenter Name="PART_BodyScroll"
+                                        HorizontalContentAlignment="Stretch"
+                                        VerticalContentAlignment="Stretch" />
+                    </ScrollViewer>
+                  </Grid>
+                </Border>
+              </Grid>
+
+              <!-- 页脚带：上 1 px 分隔线，动作在滚动区之外，正文再长也顶不走按钮。 -->
+              <Border Name="PART_Footer"
+                      Grid.Row="2"
+                      IsVisible="False"
+                      Background="{DynamicResource CardBackgroundBrush}"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      BorderThickness="0,1,0,0"
+                      Padding="16,12">
+                <ContentPresenter Content="{TemplateBinding Footer}" HorizontalContentAlignment="Stretch" />
+              </Border>
+            </Grid>
+          </Border>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+
+      <!-- 标题行的两档：窗口与卡片 40 px，弹层 32 px（`:compact`）。高度与标题字号写在样式里，模板不写本地值，
+           否则 `:compact` 覆不动。 -->
+      <Style Selector="^ /template/ Border#PART_Header">
+        <Setter Property="Height" Value="40" />
+      </Style>
+      <Style Selector="^ /template/ TextBlock#PART_Title">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+      </Style>
+      <Style Selector="^:compact /template/ Border#PART_Header">
+        <Setter Property="Height" Value="32" />
+      </Style>
+      <Style Selector="^:compact /template/ TextBlock#PART_Title">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      </Style>
+      <Style Selector="^:body-hidden /template/ Border#PART_Body">
+        <Setter Property="IsVisible" Value="False" />
+      </Style>
+      <Style Selector="^:compact /template/ Button">
+        <Setter Property="Width" Value="26" />
+        <Setter Property="Height" Value="24" />
+      </Style>
+
+      <!-- 槽位只在有内容时出现：空槽位不留一条多余的间距或一条空边栏。 -->
+      <Style Selector="^:leading /template/ ContentPresenter#PART_Leading">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="^:subtitle /template/ TextBlock#PART_Subtitle">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="^:actions /template/ ContentPresenter#PART_Actions">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="^:sidebar /template/ Border#PART_Sidebar">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="^:footer /template/ Border#PART_Footer">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+
+      <!-- 窗口不画边框（它的圆角、阴影与缩放边归 DWM，我们的 1px 会与 DWM 的边缘叠成两道线）；卡片画回来：
+           同半径的圆角 + 1px `BorderBrush` + 一枚阴影，三者都在裁剪层外。
+           边框与阴影都挂在裁剪宿主外的那一层：`ClipToBounds` 会把自己的边框与阴影一起裁掉，圆角处的描边就断了。 -->
+      <Style Selector="^:overlay /template/ Border#PART_Shadow">
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+        <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+      </Style>
+      <Style Selector="^:overlay /template/ Border#PART_Frame">
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+      </Style>
+      <Style Selector="^:rail-right /template/ Border#PART_Sidebar">
+        <Setter Property="Grid.Column" Value="2" />
+        <Setter Property="BorderThickness" Value="1,0,0,0" />
+      </Style>
+      <Style Selector="^:scrolling /template/ Border#PART_Body">
+        <Setter Property="Padding" Value="16,16,4,16" />
+      </Style>
+      <!-- Declared after `:scrolling`: a bleeding body keeps its edge even when it scrolls. -->
+      <Style Selector="^:bleed /template/ Border#PART_Body">
+        <Setter Property="Padding" Value="0" />
+      </Style>
+      <Style Selector="^:scrolling /template/ ScrollViewer#PART_Scroll">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ControlTheme>
+  </Styles.Resources>
+
+  <!-- 页脚的动作行：右对齐、间距 8。窗口只写这个类，不再各写一遍 StackPanel 的属性。 -->
+  <Style Selector="StackPanel.footer-actions">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="8" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+</Styles>

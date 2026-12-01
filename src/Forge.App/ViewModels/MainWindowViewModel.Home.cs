@@ -9,8 +9,7 @@ namespace Forge.App.ViewModels;
 
 /// <summary>
 /// The home page's wiring: what the main group shows while it has no tab (<see cref="HomeViewModel"/>), the project it
-/// follows, and the two flow cards, which open a new root session with the workflow picked and a draft in the input - the
-/// user reads it, adds what the agent should know, and sends it.
+/// follows, and the two flow cards, which open a new root session and start its workflow at once.
 /// </summary>
 internal sealed partial class MainWindowViewModel
 {
@@ -23,8 +22,8 @@ internal sealed partial class MainWindowViewModel
         new(
             AddProjectCommand,
             (project, ct) => Projects.NewWorkspaceAsync(project, ct),
-            (project, ct) => StartHomeFlowAsync(project, SpecWorkflow, HomeStrings.HomeSpecDraft, ct),
-            (project, ct) => StartHomeFlowAsync(project, TestsWorkflow, HomeStrings.HomeTestsDraft, ct),
+            (project, ct) => StartHomeFlowAsync(project, SpecWorkflow, HomeStrings.HomeSpecPrompt, ct),
+            (project, ct) => StartHomeFlowAsync(project, TestsWorkflow, HomeStrings.HomeTestsPrompt, ct),
             ct => composition.Projects.ListAsync(ct),
             async (root, ct) => (await new SpecGraph(root).ListAsync(ct).ConfigureAwait(false)).Count > 0,
             OnCommandFailed);
@@ -39,10 +38,12 @@ internal sealed partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Opens the new session and leaves it ready to send. A dialog the user cancelled, or a handover that kept the old
-    /// session, opens nothing new: the active session is then the one from before, and it is left as it is.
+    /// Opens the new session and sends <paramref name="prompt"/> under the workflow - the card's click, or the dialog it
+    /// opened, was the confirmation. A dialog the user cancelled, or a handover that kept the old session, opens nothing new:
+    /// the active session is then the one from before, and it is left as it is. The turn runs on its own; the card does not
+    /// wait for it.
     /// </summary>
-    private async Task StartHomeFlowAsync(ProjectInfo project, string workflow, string draft, CancellationToken ct)
+    private async Task StartHomeFlowAsync(ProjectInfo project, string workflow, string prompt, CancellationToken ct)
     {
         var before = activeSession;
         await OpenHomeSessionAsync(project, ct).ConfigureAwait(true);
@@ -51,8 +52,7 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        session.Draft = draft;
-        session.Composer.PickOrchestration(OrchestrationChoice.ForWorkflow(workflow));
+        _ = session.StartFlowAsync(prompt, OrchestrationChoice.ForWorkflow(workflow));
     }
 
     /// <summary>

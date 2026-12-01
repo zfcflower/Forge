@@ -1,7 +1,6 @@
 ---
 id: forge-plugin-sdk
 type: module-design
-status: active
 title: Forge.Plugin.Sdk
 parent: forge-architecture
 ---

@@ -1,7 +1,9 @@
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
-using Avalonia.Styling;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.ViewModels;
 using Forge.App.Views;
@@ -11,9 +13,12 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// An option row of a flyout menu is one full-width rectangle: the blank end of a short label belongs to the row, so the
-/// pointer lights it and a click there picks the option. A button left-aligns to its content unless it says otherwise, which
-/// left that blank end outside the row; the bottom group's finished-agent menu and the change-scope / base-branch pickers are
-/// the two menu families in the app whose rows are buttons, and nothing inside either flyout notices when it regresses.
+/// pointer lights it and a click there picks the option. A row that left-aligns to its content instead leaves that blank end
+/// outside the hit area, and nothing inside either flyout notices when it regresses.
+/// <para>Both families are covered: the finished-agent menu (rows inside an <see cref="ItemsControl"/>, bounded by the list's
+/// own width) and the change-scope picker (a row laid directly in the card, bounded by the window). Both row kinds are the
+/// shared <see cref="MenuRow"/> decorator now, styled by the app-wide <c>Resources/MenuStyles.axaml</c> — a test window adds
+/// no sheet of its own, so a menu that forgets the standard shows up here.</para>
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class MenuRowHitAreaTests
@@ -42,7 +47,7 @@ public sealed class MenuRowHitAreaTests
         SharedUi.Settle(window);
 
         var list = Assert.Single(window.GetVisualDescendants().OfType<ItemsControl>());
-        var row = Assert.Single(list.GetVisualDescendants().OfType<Button>(), static b => b.Classes.Contains("finished-row"));
+        var row = Assert.Single(list.GetVisualDescendants().OfType<MenuRow>());
 
         // The menu is capped at 320 and the window is wider, so a row that spans the menu is the whole hit area.
         Assert.Equal(320, list.Bounds.Width);
@@ -55,17 +60,14 @@ public sealed class MenuRowHitAreaTests
     [Fact]
     public Task A_change_scope_row_spans_the_width_of_its_menu() => SharedUi.RunAsync(() =>
     {
-        // The pickers' rows are the shared `change-menu-row` style, which the two flyouts that use it include by URL.
-        var styles = Assert.IsAssignableFrom<Styles>(
-            AvaloniaXamlLoader.Load(new Uri("avares://Forge.App/Resources/ChangeMenuStyles.axaml")));
-        var row = new Button { Classes = { "change-menu-row" }, Content = "全部改动" };
+        // No style include: the row is the standard one, and the sheet that shapes it is the application's.
+        var row = new MenuRow { Child = new TextBlock { Text = "全部改动" } };
         var window = new Window
         {
             Width = 360,
             Height = 120,
             Content = new StackPanel { Children = { row } },
         };
-        window.Styles.Add(styles);
         window.Show();
         SharedUi.Settle(window);
 
@@ -75,6 +77,85 @@ public sealed class MenuRowHitAreaTests
         window.Close();
         return Task.CompletedTask;
     });
+
+    [Fact]
+    public Task A_menu_opened_from_a_tinted_button_paints_body_ink() => SharedUi.RunAsync(() =>
+    {
+        // A flyout's content is a logical child of the button that opened it, so a button-tier ink rule reaches into the
+        // menu: `Button.tinted TextBlock` (Buttons.axaml) would paint every label in a menu opened from a tinted button -
+        // the git dock's ship menu came up brand-coloured. The menu sheet is the last one applied, which is what makes
+        // its `TextBlock.menu-label` win; this pins that order.
+        var label = new TextBlock { Classes = { "menu-label" }, Text = "打开" };
+        var button = new Button { Classes = { "tinted" }, Content = "动作" };
+        var flyout = new Flyout { Content = new MenuRow { Child = label } };
+        button.Flyout = flyout;
+        var window = new Window { Width = 320, Height = 240, Content = button };
+        window.Show();
+        SharedUi.Settle(window);
+
+        flyout.ShowAt(button);
+        SharedUi.Settle(window);
+
+        var shown = window.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "打开");
+        Assert.Same(Brush(window, "TextPrimaryBrush"), shown.Foreground);
+
+        flyout.Hide();
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task An_unavailable_row_lights_up_but_never_runs() => SharedUi.RunAsync(() =>
+    {
+        // The git dock's actions stay hit-testable so the row can explain why it cannot run. That must not make it clickable:
+        // a row that says "cannot" and then acts is worse than a silent one.
+        var runs = 0;
+        var row = new MenuRow
+        {
+            IsAvailable = false,
+            Command = new CountingCommand(() => runs++),
+            Child = new TextBlock { Classes = { "menu-label" }, Text = "追加到上次提交" },
+        };
+        var window = new Window { Width = 240, Height = 120, Content = new StackPanel { Children = { row } } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var point = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+        Click(window, point);
+
+        // It lights up - that is the whole reason it is not simply disabled ...
+        Assert.Same(Brush(window, "SurfaceHoverBrush"), row.Background);
+        // ... and the click ran nothing.
+        Assert.Equal(0, runs);
+
+        row.IsAvailable = true;
+        Click(window, point);
+        Assert.Equal(1, runs);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    private static void Click(Window window, Point point)
+    {
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        SharedUi.Settle(window);
+    }
+
+    private sealed class CountingCommand(Action run) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+
+        public bool CanExecute(object? parameter) => true;
+
+        public void Execute(object? parameter) => run();
+    }
+
+    private static IBrush Brush(Control context, string key) =>
+        context.TryFindResource(key, context.ActualThemeVariant, out var value) && value is IBrush brush
+            ? brush
+            : throw new InvalidOperationException("no brush " + key);
 
     private static SubAgentViewModel FinishedAgent() => new(
         sessionId: "session-1",

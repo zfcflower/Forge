@@ -55,6 +55,7 @@
     <Setter Property="BoxShadow" Value="{StaticResource ShadowSm}" />
   </Style>
   <Style Selector="Border.segmented Button.segment.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
   </Style>
   <!-- 改动块上方的操作条:整宽、浅灰圆角;保留之后换成淡绿。 -->

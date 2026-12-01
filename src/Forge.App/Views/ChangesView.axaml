@@ -87,7 +87,10 @@
                   AutomationProperties.Name="{Binding [changes.nextFile], Source={x:Static loc:Loc.Instance}}">
             <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="14" Height="14" />
           </Button>
-          <ToggleButton Classes="ghost icon"
+          <!-- A toggle must wear a toggle's tier: `ToggleButton.outline` is the alias that lands on ForgeToggleButton,
+               so "on" has a look. A Button-tier class here (`ghost icon`) would hand the control ForgeIconButton, which has
+               no checked state at all. -->
+          <ToggleButton Classes="outline"
                         IsChecked="{Binding WordWrap, Mode=OneWay}"
                         Command="{Binding ToggleWrapCommand}"
                         ToolTip.Tip="{Binding [changes.review.wrap], Source={x:Static loc:Loc.Instance}}"

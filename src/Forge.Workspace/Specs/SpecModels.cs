@@ -3,7 +3,7 @@ namespace Forge.Workspace;
 public enum SpecEdgeKind { Parent, DependsOn, References, Implements, Covers }
 
 /// <summary>Identity of one indexed spec; <see cref="Path"/> is workspace-relative with forward slashes.</summary>
-public sealed record SpecNodeSummary(string Id, string Type, string? Title, string? Status, string Path);
+public sealed record SpecNodeSummary(string Id, string Type, string? Title, string Path);
 
 /// <summary>A declared link; <see cref="Target"/> is null when the target id is not in the index.</summary>
 public sealed record SpecLink(SpecEdgeKind Kind, string TargetId, SpecNodeSummary? Target);

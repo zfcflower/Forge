@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Forge.App.ViewModels"
         xmlns:loc="using:Forge.App.Localization"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
         x:Class="Forge.App.Views.ProjectCreationDialog"
         x:DataType="vm:ProjectCreationViewModel"
         Title="{Binding TitleText}"
@@ -10,12 +11,17 @@
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="{DynamicResource WindowBackgroundBrush}"
+        MaxHeight="{x:Static wc:WindowShell.DialogMaxHeight}"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1"
         AutomationProperties.AutomationId="project-creation-dialog">
   <Window.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
   </Window.Styles>
-  <StackPanel Margin="18,16" Spacing="12">
+  <wc:WindowShell HeaderTitle="{Binding $parent[Window].Title}" BodyScrolls="True">
+  <wc:WindowShell.Body>
+  <StackPanel Spacing="12">
     <!-- What this dialog is for: one sentence, mode-dependent. -->
     <TextBlock Classes="caption"
                TextWrapping="Wrap"
@@ -45,7 +51,7 @@
                  AutomationProperties.AutomationId="project-create-parent"
                  AutomationProperties.Name="{Binding [projectCreate.parentLabel], Source={x:Static loc:Loc.Instance}}" />
         <Button Grid.Column="1"
-                Classes="ghost"
+                Classes="outline"
                 Margin="8,0,0,0"
                 Content="{Binding [projectCreate.browse], Source={x:Static loc:Loc.Instance}}"
                 Click="OnBrowseClick"
@@ -110,8 +116,10 @@
                IsVisible="{Binding HasError}"
                Text="{Binding Error}"
                AutomationProperties.AutomationId="project-create-error" />
-
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+  </StackPanel>
+  </wc:WindowShell.Body>
+  <wc:WindowShell.Footer>
+    <StackPanel Classes="footer-actions">
       <Button x:Name="CancelButton"
               Classes="ghost"
               Content="{Binding CancelText}"
@@ -125,5 +133,6 @@
               Command="{Binding StartCommand}"
               AutomationProperties.AutomationId="project-create-start" />
     </StackPanel>
-  </StackPanel>
+  </wc:WindowShell.Footer>
+  </wc:WindowShell>
 </Window>

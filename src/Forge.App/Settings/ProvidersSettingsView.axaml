@@ -75,16 +75,17 @@
                    Classes="label"
                    Text="{Binding TriggerLabel}"
                    VerticalAlignment="Center" />
-        <TextBox Grid.Column="2"
-                 Width="64"
-                 Text="{Binding TriggerText, Mode=TwoWay}"
-                 IsEnabled="{Binding Enabled}"
-                 Classes.invalid="{Binding HasTriggerError}"
-                 ToolTip.Tip="{Binding TriggerError}"
-                 LostFocus="OnCompactionCommit"
-                 KeyDown="OnCompactionKeyDown"
-                 AutomationProperties.AutomationId="providers-compaction-trigger"
-                 AutomationProperties.Name="{Binding TriggerLabel}" />
+        <NumericUpDown Grid.Column="2"
+                       Value="{Binding Trigger, Mode=TwoWay}"
+                       Minimum="{x:Static settings:CompactionSettingsViewModel.MinTriggerBound}"
+                       Maximum="{x:Static settings:CompactionSettingsViewModel.MaxTriggerBound}"
+                       IsEnabled="{Binding Enabled}"
+                       Classes.invalid="{Binding HasTriggerError}"
+                       ToolTip.Tip="{Binding TriggerError}"
+                       LostFocus="OnCompactionCommit"
+                       KeyDown="OnCompactionKeyDown"
+                       AutomationProperties.AutomationId="providers-compaction-trigger"
+                       AutomationProperties.Name="{Binding TriggerLabel}" />
       </Grid>
       <TextBlock Classes="caption"
                  TextWrapping="Wrap"
@@ -99,16 +100,17 @@
                    Classes="label"
                    Text="{Binding KeepRecentTurnsLabel}"
                    VerticalAlignment="Center" />
-        <TextBox Grid.Column="1"
-                 Width="64"
-                 Text="{Binding KeepRecentTurnsText, Mode=TwoWay}"
-                 IsEnabled="{Binding Enabled}"
-                 Classes.invalid="{Binding HasKeepRecentTurnsError}"
-                 ToolTip.Tip="{Binding KeepRecentTurnsError}"
-                 LostFocus="OnCompactionCommit"
-                 KeyDown="OnCompactionKeyDown"
-                 AutomationProperties.AutomationId="providers-compaction-keep-turns"
-                 AutomationProperties.Name="{Binding KeepRecentTurnsLabel}" />
+        <NumericUpDown Grid.Column="1"
+                       Value="{Binding KeepRecentTurns, Mode=TwoWay}"
+                       Minimum="{x:Static settings:CompactionSettingsViewModel.MinKeepRecentTurnsBound}"
+                       Maximum="{x:Static settings:CompactionSettingsViewModel.MaxKeepRecentTurnsBound}"
+                       IsEnabled="{Binding Enabled}"
+                       Classes.invalid="{Binding HasKeepRecentTurnsError}"
+                       ToolTip.Tip="{Binding KeepRecentTurnsError}"
+                       LostFocus="OnCompactionCommit"
+                       KeyDown="OnCompactionKeyDown"
+                       AutomationProperties.AutomationId="providers-compaction-keep-turns"
+                       AutomationProperties.Name="{Binding KeepRecentTurnsLabel}" />
       </Grid>
       <TextBlock Classes="caption"
                  TextWrapping="Wrap"
@@ -123,16 +125,17 @@
                    Classes="label"
                    Text="{Binding EmergencyLabel}"
                    VerticalAlignment="Center" />
-        <TextBox Grid.Column="1"
-                 Width="64"
-                 Text="{Binding EmergencyText, Mode=TwoWay}"
-                 IsEnabled="{Binding Enabled}"
-                 Classes.invalid="{Binding HasEmergencyError}"
-                 ToolTip.Tip="{Binding EmergencyError}"
-                 LostFocus="OnCompactionCommit"
-                 KeyDown="OnCompactionKeyDown"
-                 AutomationProperties.AutomationId="providers-compaction-emergency"
-                 AutomationProperties.Name="{Binding EmergencyLabel}" />
+        <NumericUpDown Grid.Column="1"
+                       Value="{Binding Emergency, Mode=TwoWay}"
+                       Minimum="{x:Static settings:CompactionSettingsViewModel.MinEmergencyBound}"
+                       Maximum="{x:Static settings:CompactionSettingsViewModel.MaxEmergencyBound}"
+                       IsEnabled="{Binding Enabled}"
+                       Classes.invalid="{Binding HasEmergencyError}"
+                       ToolTip.Tip="{Binding EmergencyError}"
+                       LostFocus="OnCompactionCommit"
+                       KeyDown="OnCompactionKeyDown"
+                       AutomationProperties.AutomationId="providers-compaction-emergency"
+                       AutomationProperties.Name="{Binding EmergencyLabel}" />
       </Grid>
       <TextBlock Classes="caption"
                  TextWrapping="Wrap"
@@ -187,7 +190,7 @@
                  AutomationProperties.AutomationId="providers-catalog-source"
                  AutomationProperties.Name="{Binding CatalogSourceLabel}" />
         <Button Grid.Column="2"
-                Classes="ghost"
+                Classes="outline"
                 Command="{Binding UpdateCatalogCommand}"
                 AutomationProperties.AutomationId="providers-catalog-update">
           <StackPanel Orientation="Horizontal" Spacing="6">

@@ -2,7 +2,6 @@
 id: forge-app-localization
 type: submodule-design
 title: 本地化:构建期生成的稠密表
-status: active
 parent: forge-app
 ---
 

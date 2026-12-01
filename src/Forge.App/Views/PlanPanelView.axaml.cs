@@ -29,12 +29,12 @@ public partial class PlanPanelView : UserControl
         InitializeComponent();
     }
 
-    /// <summary>The keyboard lands on the close button, so Escape works the moment the panel opens.</summary>
+    /// <summary>The keyboard lands on the panel itself, so Escape works the moment the panel opens.</summary>
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         Bind(DataContext as PlanPanelViewModel);
-        CloseButton?.Focus();
+        Scrim.Focus();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

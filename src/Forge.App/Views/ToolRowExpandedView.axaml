@@ -44,6 +44,8 @@
     <!-- Result actions: the whole output to the clipboard, a taller view for a long one, and the file the call worked on. -->
     <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasResult}">
       <views:CopyTextButton Classes="ghost icon"
+                            MinWidth="0"
+                            MinHeight="0"
                             Width="26"
                             Height="22"
                             ToolTip.Tip="{Binding [turn.toolCopyResult], Source={x:Static loc:Loc.Instance}}"

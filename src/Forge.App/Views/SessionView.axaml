@@ -49,6 +49,8 @@
                       AutomationProperties.AutomationId="session-reply-artifact"
                       AutomationProperties.Name="{Binding OpenReportLabel}" />
               <views:CopyTextButton Classes="ghost icon"
+                                    MinWidth="0"
+                                    MinHeight="0"
                                     Width="26"
                                     Height="22"
                                     ToolTip.Tip="{Binding CopyLabel}"
@@ -488,11 +490,6 @@
                        Grid.Row="2"
                        Classes="composer-input"
                        Text="{Binding Draft, Mode=TwoWay}"
-                       AcceptsReturn="True"
-                       TextWrapping="Wrap"
-                       MinHeight="44"
-                       MaxHeight="180"
-                       VerticalContentAlignment="Top"
                        PlaceholderText="{Binding [session.messagePlaceholder], Source={x:Static loc:Loc.Instance}}"
                        AutomationProperties.AutomationId="session-input"
                        AutomationProperties.Name="{Binding [session.messageName], Source={x:Static loc:Loc.Instance}}" />
@@ -526,10 +523,7 @@
                     <wc:FluentIcon Data="{StaticResource IconChatHistory}" Width="14" Height="14" />
                     <Button.Flyout>
                       <Flyout Placement="TopEdgeAlignedLeft" Opening="OnHistoryOpening">
-                        <Border Classes="composer-history" Width="420" AutomationProperties.AutomationId="composer-history-panel">
-                          <Border.Styles>
-                            <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-                          </Border.Styles>
+                        <Border Width="420" AutomationProperties.AutomationId="composer-history-panel">
                           <Grid RowDefinitions="Auto,Auto">
                             <TextBox Classes="menu-search"
                                      Text="{Binding ComposerHistory.Search, Mode=TwoWay}"
@@ -545,12 +539,13 @@
                               </TextBox.InnerLeftContent>
                             </TextBox>
                             <Panel Grid.Row="1">
-                              <ScrollViewer MaxHeight="320" HorizontalScrollBarVisibility="Disabled">
+                              <!-- `menu-gutter`: the row ends in two icon buttons, so the bar's strip stays clear for them. -->
+                              <ScrollViewer Classes="menu-body menu-gutter">
                                 <ItemsControl ItemsSource="{Binding ComposerHistory.Entries}"
                                               AutomationProperties.AutomationId="composer-history-list">
                                   <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ComposerHistoryEntry">
-                                      <Border Classes="composer-history-row">
+                                      <Border Classes="menu-row">
                                         <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                                           <!-- One block per round: the user's message on top, the answer under it. The block is the
                                                fill target - the two lines are one message and its answer, so clicking either takes
@@ -670,15 +665,17 @@
              Placement="TopEdgeAlignedLeft"
              IsLightDismissEnabled="False"
              IsOpen="{Binding Composer.IsSuggestionOpen, Mode=OneWay}">
-        <Border Classes="composer-suggestions">
-          <ScrollViewer x:Name="SuggestionScroll" MaxHeight="280" HorizontalScrollBarVisibility="Disabled">
+        <Border Classes="menu-card"
+                MinWidth="320"
+                MaxWidth="560"
+                Margin="0,0,0,4">
+          <ScrollViewer x:Name="SuggestionScroll" Classes="menu-body">
             <ItemsControl x:Name="SuggestionList"
                           ItemsSource="{Binding Composer.Suggestions}"
                           AutomationProperties.AutomationId="composer-suggestions">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:ComposerSuggestionItem">
-                  <Button Classes="composer-row suggestion"
-                          Classes.selected="{Binding IsSelected}"
+                  <views:MenuRow Classes.selected="{Binding IsSelected}"
                           IsEnabled="{Binding IsAvailable}"
                           Focusable="False"
                           Click="OnSuggestionClick"
@@ -686,19 +683,18 @@
                           ToolTip.Tip="{Binding UnavailableReason}"
                           AutomationProperties.Name="{Binding Title}">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                      <TextBlock Text="{Binding Title}" FontWeight="Medium" VerticalAlignment="Center" />
+                      <TextBlock Classes="menu-label" Text="{Binding Title}" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1"
-                                 Classes="caption"
+                                 Classes="menu-hint"
                                  Margin="10,0,0,0"
                                  Text="{Binding Detail}"
                                  IsVisible="{Binding HasDetail}"
-                                 TextTrimming="CharacterEllipsis"
                                  VerticalAlignment="Center" />
                       <Border Grid.Column="2" Classes="suggestion-badge" IsVisible="{Binding HasBadge}">
                         <TextBlock Text="{Binding Badge}" />
                       </Border>
                     </Grid>
-                  </Button>
+                  </views:MenuRow>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>

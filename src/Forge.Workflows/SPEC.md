@@ -1,7 +1,6 @@
 ---
 id: forge-workflows
 type: module-design
-status: draft
 title: Forge.Workflows
 parent: forge-architecture
 depends-on: [forge-architecture]

@@ -1,7 +1,6 @@
 ---
 id: forge-script-runtime
 type: module-design
-status: draft
 title: Forge.ScriptRuntime
 parent: forge-architecture
 depends-on: [forge-plugin-sdk]

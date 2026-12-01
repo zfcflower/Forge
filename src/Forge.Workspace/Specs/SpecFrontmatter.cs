@@ -23,7 +23,6 @@ public sealed class SpecFrontmatter
     public const string IdField = "id";
     public const string TypeField = "type";
     public const string TitleField = "title";
-    public const string StatusField = "status";
     public const string ParentField = "parent";
     public const string DependsOnField = "depends-on";
     public const string ReferencesField = "references";
@@ -69,8 +68,6 @@ public sealed class SpecFrontmatter
     public string? Type => Scalar(TypeField);
 
     public string? Title => Scalar(TitleField);
-
-    public string? Status => Scalar(StatusField);
 
     public string? Parent => Scalar(ParentField);
 

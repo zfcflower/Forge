@@ -1,7 +1,6 @@
 ---
 id: forge-script-executor
 type: module-design
-status: draft
 title: Forge.ScriptExecutor
 parent: forge-architecture
 depends-on: [forge-ipc, forge-plugin-sdk, forge-script-runtime]

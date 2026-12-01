@@ -1,7 +1,6 @@
 ---
 id: forge-io
 type: module-design
-status: draft
 title: Forge.IO
 parent: forge-architecture
 ---

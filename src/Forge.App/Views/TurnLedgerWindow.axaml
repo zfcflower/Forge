@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Forge.App.ViewModels"
         xmlns:views="using:Forge.App.Views"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
         xmlns:loc="using:Forge.App.Localization"
         x:Class="Forge.App.Views.TurnLedgerWindow"
         x:DataType="vm:TurnLedgerWindowViewModel"
@@ -12,7 +13,9 @@
         MinHeight="320"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1">
   <Window.Styles>
     <!-- The header at a turn's node: the round and the question, one line, the transcript's user meta line's own type. -->
     <Style Selector="TextBlock.ledger-round">
@@ -23,7 +26,9 @@
   </Window.Styles>
   <!-- The timeline: one node per turn, oldest first, the turn's card under its header. Same list, same panel and same card
        the transcript uses, so a long session opens on a page and the rows it scrolls through are built one screen at a time. -->
-  <Grid RowDefinitions="Auto,*,Auto" Margin="18,16">
+  <wc:WindowShell HeaderTitle="{Binding $parent[Window].Title}">
+  <wc:WindowShell.Body>
+  <Grid RowDefinitions="Auto,*,Auto">
     <TextBlock Grid.Row="0"
                Classes="caption"
                Margin="0,0,0,8"
@@ -88,4 +93,6 @@
       <TextBlock Classes="caption" Text="{Binding FooterText}" AutomationProperties.AutomationId="session-ledger-footer" />
     </Border>
   </Grid>
+  </wc:WindowShell.Body>
+  </wc:WindowShell>
 </Window>

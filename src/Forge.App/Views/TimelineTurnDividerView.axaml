@@ -17,9 +17,11 @@
       <Setter Property="HorizontalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.divider-pad:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     </Style>
     <Style Selector="Button.divider-pad:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     </Style>
     <Style Selector="Button.divider-pad.collapsible">

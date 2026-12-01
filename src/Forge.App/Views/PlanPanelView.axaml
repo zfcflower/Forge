@@ -12,32 +12,8 @@
     <!-- Markdown presentation is shared with the diff preview; this control only adds the panel's own frame. -->
     <StyleInclude Source="avares://Forge.App/Resources/MarkdownStyles.axaml" />
 
-    <!-- The scrim covers the whole workbench row: it dims what is behind the panel and takes the click that closes it. -->
-    <Style Selector="Grid.plan-scrim">
-      <Setter Property="Background" Value="{DynamicResource BackdropScrimBrush}" />
-    </Style>
-
-    <!-- One card, centred and capped: it takes the row's width up to 1120 (a narrow window shrinks it instead of
-         clipping), and the inner grid's star rows keep the card inside the row's height. -->
-    <Style Selector="Border.plan-card">
-      <Setter Property="MaxWidth" Value="1120" />
-      <Setter Property="MaxHeight" Value="760" />
-      <Setter Property="Margin" Value="16,0" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
-      <Setter Property="BoxShadow" Value="{DynamicResource ShadowMd}" />
-    </Style>
-
-    <!-- The right rail: one flat column, separated from the plan by a single rule. -->
-    <Style Selector="Border.plan-rail">
-      <Setter Property="BorderThickness" Value="1,0,0,0" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="Padding" Value="14,12" />
-    </Style>
+    <!-- The card's frame (radius, one shadow, 1 px rule) is the shell's; the grid behind it takes the click that dismisses
+         the panel and does not dim what is behind it. -->
 
     <!-- Section headings inside the panel and the rail. -->
     <Style Selector="TextBlock.plan-heading">
@@ -97,27 +73,6 @@
       <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
     </Style>
 
-    <!-- The actions under the rail: one flat row each, the icon ahead of the word. -->
-    <Style Selector="Button.plan-action">
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="Padding" Value="8,5" />
-      <Setter Property="MinHeight" Value="28" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.plan-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-    </Style>
-    <Style Selector="Button.plan-action:disabled">
-      <Setter Property="Cursor" Value="Arrow" />
-    </Style>
-    <Style Selector="Button.plan-action:disabled TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
-    </Style>
-
     <!-- The hand-off button: the panel's one action that reaches the agent, so it is the accent-coloured one. -->
     <Style Selector="Button.plan-handoff">
       <Setter Property="MinHeight" Value="26" />
@@ -145,6 +100,7 @@
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.plan-revision:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
 
@@ -157,60 +113,33 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid x:Name="Scrim" Classes="plan-scrim" Focusable="True"
+  <Grid x:Name="Scrim" Background="Transparent" Focusable="True"
         PointerPressed="OnScrimPressed"
         KeyDown="OnKeyDown">
-    <Border Classes="plan-card">
-      <Grid RowDefinitions="Auto,Auto,*">
+    <wc:WindowShell Frame="Overlay"
+                    SidebarOnRight="True"
+                    SidebarWidth="320"
+                    CloseCommand="{Binding CloseCommand}"
+                    HeaderTitle="{Binding [plan.title], Source={x:Static loc:Loc.Instance}}"
+                    HeaderSubtitle="{Binding SessionTitle}"
+                    MaxWidth="1120"
+                    MaxHeight="760"
+                    Margin="16"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Center">
+      <wc:WindowShell.HeaderActions>
+        <Button Classes="icon title-box"
+                Command="{Binding RefreshCommand}"
+                ToolTip.Tip="{Binding [plan.refresh], Source={x:Static loc:Loc.Instance}}"
+                AutomationProperties.AutomationId="plan-refresh"
+                AutomationProperties.Name="{Binding [plan.refresh], Source={x:Static loc:Loc.Instance}}">
+          <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="15" Height="15" />
+        </Button>
+      </wc:WindowShell.HeaderActions>
 
-        <!-- Header: the panel's name, the session it reads, and the two ways to leave it. -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" Margin="16,12,12,8">
-          <wc:FluentIcon Grid.Column="0"
-                         Data="{StaticResource IconPlan}"
-                         Width="16" Height="16"
-                         Margin="0,0,8,0"
-                         VerticalAlignment="Center"
-                         Foreground="{DynamicResource BrandActionBrush}" />
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <TextBlock FontSize="{DynamicResource FontSizeMd}"
-                       FontWeight="SemiBold"
-                       Text="{Binding [plan.title], Source={x:Static loc:Loc.Instance}}" />
-            <TextBlock Classes="caption"
-                       Foreground="{DynamicResource TextMutedBrush}"
-                       IsVisible="{Binding HasSession}"
-                       TextWrapping="NoWrap"
-                       TextTrimming="CharacterEllipsis"
-                       Text="{Binding SessionTitle}"
-                       AutomationProperties.AutomationId="plan-session-title" />
-          </StackPanel>
-          <Button Grid.Column="2"
-                  Classes="ghost icon"
-                  Width="28" Height="24"
-                  Command="{Binding RefreshCommand}"
-                  ToolTip.Tip="{Binding [plan.refresh], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="plan-refresh"
-                  AutomationProperties.Name="{Binding [plan.refresh], Source={x:Static loc:Loc.Instance}}">
-            <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" />
-          </Button>
-          <Button Grid.Column="3"
-                  x:Name="CloseButton"
-                  Classes="ghost icon"
-                  Width="28" Height="24"
-                  Margin="2,0,0,0"
-                  Command="{Binding CloseCommand}"
-                  ToolTip.Tip="{Binding [plan.close], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="plan-close"
-                  AutomationProperties.Name="{Binding [plan.close], Source={x:Static loc:Loc.Instance}}">
-            <wc:FluentIcon Data="{StaticResource IconClose}" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" />
-          </Button>
-        </Grid>
-
-        <Border Grid.Row="1" Height="1" Background="{DynamicResource BorderBrush}" />
-
-        <Grid Grid.Row="2" ColumnDefinitions="*,320">
-
-          <!-- Left: the plan summary above the steps. Both scroll, and neither tries to scroll the other. -->
-          <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="16,10,16,12">
+      <wc:WindowShell.Body>
+        <!-- Left: the plan summary above the steps. Both scroll, and neither tries to scroll the other. -->
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,6">
               <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.summary], Source={x:Static loc:Loc.Instance}}" />
               <TextBlock Grid.Column="2"
@@ -326,6 +255,8 @@
                             </Grid>
 
                             <Button Grid.Row="0" Grid.Column="2"
+                                    MinHeight="0"
+                                    MinWidth="0"
                                     Classes="ghost icon"
                                     Width="24" Height="22"
                                     IsVisible="{Binding CanHandoff}"
@@ -404,11 +335,12 @@
                        Margin="0,6,0,0"
                        Text="{Binding StatusText}"
                        AutomationProperties.AutomationId="plan-status" />
-          </Grid>
+        </Grid>
+      </wc:WindowShell.Body>
 
-          <!-- Right rail: what to do next, the ways out of the panel, and the edit history of the summary. -->
-          <Border Grid.Column="1" Classes="plan-rail">
-            <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+      <!-- Right rail: what to do next and the user's approval; the ways out of the panel live in the footer. -->
+      <wc:WindowShell.Sidebar>
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
 
               <StackPanel Grid.Row="0" Spacing="4">
                 <TextBlock Classes="plan-heading" Text="{Binding [plan.next], Source={x:Static loc:Loc.Instance}}" />
@@ -463,8 +395,7 @@
                           Content="{Binding [plan.approval.revoke], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="plan-revoke" />
                   <TextBox Text="{Binding RejectReason, Mode=TwoWay}"
-                           AcceptsReturn="True"
-                           TextWrapping="Wrap"
+                           Classes="multiline"
                            MaxHeight="90"
                            PlaceholderText="{Binding [plan.approval.rejectReason], Source={x:Static loc:Loc.Instance}}"
                            AutomationProperties.AutomationId="plan-reject-reason" />
@@ -476,38 +407,9 @@
                 </StackPanel>
               </StackPanel>
 
-              <StackPanel Grid.Row="1" Spacing="1" Margin="0,12,0,0">
-                <views:CopyTextButton Classes="plan-action"
-                                      IsEnabled="{Binding HasSession}"
-                                      AutomationProperties.AutomationId="plan-copy">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <wc:FluentIcon Data="{StaticResource IconCopy}" Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock Classes="caption" Text="{Binding [plan.copy], Source={x:Static loc:Loc.Instance}}" />
-                  </StackPanel>
-                </views:CopyTextButton>
-                <Button Classes="plan-action"
-                        IsEnabled="{Binding HasSession}"
-                        Click="OnExportClick"
-                        AutomationProperties.AutomationId="plan-export">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <wc:FluentIcon Data="{StaticResource IconSave}" Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock Classes="caption" Text="{Binding [plan.export], Source={x:Static loc:Loc.Instance}}" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="plan-action"
-                        Command="{Binding OpenPullRequestCommand}"
-                        ToolTip.Tip="{Binding [plan.pr.hint], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.AutomationId="plan-open-pr">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <wc:FluentIcon Data="{StaticResource IconGitPush}" Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock Classes="caption" Text="{Binding [plan.pr], Source={x:Static loc:Loc.Instance}}" />
-                  </StackPanel>
-                </Button>
-              </StackPanel>
+              <Border Grid.Row="1" Height="1" Margin="0,12,0,8" Background="{DynamicResource BorderBrush}" />
 
-              <Border Grid.Row="2" Height="1" Margin="0,12,0,8" Background="{DynamicResource BorderBrush}" />
-
-              <Grid Grid.Row="3" RowDefinitions="Auto,*">
+              <Grid Grid.Row="2" RowDefinitions="Auto,*">
                 <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,4">
                   <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.revisions], Source={x:Static loc:Loc.Instance}}" />
                   <TextBlock Grid.Column="2"
@@ -544,6 +446,8 @@
                               </Grid>
                             </Button>
                             <views:CopyTextButton Grid.Column="1"
+                                                  MinHeight="0"
+                                                  MinWidth="0"
                                                   Classes="ghost icon"
                                                   Width="22" Height="22"
                                                   ToolTip.Tip="{Binding [plan.copy], Source={x:Static loc:Loc.Instance}}"
@@ -564,17 +468,34 @@
                 </Panel>
               </Grid>
 
-              <TextBlock Grid.Row="4"
+              <TextBlock Grid.Row="3"
                          Classes="caption"
                          IsVisible="{Binding !HasSession}"
                          Foreground="{DynamicResource TextMutedBrush}"
                          TextWrapping="Wrap"
                          Margin="0,8,0,0"
                          Text="{Binding [plan.noSession], Source={x:Static loc:Loc.Instance}}" />
-            </Grid>
-          </Border>
         </Grid>
-      </Grid>
-    </Border>
+      </wc:WindowShell.Sidebar>
+
+      <wc:WindowShell.Footer>
+        <StackPanel Classes="footer-actions">
+          <views:CopyTextButton Classes="ghost"
+                                IsEnabled="{Binding HasSession}"
+                                Content="{Binding [plan.copy], Source={x:Static loc:Loc.Instance}}"
+                                AutomationProperties.AutomationId="plan-copy" />
+          <Button Classes="ghost"
+                  IsEnabled="{Binding HasSession}"
+                  Click="OnExportClick"
+                  Content="{Binding [plan.export], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="plan-export" />
+          <Button Classes="primary"
+                  Command="{Binding OpenPullRequestCommand}"
+                  ToolTip.Tip="{Binding [plan.pr.hint], Source={x:Static loc:Loc.Instance}}"
+                  Content="{Binding [plan.pr], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="plan-open-pr" />
+        </StackPanel>
+      </wc:WindowShell.Footer>
+    </wc:WindowShell>
   </Grid>
 </UserControl>

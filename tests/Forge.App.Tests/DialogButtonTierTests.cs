@@ -23,17 +23,21 @@ public sealed class DialogButtonTierTests
     {
         var confirm = DialogFrame.Action("confirm");
         var cancel = DialogFrame.Cancel("cancel");
-        var window = DialogFrame.Create("prompt", 460, DialogFrame.Row(cancel, confirm));
+        var window = DialogFrame.Create("prompt", 460, new StackPanel(), DialogFrame.Row(cancel, confirm));
         window.Show();
         SharedUi.Settle(window);
 
         Assert.True(confirm.IsDefault);
         Assert.True(cancel.IsCancel);
         Assert.Equal(new Thickness(1), cancel.BorderThickness);
-        Assert.Equal(default, confirm.BorderThickness);
+
+        // The filled tier carries a 1 px edge of its own family (BrandFillEdge, one step deeper than the fill): without it the
+        // face melts into a dark surface, and an edge as light as BrandSoft read as a second highlight rather than a rim.
+        Assert.Equal(new Thickness(1), confirm.BorderThickness);
 
         var action = Face(confirm);
         var outline = Face(cancel);
+        Assert.Equal(Color(Resource("BrandFillEdgeBrush", null)), Color(action.BorderBrush));
         Assert.Equal(Color(Resource("BrandFillBrush", null)), Color(action.Background));
         Assert.Equal(Color(Resource("CardBackgroundBrush", null)), Color(outline.Background));
         Assert.Equal(Color(Resource("BorderBrush", null)), Color(outline.BorderBrush));
@@ -88,7 +92,7 @@ public sealed class DialogButtonTierTests
     });
 
     private static ContentPresenter Face(Button button) =>
-        button.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
+        button.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_Face");
 
     private static IBrush? Resource(string key, ThemeVariant? variant)
     {

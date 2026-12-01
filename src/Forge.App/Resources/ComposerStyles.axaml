@@ -111,6 +111,11 @@
       <Setter Property="Opacity" Value="0.45" />
       <Setter Property="Cursor" Value="Arrow" />
     </Style>
+    <!-- Fluent's own :disabled rule repaints the presenter with its disabled grey; a chip has no fill of its own. -->
+    <Style Selector="Button.instrument-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
 
     <!-- The context gauge: accent while there is room, the warning colour within 10 points of the trigger line, the danger
          colour at or past it. The segments and the label take the colour; the brushes live here and not in the template so
@@ -178,28 +183,6 @@
       <Setter Property="CornerRadius" Value="2" />
       <Setter Property="HorizontalAlignment" Value="Left" />
       <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-
-    <!-- the input sits borderless inside the card -->
-    <Style Selector="TextBox.composer-input">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="10,8,10,4" />
-      <!-- The body size, stated here rather than inherited: the session's input is the one field a user types whole messages
-           into, and it must stay at the body size no matter what the Fluent theme does to a text box. -->
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    </Style>
-    <Style Selector="TextBox.composer-input:pointerover /template/ Border#PART_BorderElement">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <Style Selector="TextBox.composer-input:focus /template/ Border#PART_BorderElement">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <!-- Borderless means borderless: no field frame, so no field's bottom edge either. -->
-    <Style Selector="TextBox.composer-input /template/ Border#PART_EdgeLine">
-      <Setter Property="IsVisible" Value="False" />
     </Style>
 
 
@@ -290,17 +273,8 @@
     </Style>
 
 
-    <Style Selector="Border.composer-suggestions">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-      <Setter Property="Padding" Value="4" />
-      <Setter Property="MinWidth" Value="320" />
-      <Setter Property="MaxWidth" Value="560" />
-      <Setter Property="Margin" Value="0,0,0,4" />
-      <Setter Property="BoxShadow" Value="{DynamicResource ShadowMd}" />
-    </Style>
+    <!-- The badge on a slash or mention row (a scope, a kind): a quiet chip, not a menu element. The card and the rows
+         themselves come from Resources/MenuStyles. -->
     <Style Selector="Border.suggestion-badge">
       <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
       <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
