@@ -15,50 +15,46 @@ namespace Forge.App.Agents;
 /// </para>
 /// <para>
 /// The list can only ever <b>narrow</b>: which tools scripts may call at all is decided in code
-/// (<see cref="CodeModeTools"/>). Built-in write and execute tools are kept out of it so that one script cannot raise a
-/// burst of approval cards (every inner call still goes through the session's approval path, which is where a plugin's own
-/// write or execute tool is asked about). A blank list therefore means "every candidate", never "add one".
+/// (<see cref="CodeModeTools"/>). Every inner call still goes through the session's approval path. A blank list therefore
+/// means "every candidate", never "add one"; a candidate the list leaves out is offered as a direct tool instead (the
+/// placement follows the list, see <c>SessionRuntime.ScriptOnlyNames</c>).
 /// </para>
 /// </summary>
 internal sealed record CodeModeSettings(
     int MaxConcurrentCalls,
-    int ResultChars,
     int InnerResultChars,
     IReadOnlyList<string> VisibleTools)
 {
-    /// <summary>The SDK's own defaults, the single source of the three numbers <see cref="Default"/> carries: a script
+    /// <summary>The SDK's own defaults, the single source of the two numbers <see cref="Default"/> carries: a script
     /// with no settings store must be bounded exactly like one that never touched the fields.</summary>
     private static readonly Sdk.CodeExecutionOptions Defaults = new();
 
     /// <summary>The values in force when the runtime was assembled without the settings store.</summary>
     public static CodeModeSettings Default { get; } = new(
         Defaults.MaxConcurrentToolCalls,
-        Defaults.MaxResultChars,
         Defaults.MaxInnerResultChars,
         []);
 
     /// <summary>The characters that separate two names of the visible-tool list.</summary>
     private static readonly char[] Separators = [',', ';', '\n', '\r', '\t', ' '];
 
-    /// <summary>Reads the four dials of the <c>tools</c> section. The setters clamp, so this reads ranges that are already valid.</summary>
+    /// <summary>Reads the three dials of the <c>tools</c> section. The setters clamp, so this reads ranges that are already valid.</summary>
     public static CodeModeSettings From(AppPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
         return new CodeModeSettings(
             preferences.CodeScriptMaxConcurrentCalls,
-            preferences.CodeScriptResultChars,
             preferences.CodeScriptInnerResultChars,
             ParseTools(preferences.CodeScriptTools));
     }
 
     /// <summary>
-    /// The execution bounds to hand to the <c>run_code</c> proxy. Only the three script dials are overridden: the script
-    /// size, log and diagnostic bounds keep <see cref="Sdk.CodeExecutionOptions"/>' defaults.
+    /// The execution bounds to hand to the <c>run_code</c> proxy. Only the two script dials are overridden: the script
+    /// size, result, log and diagnostic bounds keep <see cref="Sdk.CodeExecutionOptions"/>' defaults.
     /// </summary>
     public Sdk.CodeExecutionOptions ToExecution() => new()
     {
         MaxConcurrentToolCalls = MaxConcurrentCalls,
-        MaxResultChars = ResultChars,
         MaxInnerResultChars = InnerResultChars,
     };
 

@@ -95,6 +95,41 @@ public sealed class ToolOutputRecoveryTests
     }
 
     [Fact]
+    public async Task A_long_script_result_is_spilled_whole_instead_of_cut()
+    {
+        var directory = TempDirectories.Create("forge-spill-script");
+        try
+        {
+            var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+            var text = string.Concat(Enumerable.Range(1, 6000).Select(index => $"row {index:D5}\n"));
+            var (host, client) = await FakeExtensionHost.ConnectAsync(
+                _ => Task.FromResult(new Forge.Plugin.Sdk.CodeExecutionResult(text)),
+                (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
+            await using (host)
+            await using (client)
+            {
+                var runCode = client.CreateRunCodeTool(new RunCodeEndToEndTests.Registry());
+
+                var provider = await RunAsync(
+                    directory, artifacts, runCode, new AgentOptions(), """{"code":"return rows;"}""");
+
+                var note = ToolResultText(provider.Requests[1]);
+                Assert.True(SpillNote.TryParse(note, out var artifactId, out var storedChars));
+                Assert.Equal(text.Length, storedChars);
+                var whole = await new ReadArtifactTool(artifacts).InvokeAsync(
+                    new ToolCall("c2", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}","offset":5999,"limit":2}"""),
+                    new ToolContext("session-tool-output", directory),
+                    TestContext.Current.CancellationToken);
+                Assert.Contains("6000→row 06000", whole.Content, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
     public async Task A_spilled_result_names_what_it_kept_and_the_call_that_reads_the_tail()
     {
         var directory = TempDirectories.Create("forge-spill-note");

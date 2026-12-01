@@ -98,8 +98,10 @@ public sealed partial record CodeExecutionOptions
     public int MaxConcurrentToolCalls { get; init; } = 8;
     [Key(1)]
     public int MaxScriptChars { get; init; } = 100_000;
+    /// <summary>A transport bound on the script's result, far above anything a conversation keeps: what enters the
+    /// conversation is bounded by the agent loop's spill (preview + artifact), like any other tool result.</summary>
     [Key(2)]
-    public int MaxResultChars { get; init; } = 40_000;
+    public int MaxResultChars { get; init; } = 1_000_000;
     [Key(3)]
     public int MaxInnerResultChars { get; init; } = 20_000;
     [Key(4)]

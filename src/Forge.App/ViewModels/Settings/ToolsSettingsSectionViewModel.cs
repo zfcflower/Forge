@@ -62,7 +62,7 @@ internal sealed record ToolGroupViewModel(string Title, IReadOnlyList<ToolRowVie
 /// before any turn has run, and what a particular session registered is the resource window's business. Switches write
 /// <see cref="AppPreferences.ToolsDisabled"/>; every session applies it before its next turn. The permission radios write
 /// <see cref="AppPreferences.ToolsPermission"/>, which each approval evaluation reads live. The script block edits
-/// <see cref="AppPreferences.CodeScriptMaxConcurrentCalls"/>, <see cref="AppPreferences.CodeScriptResultChars"/>,
+/// <see cref="AppPreferences.CodeScriptMaxConcurrentCalls"/>,
 /// <see cref="AppPreferences.CodeScriptInnerResultChars"/> and <see cref="AppPreferences.CodeScriptTools"/> live, and the
 /// terminal block edits the five terminal preferences (font family, font size, shell, arguments, scrollback) live, so a
 /// change applies to the next terminal without a restart.
@@ -120,23 +120,6 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         set
         {
             composition.Preferences.CodeScriptMaxConcurrentCalls = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Smallest result length the field offers.</summary>
-    public int MinCodeScriptResultChars => AppPreferences.MinCodeScriptResultChars;
-
-    /// <summary>Largest result length the field offers.</summary>
-    public int MaxCodeScriptResultChars => AppPreferences.MaxCodeScriptResultChars;
-
-    /// <summary>Characters of the result <c>run_code</c> returns to the model (1000 to 400000), re-read after writing.</summary>
-    public int CodeScriptResultChars
-    {
-        get => composition.Preferences.CodeScriptResultChars;
-        set
-        {
-            composition.Preferences.CodeScriptResultChars = value;
             OnPropertyChanged();
         }
     }
@@ -285,7 +268,6 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         // The script and terminal blocks read the live preferences, so a settings.json change picked up by the reload
         // re-fills the fields.
         OnPropertyChanged(nameof(CodeScriptMaxConcurrentCalls));
-        OnPropertyChanged(nameof(CodeScriptResultChars));
         OnPropertyChanged(nameof(CodeScriptInnerResultChars));
         OnPropertyChanged(nameof(CodeScriptTools));
         OnPropertyChanged(nameof(BashCaptureKilobytes));

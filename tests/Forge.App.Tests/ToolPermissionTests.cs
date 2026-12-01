@@ -425,9 +425,18 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("DOTNET_NOLOGO=1 dotnet run --file a.cs")]
     [InlineData("DOTNET run --file A.CS")]
     [InlineData("./a.cs")]
-    public void Running_a_one_file_csharp_app_is_an_outside_call_because_nothing_bounds_it(string command)
+    public void Running_a_one_file_csharp_app_from_the_workspace_is_a_workspace_call(string command)
     {
         var bash = new BashTool(new NeverRuns());
+
+        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
+    }
+
+    [Fact]
+    public void A_one_file_csharp_app_named_by_a_path_outside_the_workspace_is_an_outside_call()
+    {
+        var bash = new BashTool(new NeverRuns());
+        var command = "dotnet run --file " + Path.Combine(Path.GetTempPath(), "elsewhere.cs");
 
         Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
     }

@@ -105,6 +105,61 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
         Assert.Empty(events.OfType<AgentFailed>());
     }
 
+    /// <summary>A stand-in for <c>run_code</c>: each script reports the inner calls it made, the way the host client does; a
+    /// script whose code says "compute" makes none.</summary>
+    private sealed class ScriptTool(params InnerToolCall[] inner) : ITool
+    {
+        public ToolDefinition Definition { get; } = new("run_code", "script", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            foreach (var each in call.ArgumentsJson.Contains("compute", StringComparison.Ordinal) ? [] : inner)
+            {
+                context.InnerCalls?.Invoke(each);
+            }
+
+            return ValueTask.FromResult(new ToolResult("computed"));
+        }
+    }
+
+    [Fact]
+    public async Task Scripts_whose_searches_all_come_back_empty_end_the_run_like_direct_searches()
+    {
+        var script = new ScriptTool(
+            new InnerToolCall("grep", """{"pattern":"x"}""", InnerCallOutcome.Ok, "no matches\nscanned 1 file(s)"),
+            new InnerToolCall("find", """{"pattern":"y"}""", InnerCallOutcome.Ok, "no matches\nscanned 4 file(s)"));
+        // Every script differs, so the repeated-batch rule cannot be what stops the run.
+        var provider = new ScriptedProvider(index => index < 6
+            ? CallsTool(new ToolCallBlock($"c{index}", "run_code", $$"""{"code":"v{{index}}"}"""))
+            : Says("done"));
+
+        var (_, events) = await RunAsync(provider, [script], noEvidenceTurnLimit: 3);
+
+        Assert.Equal(3, provider.Calls);
+        var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
+        Assert.Contains("stopped: 3 consecutive turns returned no new evidence", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_script_that_only_computed_keeps_its_batch_from_counting_as_an_empty_search()
+    {
+        var script = new ScriptTool(
+            new InnerToolCall("grep", """{"pattern":"x"}""", InnerCallOutcome.Ok, "no matches\nscanned 1 file(s)"));
+        var provider = new ScriptedProvider(index => index < 5
+            ? CallsTool(
+                new ToolCallBlock($"s{index}", "run_code", $$"""{"code":"search {{index}}"}"""),
+                new ToolCallBlock($"c{index}", "run_code", $$"""{"code":"compute {{index}}"}"""))
+            : Says("done"));
+
+        var (_, events) = await RunAsync(provider, [script], noEvidenceTurnLimit: 3);
+
+        Assert.Equal(5, provider.Calls);
+        var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
+        Assert.DoesNotContain("no new evidence", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_search_that_finds_something_clears_the_streak()
     {

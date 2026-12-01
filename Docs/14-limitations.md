@@ -9,7 +9,7 @@
 | macOS 进程归属分支 | **未验证** | `pipe`+`fcntl`（无 `pipe2`）、`WNOWAIT` 常量（`0x20` 与 Linux 不同）、`siginfo_t.si_pid` 偏移（`12` 与 glibc 的 `16`）都只在代码里按 `OperatingSystem.IsMacOS()` 分岔并标注待 CI 验证 |
 | macOS PTY | **未验证** | 同一套 POSIX 分支；Darwin 的 `O_CLOEXEC` 取值待 CI |
 | Linux 进程归属与 PTY | 已在 WSL2 实测 | 真 Host 探针跑过 `/bin/sh`、会话归属、resize、退出码、整树回收 |
-| JIT 组件随发布分发 | **未接线** | AOT `publish` 产物不含 `Forge.ExtensionHost`/`PluginWorker`/`ScriptExecutor`；它们只在 `FORGE_JIT_DIR` 或仓内构建布局里被找到，更新包也只装 AOT 目录——按现状发出去，宿主起不来（`diag.jitHostMissing`），终端/插件/codemode 全部不可用（见 13.7） |
+| JIT 组件随发布分发 | **已接线，三平台待 CI 首跑** | `dotnet publish src/Forge.App -c Release` 把三个 JIT 组件框架依赖地发布进 `<publish>/jit`（win-x64 本机实测：发布产物启动后 Host 从 `jit/` 拉起）；仍要求用户机装 .NET 11 运行时（见 13.7） |
 | 运行时探测 | **未实现** | 没有 .NET 版本检查；缺 `dotnet` 只表现为 `diag.hostStartFailed` 的启动失败文本，不是“缺运行时”的明确错误（`architecture.md` 原先那句“启动时检测并给出明确错误”已按现状改正） |
 | 三平台 AOT `publish` 矩阵 | **已接线，待首次运行** | `publish-aot` 在 windows/ubuntu/macos 各发布一次，断言本平台产物存在且 >10 MB；产物随 runner 丢弃（不打包、不签名、不上传），也从未启动过；下次 CI 绿之前，macOS/Linux 的 publish 仍是历史空白 |
 | 测试项目与 CI 运行时覆盖 | **部分接线** | `tests/Forge.App.Tests` 在 CI 三 OS 矩阵里真跑：存储 schema/purge、git 探针与 diff 账本、bash 门禁、三个流式适配器、转录 VM 与 headless 面板均有运行时覆盖；仓内 `artifacts/app-tests-run.log` 记录一次失败运行（3 失败 / 5938 通过 / 0 跳过 / 5941 总计），不是当前全绿证明；POSIX 进程归属、PTY/终端、`ExtensionHost` 拉起、MCP 传输、AOT 产物行为与提示词来源的信号侧仍无测试宿主 |
@@ -63,6 +63,7 @@
 | 图片 diff | 解码时机是建文档即起（与类注释“滚到才解码”不符），每图有界且后台 |
 | 思考行顺序 | 与回复文本在同一 flush 内固定“思考先于文本”，交织顺序异常的提供商会倒序 |
 | CodeMode | 会话落库的 `prefix_fingerprint` 会陈旧一拍（`run_code` 描述随可见名单/预算活变，指纹只在回合边界重算） |
+| CodeMode 可见性 | 按决定不做：脚本的内层调用不在转录里逐条成行；展开 `run_code` 行时，运行中逐条列出已结束的调用，结束后 `[calls]` 账本与 `[changed]` 文件按行渲染（结局着色），edit 的 diff 只在改动面板里看 |
 | Copilot 成本读数 | OpenAI 兼容面把缓存写入摊进 `prompt_tokens`、只报 `cached_tokens`，写入按普通输入价计；字段不存在，不做估算 |
 | 限速 hold | 只有 1 小时封顶与“发布一次策略”两个出口，没有 UI 上显式忽略服务端 hold；`x-ratelimit-limit-requests` 一律按每分钟解释（某些兼容服务发日/小时限额，会偏松不会误锁） |
 | 审批规则 | 记住规则只记“允许”，没有“始终拒绝”；插件新版本获批时清除其新旧工具名下的全部记住项 |

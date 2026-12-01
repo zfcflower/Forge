@@ -262,7 +262,8 @@ public sealed class TurnLedgerLoopTests : IDisposable
         RecordingLedger? ledger = null,
         ISessionStore? store = null,
         IEnumerable<ITool>? tools = null,
-        AgentOptions? options = null)
+        AgentOptions? options = null,
+        IWorkingTreeChanges? workingTree = null)
     {
         var provider = new ScriptedProvider(script);
         var actualLedger = ledger ?? new RecordingLedger();
@@ -274,6 +275,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
             Store = store,
             TurnLedger = actualLedger,
             Options = options ?? new AgentOptions(),
+            WorkingTree = workingTree,
         });
         return (host, host.CreateRoot("session-ledger", workspace), provider, actualLedger);
     }
@@ -550,6 +552,113 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Equal(["forge-core", ScriptedReadTool.SpecId, ScriptedSpecGetTool.OwnerId], completion.Evidence.Specs);
         Assert.False(File.Exists(Path.Combine(workspace, "a/x.md")));
     }
+    /// <summary>A stand-in for <c>run_code</c>: reports the inner calls its script made, the way the host client does.</summary>
+    private sealed class ScriptTool(params InnerToolCall[] inner) : ITool
+    {
+        public ToolDefinition Definition { get; } = new("run_code", "script", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            foreach (var each in inner)
+            {
+                context.InnerCalls?.Invoke(each);
+            }
+
+            return ValueTask.FromResult(new ToolResult("done"));
+        }
+    }
+
+    [Fact]
+    public async Task A_scripts_reads_and_edits_are_the_turns_evidence_and_a_denied_edit_is_not()
+    {
+        var script = new ScriptTool(
+            new InnerToolCall("read", """{"path":"docs/b.md"}""", InnerCallOutcome.Ok, "1→text"),
+            new InnerToolCall("edit", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "edited"),
+            new InnerToolCall("edit", """{"path":"src/denied.cs"}""", InnerCallOutcome.Denied, "The main program denied 'edit'."));
+        var (host, root, provider, ledger) = Host(
+            index => index == 1
+                ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "run_code", """{"code":"x"}""")])
+                : Says(ReceivedAnswer),
+            tools: [script]);
+
+        await RunTurnAsync(host, root, provider, "change it", TestContext.Current.CancellationToken);
+
+        var completion = Assert.Single(ledger.Completions);
+        Assert.Equal(["src/a.cs"], completion.Evidence.ChangedFiles);
+        Assert.Equal(["docs/b.md"], completion.Evidence.ReadFiles);
+    }
+
+    [Fact]
+    public async Task A_script_that_scans_many_files_pins_its_writes_but_not_its_reads()
+    {
+        // One more file than the limit, over only as many calls as the limit: a multi-file read counts by the files it names.
+        var reads = Enumerable.Range(1, AgentLoop.ScanReadLimit - 1)
+            .Select(index => new InnerToolCall("read", $$"""{"path":"scan/f{{index:D2}}.cs"}""", InnerCallOutcome.Ok, "1→x"));
+        var script = new ScriptTool(
+        [
+            .. reads,
+            new InnerToolCall("read", """{"paths":["scan/g1.cs","scan/g2.cs"]}""", InnerCallOutcome.Ok, "1→x"),
+            new InnerToolCall("edit", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "edited"),
+        ]);
+        var (host, root, provider, ledger) = Host(
+            index => index == 1
+                ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "run_code", """{"code":"x"}""")])
+                : Says(ReceivedAnswer),
+            tools: [script]);
+
+        await RunTurnAsync(host, root, provider, "count them", TestContext.Current.CancellationToken);
+
+        var completion = Assert.Single(ledger.Completions);
+        Assert.Equal(["src/a.cs"], completion.Evidence.ChangedFiles);
+        Assert.Empty(completion.Evidence.ReadFiles);
+    }
+
+    /// <summary>A command that changes files no argument names; the working tree around it is what tells.</summary>
+    private sealed class CommandTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("bash", "runs a command", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("exit 0"));
+    }
+
+    /// <summary>Answers the snapshots in order: before the command, then after it.</summary>
+    private sealed class SnapshotsInOrder(params Dictionary<string, FileVersion>[] snapshots) : IWorkingTreeChanges
+    {
+        private int next;
+
+        public Task<IReadOnlyDictionary<string, FileVersion>?> SnapshotAsync(string workingDirectory, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, FileVersion>?>(snapshots[Interlocked.Increment(ref next) - 1]);
+    }
+
+    [Fact]
+    public async Task Files_a_command_changed_are_pinned_and_a_change_it_left_alone_is_not()
+    {
+        var tree = new SnapshotsInOrder(
+            new() { ["left.txt"] = new FileVersion(3, 1), ["a.txt"] = new FileVersion(1, 1) },
+            new() { ["left.txt"] = new FileVersion(3, 1), ["a.txt"] = new FileVersion(2, 2), ["gen/b.txt"] = new FileVersion(5, 5) });
+        var (host, root, provider, ledger) = Host(
+            index => index == 1
+                ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "bash", """{"command":"make"}""")])
+                : Says(ReceivedAnswer),
+            tools: [new CommandTool()],
+            workingTree: tree);
+
+        await RunTurnAsync(host, root, provider, "build it", TestContext.Current.CancellationToken);
+
+        var completion = Assert.Single(ledger.Completions);
+        Assert.Equal(["a.txt", "gen/b.txt"], completion.Evidence.ChangedFiles);
+
+        // The model is told too, at the end of the command's own output: it does not depend on what the program printed.
+        var result = Assert.Single(provider.Requests[1].Messages.Last(message => message.Role == MessageRole.Tool)
+            .Content.OfType<ToolResultBlock>());
+        Assert.Equal("exit 0\n[changed] 2\na.txt\ngen/b.txt\n", Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
+    }
+
     [Fact]
     public async Task A_turn_cancelled_before_its_first_delta_is_recorded_missing_from_no_text_of_its_own()
     {

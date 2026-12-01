@@ -16,8 +16,10 @@ internal readonly record struct UsageSize(int Chars, int Tokens)
     public static UsageSize operator +(UsageSize left, UsageSize right) => new(left.Chars + right.Chars, left.Tokens + right.Tokens);
 }
 
-/// <summary>One tool the session registered, sized as the model is sent its definition.</summary>
-internal sealed record ToolUsageEntry(string Name, UsageSize Size);
+/// <summary>One tool the session registered, sized as the model is sent its definition. <paramref name="InScripts"/>: the
+/// model reaches it only inside <c>run_code</c>, so its definition is not in context (its size is zero) - it is listed so the
+/// window still shows what the session holds.</summary>
+internal sealed record ToolUsageEntry(string Name, UsageSize Size, bool InScripts = false);
 
 /// <summary>The built-in and plugin tools of one group (<see cref="ToolGroups"/>) as the model is sent their definitions.</summary>
 internal sealed record ToolUsageRow(string Group, IReadOnlyList<ToolUsageEntry> Entries, UsageSize Size)
@@ -105,7 +107,8 @@ internal static class ResourceUsageBuilder
     /// </summary>
     public static (IReadOnlyList<ToolUsageRow> Groups, IReadOnlyList<McpUsageRow> Servers) Tools(
         IReadOnlyList<ToolDescriptor> descriptors,
-        IEnumerable<ITool> registered)
+        IEnumerable<ITool> registered,
+        IReadOnlySet<string>? scriptOnly = null)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(registered);
@@ -125,7 +128,11 @@ internal static class ResourceUsageBuilder
                 continue;
             }
 
-            var size = UsageSize.Of(string.Concat(definition.Name, definition.Description, definition.InputSchemaJson));
+            // A tool reached only through run_code costs no context: its definition is never sent.
+            var inScripts = scriptOnly?.Contains(definition.Name) == true;
+            var size = inScripts
+                ? default
+                : UsageSize.Of(string.Concat(definition.Name, definition.Description, definition.InputSchemaJson));
             if (descriptor.Origin == ToolOrigin.Mcp)
             {
                 var server = descriptor.Source ?? descriptor.Group;
@@ -141,7 +148,7 @@ internal static class ResourceUsageBuilder
                 groups[group] = entries;
             }
 
-            entries.Add(new ToolUsageEntry(definition.Name, size));
+            entries.Add(new ToolUsageEntry(definition.Name, size, inScripts));
         }
 
         return ([.. groups.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => Group(pair.Key, pair.Value))],

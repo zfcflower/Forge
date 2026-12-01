@@ -96,6 +96,10 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public IStepChangeProbe? StepChanges { get; set; }
 
+    /// <summary>The working tree's changed files (handed to <c>AgentHostOptions.WorkingTree</c>), read around every call that
+    /// runs a command so the files it changed are pinned in the turn's evidence. Null = argument-named files only.</summary>
+    public Forge.Core.Agents.IWorkingTreeChanges? WorkingTreeChanges { get; set; }
+
     /// <summary>
     /// Whether completing a checklist step that changed code needs an approving review (<c>preferences.stepReviewRequired</c>),
     /// read on every attempt by the step gate. Null = on.
@@ -652,6 +656,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // row may name. The view cannot supply it: on the first turn of a runtime (a reopened tab, a fresh session) there
         // is no instance yet, and the first turn after a rebuild (a model, agent or step switch) has another one - either
         // way the identity proof never held, so those rows stayed positionless and read "—" on every replay.
+        // A host that is still starting decides where the work tools are offered: wait for it briefly, so the turn's first
+        // request is sent with the surface it will keep instead of switching (and breaking the prompt cache) mid-turn.
+        await WaitForScriptHostAsync(ct).ConfigureAwait(false);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
         var (baselineUsage, baselineStream) = agent.ReadCounters();
         // Set fresh on every turn, null included: an instance lives across turns, and a turn the caller did not number must
@@ -1556,6 +1563,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             {
                 listenedClient = client;
                 client.ToolsChanged += OnToolsChanged;
+                client.StatusChanged += OnHostStatusChanged;
             }
         }
 
@@ -1599,6 +1607,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             RefreshWebTools(host);
             RefreshPullRequestTools(host);
             RefreshMcpTools(host);
+            RefreshPlacement(host);
             ApplyCompaction(host);
             ApplyPendingGrants(host);
             if (subAgentsRestore is null)
@@ -1648,10 +1657,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// Hands the current sub-agent cap to the host when it differs from the one it last got, so an unchanged value never
-    /// touches the host. Caller holds <see cref="gate"/>.
-    /// </summary>
-    /// <summary>
     /// Pushes the current sub-agent cap into the live host now, not at the next turn: a cap raised while children are queued
     /// must start them at once. A session that has not built its host yet has nothing to update (the build reads the cap).
     /// </summary>
@@ -1666,6 +1671,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
+    /// <summary>
+    /// Hands the current sub-agent cap to the host when it differs from the one it last got, so an unchanged value never
+    /// touches the host. Caller holds <see cref="gate"/>.
+    /// </summary>
     private void ApplySubAgentLimits(AgentHost target)
     {
         var limits = CurrentSubAgentLimits();
@@ -1767,7 +1776,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         {
             var selected = mcpExposure.Select(
                 mcp.Manager.Tools,
-                mcp.ToolSearchLimit,
+                McpLimit(mcp),
                 Volatile.Read(ref mcpFocus),
                 out var truncated);
             var (builtIns, external) = target.AllTools;
@@ -1783,6 +1792,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
+    /// While scripts run and every MCP tool is reached only through them (<c>run_code</c> not switched off, no visible-tool
+    /// list narrowing the script surface), none is capped and no search tool is needed; otherwise a tool may be offered
+    /// directly, so the configured cap and its search tool apply as before.
+    /// </summary>
+    private int McpLimit(Composition.McpServices mcp) =>
+        ScriptsReachable && CurrentCodeMode().VisibleTools.Count == 0 ? 0 : mcp.ToolSearchLimit;
+
+    /// <summary>
     /// Appends the selected MCP tools and, while the limit hides some, the search tool that reaches them. A name already in
     /// <paramref name="into"/> (a plugin or web tool) wins over an MCP tool of the same name: the registry keys by name, so
     /// appending the second one would silently replace a tool the user installed with one a server happens to advertise.
@@ -1791,7 +1808,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         var selected = mcpExposure.Select(
             mcp.Manager.Tools,
-            mcp.ToolSearchLimit,
+            McpLimit(mcp),
             Volatile.Read(ref mcpFocus),
             out var truncated);
         if (selected.Count == 0 && !truncated)
@@ -2096,6 +2113,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // step gate there would diff and probe other sessions' changes.
                 Reviews = !gitToolsOn || (services.ReviewToolEnabled is { } reviewToolEnabled && !reviewToolEnabled()) ? null : services.Reviews,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
+                WorkingTree = services.WorkingTreeChanges,
                 StepGatesEnabled = services.StepReviewRequired,
                 PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,
@@ -2306,7 +2324,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         var (builtIns, external) = current.AllTools;
-        var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), [.. builtIns, .. external]);
+        var (groups, servers) = ResourceUsageBuilder.Tools(
+            ToolCatalog.Describe(services), [.. builtIns, .. external], Volatile.Read(ref publishedScriptOnly));
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
             Volatile.Read(ref builtLayers),
             Volatile.Read(ref orchestrationBreakdown),
@@ -2475,15 +2494,30 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
             foreach (var tool in tools)
             {
-                if (tool is McpToolAdapter { SideEffect: ToolSideEffect.ReadOnly })
+                if (tool is McpToolAdapter)
                 {
                     mcpTools.Add(tool);
                 }
             }
         }
 
+        // The read-only git tools a script may call; git_diff is not one of them, because pr_create's gate counts the diff
+        // the conversation read, and a script could read it and hand back a summary.
+        var gitReads = new List<ITool>();
+        if (services.Git is { } gitTools && gitToolsOn)
+        {
+            foreach (var tool in gitTools.All)
+            {
+                if (tool.SideEffect == ToolSideEffect.ReadOnly
+                    && !string.Equals(tool.Definition.Name, Forge.Workspace.GitTools.DiffName, StringComparison.Ordinal))
+                {
+                    gitReads.Add(tool);
+                }
+            }
+        }
+
         // The script surface is decided in one place, from the same sources this list is built from (see CodeModeTools).
-        var scriptTools = CodeModeTools.Collect(plugins, services.FileTools, web, mcpTools, ReservedScriptNames(web));
+        var scriptTools = CodeModeTools.Collect(plugins, services.FileTools, web, gitReads, mcpTools, ReservedScriptNames(web));
 
         // A script needs something to call: with nothing to fan out over, run_code would be a prompt line that can only
         // compute. Its own surface is not part of the loop's tools, only the proxy holds it.
@@ -2495,7 +2529,65 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         LogCodeModeSurface(scriptTools, surface);
-        return new ExternalTools(fixedTools, conditional, outside);
+        IReadOnlyList<ITool> candidates = surface is null ? [] : scriptTools;
+        var scriptOnly = ScriptOnlyNames(candidates);
+        Volatile.Write(ref scriptCandidates, candidates);
+        Volatile.Write(ref publishedScriptOnly, scriptOnly);
+        return new ExternalTools(fixedTools, conditional, outside) { ScriptOnly = scriptOnly };
+    }
+
+    /// <summary>The script candidates of the last collection (empty without <c>run_code</c>) and the script-only names it
+    /// published, so a turn can tell whether the visible-tool list or the host's state moved the placement since.</summary>
+    private IReadOnlyList<ITool> scriptCandidates = [];
+
+    private IReadOnlySet<string> publishedScriptOnly = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
+    /// admits, except <c>read</c> (it shows images and PDFs, and reading never depends on the JIT host). Empty while scripts
+    /// cannot run - the host starting, failed or absent, or run_code switched off - so the surface is then exactly the direct one.
+    /// </summary>
+    private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        if (!ScriptsReachable || candidates.Count == 0)
+        {
+            return names;
+        }
+
+        var settings = CurrentCodeMode();
+        foreach (var tool in candidates)
+        {
+            var name = tool.Definition.Name;
+            if (!string.Equals(name, ReadToolName, StringComparison.Ordinal) && settings.Allows(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
+    private const string ReadToolName = "read";
+
+    /// <summary>
+    /// Scripts can run (the extension host is connected) and the user has not switched <c>run_code</c> off: only then is a
+    /// tool offered in scripts alone. Every other state publishes the direct surface.
+    /// </summary>
+    private bool ScriptsReachable =>
+        services.HostClient is { Status: HostStatus.Running }
+        && !(services.DisabledTools is { } disabled && ToolCatalog.EffectiveDisabled(disabled()).Contains(ToolCatalog.RunCode));
+
+    /// <summary>
+    /// Republishes when the placement the current settings and host state call for differs from the published one (the
+    /// visible-tool list is read live, so a narrowed list moves a tool back to the direct surface on the next turn).
+    /// </summary>
+    private void RefreshPlacement(AgentHost target)
+    {
+        if (!ScriptOnlyNames(Volatile.Read(ref scriptCandidates)).SetEquals(Volatile.Read(ref publishedScriptOnly)))
+        {
+            target.ReplaceExternalTools(CollectExternalTools());
+        }
     }
 
     /// <summary>The last surface diagnostic written, so a republish that changes nothing stays silent.</summary>
@@ -2567,7 +2659,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>The four script dials of the <c>tools</c> section right now; the defaults when the runtime has no store.</summary>
+    /// <summary>The three script dials of the <c>tools</c> section right now; the defaults when the runtime has no store.</summary>
     private CodeModeSettings CurrentCodeMode() => services.CodeMode?.Invoke() ?? CodeModeSettings.Default;
 
     /// <summary>
@@ -2584,6 +2676,52 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         return new RunCodeProxyOptions { ExecutionProvider = () => CurrentCodeMode().ToExecution() };
     }
+
+    /// <summary>How long a turn waits for an extension host that is still starting (it is usually up in one to two seconds).</summary>
+    internal static readonly TimeSpan ScriptHostWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Returns once the extension host is not starting any more - running, failed or stopped - or after
+    /// <see cref="ScriptHostWait"/>; at once when there is no host or it is not starting. The turn goes on either way: a
+    /// host that is late leaves this turn on the direct surface, the way a missing one does.
+    /// </summary>
+    internal async Task WaitForScriptHostAsync(CancellationToken ct)
+    {
+        if (services.HostClient is not { } client || client.Status != HostStatus.Starting)
+        {
+            return;
+        }
+
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnStatus(HostStatus status, string? detail)
+        {
+            if (status != HostStatus.Starting)
+            {
+                settled.TrySetResult();
+            }
+        }
+
+        client.StatusChanged += OnStatus;
+        try
+        {
+            if (client.Status != HostStatus.Starting)
+            {
+                return;
+            }
+
+            await settled.Task.WaitAsync(ScriptHostWait, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
+        finally
+        {
+            client.StatusChanged -= OnStatus;
+        }
+    }
+
+    /// <summary>Connecting or losing the extension host moves the work tools between scripts and the direct surface.</summary>
+    private void OnHostStatusChanged(HostStatus status, string? detail) => OnToolsChanged();
 
     /// <summary>
     /// A plugin was registered or unregistered (or an approved extension went live): hand the new external tool surface to
@@ -2681,6 +2819,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         if (client is not null)
         {
             client.ToolsChanged -= OnToolsChanged;
+            client.StatusChanged -= OnHostStatusChanged;
         }
 
         // Releasing the runtime withdraws this session's approval cards; every waiting loop then sees a denial.

@@ -181,6 +181,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// session that investigates with scripts and one that investigates with typed calls look identical in a total.</summary>
     private int turnScriptCalls;
 
+    /// <summary>The tool calls this turn's scripts made. With scripts doing the work, <see cref="turnToolCalls"/> counts
+    /// the scripts, not the reads and edits inside them; this is the other half of the same total.</summary>
+    private int turnInnerCalls;
+
     /// <summary>Results the loop moved into an artifact this turn, and the characters it moved. Together with
     /// <see cref="turnResultChars"/> (what stayed inline) this is the only per-turn measurement of the problem the per-turn
     /// output budget exists for - the session totals in the usage popover cannot say whether one turn carried the weight.</summary>
@@ -1208,11 +1212,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    /// <summary>
-    /// Rebuilds one level of the agent hierarchy and then descends into it: a stored child session's id is the parent
-    /// link of its own children, and the children of this session hang under the main agent ("root"). Statuses come from
-    /// what the store holds; when it holds nothing conclusive the row says it ended without claiming a result.
-    /// </summary>
     /// <summary>
     /// The one replay sequence both a main session's open and a history sub-agent's open run: read the stored messages
     /// with their turn metrics and draw them, the dividers pairing their own rows inside the same pass. Returns the usage
@@ -2407,6 +2406,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref runningTools, 0);
         turnToolCalls = 0;
         Interlocked.Exchange(ref turnScriptCalls, 0);
+        Interlocked.Exchange(ref turnInnerCalls, 0);
         Interlocked.Exchange(ref turnResultChars, 0);
         Interlocked.Exchange(ref turnSpillCalls, 0);
         Interlocked.Exchange(ref turnSpilledChars, 0);
@@ -2947,6 +2947,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // its order.
                 coalescer.Enqueue(new StampedInterjection(interjected, Volatile.Read(ref turnCard)));
                 break;
+            case AgentInnerToolFinished inner:
+                // Counted here, on the event thread, like the other per-turn numbers; shown through the same FIFO as the
+                // script's start event, so the running row always exists by the time one of its calls arrives.
+                if (string.Equals(inner.AgentId, "root", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref turnInnerCalls);
+                }
+
+                coalescer.Enqueue(inner);
+                break;
             case AgentToolProgress progress:
                 // Not queued: a snapshot supersedes the one before it, the producer already throttles, and the UI reads the
                 // latest one on its own tick (see SessionWorkspace.Tools.cs).
@@ -3078,6 +3088,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 if (!string.Equals(started.AgentId, "root", StringComparison.Ordinal))
                 {
                     subAgentToolCalls.AddOrUpdate(started.AgentId, 1, static (_, count) => count + 1);
+                }
+
+                break;
+            case AgentInnerToolFinished inner:
+                // The running script's live list; a call whose row is gone (the turn ended) has nothing left to show it on.
+                if (liveTools.TryGetValue((inner.AgentId, inner.Call.Id), out var script))
+                {
+                    script.RecordInnerCall(inner.Inner);
                 }
 
                 break;
@@ -3517,7 +3535,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private void LogTurnToolUsage(int turn) =>
         AppLogs.Usage.ZLogInformation(
             $"turn tools session={SessionId} turn={turn} calls={turnToolCalls} "
-            + $"scripts={Volatile.Read(ref turnScriptCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
+            + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
             + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
             + $"artifact_reads={Volatile.Read(ref turnArtifactReads)}");
 

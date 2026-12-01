@@ -32,6 +32,12 @@ public sealed record AgentToolFinished(string AgentId, ToolCall Call, ToolResult
 /// that stream (the shell tool). Not persisted: the finished result carries the full output.
 /// </summary>
 public sealed record AgentToolProgress(string AgentId, ToolCall Call, string Tail) : AgentEvent(AgentId);
+
+/// <summary>
+/// One tool call a script made under <paramref name="Call"/> (a <c>run_code</c> call) has ended. Emitted between that
+/// call's started and finished events; not persisted - the script's own result carries the call ledger.
+/// </summary>
+public sealed record AgentInnerToolFinished(string AgentId, ToolCall Call, InnerToolCall Inner) : AgentEvent(AgentId);
 public sealed record AgentApprovalDenied(string AgentId, ToolCall Call) : AgentEvent(AgentId);
 public sealed record AgentCompacted(string AgentId, int TokensBefore, int TokensAfter) : AgentEvent(AgentId);
 /// <summary>Emitted by the parent when it spawns or resumes a child, before the child waits for a run slot.</summary>

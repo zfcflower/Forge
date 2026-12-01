@@ -34,15 +34,17 @@ internal static class CodeModeTools
         IReadOnlyList<ITool> pluginTools,
         IReadOnlyList<ITool> fileTools,
         IReadOnlyList<ITool> webTools,
+        IReadOnlyList<ITool> gitReadTools,
         IReadOnlyList<ITool> mcpTools,
         IReadOnlySet<string>? reservedNames = null)
     {
         ArgumentNullException.ThrowIfNull(pluginTools);
         ArgumentNullException.ThrowIfNull(fileTools);
         ArgumentNullException.ThrowIfNull(webTools);
+        ArgumentNullException.ThrowIfNull(gitReadTools);
         ArgumentNullException.ThrowIfNull(mcpTools);
 
-        var candidates = new List<ITool>(pluginTools.Count + fileTools.Count + webTools.Count + mcpTools.Count);
+        var candidates = new List<ITool>(pluginTools.Count + fileTools.Count + webTools.Count + gitReadTools.Count + mcpTools.Count);
         var names = new HashSet<string>(candidates.Capacity, StringComparer.Ordinal);
         foreach (var tool in pluginTools)
         {
@@ -52,20 +54,18 @@ internal static class CodeModeTools
             }
         }
 
-        AppendReadOnly(candidates, names, fileTools);
-        AppendReadOnly(candidates, names, webTools);
-        AppendReadOnly(candidates, names, mcpTools);
+        AppendAll(candidates, names, fileTools);
+        AppendAll(candidates, names, webTools);
+        AppendAll(candidates, names, gitReadTools);
+        AppendAll(candidates, names, mcpTools);
         return candidates;
     }
 
-    private static void AppendReadOnly(List<ITool> into, HashSet<string> names, IReadOnlyList<ITool> tools)
+    private static void AppendAll(List<ITool> into, HashSet<string> names, IReadOnlyList<ITool> tools)
     {
         foreach (var tool in tools)
         {
-            if (tool.SideEffect == ToolSideEffect.ReadOnly)
-            {
-                Add(into, names, tool);
-            }
+            Add(into, names, tool);
         }
     }
 

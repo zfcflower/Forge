@@ -12,10 +12,9 @@ namespace Forge.App.Agents;
 /// off is neither listed to a script nor callable by one.
 /// <para>
 /// The candidate set is the security boundary and lives in code (<see cref="SessionRuntime"/>, <see cref="CodeModeTools"/>):
-/// the plugin tools the extension host registered plus the read-only tools of the workspace, web and MCP families. Built-in
-/// write and execute tools (<c>write</c>, <c>edit</c>, <c>bash</c>, git and PR tools, extension authoring) are not in it.
-/// A script's inner call still goes through the session's approval path, so a plugin's own write or execute tool asks per
-/// call. The filters can only remove from the candidates.
+/// the plugin tools the extension host registered plus the file and shell tools, web, the read-only git tools (not
+/// <c>git_diff</c>) and MCP. The git and PR write tools and extension authoring are not in it. A script's inner call still
+/// goes through the session's approval path, exactly like a direct call. The filters can only remove from the candidates.
 /// </para>
 /// <para>
 /// Reads of <see cref="Tools"/> allocate a filtered list only when something is hidden; with a blank list and nothing

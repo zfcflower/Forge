@@ -1,0 +1,206 @@
+using Forge.Abstractions;
+using Forge.Core.Agents;
+using Forge.HostClient;
+using Xunit;
+using Sdk = Forge.Plugin.Sdk;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// <c>run_code</c> through the real client against <see cref="FakeExtensionHost"/>: the inner calls a script makes come back
+/// over the pipe and are resolved, held-checked and approved by the main program, so what the script can reach is decided
+/// here and not by what the host forwards.
+/// </summary>
+public sealed class RunCodeEndToEndTests : IDisposable
+{
+    private readonly string workspace = TempDirectories.Create("runcode-e2e");
+
+    public void Dispose() => TempDirectories.Delete(workspace);
+
+    [Fact]
+    public async Task A_scripts_inner_call_reaches_the_held_tool_and_its_answer_returns_to_the_script()
+    {
+        var echo = new RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+        string? seen = null;
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                var answer = await run.CallAsync("echo", """{"text":"hi"}""");
+                seen = answer.Content;
+                return new Sdk.CodeExecutionResult("done");
+            },
+            AllowAll);
+        await using (host)
+        await using (client)
+        {
+            var result = await RunAsync(client, new Registry(echo), held: new Registry(echo));
+
+            Assert.False(result.IsError);
+            Assert.Equal("done\n[calls] 1\necho · ok\n", result.Content);
+            Assert.Equal("""echo:{"text":"hi"}""", seen);
+            Assert.Equal(["""{"text":"hi"}"""], echo.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task A_forwarded_call_to_a_tool_the_agent_does_not_hold_never_runs()
+    {
+        var write = new RecordingTool("write", ToolSideEffect.Write, _ => "written");
+        Sdk.ToolResult? answer = null;
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                answer = await run.CallAsync("write", """{"path":"a.txt"}""");
+                return new Sdk.CodeExecutionResult("done");
+            },
+            AllowAll);
+        await using (host)
+        await using (client)
+        {
+            await RunAsync(client, new Registry(write), held: new Registry());
+
+            Assert.Empty(write.Calls);
+            Assert.NotNull(answer);
+            Assert.True(answer.IsError);
+            Assert.Equal("Unknown tool 'write'.", answer.Content);
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_script_still_names_every_call_it_made_and_how_each_ended()
+    {
+        var write = new RecordingTool("write", ToolSideEffect.Write, _ => "written");
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                await run.CallAsync("write", """{"path":"a.txt"}""");
+                await run.CallAsync("write", """{"path":"secret.txt"}""");
+                await run.CallAsync("bash", """{"command":"ls"}""");
+                return new Sdk.CodeExecutionResult("boom", IsError: true);
+            },
+            (request, _) => ValueTask.FromResult(
+                request.ArgumentsJson.Contains("secret", StringComparison.Ordinal)
+                    ? ApprovalDecision.Deny
+                    : ApprovalDecision.Allow));
+        var reported = new List<InnerToolCall>();
+        await using (host)
+        await using (client)
+        {
+            var result = await RunAsync(client, new Registry(write), held: new Registry(write), reported.Add);
+
+            Assert.True(result.IsError);
+            Assert.Equal(
+                "boom\n[calls] 3\n"
+                + "write · ok · a.txt\n"
+                + "write · denied · The main program denied 'write'.\n"
+                + "bash · refused · Unknown tool 'bash'.\n",
+                result.Content);
+            Assert.Equal(
+                [InnerCallOutcome.Ok, InnerCallOutcome.Denied, InnerCallOutcome.Refused],
+                reported.Select(call => call.Outcome));
+            Assert.Equal(["""{"path":"a.txt"}"""], write.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task A_scripts_whole_file_write_needs_a_read_first_and_only_writes_over_what_the_agent_saw_count_for_it()
+    {
+        File.WriteAllText(Path.Combine(workspace, "unread.txt"), "keep");
+        File.WriteAllText(Path.Combine(workspace, "target.txt"), "before");
+        File.WriteAllText(Path.Combine(workspace, "peeked.txt"), "seen by the script only");
+        File.WriteAllText(Path.Combine(workspace, "owned.txt"), "read by the agent");
+        var agentFiles = new AgentHost(new AgentHostOptions
+        {
+            Providers = static _ => throw new NotSupportedException("no turn runs"),
+            Tools = [],
+            Layers = new PromptLayers("system", null, null),
+        }).CreateRoot("session", workspace).FileVersions;
+        var direct = new ToolContext("session", workspace) { FileVersions = agentFiles };
+        await new Forge.IO.Tools.ReadTool().InvokeAsync(
+            new ToolCall("r1", "read", """{"path":"owned.txt"}"""), direct, CancellationToken.None);
+        var answers = new List<Sdk.ToolResult>();
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                answers.Add(await run.CallAsync("write", """{"path":"unread.txt","content":"lost"}"""));
+                answers.Add(await run.CallAsync("read", """{"path":"target.txt"}"""));
+                answers.Add(await run.CallAsync("write", """{"path":"target.txt","content":"after"}"""));
+                answers.Add(await run.CallAsync("read", """{"path":"peeked.txt"}"""));
+                answers.Add(await run.CallAsync("write", """{"path":"owned.txt","content":"rewritten"}"""));
+                return new Sdk.CodeExecutionResult("done");
+            },
+            AllowAll);
+        await using (host)
+        await using (client)
+        {
+            var tools = new Registry(new Forge.IO.Tools.ReadTool(), new Forge.IO.Tools.WriteTool());
+            await RunAsync(client, tools, held: tools, fileVersions: agentFiles);
+        }
+
+        Assert.True(answers[0].IsError, answers[0].Content);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(workspace, "unread.txt")));
+        Assert.False(answers[2].IsError, answers[2].Content);
+        Assert.Equal("after", File.ReadAllText(Path.Combine(workspace, "target.txt")));
+        Assert.False(answers[4].IsError, answers[4].Content);
+
+        // Back in the agent: a write over a file the agent had read is its own work; a file only the script read - whether
+        // the script then wrote it or not - still needs the agent's own read before a whole-file write.
+        var owned = await new Forge.IO.Tools.WriteTool().InvokeAsync(
+            new ToolCall("w1", "write", """{"path":"owned.txt","content":"again"}"""), direct, CancellationToken.None);
+        var target = await new Forge.IO.Tools.WriteTool().InvokeAsync(
+            new ToolCall("w2", "write", """{"path":"target.txt","content":"invented"}"""), direct, CancellationToken.None);
+        var peeked = await new Forge.IO.Tools.WriteTool().InvokeAsync(
+            new ToolCall("w3", "write", """{"path":"peeked.txt","content":"overwrite"}"""), direct, CancellationToken.None);
+        Assert.False(owned.IsError, owned.Content);
+        Assert.True(target.IsError, target.Content);
+        Assert.True(peeked.IsError, peeked.Content);
+        Assert.Equal("after", File.ReadAllText(Path.Combine(workspace, "target.txt")));
+        Assert.Equal("seen by the script only", File.ReadAllText(Path.Combine(workspace, "peeked.txt")));
+    }
+
+    private async Task<ToolResult> RunAsync(
+        ExtensionHostClient client,
+        IToolRegistry surface,
+        IToolRegistry held,
+        Action<InnerToolCall>? inner = null,
+        IFileVersionLedger? fileVersions = null)
+    {
+        var tool = client.CreateRunCodeTool(surface);
+        var context = new ToolContext("session", workspace) { Tools = held, InnerCalls = inner, FileVersions = fileVersions };
+        return await tool.InvokeAsync(
+            new ToolCall("call-1", "run_code", """{"code":"return 1;"}"""), context, CancellationToken.None);
+    }
+
+    private static ValueTask<ApprovalDecision> AllowAll(ApprovalRequest request, CancellationToken ct) =>
+        ValueTask.FromResult(ApprovalDecision.Allow);
+
+    internal sealed class RecordingTool(string name, ToolSideEffect sideEffect, Func<string, string> answer) : ITool
+    {
+        public List<string> Calls { get; } = [];
+
+        public ToolDefinition Definition { get; } = new(name, name, "{}");
+
+        public ToolSideEffect SideEffect { get; } = sideEffect;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            lock (Calls)
+            {
+                Calls.Add(call.ArgumentsJson);
+            }
+
+            return ValueTask.FromResult(new ToolResult(answer(call.ArgumentsJson)));
+        }
+    }
+
+    internal sealed class Registry(params ITool[] tools) : IToolRegistry
+    {
+        public IReadOnlyList<ITool> Tools { get; } = tools;
+
+        public bool TryGet(string name, out ITool tool)
+        {
+            tool = tools.FirstOrDefault(candidate => candidate.Definition.Name == name)!;
+            return tool is not null;
+        }
+    }
+}

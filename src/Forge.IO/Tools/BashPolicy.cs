@@ -161,15 +161,9 @@ internal static class BashPolicy
     }
 
     /// <summary>
-    /// True when a command runs a one-file C# app (<c>dotnet run --file x.cs</c>, <c>dotnet run x.cs</c>, <c>dotnet x.cs</c>, or the
-    /// <c>.cs</c> file itself): a program that can reach anything the user can, which no reading of the command line bounds. The
-    /// approval policy therefore asks once for the run (see <c>CallScope.OfCommand</c>). A project run (<c>--project</c>), a build
-    /// of the file and an argument after <c>--</c> that merely ends in <c>.cs</c> are not file apps.
-    /// </summary>
-    public static bool RunsFileApp(IReadOnlyList<ShellCommand> commands) => FileAppPath(commands) is not null;
-
-    /// <summary>
-    /// The <c>.cs</c> word of the first file-app run in <paramref name="commands"/> as it was written (empty when the run names no
+    /// The <c>.cs</c> word of the first file-app run (<c>dotnet run --file x.cs</c>, <c>dotnet run x.cs</c>, <c>dotnet x.cs</c>, or
+    /// the <c>.cs</c> file itself; a project run, a build of the file and an argument after <c>--</c> that merely ends in
+    /// <c>.cs</c> are not file apps) in <paramref name="commands"/> as it was written (empty when the run names no
     /// file the line can show, such as <c>./a.cs</c>, whose directory the analyzer drops), or null when none runs one. What follows
     /// a redirection or <c>--</c> belongs to the shell or to the app, not to dotnet.
     /// </summary>

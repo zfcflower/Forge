@@ -24,7 +24,8 @@ public sealed record AgentLoopServices(
     IReadOnlyList<string> SubAgentToolNames,
     Func<string, string?>? DynamicContext,
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
-    ITurnLedgerStore? TurnLedger = null);
+    ITurnLedgerStore? TurnLedger = null,
+    IWorkingTreeChanges? WorkingTree = null);
 
 /// <summary>
 /// Usage of the first model request an instance made in this process, with how its session's context began. It answers
@@ -312,7 +313,14 @@ public sealed class AgentLoop(AgentLoopServices services)
                 // that never returned (the turn was cancelled mid-run) pins nothing - its calls never happened.
                 if (ledger is not null)
                 {
-                    (ledger.Evidence ??= new TurnLedgerEvidence()).Collect(calls, execution.Results);
+                    var evidence = ledger.Evidence ??= new TurnLedgerEvidence();
+                    evidence.Collect(calls, execution.Results);
+
+                    // A script's reads and edits are the turn's own: the paths it touched are pinned like direct calls (see
+                    // EvidenceOf for what a script's calls contribute), and what a command changed on disk is pinned too.
+                    var (innerBlocks, innerResults) = InnerBlocks(EvidenceOf(execution.Log.Inner));
+                    evidence.Collect(innerBlocks, innerResults);
+                    evidence.AddChangedFiles(execution.Log.Changed);
                 }
                 await PersistAsync(instance, new ChatMessage(MessageRole.Tool, execution.Results), null, CancellationToken.None)
                     .ConfigureAwait(false);
@@ -330,7 +338,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 {
                     noEvidenceTurns = 0;
                 }
-                else if (IsNoEvidence(calls, previousCalls, execution.Results))
+                else if (IsNoEvidence(calls, previousCalls, execution.Results, execution.Log.Inner))
                 {
                     noEvidenceTurns++;
                     if (noEvidenceLimit > 0 && noEvidenceTurns >= noEvidenceLimit)
@@ -1285,11 +1293,35 @@ public sealed class AgentLoop(AgentLoopServices services)
     /// build failure says nothing about the question being asked, so those never count, and a single matching or successful
     /// call clears the streak.
     /// </summary>
-    private static bool IsNoEvidence(ToolCallBlock[] calls, ToolCallBlock[]? previous, ContentBlock[] results)
+    private static bool IsNoEvidence(
+        ToolCallBlock[] calls, ToolCallBlock[]? previous, ContentBlock[] results, (string Parent, InnerToolCall Call)[] inner)
     {
         if (previous is not null && SameBatch(calls, previous))
         {
             return true;
+        }
+
+        // A script's searches are the batch's searches: a script is replaced by the calls it made. A script that made none
+        // only computed, which is not a search that came back empty, so it stays and keeps the batch from counting.
+        if (inner.Length > 0 && calls.Length == results.Length)
+        {
+            var (innerBlocks, innerResults) = InnerBlocks([.. inner.Select(static entry => entry.Call)]);
+            var parents = inner.Select(static entry => entry.Parent).ToHashSet(StringComparer.Ordinal);
+            var keptCalls = new List<ToolCallBlock>(calls.Length + inner.Length);
+            var keptResults = new List<ContentBlock>(calls.Length + inner.Length);
+            for (var index = 0; index < calls.Length; index++)
+            {
+                if (!parents.Contains(calls[index].Id))
+                {
+                    keptCalls.Add(calls[index]);
+                    keptResults.Add(results[index]);
+                }
+            }
+
+            keptCalls.AddRange(innerBlocks);
+            keptResults.AddRange(innerResults);
+            calls = [.. keptCalls];
+            results = [.. keptResults];
         }
 
         if (calls.Length != results.Length)
@@ -1329,6 +1361,164 @@ public sealed class AgentLoop(AgentLoopServices services)
         return true;
     }
 
+    internal static string ScriptOnlyMessage(string name) =>
+        $"'{name}' is not a direct tool in this session: call it inside run_code - the built-in tools as one-line calls such as "
+        + "`await Edit(path, oldText, newText)`, `await Sh(command)`, `await Grep(pattern)`; any other tool as "
+        + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from `Tools.Describe(\"{name}\")`.";
+
+    /// <summary>
+    /// Whether a call can change files its arguments do not name: <c>bash</c>, and a script whose code reaches a command
+    /// (<c>Sh(...)</c> or a call to <c>bash</c>). A plain-text check of the script is enough: it decides only whether the
+    /// working tree is looked at, never what counts.
+    /// </summary>
+    private bool RunsCommands(ToolCall call) =>
+        services.WorkingTree is not null
+        && (string.Equals(call.Name, "bash", StringComparison.Ordinal)
+            || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
+                && (call.ArgumentsJson.Contains("Sh(", StringComparison.Ordinal)
+                    || call.ArgumentsJson.Contains("bash", StringComparison.Ordinal))));
+
+    /// <summary>Paths one <c>[changed]</c> block lists; the rest are counted.</summary>
+    internal const int MaxChangedListed = 50;
+
+    /// <summary>
+    /// The command's result with the files it changed appended as a <c>[changed]</c> block: the model learns what a build or a
+    /// one-file app wrote from the working tree, not from what the program chose to print.
+    /// </summary>
+    internal static ToolResult WithChangedFiles(ToolResult result, IReadOnlyList<string> changed)
+    {
+        if (changed.Count == 0)
+        {
+            return result;
+        }
+
+        var text = new System.Text.StringBuilder(32 + (Math.Min(changed.Count, MaxChangedListed) * 32));
+        text.Append("[changed] ").Append(changed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+        for (var index = 0; index < Math.Min(changed.Count, MaxChangedListed); index++)
+        {
+            text.Append(changed[index]).Append('\n');
+        }
+
+        if (changed.Count > MaxChangedListed)
+        {
+            text.Append("... ").Append((changed.Count - MaxChangedListed).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" more\n");
+        }
+
+        // Joined to the tool's own last text so the block reads as the end of the same output, not a separate result.
+        var blocks = result.Blocks;
+        if (blocks.Count > 0 && blocks[^1] is TextBlock last)
+        {
+            var separator = last.Text.Length > 0 && last.Text[^1] != '\n' ? "\n" : string.Empty;
+            return result with { Blocks = [.. blocks.Take(blocks.Count - 1), new TextBlock(last.Text + separator + text)] };
+        }
+
+        return result with { Blocks = [.. blocks, new TextBlock(text.ToString())] };
+    }
+
+    /// <summary>The working tree's changed files, or null when it cannot be read (not a repository, git failed, cancelled).</summary>
+    private async Task<IReadOnlyDictionary<string, FileVersion>?> SnapshotAsync(string workingDirectory, CancellationToken ct)
+    {
+        try
+        {
+            return await services.WorkingTree!.SnapshotAsync(workingDirectory, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>How many files one script may read before its reads count as a scan rather than as files the turn read.</summary>
+    internal const int ScanReadLimit = 10;
+
+    /// <summary>
+    /// The inner calls that are the turn's evidence. A call the main program denied or refused never ran, so it touched
+    /// nothing. A script that read more than <see cref="ScanReadLimit"/> files was scanning: its reads are left out, because
+    /// the model saw only what the script returned, and a turn keeps at most <see cref="TurnLedgerEvidence.MaxFiles"/> read
+    /// paths - a scan would fill them and push out the files the turn actually worked from. Its writes always count; the
+    /// paths it scanned stay in its own <c>[calls]</c> ledger in the history.
+    /// </summary>
+    private static InnerToolCall[] EvidenceOf((string Parent, InnerToolCall Call)[] inner)
+    {
+        var kept = new List<InnerToolCall>(inner.Length);
+        foreach (var script in inner.GroupBy(static entry => entry.Parent, StringComparer.Ordinal))
+        {
+            var ran = script.Select(static entry => entry.Call)
+                .Where(static call => call.Outcome is InnerCallOutcome.Ok or InnerCallOutcome.Failed)
+                .ToList();
+            var scanned = ran
+                .Where(static call => string.Equals(call.Name, "read", StringComparison.Ordinal))
+                .Sum(static call => TurnLedgerEvidence.ReadPaths(call.ArgumentsJson).Count) > ScanReadLimit;
+            kept.AddRange(scanned ? ran.Where(static call => !string.Equals(call.Name, "read", StringComparison.Ordinal)) : ran);
+        }
+
+        return [.. kept];
+    }
+
+    /// <summary>
+    /// What one tool batch learned besides its results: the inner calls of its scripts, each with the call that ran it, and
+    /// the files a command changed on disk. Written from whichever thread a call ends on.
+    /// </summary>
+    private sealed class BatchLog
+    {
+        private readonly List<(string Parent, InnerToolCall Call)> inner = [];
+        private readonly List<string> changed = [];
+
+        public (string Parent, InnerToolCall Call)[] Inner
+        {
+            get
+            {
+                lock (inner)
+                {
+                    return [.. inner];
+                }
+            }
+        }
+
+        public string[] Changed
+        {
+            get
+            {
+                lock (changed)
+                {
+                    return [.. changed];
+                }
+            }
+        }
+
+        public void AddInner(string parent, InnerToolCall call)
+        {
+            lock (inner)
+            {
+                inner.Add((parent, call));
+            }
+        }
+
+        public void AddChanged(IReadOnlyList<string> paths)
+        {
+            lock (changed)
+            {
+                changed.AddRange(paths);
+            }
+        }
+    }
+
+    /// <summary>A script's inner calls as the blocks a direct call would have left, paired by index.</summary>
+    private static (ToolCallBlock[] Calls, ContentBlock[] Results) InnerBlocks(InnerToolCall[] inner)
+    {
+        var blocks = new ToolCallBlock[inner.Length];
+        var results = new ContentBlock[inner.Length];
+        for (var index = 0; index < inner.Length; index++)
+        {
+            var id = "inner-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            blocks[index] = new ToolCallBlock(id, inner[index].Name, inner[index].ArgumentsJson);
+            results[index] = new ToolResultBlock(
+                id, inner[index].Content, IsError: inner[index].Outcome != InnerCallOutcome.Ok);
+        }
+
+        return (blocks, results);
+    }
+
     /// <summary>
     /// The read-only tools whose empty answer means "the question is unchanged". The names are Forge.IO's, and the loop only
     /// compares them: depending on Forge.IO from Forge.Core would point the module arrow the wrong way, so they are spelled
@@ -1353,7 +1543,7 @@ public sealed class AgentLoop(AgentLoopServices services)
 
     private static string ModelKey(ModelSettings model) => string.Concat(model.ProviderId, "\u001f", model.Model);
 
-    private async ValueTask<(ContentBlock[] Results, string? Steering)> ExecuteToolsAsync(
+    private async ValueTask<(ContentBlock[] Results, string? Steering, BatchLog Log)> ExecuteToolsAsync(
         AgentInstance instance,
         ToolSelection tools,
         ToolCallBlock[] calls,
@@ -1362,6 +1552,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         CancellationToken ct)
     {
         var results = new ContentBlock?[calls.Length];
+        var log = new BatchLog();
         var context = new ToolContext(instance.SessionId, instance.WorkingDirectory, instance.Depth)
         {
             AgentId = instance.Id,
@@ -1407,13 +1598,13 @@ public sealed class AgentLoop(AgentLoopServices services)
                 if (end == index)
                 {
                     results[index] = await RunOneAsync(
-                            instance, tools, calls[index], batchContext, allowance, sink, ct)
+                            instance, tools, calls[index], batchContext, allowance, log, sink, ct)
                         .ConfigureAwait(false);
                     index++;
                 }
                 else
                 {
-                    await RunBatchAsync(instance, tools, calls, results, index, end, batchContext, allowance, sink, ct)
+                    await RunBatchAsync(instance, tools, calls, results, index, end, batchContext, allowance, log, sink, ct)
                         .ConfigureAwait(false);
                     index = end;
                 }
@@ -1437,7 +1628,7 @@ public sealed class AgentLoop(AgentLoopServices services)
             throw;
         }
 
-        return (Complete(calls, results, "Cancelled."), steering);
+        return (Complete(calls, results, "Cancelled."), steering, log);
     }
 
     private async Task RunBatchAsync(
@@ -1449,6 +1640,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         int to,
         ToolContext context,
         int allowance,
+        BatchLog log,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1457,7 +1649,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 results,
                 from,
                 to,
-                call => RunOneAsync(instance, tools, call, context, allowance, sink, ct))
+                call => RunOneAsync(instance, tools, call, context, allowance, log, sink, ct))
             .ConfigureAwait(false);
 
         // The whole set has answered, each call into its own slot; only then does a cancelled turn end the run, so the tool
@@ -1515,6 +1707,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         ToolCallBlock block,
         ToolContext context,
         int allowance,
+        BatchLog log,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1523,6 +1716,13 @@ public sealed class AgentLoop(AgentLoopServices services)
         if (!registry.TryGet(call.Name, out var tool))
         {
             return new ToolResultBlock(call.Id, UnknownToolMessage(registry, call.Name), IsError: true);
+        }
+
+        // Held, but offered only inside scripts: the model built this call without the tool's definition, so it is not run -
+        // the answer is the way to make it.
+        if (registry.IsScriptOnly(call.Name))
+        {
+            return new ToolResultBlock(call.Id, ScriptOnlyMessage(call.Name), IsError: true);
         }
 
         var sideEffect = ToolRegistry.SideEffectOf(tool, call);
@@ -1570,8 +1770,23 @@ public sealed class AgentLoop(AgentLoopServices services)
             {
                 Progress = tail => sink.Emit(new AgentToolProgress(instance.Id, call, tail)),
                 OutOfWorkspaceAllowed = scope == ToolCallScope.OutsideWorkspace,
+                InnerCalls = innerCall =>
+                {
+                    log.AddInner(call.Id, innerCall);
+                    sink.Emit(new AgentInnerToolFinished(instance.Id, call, innerCall));
+                },
             };
+
+            // A command changes files no argument names (a build's generated file, a one-file app's rewrite): the working
+            // tree before and after it is the only record of what it touched.
+            var before = RunsCommands(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
             result = await tool.InvokeAsync(call, callContext, callSource.Token).ConfigureAwait(false);
+            if (before is not null && await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) is { } after)
+            {
+                var changed = WorkingTreeDiff.Changed(before, after);
+                log.AddChanged(changed);
+                result = WithChangedFiles(result, changed);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

@@ -92,3 +92,16 @@ jobs:
           size=$(stat -f%z "$exe" 2>/dev/null || stat -c%s "$exe")
           echo "$exe ($((size / 1048576)) MiB)"
           if [ "$size" -lt 10485760 ]; then echo "published executable is implausibly small: $size bytes"; exit 1; fi
+      # The extension side ships in <publish>/jit (Forge.App.csproj, PublishJitComponents): without it a published app
+      # has no plugins, terminal or run_code.
+      - name: Verify the published JIT components
+        shell: bash
+        run: |
+          dir=$(find src/Forge.App/bin/Release -type d -path '*publish/jit' | head -n 1)
+          if [ -z "$dir" ]; then echo 'publish produced no jit/ directory'; exit 1; fi
+          for name in Forge.ExtensionHost Forge.PluginWorker Forge.ScriptExecutor; do
+            for ext in dll runtimeconfig.json deps.json; do
+              if [ ! -f "$dir/$name.$ext" ]; then echo "missing $dir/$name.$ext"; exit 1; fi
+            done
+          done
+          echo "jit components present in $dir"

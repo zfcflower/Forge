@@ -62,6 +62,35 @@ public sealed class ResourceUsageTests
     }
 
     [Fact]
+    public void A_tool_reached_only_through_run_code_is_listed_but_costs_no_context()
+    {
+        var descriptors = new[]
+        {
+            new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("edit", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("gh__pr", ToolOrigin.Mcp, "github", "github", CanDisable: false),
+        };
+        ITool[] registered =
+        [
+            new FakeTool("read", new string('a', 36), "{}"),
+            new FakeTool("edit", new string('a', 36), "{}"),
+            new FakeTool("gh__pr", new string('b', 90), "{}"),
+        ];
+
+        var (groups, servers) = ResourceUsageBuilder.Tools(
+            descriptors, registered, new HashSet<string>(["edit", "gh__pr"], StringComparer.Ordinal));
+
+        var files = Assert.Single(groups, row => row.Group == ToolGroups.Files);
+        Assert.Equal(
+            [("edit", 0, true), ("read", 42, false)],
+            files.Entries.Select(entry => (entry.Name, entry.Size.Chars, entry.InScripts)));
+        Assert.Equal(42, files.Size.Chars);
+        var github = Assert.Single(servers);
+        Assert.Equal(1, github.Tools);
+        Assert.Equal(0, github.Size.Chars);
+    }
+
+    [Fact]
     public void Prompts_leave_out_the_sources_that_are_empty()
     {
         var layers = new PromptLayers("system text", null, "workspace rules");
