@@ -195,6 +195,11 @@ internal static class Program
             yield return scenario;
         }
 
+        foreach (var scenario in CodeModeScenarios.Create(fixtures))
+        {
+            yield return scenario;
+        }
+
         foreach (var scenario in CompactionScenarios.Create(fixtures))
         {
             yield return scenario;

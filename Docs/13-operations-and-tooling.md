@@ -44,12 +44,12 @@
 - 已有运行时覆盖（三 OS 矩阵里真跑，不是只构建）：`forge.db` 的 schema 与时间戳守卫、按会话 purge、`turn_metrics` 读写与缺表回退（各自拿临时 SQLite 文件）；git 变更探针、diff 覆盖率账本、remote 配置解析（临时真实仓库，真跑 `git`）；`bash` 命令门禁与执行队列（进程替身，不起真实 shell）；三个流式适配器的首字节到流末计时、取消与缓存字段降级（假 SSE 传输）；转录视图模型、轮次分隔线与回放种子；headless 下 `TranscriptStackPanel` 的 Extent、`ScrollIntoView` 与宽度变化。
 - **仍未产生运行时覆盖**：POSIX 进程归属、PTY 与终端、`ExtensionHost`/`PluginWorker` 的拉起、MCP 传输、编辑器，以及 AOT 产物里的行为；还有提示词来源变更的**信号侧**（真实 `FileSystemWatcher` 只测了路径筛选 `Relevant`，因为拉一下信号就要靠操作系统通知的时延）。这些没有测试宿主，靠人工冒烟与 AOT 发布冒烟兜底。
 - `publish-aot` 作业：三平台（windows / ubuntu / macos）矩阵，各自在自己平台上 `dotnet publish src/Forge.App -c Release`（不传 `-r`：`PublishAot` 隐含 `SelfContained`，RID 取宿主，不随 `-latest` 镜像换架构而漂），断言**本平台**产物存在且体积 >10 MB（AOT 分析器警告即错误）；`fail-fast: false`，一个平台红了不遮另两个。**不设体积上界**：宽带门禁的检出下限（按 2026-11-23 实测值算 8 MiB）盖不住真实回归，却带来源码不变时的重定基线义务，而 CI 装 `11.0.x`、`global.json` 钉 `11.0.100` 时还会因工具链换代误报；体积只按 §13.7 记录，不入门禁。
-- 三平台 AOT `publish` **只是冒烟**：产物在 runner 上就地丢弃，没有打包、签名、压缩或上传，也没有启动过任何一个平台的产物；“怎么把发布产物给用户”仍是 §13.7 与 `14-limitations.md` 记录的缺口（发布目录还不含三个 JIT 组件）。
+- 三平台 AOT `publish` **只是冒烟**：产物在 runner 上就地丢弃，没有打包、签名、压缩或上传，也没有启动过任何一个平台的产物；“怎么把发布产物给用户”仍是 §13.7 与 `14-limitations.md` 记录的缺口；作业另断言发布目录的 `jit/` 含三个 JIT 组件。
 - 测试纪律见 `AGENTS.md` §4 的入仓门槛，本文件不重复维护。当前代码**只提供一处测试接缝**：`Forge.App` 对 `Forge.App.Tests` 的 `InternalsVisibleTo`；没有 `FORGE_HOST_TEST_*` 环境变量，`ApprovalStoreOptions` 只有 `BusyTimeout` 与 `ImportLegacyJson` 两个产品开关，Debug 与 Release 行为一致。
 
 ## 13.6 基准
 
-- `tools/Forge.Bench`：无框架、无包，同一循环内交替测量基线与目标、取配对中位差（比值稳定，绝对值噪声可达 1.5–2×）。覆盖 read / write / copy / walk / grep / process / output / concurrency / ratelimit / usage / composer / transcript / ledger 场景，每个场景自带验收检查；每条场景族各自全通过为一次验收（`-- ledger` 等过滤跑法见 `Program.cs`，`transcript.*` 与 `composer.*` 需在独立进程里单跑——它们会初始化 Avalonia，与全量循环互斥）。
+- `tools/Forge.Bench`：无框架、无包，同一循环内交替测量基线与目标、取配对中位差（比值稳定，绝对值噪声可达 1.5–2×）。覆盖 read / write / copy / walk / grep / process / output / concurrency / ratelimit / usage / composer / transcript / ledger / codemode 场景，每个场景自带验收检查；每条场景族各自全通过为一次验收（`-- ledger` 等过滤跑法见 `Program.cs`，`transcript.*` 与 `composer.*` 需在独立进程里单跑——它们会初始化 Avalonia，与全量循环互斥）。
 - 典型实测（win-x64 32 逻辑核、Release）：
   - `read` 100 MiB 全读 59.8 ms（1.5–1.6 GB/s）；100 MiB 取 100 行 0.071 ms。
   - `write` 1 KiB 原子写 2.67 ms（差距全在 `fsync`）；1 MiB 原子写 4.34 ms（比 BCL 直写快 21%）。
@@ -57,8 +57,11 @@
   - 托管 `grep` 10k 文件 114 ms（命中）vs ripgrep 103–105 ms（慢 11–15%，命中数相同）。
   - `ProcessRunner` 100 MiB 子进程输出 69.8 ms（1.40 GB/s）、分配 1.39 MB、工作集增量 <6 MiB。
   - 限速器：0 字节/次、无争用 p50 <100 ns、8 线程共享一个桶时每次都授权。
+  - `codemode`（2026-12-02，全面 Code Mode 前后，同一场景文件分别在 HEAD worktree 与工作树上各跑两轮）：一次 `run_code` 带 50 个内层调用（真实命名管道）p50 2.251/2.269 → 2.312/2.363 ms（约 +3%，每个内层调用 +≈1.5 µs）、进程级分配 252 → 271 KB（每个内层调用 +≈370 B：账本条目、回调、每 run 读取账本视图与结尾账本文本）；一回合 20 个只读调用的批次 p50 0.114/0.113 → 0.112/0.117 ms（噪声内）、分配 35.5 → 37.6–38.4 KB（每调用 +≈120 B）。相对一次模型请求的秒级耗时可忽略。`codemode.tree-snapshot`（命令改动入证据的工作树快照，本仓 1,604 个跟踪文件、71 个改动文件）p50 34 ms、约 880 KB/次，每个命令调用两次。
 - 运行约定：`Forge.App` 必须通过 `FORGE_RUN=1` 启动，运行输出统一到 `artifacts/run/`；运行测试的 shell 禁止设置 `FORGE_RUN`；遇到 `MSB3027`/`MSB3026` 先检查 `Forge.App`、`testhost`、`ExtensionHost` 是否占用文件，确认孤儿进程后再清理，用户正在运行的进程报告阻塞而不是擅自结束；不通过切换输出目录掩盖文件锁。Forge 崩溃或被强杀后，Host、语言服务器与 MCP 服务器由 OS 回收（`KillOnParentExit`，Windows 上连带 Host 的 Worker 与终端树），只有优雅退出路径由主程序自己收尾；`testhost` 与用户自己启动的进程仍是孤儿的主要来源。
 - **Avalonia 构建统计任务**：Avalonia 12.2.0 带来的 `Avalonia.BuildServices` 12.0.0 在每次非设计时构建前跑 `AvaloniaStats`（`BeforeTargets=CoreCompile`，`ContinueOnError`），会打印 “Avalonia Trial requires telemetry…” 并向 Avalonia 上报构建记录（11.3.2 时代同一个任务已在跑，只是提示文案不同）。`AVALONIA_TELEMETRY_OPTOUT=1` 能关掉上报，但**只在机器上没有付费/试用许可证时生效**（包的 README：Trial 与 Community 许可证不允许退出，本机登了 Avalonia 账号、带 Trial 票，实测该变量无效）；CI 里没有许可证，所以 `.github/workflows/ci.yml` 已在 workflow 级设了它。那行提示是 Normal 重要级的 MSBuild 消息，本地要不见它只能用 `-v:q`，或者拿到付费许可证。构建结果不受影响（Debug/Release/AOT 均 0 警告）。
+
+- `tools/Forge.Eval`：无头评测器，用真实会话运行时（`SessionRuntime`、用户已配置的模型提供方、Extension Host）在本仓 HEAD 的共享克隆上跑 10 个可机械判定的任务（单点改动、跨文件改名、搜索后过滤、改后构建、整树统计），每个任务在“全面 Code Mode”与“全部直出（无宿主）”两种形态下各跑若干遍；会话与宿主数据写到临时目录，不碰用户的 `forge.db`。结果写 `artifacts/eval/<时间戳>/`（`runs.jsonl`、每次运行的工具日志、`summary.md`）。`dotnet run --project tools/Forge.Eval -c Release -- [--provider P] [--model M] [--thinking high] [--modes full,direct] [--reps 3] [--tasks T1,T2]`。会产生真实的模型费用。
 
 ## 13.7 发布形态
 
@@ -75,7 +78,7 @@
 - 整块可裁的最大项是 `TextMateSharp.Grammars` 6.38 MiB 嵌入式语法资源（`RegistryOptions` 按语言名取用）；更小的整块候选是 `Avalonia.Themes.Fluent` 1.27、`System.Text.Encoding.CodePages` 0.65 MiB。这些都属产品行为变更（部分语言失去高亮 / 主题换掉 / 旧字符集网页与 Windows 控制台输出解码失效），未做；`Avalonia.Fonts.Inter` 1.79 MiB 已于 2026-11-29 **整块裁掉**（移除内嵌字体，字体契约见 `forge-app` 字体段，移除后的实测体积见上条首项）；方法体、CoreLib、Avalonia 主体不是靠开关或删引用能减的。
 - **不采用 ILLink substitution**（`ILLink.Substitutions.xml` + `<IlcArg Include="--substitution:…" />` 把三方方法体换成常量，推进死代码消除）：本仓依赖闭包里没有同形的链条。文章点掉的是 `Microsoft.Diagnostics.Runtime` 构造函数里由运行时字符串比较锚定的 `Azure.Identity` 链；本仓没有身份/诊断类重依赖，OS 条件分支（`Avalonia.Desktop` 的 X11/macOS 后端）已被 ILC 按 RID 折掉——mstat 里 `Avalonia.X11` 仅 1.3 KiB、`Avalonia.Native` 0.19 MiB。代价侧：它钉死三方的私有签名，签名不变而语义变了会**静默**改变三方行为，且被折叠掉的分支按定义不在任何测试路径上，过不了 §4 的入仓门槛。重新评估的前提是 mstat 先指出一个具体类型。
 - **扩展侧要求用户已安装 .NET 11 运行时**（`net11.0`；`global.json` 固定 SDK `11.0.100`）：在 JIT 侧跑的是三个进程——常驻的 `Forge.ExtensionHost`（每应用 1 个）、`Forge.PluginWorker`（每插件 1 个）、`Forge.ScriptExecutor`（每次 `code.execute` 1 个，一次性）；主程序不需要运行时。Host 的 `--dotnet` 指定拉起 `.dll` 形态 Worker/执行器的运行时（默认是跑 Host 的那个），`Forge.HostClient` 的 `RuntimePath` 置空时直接执行 apphost 可执行文件——所以“随包私有运行时”（`<install>/runtime/dotnet.exe`）不需要改代码，只需把这两处指过去。
-- **AOT 发布产物不含这三个 JIT 组件**（实测 `dotnet publish src/Forge.App -c Release` 的输出只有 `Forge.App.exe`、原生库、`.pdb` 与 `Assets/`；`Forge.App.csproj` 只以构建顺序引用它们，`ReferenceOutputAssembly=false`，所以 `dotnet build`/`dotnet run --project src/Forge.App` 会一并构建、仓内布局总能找到，发布输出却不复制它们；找不到时日志写一行 `extension host unavailable: <原因>`）。`JitHostLayout` 只按 `FORGE_JIT_DIR` 与仓内构建布局（`src/<asm>/bin/<cfg>/net11.0`、`artifacts/publish/<asm>/<cfg>`、`publish/<asm>/<cfg>`）定位它们，仓库里也没有发布它们的脚本或 CI 步骤——把 publish 目录原样发给用户时宿主起不来（`diag.jitHostMissing`），终端、插件、`run_code` 全部不可用。
+- **JIT 组件随发布进 `<publish>/jit`**：`Forge.App.csproj` 的 `PublishJitComponents` 在 `Publish` 之后把三者框架依赖地依次发布进该目录（可移植发布：按 RID 发布需要各自再 restore，会与主程序的 restore 争同一个 `obj/` 资产文件而偶发 NETSDK1047），随后删掉其他平台的 `runtimes/<rid>` 目录，只留本平台原生 SQLite（win-x64 实测约 22 MiB，其中 `.pdb` 0.5 MiB；不删会多出约 33 个 RID、52 MiB）。`JitHostLayout` 先认 `FORGE_JIT_DIR`，再认应用目录下的 `jit/`，最后是仓内构建布局（`src/<asm>/bin/<cfg>/net11.0`、`artifacts/publish/<asm>/<cfg>`、`publish/<asm>/<cfg>`）；更新包是发布目录的归档，因此同带 `jit/`。找不到时日志写一行 `extension host unavailable: <原因>`（`diag.jitHostMissing`），终端、插件、`run_code` 不可用。
 - 实测对照（本机 win-x64、同一提交、剔除 `.pdb`）：Native AOT 主程序目录 **94 MiB**、启动到窗口 **171 ms**；同一提交 `-p:PublishAot=false --self-contained` 的 JIT 版 **141 MiB**、**874 ms**（3 次中位）；框架依赖 JIT **58 MiB**。私有运行时单份（`Microsoft.NETCore.App` 共享框架）约 **75 MiB**，上面 105 MiB 的 JIT 目录 gzip 后 **44 MiB**。因此“反正要带运行时”时 AOT 不再省体积（94 + 75 > 141，本体反而大 ~28 MiB），它的收益是启动、内存、不可变边界与主程序不随用户机器 .NET 版本漂移。
 - 原生库不能静态链接，“单文件”不成立。
 

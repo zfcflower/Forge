@@ -255,14 +255,11 @@ internal sealed class AppPreferences : ObservableObject
     public const string DefaultProjectsCloneDirectory = "";
 
     // Wave W14 registers the `run_code` script surface: how many inner tool calls one script keeps in flight, the character
-    // limit of the result the model gets back, the character limit of one Tools.Call result inside the script, and the
-    // tools a script may name (blank means every read-only candidate).
+    // limit of one Tools.Call result inside the script, and the tools a script may name (blank means every candidate). The
+    // script's own result has no dial: the loop's spill bounds what enters the conversation, like any other tool's.
     public const int MinCodeScriptMaxConcurrentCalls = 1;
     public const int MaxCodeScriptMaxConcurrentCalls = 32;
     public const int DefaultCodeScriptMaxConcurrentCalls = 8;
-    public const int MinCodeScriptResultChars = 1000;
-    public const int MaxCodeScriptResultChars = 400000;
-    public const int DefaultCodeScriptResultChars = 40000;
     public const int MinCodeScriptInnerResultChars = 500;
     public const int MaxCodeScriptInnerResultChars = 400000;
     public const int DefaultCodeScriptInnerResultChars = 20000;
@@ -357,7 +354,6 @@ internal sealed class AppPreferences : ObservableObject
     private string chatMermaidDiagramTypes = DefaultChatMermaidDiagramTypes;
     private string projectsCloneDirectory = DefaultProjectsCloneDirectory;
     private int codeScriptMaxConcurrentCalls = DefaultCodeScriptMaxConcurrentCalls;
-    private int codeScriptResultChars = DefaultCodeScriptResultChars;
     private int codeScriptInnerResultChars = DefaultCodeScriptInnerResultChars;
     private string codeScriptTools = DefaultCodeScriptTools;
     private IReadOnlyList<string> modelsHidden = [];
@@ -924,13 +920,6 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref codeScriptMaxConcurrentCalls, Math.Clamp(value, MinCodeScriptMaxConcurrentCalls, MaxCodeScriptMaxConcurrentCalls));
     }
 
-    /// <summary>Characters of the result <c>run_code</c> hands back to the model (wave W14). Clamped to [<see cref="MinCodeScriptResultChars"/>, <see cref="MaxCodeScriptResultChars"/>].</summary>
-    public int CodeScriptResultChars
-    {
-        get => codeScriptResultChars;
-        set => Set(ref codeScriptResultChars, Math.Clamp(value, MinCodeScriptResultChars, MaxCodeScriptResultChars));
-    }
-
     /// <summary>Characters of one <c>Tools.Call</c> result inside a script (wave W14). Clamped to [<see cref="MinCodeScriptInnerResultChars"/>, <see cref="MaxCodeScriptInnerResultChars"/>].</summary>
     public int CodeScriptInnerResultChars
     {
@@ -1143,9 +1132,6 @@ internal sealed class AppPreferences : ObservableObject
         codeScriptMaxConcurrentCalls = section.CodeScriptMaxConcurrentCalls is { } codeScriptMaxConcurrentCallsLoaded
             ? Math.Clamp(codeScriptMaxConcurrentCallsLoaded, MinCodeScriptMaxConcurrentCalls, MaxCodeScriptMaxConcurrentCalls)
             : DefaultCodeScriptMaxConcurrentCalls;
-        codeScriptResultChars = section.CodeScriptResultChars is { } codeScriptResultCharsLoaded
-            ? Math.Clamp(codeScriptResultCharsLoaded, MinCodeScriptResultChars, MaxCodeScriptResultChars)
-            : DefaultCodeScriptResultChars;
         codeScriptInnerResultChars = section.CodeScriptInnerResultChars is { } codeScriptInnerResultCharsLoaded
             ? Math.Clamp(codeScriptInnerResultCharsLoaded, MinCodeScriptInnerResultChars, MaxCodeScriptInnerResultChars)
             : DefaultCodeScriptInnerResultChars;
@@ -1246,7 +1232,6 @@ internal sealed class AppPreferences : ObservableObject
             ChatMermaidDiagramTypes = chatMermaidDiagramTypes,
             ProjectsCloneDirectory = projectsCloneDirectory,
             CodeScriptMaxConcurrentCalls = codeScriptMaxConcurrentCalls,
-            CodeScriptResultChars = codeScriptResultChars,
             CodeScriptInnerResultChars = codeScriptInnerResultChars,
             CodeScriptTools = codeScriptTools,
             ModelsHidden = modelsHidden.Count == 0 ? null : [.. modelsHidden],
@@ -1784,9 +1769,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("codeScriptMaxConcurrentCalls")]
     public int? CodeScriptMaxConcurrentCalls { get; set; }
-
-    [JsonPropertyName("codeScriptResultChars")]
-    public int? CodeScriptResultChars { get; set; }
 
     [JsonPropertyName("codeScriptInnerResultChars")]
     public int? CodeScriptInnerResultChars { get; set; }

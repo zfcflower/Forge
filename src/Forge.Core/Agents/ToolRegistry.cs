@@ -18,6 +18,12 @@ public sealed class ToolRegistry : IToolRegistry
 {
     private readonly Dictionary<string, ITool> byName;
     private readonly ITool[] hidden;
+    private IReadOnlySet<string> scriptOnly = EmptyNames;
+
+    /// <summary>The name of the script tool, the one entry a script-only tool is offered through.</summary>
+    public const string ScriptToolName = "run_code";
+
+    private static readonly IReadOnlySet<string> EmptyNames = new HashSet<string>(StringComparer.Ordinal);
 
     public ToolRegistry(IEnumerable<ITool> tools)
         : this(tools, preserveOrder: false)
@@ -85,6 +91,13 @@ public sealed class ToolRegistry : IToolRegistry
         tool is IToolSideEffectResolver resolver ? resolver.Resolve(call) : tool.SideEffect;
 
     public bool TryGet(string name, out ITool tool) => byName.TryGetValue(name, out tool!);
+
+    /// <summary>
+    /// True when this agent holds <paramref name="name"/> but is offered it only inside <c>run_code</c>: it resolves (a script's
+    /// inner call is held-checked against this registry) and is not in <see cref="Definitions"/>. The loop answers a direct
+    /// call of such a tool with the way to make it, rather than running a call the model built without the tool's definition.
+    /// </summary>
+    public bool IsScriptOnly(string name) => scriptOnly.Contains(name);
 
     /// <summary>
     /// Tools visible to one agent: its definition's allow-list (null means everything) minus the sub-agent
@@ -155,7 +168,45 @@ public sealed class ToolRegistry : IToolRegistry
             }
         }
 
-        return new ToolRegistry(selected, hidden, preserveOrder: true);
+        return Place(selected);
+    }
+
+    /// <summary>
+    /// The registry one agent gets from the tools it holds: when it holds <c>run_code</c>, the published script-only tools it
+    /// holds are callable but not offered (they are reached through scripts); otherwise every held tool is offered. Holding
+    /// is never changed here - only what the model is shown - so the agent's allow-list stays the one boundary.
+    /// </summary>
+    private ToolRegistry Place(List<ITool> selected)
+    {
+        if (scriptOnly.Count == 0 || !selected.Exists(static tool => tool.Definition.Name == ScriptToolName))
+        {
+            return new ToolRegistry(selected, hidden, preserveOrder: true);
+        }
+
+        var offered = new List<ITool>(selected.Count);
+        var inScripts = new List<ITool>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in selected)
+        {
+            if (scriptOnly.Contains(tool.Definition.Name))
+            {
+                inScripts.Add(tool);
+                names.Add(tool.Definition.Name);
+            }
+            else
+            {
+                offered.Add(tool);
+            }
+        }
+
+        return new ToolRegistry(offered, [.. hidden, .. inScripts], preserveOrder: true) { scriptOnly = names };
+    }
+
+    /// <summary>The published registry with the names an agent holding <c>run_code</c> reaches only through scripts.</summary>
+    internal ToolRegistry WithScriptOnly(IReadOnlySet<string> names)
+    {
+        scriptOnly = names;
+        return this;
     }
 
     /// <summary>The retrieval tools the loop names in its own notes; every allow-list keeps them (read-only, bounded).</summary>
@@ -194,6 +245,13 @@ public sealed class ToolRegistry : IToolRegistry
 /// </summary>
 public sealed record ExternalTools(IReadOnlyList<ITool> Fixed, IReadOnlyList<ITool> Conditional, IReadOnlyList<ITool> Outside)
 {
+    /// <summary>
+    /// Names an agent holding <c>run_code</c> is offered only inside scripts (empty: every held tool is offered directly). The
+    /// host decides it - empty whenever scripts cannot run - and the surface applies it per agent in
+    /// <see cref="ToolRegistry.Select"/>.
+    /// </summary>
+    public IReadOnlySet<string> ScriptOnly { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
     /// <summary>Every tool, the groups one after the other.</summary>
     public IReadOnlyList<ITool> All => [.. Fixed, .. Conditional, .. Outside];
 }
@@ -223,6 +281,7 @@ public sealed class ToolSurface
     private ITool[] externalFixed = [];
     private ITool[] externalConditional = [];
     private ITool[] externalOther = [];
+    private IReadOnlySet<string> scriptOnly = new HashSet<string>(StringComparer.Ordinal);
     private HashSet<string> disabled = new(StringComparer.Ordinal);
 
     /// <param name="builtIns">The tools the model is offered.</param>
@@ -283,11 +342,11 @@ public sealed class ToolSurface
     /// </summary>
     public void ReplaceExternal(IEnumerable<ITool> tools) => ReplaceExternal([], tools, []);
 
-    /// <summary>Publishes a new external tool set split into its three segments.</summary>
+    /// <summary>Publishes a new external tool set split into its three segments, with the names it offers in scripts alone.</summary>
     public void ReplaceExternal(ExternalTools tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
-        ReplaceExternal(tools.Fixed, tools.Conditional, tools.Outside);
+        Replace(tools.Fixed, tools.Conditional, tools.Outside, tools.ScriptOnly);
     }
 
     /// <summary>
@@ -296,7 +355,16 @@ public sealed class ToolSurface
     /// <paramref name="externalTools"/> come from outside the product (plugins, MCP). The last two segments are sorted by name:
     /// they are assembled from data, so only their set is meaningful.
     /// </summary>
-    public void ReplaceExternal(IEnumerable<ITool> fixedTools, IEnumerable<ITool> conditionalTools, IEnumerable<ITool> externalTools)
+    public void ReplaceExternal(IEnumerable<ITool> fixedTools, IEnumerable<ITool> conditionalTools, IEnumerable<ITool> externalTools) =>
+        Replace(fixedTools, conditionalTools, externalTools, scriptOnlyNames: null);
+
+    /// <summary>The segments and the script-only names are published under one lock, so two concurrent replacements can never
+    /// leave one's tools live with the other's placement.</summary>
+    private void Replace(
+        IEnumerable<ITool> fixedTools,
+        IEnumerable<ITool> conditionalTools,
+        IEnumerable<ITool> externalTools,
+        IReadOnlySet<string>? scriptOnlyNames)
     {
         ArgumentNullException.ThrowIfNull(fixedTools);
         ArgumentNullException.ThrowIfNull(conditionalTools);
@@ -306,6 +374,11 @@ public sealed class ToolSurface
         var third = Filter(externalTools);
         lock (publishGate)
         {
+            if (scriptOnlyNames is not null)
+            {
+                scriptOnly = scriptOnlyNames;
+            }
+
             externalFixed = first;
             externalConditional = second;
             externalOther = third;
@@ -356,7 +429,9 @@ public sealed class ToolSurface
         AddEnabled(merged, sortedByName: false, builtIns.Tools, externalFixed);
         AddEnabled(merged, sortedByName: true, externalConditional);
         AddEnabled(merged, sortedByName: true, externalOther);
-        Volatile.Write(ref current, new ToolSet(unchecked(current.Version + 1), new ToolRegistry(merged, hidden, preserveOrder: true)));
+        Volatile.Write(
+            ref current,
+            new ToolSet(unchecked(current.Version + 1), new ToolRegistry(merged, hidden, preserveOrder: true).WithScriptOnly(scriptOnly)));
     }
 
     /// <summary>

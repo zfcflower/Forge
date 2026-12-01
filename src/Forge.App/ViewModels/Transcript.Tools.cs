@@ -402,14 +402,25 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
             case nameof(LiveToolViewModel.HasTail):
                 RaiseLiveText();
                 break;
+            case nameof(LiveToolViewModel.InnerCalls):
+                OnPropertyChanged(nameof(LiveCalls));
+                OnPropertyChanged(nameof(HasLiveCalls));
+                break;
             case nameof(LiveToolViewModel.ElapsedText):
                 OnPropertyChanged(nameof(LiveElapsedText));
                 break;
         }
     }
 
+    /// <summary>The running script's tool calls so far; empty once it returned (the result's ledger takes over).</summary>
+    public IReadOnlyList<ScriptCallRow> LiveCalls => live is { IsRunning: true } running ? running.InnerCalls : [];
+
+    public bool HasLiveCalls => LiveCalls.Count > 0;
+
     private void RaiseLiveText()
     {
+        OnPropertyChanged(nameof(LiveCalls));
+        OnPropertyChanged(nameof(HasLiveCalls));
         OnPropertyChanged(nameof(HasLiveOutput));
         OnPropertyChanged(nameof(LiveOutputText));
         OnPropertyChanged(nameof(LiveElapsedText));
@@ -417,6 +428,92 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     }
 
     // ---------------------------------------------------------------- result
+
+    private ScriptReport? report;
+
+    /// <summary>A <c>run_code</c> call: its arguments are shown as the script, not as JSON.</summary>
+    public bool IsScript => string.Equals(Name, "run_code", StringComparison.Ordinal);
+
+    public bool IsPlainArguments => !IsScript;
+
+    /// <summary>The script's C# as written (the <c>code</c> argument unescaped); empty for any other tool.</summary>
+    public string ScriptCode => IsScript ? CodeOf(Arguments) : string.Empty;
+
+    private static string CodeOf(string argumentsJson)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("code", out var code)
+                && code.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? code.GetString() ?? string.Empty
+                    : argumentsJson;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return argumentsJson;
+        }
+    }
+
+    /// <summary>The result split into the tool's own text and the harness's <c>[calls]</c> / <c>[changed]</c> blocks.</summary>
+    private ScriptReport Report => report ??= ScriptReport.Parse(ResultDisplay ?? string.Empty);
+
+    /// <summary>Whether the result carries a calls ledger or a changed-files block, shown as rows instead of raw text.</summary>
+    public bool HasReport => hasResult && Report.HasBlocks;
+
+    public bool IsPlainResult => hasResult && !Report.HasBlocks;
+
+    public string ReportBody => Report.Body;
+
+    public bool HasReportBody => HasReport && Report.Body.Length > 0;
+
+    public IReadOnlyList<ScriptCallRow> ReportCalls => Report.Calls;
+
+    public bool HasReportCalls => Report.CallsTotal > 0;
+
+    /// <summary>The ledger's head line: how many calls, then how many of the listed ones ended each way (successes first),
+    /// then how many the ledger only counted - its outcomes are unknown, so the parts always add up to the total.</summary>
+    public string ReportCallsSummary
+    {
+        get
+        {
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            var text = new System.Text.StringBuilder(Report.CallsTotal.ToString(culture));
+            foreach (var group in Report.Calls.GroupBy(static call => call.Outcome).OrderBy(static group => group.Key == "ok" ? 0 : 1))
+            {
+                text.Append(" · ").Append(group.Count().ToString(culture)).Append(' ').Append(group.Key);
+            }
+
+            if (Report.CallsTotal > Report.Calls.Count)
+            {
+                text.Append(" · ").Append((Report.CallsTotal - Report.Calls.Count).ToString(culture)).Append(" more");
+            }
+
+            return text.ToString();
+        }
+    }
+
+    public IReadOnlyList<string> ReportChanged => Report.Changed;
+
+    public bool HasReportChanged => Report.ChangedTotal > 0;
+
+    public string ReportChangedCount => Report.ChangedTotal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private void RaiseReport()
+    {
+        report = null;
+        OnPropertyChanged(nameof(HasReport));
+        OnPropertyChanged(nameof(IsPlainResult));
+        OnPropertyChanged(nameof(ReportBody));
+        OnPropertyChanged(nameof(HasReportBody));
+        OnPropertyChanged(nameof(ReportCalls));
+        OnPropertyChanged(nameof(HasReportCalls));
+        OnPropertyChanged(nameof(ReportCallsSummary));
+        OnPropertyChanged(nameof(ReportChanged));
+        OnPropertyChanged(nameof(HasReportChanged));
+        OnPropertyChanged(nameof(ReportChangedCount));
+    }
 
     public void Complete(ToolResult toolResult)
     {
@@ -467,6 +564,8 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         OnPropertyChanged(nameof(HasResultNote));
         OnPropertyChanged(nameof(CanExpandResult));
         OnPropertyChanged(nameof(HasResult));
+        RaiseReport();
+        RaiseLiveText();
         RaiseQuestionCard();
     }
 
@@ -540,6 +639,10 @@ internal sealed class LiveToolViewModel : NotifyingObject
 
     /// <summary>The trimmed snapshot the tail block renders; recut in <see cref="Tick"/>, never on the producer thread.</summary>
     private string shownTail = string.Empty;
+
+    private readonly List<ScriptCallRow> innerCalls = [];
+
+    private IReadOnlyList<ScriptCallRow> shownInnerCalls = [];
 
     private DateTimeOffset clockAt;
     private bool isRunning = true;
@@ -654,6 +757,19 @@ internal sealed class LiveToolViewModel : NotifyingObject
     /// <summary>Tool's output thread: publish the newest snapshot. Dropping an intermediate one is free - it is a snapshot.</summary>
     public void RecordTail(string snapshot) => Volatile.Write(ref tail, snapshot ?? string.Empty);
 
+    /// <summary>One tool call the running script made has ended; any thread. Shown on the next refresh, like the tail.</summary>
+    public void RecordInnerCall(InnerToolCall call)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        lock (innerCalls)
+        {
+            innerCalls.Add(ScriptCallRow.From(call));
+        }
+    }
+
+    /// <summary>The script's tool calls so far, in the order they ended; UI thread.</summary>
+    public IReadOnlyList<ScriptCallRow> InnerCalls => shownInnerCalls;
+
     /// <summary>
     /// UI thread, once per session clock tick: refresh the elapsed reading and then the tail. The elapsed reading belongs to
     /// the clock alone - the inspector's own interval re-cuts the tail and never touches it, so "how often the list refreshes"
@@ -681,6 +797,15 @@ internal sealed class LiveToolViewModel : NotifyingObject
         if (!isRunning)
         {
             return;
+        }
+
+        lock (innerCalls)
+        {
+            if (innerCalls.Count != shownInnerCalls.Count)
+            {
+                shownInnerCalls = [.. innerCalls];
+                OnPropertyChanged(nameof(InnerCalls));
+            }
         }
 
         var snapshot = Volatile.Read(ref tail);

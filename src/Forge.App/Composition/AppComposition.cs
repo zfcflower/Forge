@@ -767,6 +767,9 @@ internal sealed class AppComposition : IAsyncDisposable
         // The step-completion gate's git side, over the same worktree resolution the step committer uses: a session with
         // no worktree of its own (general scratch) and a sub-agent session are not gated, because they never commit a step.
         runtimeServices.StepChanges = new GitStepChangeProbe(git, StepCommitter.WorktreeOf(sessions));
+        // What a command changed on disk, for the turn's evidence (a build, a one-file app): the same git layer, read around
+        // each call that runs a command.
+        runtimeServices.WorkingTreeChanges = new GitWorkingTreeChanges(git);
         runtimeServices.StepReviewRequired = () => preferences.Current.StepReviewRequired;
         runtimeServices.PlanApprovalRequired = () => preferences.Current.PlanApprovalRequired;
         runtimeServices.ReviewToolEnabled = () => preferences.Current.ReviewToolEnabled;

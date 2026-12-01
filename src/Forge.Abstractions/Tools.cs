@@ -92,7 +92,34 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// is the second gate behind the approval policy, so a policy the caller forgot still cannot write outside.
     /// </summary>
     public bool OutOfWorkspaceAllowed { get; init; }
+
+    /// <summary>
+    /// Told about every tool call a script made under this call (<c>run_code</c>'s inner calls), once that call has ended,
+    /// from whichever thread answered it. The agent loop listens so a script's reads and edits count as the turn's own
+    /// evidence; null when nobody listens.
+    /// </summary>
+    public Action<InnerToolCall>? InnerCalls { get; init; }
 }
+
+/// <summary>How one inner call of a script ended, as the main program decided it.</summary>
+public enum InnerCallOutcome
+{
+    /// <summary>The tool ran and answered without an error.</summary>
+    Ok,
+
+    /// <summary>The tool ran and answered with an error, or threw.</summary>
+    Failed,
+
+    /// <summary>The approval path denied it; the tool never ran.</summary>
+    Denied,
+
+    /// <summary>The main program refused it before approval (unknown, not held, or the run had ended); the tool never ran.</summary>
+    Refused,
+}
+
+/// <summary>One tool call a <c>run_code</c> script made: what it asked for, how it ended and the text it answered with
+/// (bounded like every inner result).</summary>
+public sealed record InnerToolCall(string Name, string ArgumentsJson, InnerCallOutcome Outcome, string Content);
 
 /// <summary>
 /// One file's identity, as cheaply as the filesystem can tell it. <paramref name="LastWriteTicks"/> is

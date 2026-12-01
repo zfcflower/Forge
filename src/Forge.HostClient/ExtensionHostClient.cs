@@ -654,30 +654,36 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (IpcRemoteException ex)
             {
-                return new ToolResult($"The Extension Host could not run the script: {ex.Message}", IsError: true);
+                return WithLedger(run, $"The Extension Host could not run the script: {ex.Message}", isError: true);
             }
             catch (IpcTimeoutException)
             {
-                return new ToolResult(
+                return WithLedger(
+                    run,
                     $"The script was stopped after {Seconds(timeout)} s (run_code timeout). Narrow the work, raise timeout_seconds, or split it into several calls.",
-                    IsError: true);
+                    isError: true);
             }
 
             if (!HostAnswerRules.TryRead<Sdk.CodeExecutionResult>(response, out var result, out var detail))
             {
                 const string Problem = "The Extension Host returned no script result.";
                 Diagnose($"code.execute returned unusable data: {Problem} ({detail})");
-                return new ToolResult(Problem, IsError: true);
+                return WithLedger(run, Problem, isError: true);
             }
 
             var content = TextBounds.Truncate(result.Content ?? string.Empty, execution.MaxResultChars, "result");
-            return new ToolResult(content, result.IsError);
+            return WithLedger(run, content, result.IsError);
         }
         finally
         {
             EndRun(run);
         }
     }
+
+    /// <summary>A script's result with its call ledger appended: whichever way the run ended, the calls that already
+    /// happened are named, so a failed script never hides the edits it made before failing.</summary>
+    private static ToolResult WithLedger(ExtensionRun run, string content, bool isError) =>
+        new(run.Ledger?.AppendTo(content) ?? content, isError);
 
     /// <summary>Runs one contributed command in its plugin's worker after the main program's approval path allows a
     /// main-program-confirmed <see cref="ToolSideEffect.Execute"/> call.</summary>
@@ -1659,7 +1665,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             problem =
                 $"'{call.Name}' was not run: the call claims plugin '{call.PluginId}' but the run belongs to '{run.PluginId}'.";
             Diagnose("host.tool_call refused: " + problem);
-            await RespondToolOutputAsync(active, request.Id, problem, isError: true).ConfigureAwait(false);
+            await AnswerInnerCallAsync(active, request.Id, run, call, problem, InnerCallOutcome.Refused).ConfigureAwait(false);
             return;
         }
 
@@ -1675,7 +1681,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 : toolResolver?.Invoke(call.Name);
         if (tool is null)
         {
-            await RespondToolOutputAsync(active, request.Id, $"Unknown tool '{call.Name}'.", isError: true)
+            await AnswerInnerCallAsync(active, request.Id, run, call, $"Unknown tool '{call.Name}'.", InnerCallOutcome.Refused)
                 .ConfigureAwait(false);
             return;
         }
@@ -1689,10 +1695,10 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         var approval = ApprovalPathFor(sessionId);
         if (approval is null)
         {
-            await RespondToolOutputAsync(
-                    active, request.Id,
+            await AnswerInnerCallAsync(
+                    active, request.Id, run, call,
                     $"'{call.Name}' was not run: the main program has no approval path for plugin tool calls.",
-                    isError: true)
+                    InnerCallOutcome.Refused)
                 .ConfigureAwait(false);
             return;
         }
@@ -1700,7 +1706,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         if (!run.TryLease())
         {
             Diagnose("host.tool_call refused: " + EndedRunRefusal);
-            await RespondToolOutputAsync(active, request.Id, EndedRunRefusal, isError: true).ConfigureAwait(false);
+            await AnswerInnerCallAsync(active, request.Id, run, call, EndedRunRefusal, InnerCallOutcome.Refused).ConfigureAwait(false);
             return;
         }
 
@@ -1722,7 +1728,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 if (!run.IsActive)
                 {
                     Diagnose("host.tool_call refused: " + EndedRunRefusal);
-                    await RespondToolOutputAsync(active, request.Id, EndedRunRefusal, isError: true)
+                    await AnswerInnerCallAsync(active, request.Id, run, call, EndedRunRefusal, InnerCallOutcome.Refused)
                         .ConfigureAwait(false);
                     return;
                 }
@@ -1746,17 +1752,17 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
                 catch (Exception ex)
                 {
-                    await RespondToolOutputAsync(
-                            active, request.Id, $"'{call.Name}' was not run: the approval path failed: {ex.Message}",
-                            isError: true)
+                    await AnswerInnerCallAsync(
+                            active, request.Id, run, call, $"'{call.Name}' was not run: the approval path failed: {ex.Message}",
+                            InnerCallOutcome.Refused)
                         .ConfigureAwait(false);
                     return;
                 }
 
                 if (decision != ApprovalDecision.Allow)
                 {
-                    await RespondToolOutputAsync(
-                            active, request.Id, $"The main program denied '{call.Name}'.", isError: true)
+                    await AnswerInnerCallAsync(
+                            active, request.Id, run, call, $"The main program denied '{call.Name}'.", InnerCallOutcome.Denied)
                         .ConfigureAwait(false);
                     return;
                 }
@@ -1765,7 +1771,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 if (!run.IsActive)
                 {
                     Diagnose("host.tool_call refused: " + EndedRunRefusal);
-                    await RespondToolOutputAsync(active, request.Id, EndedRunRefusal, isError: true)
+                    await AnswerInnerCallAsync(active, request.Id, run, call, EndedRunRefusal, InnerCallOutcome.Refused)
                         .ConfigureAwait(false);
                     return;
                 }
@@ -1781,14 +1787,21 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 var childContext = run.Context with
                 {
                     AgentDepth = run.Depth + 1,
-                    Progress = null,
+
+                    // A script's inner call streams into the run_code call's own row (a build's live tail), the one
+                    // place the user is watching; a plugin's nested call has no row of its own to show it on.
+                    Progress = run.IsCode ? run.Context.Progress : null,
+                    InnerCalls = null,
+
+                    // What an inner call returns goes to the script, not to the conversation: the turn's inline budget
+                    // (inherited from the run_code call) must not shrink a read the script is about to filter down.
+                    InlineBudgetChars = run.IsCode ? null : run.Context.InlineBudgetChars,
                     OutOfWorkspaceAllowed = scope == ToolCallScope.OutsideWorkspace,
 
-                    // A script's read is not the agent's read: the agent never saw the text, so stamping its file-version
-                    // ledger here would let a later whole-file write pass the "read it before overwriting" guard on content
-                    // that only the script held. ToolContext.FileVersions documents exactly this (null when the caller is
-                    // not an agent loop).
-                    FileVersions = null,
+                    // A script's whole-file write is checked like a direct one, against the run's ledger: the agent's reads,
+                    // plus what this script read itself. The script's reads stay with the run (the agent never saw that text),
+                    // its writes reach the agent's ledger too (see ScriptFileVersions). A plugin's nested call checks nothing.
+                    FileVersions = run.FileVersions?.For(tool.SideEffect),
                 };
                 var previous = trustedCall.Value;
                 trustedCall.Value = new TrustedCall(run.RunId, run.Generation, run.Chain, childContext.AgentDepth);
@@ -1803,8 +1816,8 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
                 catch (Exception ex)
                 {
-                    await RespondToolOutputAsync(
-                            active, request.Id, $"{ex.GetType().Name}: {ex.Message}", isError: true)
+                    await AnswerInnerCallAsync(
+                            active, request.Id, run, call, $"{ex.GetType().Name}: {ex.Message}", InnerCallOutcome.Failed)
                         .ConfigureAwait(false);
                     return;
                 }
@@ -1815,7 +1828,9 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
                 var content = TextBounds.Truncate(
                     result.Content ?? string.Empty, run.MaxInnerResultChars, "tool result");
-                await RespondToolOutputAsync(active, request.Id, content, result.IsError).ConfigureAwait(false);
+                await AnswerInnerCallAsync(
+                        active, request.Id, run, call, content, result.IsError ? InnerCallOutcome.Failed : InnerCallOutcome.Ok)
+                    .ConfigureAwait(false);
             }
             finally
             {
@@ -1826,6 +1841,24 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         {
             run.ReleaseLease();
         }
+    }
+
+    /// <summary>
+    /// Answers one inner call of a known run, recording it first when the run is a script: the ledger and the calling
+    /// loop learn how the call ended before the script does, so a script that returns right after its last call never
+    /// returns ahead of its own record.
+    /// </summary>
+    private static Task AnswerInnerCallAsync(
+        IpcPeer active, long requestId, ExtensionRun run, BoundToolCall call, string content, InnerCallOutcome outcome)
+    {
+        if (run.Ledger is { } ledger)
+        {
+            var inner = new InnerToolCall(call.Name, call.ArgumentsJson, outcome, content);
+            ledger.Add(inner);
+            run.Context.InnerCalls?.Invoke(inner);
+        }
+
+        return RespondToolOutputAsync(active, requestId, content, isError: outcome != InnerCallOutcome.Ok);
     }
 
     /// <summary>Reads a run-bound <c>host.tool_call</c> (<see cref="HostToolCallForward"/>). A call whose payload does

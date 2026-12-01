@@ -104,6 +104,26 @@ internal sealed class TurnLedgerEvidence
         }
     }
 
+    /// <summary>
+    /// Pins files a command changed on disk (the working-tree difference around a <c>bash</c> call or a script that ran one),
+    /// written the way the file tools' paths are: workspace-relative, one separator, no leading <c>./</c>.
+    /// </summary>
+    public void AddChangedFiles(IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var normalized = new List<string>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (path.Trim() is { Length: > 0 } trimmed)
+            {
+                var slashed = trimmed.Replace('\\', '/');
+                normalized.Add(slashed.StartsWith("./", StringComparison.Ordinal) ? slashed[2..] : slashed);
+            }
+        }
+
+        AddFiles(changedFiles, normalized);
+    }
+
     /// <summary>How many other user messages one turn keeps a preview of, and how long a preview is.</summary>
     public const int MaxMessages = 20;
 
@@ -330,6 +350,14 @@ internal sealed class TurnLedgerEvidence
         }
 
         return true;
+    }
+
+    /// <summary>The files one <c>read</c> names: its <c>path</c> and the entries of its <c>paths</c> array.</summary>
+    internal static List<string> ReadPaths(string argumentsJson)
+    {
+        var paths = StringArguments(argumentsJson, "path");
+        paths.AddRange(StringArguments(argumentsJson, "paths"));
+        return paths;
     }
 
     /// <summary>One string argument of a call: a single string, or the strings of an array (delete and copy take arrays).</summary>

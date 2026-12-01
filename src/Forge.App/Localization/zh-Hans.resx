@@ -1270,19 +1270,13 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本里的 Tools.Call 能调到:内置只读文件工具 read/ls/find/grep、web 工具 web_fetch/web_search(每次调用都会询问)、本回合提供的 MCP 只读工具,以及插件声明的全部工具(其中写入与执行类仍逐次审批)。内置的 write、edit、bash 不暴露给脚本。</value>
+    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、bash)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 只经脚本拿到这些工具(read 仍直接提供);git_diff、pr_create 与 git/PR 写工具永不进脚本。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
   </data>
   <data name="codeMode.settings.concurrencyHint" feature="codeMode" xml:space="preserve">
     <value>一段脚本同时最多有多少个 Tools.Call 在飞(1–32)。调高扇出更快,也更快用完提供商的配额。</value>
-  </data>
-  <data name="codeMode.settings.resultChars" feature="codeMode" xml:space="preserve">
-    <value>结果字符上限</value>
-  </data>
-  <data name="codeMode.settings.resultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>run_code 交回模型的最终结果最多多少字符(1000–400000),超出部分被截断。</value>
   </data>
   <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
     <value>单次调用结果上限</value>
@@ -1294,7 +1288,7 @@
     <value>可见工具名单</value>
   </data>
   <data name="codeMode.settings.toolsHint" feature="codeMode" xml:space="preserve">
-    <value>工具名用逗号、分号或换行分隔;末尾的 * 是通配(如 web_*)。空白表示全部候选:内置只读文件工具 read/ls/find/grep、web 工具 web_fetch/web_search(每次询问)、本回合提供的 MCP 只读工具,以及插件声明的全部工具(写入与执行类仍逐次审批);内置 write、edit、bash 不在候选里。</value>
+    <value>工具名用逗号、分号或换行分隔;末尾的 * 是通配(如 web_*)。空白表示全部候选。名单之外的候选改为直接提供,不经脚本。</value>
   </data>
   <data name="compaction.settings.title" feature="compaction" xml:space="preserve">
     <value>上下文压缩</value>
@@ -6782,7 +6776,10 @@
     <value>工具占用</value>
   </data>
   <data name="resources.tools.note" feature="resourceInspector" xml:space="preserve">
-    <value>本会话已注册的工具定义,MCP 工具见上表</value>
+    <value>本会话已注册的工具定义;只在 run_code 脚本内调用的工具不占上下文;MCP 工具见上表</value>
+  </data>
+  <data name="resources.tools.inScripts" feature="resourceInspector" xml:space="preserve">
+    <value>脚本内</value>
   </data>
   <data name="resources.tools.category" feature="resourceInspector" xml:space="preserve">
     <value>类别</value>
@@ -7180,6 +7177,18 @@
   </data>
   <data name="turn.toolResult" feature="session" xml:space="preserve">
     <value>结果</value>
+  </data>
+  <data name="turn.toolScript" feature="session" xml:space="preserve">
+    <value>脚本</value>
+  </data>
+  <data name="turn.scriptCalls" feature="session" xml:space="preserve">
+    <value>工具调用</value>
+  </data>
+  <data name="turn.scriptChanged" feature="session" xml:space="preserve">
+    <value>改动的文件</value>
+  </data>
+  <data name="turn.scriptLiveCalls" feature="session" xml:space="preserve">
+    <value>已完成的调用</value>
   </data>
 
   <data name="turn.toolCopyResult" feature="session" xml:space="preserve">

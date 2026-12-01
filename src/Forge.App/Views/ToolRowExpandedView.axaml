@@ -11,20 +11,49 @@
        row, so the three can never drift apart. -->
   <views:SelectableCard>
   <StackPanel Spacing="4" Margin="0,2,0,2">
-    <TextBlock Classes="label" Text="{Binding [turn.toolArguments], Source={x:Static loc:Loc.Instance}}" />
+    <TextBlock Classes="label"
+               Text="{Binding [turn.toolArguments], Source={x:Static loc:Loc.Instance}}"
+               IsVisible="{Binding IsPlainArguments}" />
     <!-- Arguments can be a whole file (write, edit): they are capped like the result, so one call never opens into a screen
          of text. The same toggle lifts both caps. -->
     <ScrollViewer Classes="tool-body"
                   MaxHeight="{Binding ResultMaxHeight}"
                   Focusable="False"
                   HorizontalScrollBarVisibility="Disabled"
-                  VerticalScrollBarVisibility="Auto">
+                  VerticalScrollBarVisibility="Auto"
+                  IsVisible="{Binding IsPlainArguments}">
       <views:SelectableBlock Classes="mono"
                              Text="{Binding Arguments}"
                            TextWrapping="Wrap"
                            Margin="0,0,8,0"
                            Foreground="{DynamicResource TextSecondaryBrush}" />
     </ScrollViewer>
+    <!-- A run_code call shows its script as written, not as the escaped JSON string it travelled in. -->
+    <TextBlock Classes="label"
+               Text="{Binding [turn.toolScript], Source={x:Static loc:Loc.Instance}}"
+               IsVisible="{Binding IsScript}" />
+    <ScrollViewer Classes="tool-body"
+                  MaxHeight="{Binding ResultMaxHeight}"
+                  Focusable="False"
+                  HorizontalScrollBarVisibility="Auto"
+                  VerticalScrollBarVisibility="Auto"
+                  IsVisible="{Binding IsScript}">
+      <views:SelectableBlock Classes="mono"
+                             Text="{Binding ScriptCode}"
+                             TextWrapping="NoWrap"
+                             Margin="0,0,8,0" />
+    </ScrollViewer>
+    <!-- The live list of a running script: each tool call as it ends, above the command's own tail. -->
+    <StackPanel Spacing="2" IsVisible="{Binding HasLiveCalls}">
+      <TextBlock Classes="label" Text="{Binding [turn.scriptLiveCalls], Source={x:Static loc:Loc.Instance}}" />
+      <ItemsControl ItemsSource="{Binding LiveCalls}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:ScriptCallRow">
+            <views:ScriptCallRowView />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
     <TextBlock Classes="label"
                Text="{Binding [turn.toolResult], Source={x:Static loc:Loc.Instance}}"
                IsVisible="{Binding HasResult}" />
@@ -33,13 +62,65 @@
                   Focusable="False"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto"
-                  IsVisible="{Binding HasResult}">
+                  IsVisible="{Binding IsPlainResult}">
       <views:SelectableBlock Classes="mono"
                              Text="{Binding ResultDisplay}"
                            TextWrapping="Wrap"
                            Margin="0,0,8,0"
                            Foreground="{DynamicResource TextSecondaryBrush}" />
     </ScrollViewer>
+    <!-- A result that carries the harness's blocks reads as three parts: what the tool returned, the calls a script made
+         (one row each: how it ended, the tool, what it touched or why it did not run), and the files a command changed. -->
+    <StackPanel Spacing="6" IsVisible="{Binding HasReport}">
+      <ScrollViewer Classes="tool-body"
+                    MaxHeight="{Binding ResultMaxHeight}"
+                    Focusable="False"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto"
+                    IsVisible="{Binding HasReportBody}">
+        <views:SelectableBlock Classes="mono"
+                               Text="{Binding ReportBody}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,8,0"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+      </ScrollViewer>
+      <Border IsVisible="{Binding HasReportCalls}"
+              Background="{DynamicResource SurfaceSubtleBrush}"
+              CornerRadius="{StaticResource RadiusSm}"
+              Padding="8,6">
+        <StackPanel Spacing="2">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Classes="label" Text="{Binding [turn.scriptCalls], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="mono caption" Text="{Binding ReportCallsSummary}" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding ReportCalls}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ScriptCallRow">
+                <views:ScriptCallRowView />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+      <Border IsVisible="{Binding HasReportChanged}"
+              Background="{DynamicResource SurfaceSubtleBrush}"
+              CornerRadius="{StaticResource RadiusSm}"
+              Padding="8,6">
+        <StackPanel Spacing="2">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Classes="label" Text="{Binding [turn.scriptChanged], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="mono caption" Text="{Binding ReportChangedCount}" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding ReportChanged}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Classes="mono" Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
     <TextBlock Classes="caption" Text="{Binding ResultNote}" IsVisible="{Binding HasResultNote}" />
     <!-- Result actions: the whole output to the clipboard, a taller view for a long one, and the file the call worked on. -->
     <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasResult}">

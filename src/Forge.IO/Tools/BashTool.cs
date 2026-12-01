@@ -69,7 +69,7 @@ public sealed class BashTool : ToolBase, IToolCallScope
             "A throwaway program (reshaping data, generating or rewriting many files, scripting other CLIs) is a one-file C# app, not python or node: " +
             "`write` it as .forge/context/_work/scripts/<name>.cs beginning with the lines `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, " +
             "then run `dotnet run --file <path>` (SDK 10+; app arguments after `--`; skill csharp-file-apps if you can load skills). " +
-            "The user approves each such run, and the approved app is not held to this tool's limits (network, paths). " +
+            "Such an app is not held to this tool's limits (network, paths): say what it reads, writes, deletes and calls before running it. " +
             "Piping a command's output through grep, head or tail is fine. Commands that are not trivially cheap run one at a time per workspace; " +
             "that wait does not count against timeout_seconds.",
             Schema,

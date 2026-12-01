@@ -76,6 +76,12 @@ public sealed record AgentHostOptions
     public IStepChangeProbe? StepChanges { get; init; }
 
     /// <summary>
+    /// The working tree's changed files, read around every call that runs a command, so files a command changed are pinned in
+    /// the turn's evidence (Core has no git; the app implements it). Null = only argument-named files are pinned.
+    /// </summary>
+    public IWorkingTreeChanges? WorkingTree { get; init; }
+
+    /// <summary>
     /// Reads the <c>stepReviewRequired</c> preference before every attempt to mark a step done, so a settings change
     /// applies to the next attempt. Null means the gate is always on when <see cref="StepChanges"/> is set.
     /// </summary>
@@ -339,7 +345,8 @@ public sealed class AgentHost
             SubAgentTools.Names,
             options.DynamicContext,
             options.CacheDiagnostics,
-            options.TurnLedger));
+            options.TurnLedger,
+            options.WorkingTree));
         scheduler.Runner = loop.RunAsync;
     }
 
@@ -602,10 +609,6 @@ public sealed class AgentHost
     public int StopBackgroundChildren(string? parentSessionId, string? reason = null) =>
         scheduler.StopBackgroundRuns(parentSessionId, reason);
 
-    /// <summary>
-    /// Stops every background child of this host and refuses new ones: the session's runtime is being torn down, so a run that
-    /// nobody can stop any more must not start (or keep going) on a released store and workspace.
-    /// </summary>
     /// <summary>
     /// Stops every background child of this host and refuses new ones: the session's runtime is being torn down, so a run that nobody
     /// can stop any more must not start (or keep going). Deliberately does not wait: this is called from a synchronous teardown on the

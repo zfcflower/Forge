@@ -1,0 +1,60 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             x:Class="Forge.App.Views.ScriptCallRowView"
+             x:DataType="vm:ScriptCallRow">
+  <!-- One tool call a script made: how it ended (a coloured mark), the tool, and what it touched or why it did not run. The
+       same row in the live list of a running script and in the finished script's ledger. -->
+  <UserControl.Styles>
+    <Style Selector="TextBlock.call-mark">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.call-mark.ok">
+      <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+    </Style>
+    <Style Selector="TextBlock.call-mark.failed">
+      <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+    </Style>
+    <Style Selector="TextBlock.call-mark.denied">
+      <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+    </Style>
+    <Style Selector="TextBlock.call-outcome">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.call-outcome.failed">
+      <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+    </Style>
+    <Style Selector="TextBlock.call-outcome.denied">
+      <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+    </Style>
+  </UserControl.Styles>
+  <Grid ColumnDefinitions="16,Auto,Auto,*" Margin="0,1">
+    <TextBlock Classes="call-mark mono"
+               Classes.ok="{Binding IsOk}"
+               Classes.failed="{Binding IsFailed}"
+               Classes.denied="{Binding IsDenied}"
+               Text="{Binding Glyph}"
+               VerticalAlignment="Center" />
+    <TextBlock Grid.Column="1"
+               Classes="mono"
+               FontWeight="SemiBold"
+               Text="{Binding Name}"
+               Margin="0,0,8,0"
+               VerticalAlignment="Center" />
+    <TextBlock Grid.Column="2"
+               Classes="call-outcome caption"
+               Classes.failed="{Binding IsFailed}"
+               Classes.denied="{Binding IsDenied}"
+               Text="{Binding OutcomeLabel}"
+               IsVisible="{Binding !IsOk}"
+               Margin="0,0,8,0"
+               VerticalAlignment="Center" />
+    <TextBlock Grid.Column="3"
+               Classes="mono"
+               Text="{Binding Summary}"
+               TextTrimming="CharacterEllipsis"
+               ToolTip.Tip="{Binding Summary}"
+               Foreground="{DynamicResource TextSecondaryBrush}"
+               VerticalAlignment="Center" />
+  </Grid>
+</UserControl>

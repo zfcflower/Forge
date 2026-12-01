@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Forge.Bench" />
+    <InternalsVisibleTo Include="Forge.Eval" />
     <InternalsVisibleTo Include="Forge.App.Tests" />
   </ItemGroup>
   <ItemGroup>
@@ -61,4 +62,24 @@
     <ProjectReference Include="..\Forge.PluginWorker\Forge.PluginWorker.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
     <ProjectReference Include="..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
   </ItemGroup>
+  <!-- A publish carries the JIT side in <publish>/jit (framework-dependent: the extension side needs the .NET runtime, the
+       AOT app does not), where JitHostLayout looks first; update packages are archives of the publish directory, so they
+       carry it too. Published portable - a RID-specific publish needs its own restore, which fights the app's restore over
+       the same obj/ - and then every other platform's native folder is deleted (they hold ~33 RIDs of SQLite, 52 MiB).
+       One at a time: the three share dependency assemblies in that directory. -->
+  <Target Name="PublishJitComponents" AfterTargets="Publish">
+    <PropertyGroup>
+      <_JitDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'jit'))</_JitDir>
+    </PropertyGroup>
+    <MSBuild Projects="..\Forge.ExtensionHost\Forge.ExtensionHost.csproj;..\Forge.PluginWorker\Forge.PluginWorker.csproj;..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj"
+             Targets="Publish"
+             BuildInParallel="false"
+             Properties="Configuration=$(Configuration);PublishDir=$(_JitDir)"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishAot" />
+    <ItemGroup>
+      <_JitRidDirectories Include="$([System.IO.Directory]::GetDirectories('$(_JitDir)runtimes'))" Condition="Exists('$(_JitDir)runtimes')" />
+      <_JitForeignRidDirectories Include="@(_JitRidDirectories)" Condition="'%(Filename)%(Extension)' != '$(RuntimeIdentifier)'" />
+    </ItemGroup>
+    <RemoveDir Directories="@(_JitForeignRidDirectories)" />
+  </Target>
 </Project>

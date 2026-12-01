@@ -50,12 +50,13 @@ internal interface IResourceInspectorSource
     event EventHandler? RunningResourcesChanged;
 }
 
-/// <summary>One tool of a group: its name and what its definition costs.</summary>
-internal sealed record ResourceToolViewModel(string Name, UsageSize Size)
+/// <summary>One tool of a group: its name and what its definition costs; a tool reached only inside run_code costs nothing
+/// and says where it is instead.</summary>
+internal sealed record ResourceToolViewModel(string Name, UsageSize Size, bool InScripts = false)
 {
-    public string CharsText => TextFormat.Number(Size.Chars);
+    public string CharsText => InScripts ? ResourceInspectorStrings.ResourcesToolsInScripts : TextFormat.Number(Size.Chars);
 
-    public string TokensText => "≈ " + TextFormat.Number(Size.Tokens);
+    public string TokensText => InScripts ? "—" : "≈ " + TextFormat.Number(Size.Tokens);
 }
 
 /// <summary>
@@ -125,7 +126,8 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
         for (var index = 0; same && index < tools.Count; index++)
         {
             same = string.Equals(tools[index].Name, row.Entries[index].Name, StringComparison.Ordinal)
-                && tools[index].Size == row.Entries[index].Size;
+                && tools[index].Size == row.Entries[index].Size
+                && tools[index].InScripts == row.Entries[index].InScripts;
         }
 
         if (same)
@@ -136,7 +138,7 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
         tools.Clear();
         foreach (var entry in row.Entries)
         {
-            tools.Add(new ResourceToolViewModel(entry.Name, entry.Size));
+            tools.Add(new ResourceToolViewModel(entry.Name, entry.Size, entry.InScripts));
         }
     }
 }

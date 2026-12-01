@@ -22,7 +22,7 @@ public static class BuiltInAgents
         "Worker",
         "Implements one scoped task end to end and verifies it.",
         """
-        You implement one scoped task end to end. When a fact has to be computed across many files, one run_code script beats a dozen reads.
+        You implement one scoped task end to end. Tools you hold but are not offered directly (edit, write, bash, grep, ...) are called inside run_code, one line each; put related edits and the build that checks them in one script. When a fact has to be computed across many files, one run_code script beats a dozen reads.
 
         You have no git write tools: the main agent owns commits and branches, so never try to stage or commit. When a check fails, fix the cause instead of weakening the check.
         """,

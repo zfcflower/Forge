@@ -13,7 +13,7 @@ namespace Forge.HostClient;
 /// lifetime. The stable description is built from the main-program tool registry, so two turns with the same tools
 /// send identical bytes.
 /// </summary>
-internal sealed class RunCodeProxyTool : ITool, IBoundedOutputTool
+internal sealed class RunCodeProxyTool : ITool
 {
     internal const string Name = "run_code";
 
@@ -234,7 +234,6 @@ internal static class RunCodeToolSurface
         hash.Add(defaultTimeout);
         hash.Add(maxTimeout);
         hash.Add(execution.MaxConcurrentToolCalls);
-        hash.Add(execution.MaxResultChars);
         hash.Add(execution.MaxInnerResultChars);
         hash.Add(execution.MaxLogChars);
         return hash.ToHashCode();
@@ -308,6 +307,7 @@ internal static class RunCodeDescription
         ("""await Tools.Call("tool_name", new { arg = 1 })""", "tool result text; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("tool_name", new { arg = 1 })""", "result deserialized from JSON into T"),
         ("""await Tools.CallJson("tool_name", "{\"arg\":1}")""", "same as Call, for hand-written JSON"),
+        ("""await Edit(path, oldText, newText)""", "built-in tools as one-line calls, the tool's own text back: Read(path, offset?, limit?, pattern?), Edit(path, oldText, newText, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?), Grep(pattern, path?, glob?, filesOnly?, regex?, limit?, totalChars?, context?), Sh(command, timeoutSeconds?), WebFetch(url), WebSearch(query); each throws unless Tools.List() names its tool"),
         ("Tools.List()", "names of the tools this script may call"),
         ("""Tools.Describe("tool_name")""", "one tool's side effect, description and argument schema"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -322,9 +322,11 @@ internal static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(2048);
         text.Append("Runs one C# script in a separate process and returns its value once.\n\n");
-        text.Append("Write a script when the **next step depends on the result of the previous one**. Independent calls in one ")
-            .Append("message already run in parallel, so a script is not how you save a round trip.\n\n");
-        text.Append("Worth a script:\n");
+        text.Append("Every tool you hold but are not offered as a direct tool (edit, write, bash, grep, MCP tools, ...) is called ")
+            .Append("here, one line each: `await Edit(path, oldText, newText)`. Put related calls in one script - several edits, ")
+            .Append("an edit then the build - and chain calls whose **next step depends on the result of the previous one**. A ")
+            .Append("tool you are offered directly stays a direct call.\n\n");
+        text.Append("Worth chaining:\n");
         text.Append("  - fan-out: search first, then read only the files the search returned - the set is computed from that ")
             .Append("result, not known when you write the script\n");
         text.Append("  - conditional steps: read one implementation, then decide which of its callers to look up\n");
@@ -332,8 +334,24 @@ internal static class RunCodeDescription
             .Append("answer, each with its path and line number\n");
         text.Append("  - bulk that should not reach the conversation at all: the script reads everything, you receive what it ")
             .Append("returns\n");
-        text.Append("Not worth a script: one file, one search, or a handful of independent calls. ")
-            .Append("A script cannot write files, start processes or open connections: use write/edit and bash for those, and a one-file C# app through bash when the job needs a program of its own.\n\n");
+        text.Append("The script itself cannot touch files, processes or connections: it does all of that through tool calls. Work ")
+            .Append("whose input does not fit one inner result - counting or rewriting across hundreds of files, converting data, ")
+            .Append("a semantic refactoring - is a one-file C# app with the whole .NET library, never python or node: ")
+            .Append("`await Write(\".forge/context/_work/scripts/<name>.cs\", \"\"\"#:property PublishAot=false` (newline) ")
+            .Append("`#:property TreatWarningsAsErrors=false` (newline) `<top-level C#>\"\"\")`, then ")
+            .Append("`return await Sh(\"dotnet run --file .forge/context/_work/scripts/<name>.cs\")` - print only the answer; the ")
+            .Append("files the run changed come back after the result as [changed], read from the working tree.\n\n");
+        // The rules a built-in tool's own description carries: a tool reached only through scripts is never shown with that
+        // description, so what the model must know to call it right is said here (measured: tools/Forge.Eval).
+        text.Append("Built-in rules (their own descriptions are not shown when you reach them only here):\n");
+        text.Append("  - Read: offset is a 1-based line number, never negative; pattern keeps only matching lines.\n");
+        text.Append("  - Grep: literal unless regex: true; output is capped (totalChars at most 32000, limit lines) - filesOnly ")
+            .Append("for paths only.\n");
+        text.Append("  - Edit: oldText must match exactly once (whitespace and line ends included) unless replaceAll.\n");
+        text.Append("  - Write: overwriting an existing file needs a read of it first, here or earlier; prefer Edit.\n");
+        text.Append("  - Sh: refuses what another tool does (ls, cat, head, tail, grep, find, sed -i, writing files) - use the ")
+            .Append("tool; network only to localhost; heavy commands run one at a time per workspace.\n");
+        text.Append("  - Tools.Describe takes the tool's name (grep), not the call's (Grep).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {
@@ -352,22 +370,23 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" inner calls in flight; inner results are cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars and the returned result at ")
-            .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (logs at ")
             .Append(execution.MaxLogChars.ToString(CultureInfo.InvariantCulture))
-            .Append(").\n");
+            .Append("); a long returned result is kept whole as an artifact and you see its head and tail (read_artifact ")
+            .Append("for the rest).\n");
         text.Append("Each script runs in its own process with an exclusive slot: a run that exceeds its budget is terminated ")
             .Append("with that process, and the main program never runs script code itself. The script needs no approval of its ")
             .Append("own: it cannot touch files, the network or other processes, so every effect it has goes through the tools it ")
             .Append("calls, and each of those is approval-checked on its own, exactly like a direct call. That is process ")
-            .Append("separation, not an OS sandbox - the tools you call keep their own access. A script is all-or-nothing: a ")
-            .Append("compile or runtime error costs a whole turn, so keep it short and split it when in doubt. run_code cannot be ")
+            .Append("separation, not an OS sandbox - the tools you call keep their own access. A compile or runtime error costs ")
+            .Append("a whole turn, so keep it short and split it when in doubt; whatever the outcome, the result ends with a ")
+            .Append("[calls] ledger naming each tool call the script made and how it ended, so edits made before a failure are ")
+            .Append("never hidden. A failed or denied call throws ToolCallException; catch it to go on. run_code cannot be ")
             .Append("invoked from inside another extension invocation - a script or a plugin callback - and a plugin may not be ")
             .Append("called back into while it is already on the call chain.\n\n");
 
         text.Append("Callable tools: this description does not list them, because the set changes between requests. Call Tools.List() for the names available in this run, and Tools.Describe(\"name\") for one tool's description and argument schema.\n");
-        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: write, edit, copy, move, delete, bash, the git and pull-request tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws, and a script has no partial success, so it costs the whole turn.\n");
+        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: git_diff, pr_create and the other git and pull-request write tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
         return text.ToString();
     }
 

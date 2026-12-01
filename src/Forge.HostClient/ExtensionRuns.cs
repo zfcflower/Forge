@@ -38,6 +38,8 @@ internal sealed class ExtensionRun
         Context = context;
         Depth = depth;
         IsCode = isCode;
+        Ledger = isCode ? new RunLedger() : null;
+        FileVersions = isCode && context.FileVersions is { } agentVersions ? new ScriptFileVersions(agentVersions) : null;
         Registry = registry;
         Gate = new SemaphoreSlim(Math.Max(1, maxConcurrency), Math.Max(1, maxConcurrency));
         MaxInnerResultChars = Math.Max(1, maxInnerResultChars);
@@ -68,6 +70,13 @@ internal sealed class ExtensionRun
     internal int Depth { get; }
 
     internal bool IsCode { get; }
+
+    /// <summary>The inner calls of a <c>run_code</c> run, in the order they ended; null for a plugin run.</summary>
+    internal RunLedger? Ledger { get; }
+
+    /// <summary>The file-version ledger a script's inner calls check and stamp; null for a plugin run or a caller that is not
+    /// an agent loop (nothing to check against).</summary>
+    internal ScriptFileVersions? FileVersions { get; }
 
     /// <summary>Registry a script's callbacks resolve against; null for plugin executions, which use the
     /// constructor-supplied resolver.</summary>

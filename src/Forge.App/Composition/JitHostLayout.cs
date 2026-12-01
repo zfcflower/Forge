@@ -4,8 +4,8 @@ namespace Forge.App.Composition;
 
 /// <summary>
 /// The JIT-side executables the extension host needs: itself, the plugin worker it spawns and the single-use script
-/// executor. Located by an explicit directory first (<c>FORGE_JIT_DIR</c>), then the sibling build layout under the
-/// repository root - so the AOT app never hard-codes a machine path.
+/// executor. Located by an explicit directory first (<c>FORGE_JIT_DIR</c>), then the published layout (<c>jit/</c> next to
+/// the app), then the sibling build layout under the repository root - so the AOT app never hard-codes a machine path.
 /// </summary>
 internal sealed record JitHostLayout(string HostPath, string WorkerPath, string ExecutorPath)
 {
@@ -18,6 +18,8 @@ internal sealed record JitHostLayout(string HostPath, string WorkerPath, string 
     private const string ExecutorAssembly = "Forge.ScriptExecutor";
 
     private const string TargetFramework = "net11.0";
+
+    private const string PublishedDirectory = "jit";
 
     private const int ProbeDepth = 8;
 
@@ -83,6 +85,9 @@ internal sealed record JitHostLayout(string HostPath, string WorkerPath, string 
                 yield return full;
             }
         }
+
+        // A published app carries the JIT side in its own jit/ subdirectory (Forge.App.csproj, PublishJitComponents).
+        yield return Path.Combine(AppContext.BaseDirectory, PublishedDirectory);
 
         var start = new DirectoryInfo(AppContext.BaseDirectory);
         for (var depth = 0; start is not null && depth < ProbeDepth; depth++, start = start.Parent)

@@ -1278,19 +1278,13 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>A script's Tools.Call can reach: the built-in read-only file tools read/ls/find/grep, the web tools web_fetch/web_search (asked about on every call), the read-only MCP tools offered this turn, and every tool a plugin declares (its write and execute tools are still approved call by call). The built-in write, edit and bash are not exposed to a script.</value>
+    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, bash), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code is offered these tools only through scripts (read stays direct); git_diff, pr_create and the git and pull-request write tools are never in a script.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
   </data>
   <data name="codeMode.settings.concurrencyHint" feature="codeMode" xml:space="preserve">
     <value>How many Tools.Call requests one script keeps in flight at once (1-32). Raising it fans out faster and uses up the provider's quota faster.</value>
-  </data>
-  <data name="codeMode.settings.resultChars" feature="codeMode" xml:space="preserve">
-    <value>Result characters</value>
-  </data>
-  <data name="codeMode.settings.resultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>How many characters of the final result run_code hands back to the model (1000-400000); anything beyond is cut off.</value>
   </data>
   <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
     <value>Per-call result characters</value>
@@ -1302,7 +1296,7 @@
     <value>Visible tools</value>
   </data>
   <data name="codeMode.settings.toolsHint" feature="codeMode" xml:space="preserve">
-    <value>Tool names separated by commas, semicolons or newlines; a trailing * is a wildcard (for example web_*). Blank means every candidate: the built-in read-only file tools read/ls/find/grep, the web tools web_fetch/web_search (asked about each time), the read-only MCP tools offered this turn, and every tool a plugin declares (write and execute ones are still approved call by call). The built-in write, edit and bash are not candidates.</value>
+    <value>Tool names separated by commas, semicolons or newlines; a trailing * is a wildcard (for example web_*). Blank means every candidate. A candidate the list leaves out is offered as a direct tool instead of through scripts.</value>
   </data>
   <data name="compaction.settings.title" feature="compaction" xml:space="preserve">
     <value>Context compaction</value>
@@ -6755,7 +6749,10 @@ Try again once it is idle.</value>
     <value>Tool usage</value>
   </data>
   <data name="resources.tools.note" feature="resourceInspector" xml:space="preserve">
-    <value>The tool definitions this session registered; MCP tools are in the table above</value>
+    <value>The tool definitions this session registered; tools reached only through run_code cost no context; MCP tools are in the table above</value>
+  </data>
+  <data name="resources.tools.inScripts" feature="resourceInspector" xml:space="preserve">
+    <value>in run_code</value>
   </data>
   <data name="resources.tools.category" feature="resourceInspector" xml:space="preserve">
     <value>Category</value>
@@ -7158,6 +7155,18 @@ Try again once it is idle.</value>
   </data>
   <data name="turn.toolResult" feature="session" xml:space="preserve">
     <value>Result</value>
+  </data>
+  <data name="turn.toolScript" feature="session" xml:space="preserve">
+    <value>Script</value>
+  </data>
+  <data name="turn.scriptCalls" feature="session" xml:space="preserve">
+    <value>Tool calls</value>
+  </data>
+  <data name="turn.scriptChanged" feature="session" xml:space="preserve">
+    <value>Changed files</value>
+  </data>
+  <data name="turn.scriptLiveCalls" feature="session" xml:space="preserve">
+    <value>Calls so far</value>
   </data>
   <data name="turn.toolCopyResult" feature="session" xml:space="preserve">
     <value>Copy result</value>
