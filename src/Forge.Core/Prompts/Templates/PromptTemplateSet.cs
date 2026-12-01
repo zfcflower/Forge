@@ -12,7 +12,7 @@ public sealed record ResolvedCommand(string Name, string Description, string? Ar
 /// </summary>
 public sealed record ResolvedAgent(string Id, AgentDefinition Definition, bool ExplicitThinking);
 
-internal sealed record ResolvedSlot(string Text, IReadOnlyList<string> Placeholders, PromptTemplateScope Scope);
+internal sealed record ResolvedSlot(string Text, IReadOnlyList<string> Placeholders, PromptTemplateScope Scope, string? Path);
 
 /// <summary>
 /// An immutable snapshot of the effective templates (<see cref="PromptTemplateStore.Resolve"/>). A session takes one
@@ -73,6 +73,9 @@ public sealed class PromptTemplateSet
 
     /// <summary>True when the slot's text comes from a user file rather than the compiled-in default.</summary>
     public bool IsSlotCustomized(string id) => slots.TryGetValue(id, out var slot) && slot.Scope != PromptTemplateScope.BuiltIn;
+
+    /// <summary>The file the slot's text was last read from; null for the compiled-in text.</summary>
+    public string? SlotPath(string id) => slots.TryGetValue(id, out var slot) ? slot.Path : null;
 
     /// <summary>
     /// The slot with its <c>{name}</c> placeholders replaced in one left-to-right pass: a value that contains

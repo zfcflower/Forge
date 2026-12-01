@@ -42,7 +42,14 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        var panel = new ResourceInspectorViewModel(session, composition.Mcp, CloseInspector, HotReloadPrompts);
+        var panel = new ResourceInspectorViewModel(
+            session,
+            composition.Mcp,
+            CloseInspector,
+            HotReloadPrompts,
+            // A prompt file is opened to be edited, so it takes a fixed tab rather than the preview slot the next
+            // single click would replace; the window closes itself afterwards.
+            path => OpenFile(path, newTab: true));
         Inspector = panel;
         panel.Start();
     }
