@@ -23,6 +23,18 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
+    <!-- A section title row: the chrome tint runs the width of the left column, 5 px corners, and the heading takes the
+         body size without the semibold the rail's headings carry. The summary and the steps rows share it. -->
+    <Style Selector="Border.plan-title-row">
+      <Setter Property="Background" Value="{DynamicResource PanelTitleBarBrush}" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="5,4" />
+    </Style>
+    <Style Selector="Border.plan-title-row TextBlock.plan-heading">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeMd}" />
+      <Setter Property="FontWeight" Value="Normal" />
+    </Style>
+
     <!-- The step list: no chrome of its own, no selection tint. Rows are virtualized by the ListBox. -->
     <Style Selector="ListBox.plan-rows">
       <Setter Property="Background" Value="Transparent" />
@@ -140,21 +152,24 @@
       <wc:WindowShell.Body>
         <!-- Left: the plan summary above the steps. Both scroll, and neither tries to scroll the other. -->
         <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
-            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,6">
-              <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.summary], Source={x:Static loc:Loc.Instance}}" />
-              <TextBlock Grid.Column="2"
-                         Classes="caption"
-                         IsVisible="{Binding HasSummaryStamp}"
-                         Margin="0,0,8,0"
-                         Text="{Binding SummaryUpdatedText}"
-                         AutomationProperties.AutomationId="plan-summary-stamp" />
-              <Button Grid.Column="3"
-                      Classes="plan-handoff"
-                      IsVisible="{Binding IsViewingRevision}"
-                      Command="{Binding BackToSummaryCommand}"
-                      Content="{Binding [plan.revision.back], Source={x:Static loc:Loc.Instance}}"
-                      AutomationProperties.AutomationId="plan-revision-back" />
-            </Grid>
+            <!-- The summary's title row. -->
+            <Border Grid.Row="0" Classes="plan-title-row" Margin="0,0,0,6">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.summary], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Grid.Column="2"
+                           Classes="caption"
+                           IsVisible="{Binding HasSummaryStamp}"
+                           Margin="0,0,8,0"
+                           Text="{Binding SummaryUpdatedText}"
+                           AutomationProperties.AutomationId="plan-summary-stamp" />
+                <Button Grid.Column="3"
+                        Classes="plan-handoff"
+                        IsVisible="{Binding IsViewingRevision}"
+                        Command="{Binding BackToSummaryCommand}"
+                        Content="{Binding [plan.revision.back], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="plan-revision-back" />
+              </Grid>
+            </Border>
 
             <!-- Which old version is on screen, and when it was replaced. -->
             <Border Grid.Row="1" Classes="plan-next" IsVisible="{Binding IsViewingRevision}" Margin="0,0,0,6">
@@ -181,14 +196,16 @@
             </ScrollViewer>
 
             <Grid Grid.Row="3" RowDefinitions="Auto,*">
-              <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,4">
-                <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.steps], Source={x:Static loc:Loc.Instance}}" />
-                <TextBlock Grid.Column="2"
-                           Classes="caption"
-                           IsVisible="{Binding HasProgress}"
-                           Text="{Binding ProgressText}"
-                           AutomationProperties.AutomationId="plan-progress" />
-              </Grid>
+              <Border Grid.Row="0" Classes="plan-title-row" Margin="0,0,0,4">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.steps], Source={x:Static loc:Loc.Instance}}" />
+                  <TextBlock Grid.Column="2"
+                             Classes="caption"
+                             IsVisible="{Binding HasProgress}"
+                             Text="{Binding ProgressText}"
+                             AutomationProperties.AutomationId="plan-progress" />
+                </Grid>
+              </Border>
               <Panel Grid.Row="1">
                 <ListBox Classes="plan-rows" ItemsSource="{Binding Rows}" AutomationProperties.AutomationId="plan-rows">
                   <ListBox.ItemTemplate>

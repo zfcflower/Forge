@@ -5,13 +5,14 @@
   <!-- The composer's chips and the model picker's own content. Shared by the toolbar and the suggestion list, so they live here
        instead of in either view. The menu card, its rows and their states are the app-wide menu sheet's (Resources/MenuStyles);
        this file only shapes what sits inside a row. The chip and the composer's icon buttons wear the light, borderless tier:
-       one grey fill at rest, two deeper ones under the pointer, so a chip reads as a button without drawing a second outline
-       inside the card's own. -->
+       the composer's own header band (`SidebarBackgroundBrush`, the instrument strip above the input) at rest and two deeper
+       greys under the pointer, so a chip reads as a button without drawing a second outline inside the card's own and without
+       a second surface inside a card that already has one. -->
     <Style Selector="Button.composer-chip">
       <Setter Property="MinHeight" Value="24" />
       <Setter Property="Padding" Value="7,2" />
       <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
@@ -26,7 +27,7 @@
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
     <Style Selector="Button.composer-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
       <Setter Property="Opacity" Value="0.45" />
     </Style>
     <!-- The composer bar's icon buttons (attach, history) are the same light tier in an icon's box: 26px square, the small
@@ -36,7 +37,7 @@
       <Setter Property="MinHeight" Value="26" />
       <Setter Property="Padding" Value="4" />
       <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Cursor" Value="Hand" />
@@ -50,26 +51,13 @@
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
     <Style Selector="Button.composer-tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
       <Setter Property="Opacity" Value="0.45" />
     </Style>
     <Style Selector="Rectangle.effort-bar">
       <Setter Property="Width" Value="2.5" />
       <Setter Property="VerticalAlignment" Value="Bottom" />
       <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-    <Style Selector="Button.composer-row">
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="8,5" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.composer-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
     <Style Selector="Button.composer-mini">
       <Setter Property="MinWidth" Value="20" />
@@ -78,19 +66,44 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <!-- Rows of the model picker: the card and the rows come from Resources/MenuStyles, so what is left here is the one thing
-         the list owns apart from the standard row - the light rule under a model, drawn as a rectangle inset to the name's
-         edge (26 px = the row padding + the check column), not a border, because a border cannot start mid-row. Hovering
-         paints the whole row, pin included (`Border.model-row` is the wrapper around both), so the hit target and the
-         highlight are the same rectangle. -->
-    <Style Selector="Border.model-row:pointerover">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <!-- Rows of the model picker: the card and the rows come from Resources/MenuStyles, so what is left here is what the list
+         owns apart from the standard row - the fill the whole row (pin included) shares, its radius, and the mark at its left
+         edge. The 1 px below is the gap that keeps two options apart; the hover is the light step under a group's band, so a
+         row never lights up to the colour of a provider header. -->
+    <Style Selector="Border.model-row">
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Margin" Value="0,0,0,1" />
     </Style>
-    <Style Selector="Rectangle.model-row-rule">
-      <Setter Property="Fill" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="Height" Value="1" />
-      <Setter Property="VerticalAlignment" Value="Bottom" />
-      <Setter Property="Margin" Value="26,0,0,0" />
+    <Style Selector="Border.model-row:pointerover">
+      <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
+    </Style>
+    <!-- The 2 px mark before a model: its option's own identifying band, inset from the rounded corners of the row.
+         The model that is in use takes the action colour, so the picker answers "which one am I on" without a word. -->
+    <Style Selector="Border.model-row-mark">
+      <Setter Property="Width" Value="2" />
+      <Setter Property="CornerRadius" Value="1" />
+      <Setter Property="Margin" Value="0,5" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+      <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+    </Style>
+    <Style Selector="Border.model-row-mark.selected">
+      <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+    </Style>
+    <!-- The row's quiet actions: the copy glyph sits beside the pin and takes the same muted ink the pin has at rest, so the
+         two read as one pair of row actions rather than as one marker and one button. -->
+    <Style Selector="wc|FluentIcon.model-action-icon">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+    <!-- The provider group's name: the row's heading, so it is the one bold text in the list and it starts at the row's own
+         left edge - the chevron sits at the far end, where it can open the block without pushing the name aside. -->
+    <Style Selector="TextBlock.provider-name">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <!-- The pin: hollow while the model is not pinned, filled while it is. Icons rather than glyphs, like every other mark in the
          app; the state is told twice, by shape and by colour. -->
@@ -115,12 +128,8 @@
         </LinearGradientBrush>
       </Setter>
     </Style>
-    <Style Selector="TextBlock.effort-title">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="LetterSpacing" Value="0.8" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
+    <!-- The picker's two block titles (the pinned caption, the effort block) are plain `label`s, like the orchestration
+         panel's - one heading vocabulary, and the effort block's own left edge is the track's. -->
     <!-- The step labels under the track: one per accepted step, placed by EffortTickPanel on the thumb's own stops (the row is
          inset by the thumb's radius in Views/ComposerToolbar). The chosen step is inked as a chip - the thumb alone is too small
          to read the value off. -->
@@ -193,34 +202,6 @@
     </Style>
     <Style Selector="Slider.effort:disabled /template/ Thumb#thumb">
       <Setter Property="Opacity" Value="0.5" />
-    </Style>
-    <!-- The picker's outlined action: a brand tint under a brand outline, with the body text ink so the label stays the
-         strongest thing in the button. The model picker's refresh wears it on the search row. -->
-    <Style Selector="Button.composer-row.outlined">
-      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-      <Setter Property="Padding" Value="8,3" />
-    </Style>
-    <Style Selector="Button.composer-row.outlined:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-    <Style Selector="Button.composer-row.outlined:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
-    </Style>
-    <Style Selector="Button.composer-row.outlined:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Opacity" Value="0.5" />
-    </Style>
-    <!-- The refresh action on the model picker's search row: the same outlined family, sized to the field it sits beside. -->
-    <Style Selector="Button.composer-row.search-action">
-      <Setter Property="HorizontalAlignment" Value="Right" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="MinHeight" Value="26" />
-      <Setter Property="Padding" Value="8,3" />
     </Style>
     <!-- The Chat History flyout: one block per round - the user's message, then the answer it got. The row itself is the
          standard menu row (Resources/MenuStyles) and is the hover surface, so the block's own button is bare chrome and takes

@@ -2376,9 +2376,6 @@ Try again once it is idle.</value>
   <data name="git.dock.discardStash" feature="git" xml:space="preserve">
     <value>Stash instead, restore later</value>
   </data>
-  <data name="git.dock.resultCommitted" feature="git" xml:space="preserve">
-    <value>Committed.</value>
-  </data>
   <data name="git.dock.resultAmended" feature="git" xml:space="preserve">
     <value>Folded into the last commit.</value>
   </data>
@@ -4539,6 +4536,21 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.title.gitCommitted" feature="notifications" xml:space="preserve">
     <value>Committed</value>
+  </data>
+  <data name="notifications.title.gitDone" feature="notifications" xml:space="preserve">
+    <value>Git finished</value>
+  </data>
+  <data name="notifications.title.gitFetched" feature="notifications" xml:space="preserve">
+    <value>Fetched</value>
+  </data>
+  <data name="notifications.title.gitPulled" feature="notifications" xml:space="preserve">
+    <value>Pulled</value>
+  </data>
+  <data name="notifications.title.gitPushed" feature="notifications" xml:space="preserve">
+    <value>Pushed</value>
+  </data>
+  <data name="notifications.title.gitRefreshFailed" feature="notifications" xml:space="preserve">
+    <value>Could not read the Git state</value>
   </data>
   <data name="notifications.title.hostUnavailable" feature="notifications" xml:space="preserve">
     <value>Extension host unavailable</value>
@@ -6867,6 +6879,9 @@ Try again once it is idle.</value>
   </data>
   <data name="session.composer.pin" feature="session" xml:space="preserve">
     <value>Pin to top</value>
+  </data>
+  <data name="session.composer.copyModelId" feature="session" xml:space="preserve">
+    <value>Copy provider/model id</value>
   </data>
   <data name="session.composer.pinnedSection" feature="session" xml:space="preserve">
     <value>Pinned</value>

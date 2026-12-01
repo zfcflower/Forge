@@ -38,12 +38,13 @@
 
 ## 13.5 CI 与构建矩阵
 
+- **CI 只手动跑**（`workflow_dispatch`）：push 与 PR 都不触发，所以它不是合并前的自动门——判一个分支靠你自己跑的那一次加上本地全量测试。常用命令 `gh workflow run ci.yml --ref <分支>`；`-f jobs=test` / `-f jobs=aot` 只跑一边，不传就是 `all`（两边都跑）。`--ref` 有语义：手动跑跑的是**那个分支上的** workflow 文件，不是 main 上的。
 - `.github/workflows/ci.yml` 的 `test` 作业：三平台（ubuntu / windows / macos）× `dotnet build Forge.slnx -v m` + `dotnet test Forge.slnx --no-build --output normal`（`TreatWarningsAsErrors` 打开，单个警告即失败）。测试项目是 `tests/Forge.App.Tests`（xunit.v3 4.0.3 + Avalonia.Headless 12.2.0，`Forge.App` 对它开了 `InternalsVisibleTo`）：用例成员数百个（`[Fact]`/`[Theory]`）。仓内 `artifacts/app-tests-run.log` 记录的一次运行为 **3 失败 / 5938 通过 / 0 跳过 / 5941 总计**，不是当前全绿证明；当前全量结果需以新一次实际测试输出为准。
   - **测试跑在 Microsoft.Testing.Platform（MTP）上，不是 VSTest**：`global.json` 钉 `"test": { "runner": "Microsoft.Testing.Platform" }`，测试项目是 `OutputType=Exe` 且只引 `xunit.v3`（不再引 `Microsoft.NET.Test.Sdk` 与 `xunit.runner.visualstudio`）。SDK 11 上 MTP 已拒绝 VSTest：两者同时存在时构建直接报 `Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK and later`。命令形式：`dotnet test --project <csproj>` 或 `dotnet test Forge.slnx --no-build` 都可用；`--filter` 换成 `--filter-class`/`--filter-method`/`--filter-query`，`--logger` 换成 `--output`。
 - 已有运行时覆盖（三 OS 矩阵里真跑，不是只构建）：`forge.db` 的 schema 与时间戳守卫、按会话 purge、`turn_metrics` 读写与缺表回退（各自拿临时 SQLite 文件）；git 变更探针、diff 覆盖率账本、remote 配置解析（临时真实仓库，真跑 `git`）；`bash` 命令门禁与执行队列（进程替身，不起真实 shell）；三个流式适配器的首字节到流末计时、取消与缓存字段降级（假 SSE 传输）；转录视图模型、轮次分隔线与回放种子；headless 下 `TranscriptStackPanel` 的 Extent、`ScrollIntoView` 与宽度变化。
 - **仍未产生运行时覆盖**：POSIX 进程归属、PTY 与终端、`ExtensionHost`/`PluginWorker` 的拉起、MCP 传输、编辑器，以及 AOT 产物里的行为；还有提示词来源变更的**信号侧**（真实 `FileSystemWatcher` 只测了路径筛选 `Relevant`，因为拉一下信号就要靠操作系统通知的时延）。这些没有测试宿主，靠人工冒烟与 AOT 发布冒烟兜底。
-- `publish-aot` 作业：Windows 上 `dotnet publish src/Forge.App -c Release`，断言产物存在且体积 >10 MB（AOT 分析器警告即错误）。**不设体积上界**：宽带门禁的检出下限（按 2026-11-23 实测值算 8 MiB）盖不住真实回归，却带来源码不变时的重定基线义务，而 CI 装 `11.0.x`、`global.json` 钉 `11.0.100` 时还会因工具链换代误报；体积只按 §13.7 记录，不入门禁。
-- **三平台 AOT `publish` 矩阵未接线**（macOS/Linux publish 从未在任何地方跑过），保持为显式后续项而不是永久红。
+- `publish-aot` 作业：三平台（windows / ubuntu / macos）矩阵，各自在自己平台上 `dotnet publish src/Forge.App -c Release`（不传 `-r`：`PublishAot` 隐含 `SelfContained`，RID 取宿主，不随 `-latest` 镜像换架构而漂），断言**本平台**产物存在且体积 >10 MB（AOT 分析器警告即错误）；`fail-fast: false`，一个平台红了不遮另两个。**不设体积上界**：宽带门禁的检出下限（按 2026-11-23 实测值算 8 MiB）盖不住真实回归，却带来源码不变时的重定基线义务，而 CI 装 `11.0.x`、`global.json` 钉 `11.0.100` 时还会因工具链换代误报；体积只按 §13.7 记录，不入门禁。
+- 三平台 AOT `publish` **只是冒烟**：产物在 runner 上就地丢弃，没有打包、签名、压缩或上传，也没有启动过任何一个平台的产物；“怎么把发布产物给用户”仍是 §13.7 与 `14-limitations.md` 记录的缺口（发布目录还不含三个 JIT 组件）。
 - 测试纪律见 `AGENTS.md` §4 的入仓门槛，本文件不重复维护。当前代码**只提供一处测试接缝**：`Forge.App` 对 `Forge.App.Tests` 的 `InternalsVisibleTo`；没有 `FORGE_HOST_TEST_*` 环境变量，`ApprovalStoreOptions` 只有 `BusyTimeout` 与 `ImportLegacyJson` 两个产品开关，Debug 与 Release 行为一致。
 
 ## 13.6 基准

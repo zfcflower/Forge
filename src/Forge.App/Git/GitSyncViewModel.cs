@@ -76,7 +76,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>The shell's notification entry; null (a row built on its own) means nothing is announced.</summary>
     private readonly INotifications? notifications;
 
-    private string? refreshProblem;
     private bool busy;
     private bool refreshQueued;
 
@@ -322,43 +321,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     public bool IsPullRunning => Running == GitAction.Pull;
 
     public bool IsPushRunning => Running == GitAction.Push;
-
-    /// <summary>
-    /// Message of the last operation of the attached worktree, or the last re-read's failure; one line only. A failed
-    /// re-read wins, because it means the state behind the row may be stale: showing the earlier success over it would
-    /// report a state nobody has verified. A failed operation is not in here at all — it goes to the notification center,
-    /// where it stays until the user closes it (see <see cref="RunOperationAsync"/>).
-    /// </summary>
-    public string MessageText =>
-        refreshProblem is { } problem
-            ? GitStrings.GitErrorGitFailed(problem)
-            : LastResultText;
-
-    public string LastResultText
-    {
-        get
-        {
-            var result = current.Result;
-            return result.LocalizedKey is { } key
-                ? result.LocalizedArgument is { } argument ? Loc.Instance.Format(key, argument) : Loc.Instance[key]
-                : result.Message;
-        }
-    }
-
-    /// <summary>
-    /// True when the row's line reports a failure: the re-read failed, or an outcome that is the row's to tell (a ship
-    /// action's refusal, a local precondition) failed. A failed fetch/pull/push never lands here — it leaves no row text at
-    /// all (see <see cref="RunOperationAsync"/>), so the tint that goes with it never appears either.
-    /// </summary>
-    public bool MessageIsError => current.Result.Failure != GitRemoteFailureKind.None || HasRefreshProblem;
-
-    public bool HasMessage => MessageText.Length > 0;
-
-    /// <summary>"Git failed: …" when the last re-read of the state failed, kept apart from the operation's own result.</summary>
-    public string RefreshProblemText =>
-        refreshProblem is { } problem ? GitStrings.GitErrorGitFailed(problem) : string.Empty;
-
-    public bool HasRefreshProblem => refreshProblem is not null;
 
     // ---------------------------------------------------------------- the row's tooltips and names
 
@@ -824,12 +786,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 .ConfigureAwait(true);
 
             Report(writing, created.Success && created.Value is not null
-                ? new PanelResult(
-                    GitRemoteFailureKind.None,
-                    GitStrings.GitShipCreated(created.Value.Number),
-                    null,
-                    null)
-                : ResultOf(created.Status));
+                ? WriteOutcome.Success(GitStrings.GitShipCreated(created.Value.Number))
+                : OutcomeOf(created.Status));
             await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
         }).ConfigureAwait(true);
     }
@@ -846,7 +804,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             if (!busy)
             {
-                Report(current, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitShipNoDefaultBranch, null));
+                Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitShipNoDefaultBranch));
+                Announce(current, GitAction.None);
             }
 
             return;
@@ -872,6 +831,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
 
         var state = current;
+        // A write that ends without reporting (the user declines the merge-commit question) must not re-announce whatever the
+        // last write left behind.
+        state.Outcome = WriteOutcome.None;
         state.Writing = true;
         RefreshBusy();
         try
@@ -883,13 +845,17 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (IsGitFailure(exception))
         {
-            Report(state, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message));
+            Report(state, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitErrorGitFailed(exception.Message)));
         }
         finally
         {
             state.Writing = false;
             EndWork();
         }
+
+        // A ship write carries no verb of its own: the title it gets is the dock's own ("Git finished"), and its body names
+        // what happened.
+        Announce(state, state.Running);
     }
 
     /// <summary>
@@ -904,14 +870,14 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             .ConfigureAwait(true);
         if (preflight.Refusal is { } refusal)
         {
-            Report(state, ResultOf(refusal));
+            Report(state, OutcomeOf(refusal));
             await ReadAfterShipWriteAsync(state, directory).ConfigureAwait(true);
             return;
         }
 
         if (preflight.Merged is { } merged)
         {
-            Report(state, ResultOf(merged));
+            Report(state, OutcomeOf(merged));
             await ReadAfterShipWriteAsync(state, directory).ConfigureAwait(true);
             return;
         }
@@ -931,7 +897,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 () => RunMergeCommitAsync(root, baseBranch, branch, lifetime.Token),
                 lifetime.Token)
             .ConfigureAwait(true);
-        Report(state, ResultOf(outcome));
+        Report(state, OutcomeOf(outcome));
         await ReadAfterShipWriteAsync(state, directory).ConfigureAwait(true);
     }
 
@@ -1066,12 +1032,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             Report(
                 writing,
                 merged.Success
-                    ? new PanelResult(
-                        GitRemoteFailureKind.None,
-                        GitStrings.GitShipMergedNumber(number),
-                        null,
-                        null)
-                    : ResultOf(merged.Status));
+                    ? WriteOutcome.Success(GitStrings.GitShipMergedNumber(number))
+                    : OutcomeOf(merged.Status));
 
             // 合并后收尾: the merged commits are on the platform, so the root checkout this merge was started from can follow
             // its base branch. Only when there is such a root and the pull request named the base it merged into; a failure
@@ -1090,11 +1052,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 {
                     Report(
                         writing,
-                        new PanelResult(
+                        WriteOutcome.Failed(
                             GitRemoteFailureKind.Other,
-                            GitStrings.GitShipMergedFinaleProblem(number, exception.Message),
-                            null,
-                            null));
+                            GitStrings.GitShipMergedFinaleProblem(number, exception.Message)));
                 }
             }
 
@@ -1106,11 +1066,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             {
                 Report(
                     writing,
-                    new PanelResult(
-                        GitRemoteFailureKind.None,
-                        GitStrings.GitShipQueuedNumber(number),
-                        null,
-                        null));
+                    WriteOutcome.Success(GitStrings.GitShipQueuedNumber(number)));
             }
         }).ConfigureAwait(true);
     }
@@ -1157,19 +1113,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         return GitRemoteResult.Ok(GitStrings.GitShipFinaleUpdated(baseBranch, updated));
     }
 
-    /// <summary>The follow-up's outcome in the row's words: still merged, plus what the fetch and pull did or why they failed.</summary>
-    private static PanelResult FinaleResult(int number, GitRemoteResult finale) =>
+    /// <summary>The follow-up's outcome in the toast's words: still merged, plus what the fetch and pull did or why they failed.</summary>
+    private static WriteOutcome FinaleResult(int number, GitRemoteResult finale) =>
         finale.Success
-            ? new PanelResult(
-                GitRemoteFailureKind.None,
-                GitStrings.GitShipMergedWithFinale(number, finale.Message),
-                null,
-                null)
-            : new PanelResult(
+            ? WriteOutcome.Success(GitStrings.GitShipMergedWithFinale(number, finale.Message))
+            : WriteOutcome.Failed(
                 finale.Failure,
-                GitStrings.GitShipMergedFinaleProblem(number, finale.Message),
-                null,
-                null);
+                GitStrings.GitShipMergedFinaleProblem(number, finale.Message));
 
     /// <summary>
     /// 标记为可评审: takes the draft out of draft on the platform. Nothing is destroyed and the pull request stays the same
@@ -1194,12 +1144,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             Report(
                 writing,
                 ready.Success
-                    ? new PanelResult(
-                        GitRemoteFailureKind.None,
-                        GitStrings.GitShipReadyNumber(number),
-                        null,
-                        null)
-                    : ResultOf(ready.Status));
+                    ? WriteOutcome.Success(GitStrings.GitShipReadyNumber(number))
+                    : OutcomeOf(ready.Status));
             if (ready.Success)
             {
                 await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
@@ -1235,7 +1181,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                     () => git.DeleteRemoteBranchAsync(directory, remote, branch, lifetime.Token),
                     lifetime.Token)
                 .ConfigureAwait(true);
-            Report(writing, ResultOf(deleted));
+            Report(writing, OutcomeOf(deleted));
             await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
         }).ConfigureAwait(true);
     }
@@ -1282,7 +1228,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Report(current, LocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message));
+            Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitErrorGitFailed(exception.Message)));
+            Announce(current, GitAction.None);
         }
     }
 
@@ -1331,7 +1278,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             current = active ? StateFor(context.WorkingDirectory) : emptyState;
             if (!active)
             {
-                emptyState.Result = PanelResult.None;
+                emptyState.Outcome = WriteOutcome.None;
             }
         }
 
@@ -1470,7 +1417,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>
     /// One read of the whole local state for the attached context, applied on the UI thread as one snapshot. The read runs
     /// under its own source, which <see cref="CancelRead"/> cancels when the context changes; a cancelled or superseded
-    /// read applies nothing. A failing read is reported as the refresh problem and leaves the last operation result alone.
+    /// read applies nothing. A failing read leaves the last operation's notice alone and says so itself: every number the row
+    /// keeps is then unverified, and the row has no line to say it with.
     /// </summary>
     private async Task ReadCoreAsync()
     {
@@ -1495,7 +1443,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             if (IsCurrentRead(source))
             {
-                ApplyRefreshProblem(exception.Message);
+                ReportReadFailure(workingDirectory, exception.Message);
             }
         }
         finally
@@ -1583,14 +1531,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// One write on the attached worktree, run off the UI thread. The write runs to the end even if another session is
-    /// attached meanwhile; its outcome is recorded on its own <see cref="WorktreeState"/> and only shown when that worktree is
-    /// still attached.
-    /// <para>A failure never lands in the row: its one line has room for a branch-state readout, not for git's stderr (which
-    /// used to overlap the details link and squeeze the branch name out). Failures go to the notification center instead, as
-    /// an <see cref="NotificationLevel.Error"/> that stays until the user closes it — that toast is the only record of what
-    /// git said, so it must not time out behind the user's back.</para>
+    /// attached meanwhile; its outcome is announced once it is done, and it belongs to its own <see cref="WorktreeState"/>
+    /// rather than to whatever is attached by then.
+    /// <para>Nothing of it lands in the row: a 28 px branch line has room for a state readout, not for git's stderr (which
+    /// used to overlap the icons and squeeze the branch name out). Every outcome — git's own sentence, a refusal, an
+    /// operation that failed — goes to the notification center, where a failure stays until the user closes it.</para>
     /// </summary>
-    private async Task RunOperationAsync(Func<string, CancellationToken, Task<GitRemoteResult>> operation)
+    private async Task RunOperationAsync(
+        Func<string, CancellationToken, Task<GitRemoteResult>> operation,
+        GitAction verb = GitAction.None)
     {
         if (disposed || busy)
         {
@@ -1599,13 +1548,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
         if (!HasContext)
         {
-            ApplyLocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorNoRepository, null);
+            Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitErrorNoRepository));
+            Announce(current, GitAction.None);
             return;
         }
 
         var state = current;
         var workingDirectory = context.WorkingDirectory;
         changesGeneration++;
+        state.Outcome = WriteOutcome.None;
         state.Writing = true;
         RefreshBusy();
         try
@@ -1621,8 +1572,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             }
             catch (Exception exception) when (IsGitFailure(exception))
             {
-                Report(state, PanelResult.None);
-                ReportFailure(GitRemoteFailureKind.Other, workingDirectory, exception.Message);
+                Report(state, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitErrorGitFailed(exception.Message)));
             }
 
             if (disposed)
@@ -1632,14 +1582,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
             if (outcome is not null)
             {
-                Report(state, outcome.Success ? ResultOf(outcome) : PanelResult.None);
-                if (!outcome.Success)
-                {
-                    ReportFailure(
-                        outcome.Failure,
-                        workingDirectory,
-                        outcome.StandardError.Trim() is { Length: > 0 } error ? error : outcome.Message);
-                }
+                Report(state, OutcomeOf(outcome));
             }
 
             if (IsCurrent(state))
@@ -1652,20 +1595,25 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             state.Writing = false;
             EndWork();
         }
+
+        // The verb is the write's own, not `state.Running`: a commit-and-push runs its push inside the commit's `Launch`,
+        // so reading the flag back would title a push "Git finished".
+        Announce(state, verb == GitAction.None ? state.Running : verb);
     }
 
     /// <summary>
-    /// One failed remote operation, told where it does not get in the row's way: the first line says why it failed and what
-    /// to do about it (sign in, pull first, add a remote), then git's own words as the detail — the toast caps its body at
-    /// four lines and shows the rest on hover, so the explanation goes first and is never clipped by a long <c>fatal:</c>.
-    /// The key is the worktree, so a user who retries a push three times gets one toast counting ×3 instead of three.
+    /// One operation's result in the toast's words. A failure says why it failed and what to do about it (sign in, pull first,
+    /// add a remote) first, then git's own words as the detail: the toast caps its body at four lines and shows the rest on
+    /// hover, so the explanation goes first and is never clipped by a long <c>fatal:</c>. The failure's key is the worktree, so
+    /// a user who retries a push three times gets one toast counting ×3 instead of three.
     /// </summary>
-    private void ReportFailure(GitRemoteFailureKind failure, string workingDirectory, string detail) =>
-        notifications.Notify(
-            NotificationLevel.Error,
-            NotificationsStrings.NotificationsTitleGitOperationFailedText(),
-            LocText.Literal(HintFor(failure) + "\n" + detail),
-            "git-op:" + workingDirectory);
+    private static WriteOutcome OutcomeOf(GitRemoteResult outcome) =>
+        outcome.Success
+            ? WriteOutcome.Success(outcome.Message)
+            : WriteOutcome.Failed(
+                outcome.Failure,
+                HintFor(outcome.Failure) + "\n" +
+                (outcome.StandardError.Trim() is { Length: > 0 } error ? error : outcome.Message));
 
     /// <summary>Releases the busy flag and runs the refresh that a context change or a turn completion queued behind the work item.</summary>
     private void EndWork()
@@ -1785,7 +1733,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private async Task FetchAsync()
     {
         var network = NetworkOptions();
-        await RunOperationAsync((directory, token) => git.FetchAsync(directory, remote: null, network, token))
+        await RunOperationAsync((directory, token) => git.FetchAsync(directory, remote: null, network, token), GitAction.Fetch)
             .ConfigureAwait(true);
     }
 
@@ -1793,7 +1741,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     {
         var strategy = settings.PullStrategy();
         var network = NetworkOptions();
-        await RunOperationAsync((directory, token) => git.PullAsync(directory, strategy, network, token))
+        await RunOperationAsync((directory, token) => git.PullAsync(directory, strategy, network, token), GitAction.Pull)
             .ConfigureAwait(true);
     }
 
@@ -1819,15 +1767,17 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
         var push = new GitPushOptions { SetUpstream = !HasUpstream };
         var network = NetworkOptions();
-        await RunOperationAsync((directory, token) => git.PushAsync(directory, push, network, token))
+        await RunOperationAsync((directory, token) => git.PushAsync(directory, push, network, token), GitAction.Push)
             .ConfigureAwait(true);
     }
 
     private async Task AbortOperationAsync() =>
-        await RunOperationAsync((directory, token) => git.AbortOperationAsync(directory, token)).ConfigureAwait(true);
+        await RunOperationAsync((directory, token) => git.AbortOperationAsync(directory, token), GitAction.Abort)
+            .ConfigureAwait(true);
 
     private async Task ContinueOperationAsync() =>
-        await RunOperationAsync((directory, token) => git.ContinueOperationAsync(directory, token)).ConfigureAwait(true);
+        await RunOperationAsync((directory, token) => git.ContinueOperationAsync(directory, token), GitAction.Continue)
+            .ConfigureAwait(true);
 
     /// <summary>
     /// True when this push goes to the branch every other branch merges into, with something to send. A push that would only
@@ -1842,8 +1792,11 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>The network calls read the timeout per operation, so a settings change needs no restart.</summary>
     private GitNetworkOptions NetworkOptions() => new() { Timeout = settings.NetworkTimeout() };
 
-    private void ReportCommandFailure(Exception exception) =>
-        ApplyLocalFailure(GitRemoteFailureKind.Other, GitStrings.Keys.GitErrorGitFailed, exception.Message);
+    private void ReportCommandFailure(Exception exception)
+    {
+        Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitErrorGitFailed(exception.Message)));
+        Announce(current, GitAction.None);
+    }
 
     // ---------------------------------------------------------------- state application
 
@@ -1851,7 +1804,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private void Apply(GitSnapshot read)
     {
         snapshot = read;
-        refreshProblem = null;
         pullRequestPhase = read.PullRequest.Phase;
         pullRequestNumber = read.PullRequest.Number;
         pullRequestUrl = read.PullRequest.Url;
@@ -1861,7 +1813,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         defaultBranch = read.DefaultBranch;
         changesGeneration++;
         changes = read.Changes;
-        WorkingTreeChanged?.Invoke();
         if (changes.Count == 0)
         {
             dockMode = DockMode.Idle;
@@ -1879,38 +1830,63 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         NotifyCommands();
     }
 
-    /// <summary>Records the outcome on the worktree that ran the operation; it is shown only if that worktree is still attached.</summary>
-    private void Report(WorktreeState state, PanelResult result)
-    {
-        state.Result = result;
-        if (IsCurrent(state))
-        {
-            RaiseTexts();
-        }
-    }
-
-    private void ApplyLocalFailure(GitRemoteFailureKind kind, string key, string? argument) =>
-        Report(current, LocalFailure(kind, key, argument));
-
-    private void ApplyRefreshProblem(string message)
-    {
-        refreshProblem = message;
-        RaiseTexts();
-    }
-
-    private static PanelResult LocalFailure(GitRemoteFailureKind kind, string key, string? argument) =>
-        new(kind, string.Empty, key, argument);
-
-    private static PanelResult ResultOf(GitRemoteResult outcome) =>
-        new(
-            outcome.Failure,
-            outcome.Message,
-            null,
-            null);
+    /// <summary>
+    /// Records what a write leaves to say on the worktree that ran it. Nothing is shown from here: the write announces it once
+    /// it is done (<see cref="Announce"/>), so an operation that ends with several answers (a merge, then the root checkout
+    /// following its base) says the last one and only it - the "last word wins" the branch row's single line used to have.
+    /// </summary>
+    private void Report(WorktreeState state, WriteOutcome outcome) => state.Outcome = outcome;
 
     /// <summary>
-    /// Empties everything the row shows about a repository. The last operation result is not part of it: it belongs to the
-    /// attached worktree's <see cref="WorktreeState"/> and is shown again as soon as the worktree is attached.
+    /// Says one finished write's outcome, once: a success toast titled by the verb (4 s), or the failure toast whose text the
+    /// row used to borrow for its line (<see cref="NotificationLevel.Error"/>, which stays until the user closes it - it is
+    /// often the only record of what git said).
+    /// </summary>
+    private void Announce(WorktreeState state, GitAction verb)
+    {
+        var outcome = state.Outcome;
+        if (outcome.IsSilent)
+        {
+            return;
+        }
+
+        if (outcome.IsFailure)
+        {
+            notifications.Notify(
+                NotificationLevel.Error,
+                NotificationsStrings.NotificationsTitleGitOperationFailedText(),
+                LocText.Literal(outcome.Text),
+                "git-op:" + state.Key);
+            return;
+        }
+
+        notifications.Notify(NotificationLevel.Success, SuccessTitle(verb), LocText.Literal(outcome.Text));
+    }
+
+    /// <summary>The success toast's title: the verb that just finished, or git's own words when no verb was running.</summary>
+    private static LocText SuccessTitle(GitAction action) => action switch
+    {
+        GitAction.Fetch => NotificationsStrings.NotificationsTitleGitFetchedText(),
+        GitAction.Pull => NotificationsStrings.NotificationsTitleGitPulledText(),
+        GitAction.Push => NotificationsStrings.NotificationsTitleGitPushedText(),
+        _ => NotificationsStrings.NotificationsTitleGitDoneText(),
+    };
+
+    /// <summary>
+    /// A read that failed leaves every number the row keeps unverified, and the row has no line to say so: a warning names the
+    /// problem, and the next successful read makes it irrelevant. Keyed by the worktree, so three failing refreshes are one
+    /// card counting ×3.
+    /// </summary>
+    private void ReportReadFailure(string workingDirectory, string message) =>
+        notifications.Notify(
+            NotificationLevel.Warning,
+            NotificationsStrings.NotificationsTitleGitRefreshFailedText(),
+            LocText.Literal(GitStrings.GitErrorGitFailed(message)),
+            "git-read:" + workingDirectory);
+
+    /// <summary>
+    /// Empties everything the row shows about a repository. What a write left to say is not part of it: it belongs to the
+    /// attached worktree's <see cref="WorktreeState"/> and has already been announced when the write finished.
     /// </summary>
     private void Clear()
     {
@@ -1918,11 +1894,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         changes = [];
         picked = [];
         frozenScope = null;
-        WorkingTreeChanged?.Invoke();
         dockMode = DockMode.Idle;
         commitMessage = string.Empty;
         OnPropertyChanged(nameof(CommitMessage));
-        refreshProblem = null;
         pullRequestPhase = PullRequestPhase.Unknown;
         pullRequestNumber = null;
         pullRequestUrl = null;
@@ -1955,12 +1929,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PushTarget));
         OnPropertyChanged(nameof(OperationText));
         OnPropertyChanged(nameof(HasOperation));
-        OnPropertyChanged(nameof(MessageText));
-        OnPropertyChanged(nameof(LastResultText));
-        OnPropertyChanged(nameof(MessageIsError));
-        OnPropertyChanged(nameof(HasMessage));
-        OnPropertyChanged(nameof(RefreshProblemText));
-        OnPropertyChanged(nameof(HasRefreshProblem));
         OnPropertyChanged(nameof(FetchTooltip));
         OnPropertyChanged(nameof(PullTooltip));
         OnPropertyChanged(nameof(PushTooltip));
@@ -2035,7 +2003,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         /// <summary>The verb this worktree has in flight, for the row's pulse; <see cref="GitAction.None"/> when idle.</summary>
         public GitAction Running { get; set; }
 
-        public PanelResult Result { get; set; } = PanelResult.None;
+        /// <summary>What the last write of this worktree left to say; announced once, at the end of that write.</summary>
+        public WriteOutcome Outcome { get; set; } = WriteOutcome.None;
 
         /// <summary>Order of attachment, for eviction.</summary>
         public long LastUsed { get; set; }
@@ -2078,14 +2047,22 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             new(PullRequestPhase.Unavailable, null, null, problem is { Length: > 0 } ? problem : "gh", PrMergeStateStatus.Unknown, null);
     }
 
-    /// <summary>The last operation's outcome: either git's own message or a text the row picked from the string table.</summary>
-    private readonly record struct PanelResult(
-        GitRemoteFailureKind Failure,
-        string Message,
-        string? LocalizedKey,
-        string? LocalizedArgument)
+    /// <summary>
+    /// What one write leaves to say to the user. The branch row has no line any more, so this is the toast's payload: the failure
+    /// kind decides its level, and the text is its body.
+    /// </summary>
+    private readonly record struct WriteOutcome(GitRemoteFailureKind Kind, string Text)
     {
-        public static PanelResult None { get; } = new(GitRemoteFailureKind.None, string.Empty, null, null);
+        public static WriteOutcome None { get; } = new(GitRemoteFailureKind.None, string.Empty);
+
+        public static WriteOutcome Success(string text) => new(GitRemoteFailureKind.None, text);
+
+        public static WriteOutcome Failed(GitRemoteFailureKind kind, string text) => new(kind, text);
+
+        /// <summary>Nothing to say: a cancellation, or a success that already has a notification of its own (a commit's subject).</summary>
+        public bool IsSilent => Kind == GitRemoteFailureKind.None && Text.Length == 0;
+
+        public bool IsFailure => Kind != GitRemoteFailureKind.None;
     }
 
     /// <summary>The ahead/behind pair, or null when there is nothing to compare against.</summary>

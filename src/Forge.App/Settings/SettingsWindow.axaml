@@ -44,7 +44,7 @@
     </Style>
   </Window.Styles>
 
-  <wc:WindowShell HeaderTitle="{Binding Title}" BodyScrolls="True">
+  <wc:WindowShell HeaderTitle="{Binding Title}" BodyScrolls="True" SidebarWidth="240">
     <wc:WindowShell.HeaderActions>
       <StackPanel Orientation="Horizontal" Spacing="2">
         <Button Classes="icon title-box"
@@ -57,7 +57,7 @@
       </StackPanel>
     </wc:WindowShell.HeaderActions>
 
-    <!-- The section column is always open: 280 wide, its own scroll and the 16,12 padding come from the shell. -->
+    <!-- The section column is always open: 240 wide, its own scroll and the 16,12 padding come from the shell. -->
     <wc:WindowShell.Sidebar>
       <ItemsControl ItemsSource="{Binding NavGroups}"
                     AutomationProperties.AutomationId="settings-nav">

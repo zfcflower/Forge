@@ -118,10 +118,25 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     }
 
     /// <summary>
-    /// What the row shows as its title. The pinned section flattens the provider groups away, so its rows carry the provider
-    /// in the name ("Pi/claude-sonnet-4-5"); a pinned model no provider lists any more has no name to prefix and stays bare.
+    /// The model as it is named outside the picker: <c>provider/model</c>, the shape the session readouts use too. A model no
+    /// provider lists any more has no name to qualify it and stays bare.
     /// </summary>
-    public string Label => IsPinned && ProviderName.Length > 0 ? $"{ProviderName}/{Name}" : Name;
+    public string QualifiedName => ProviderName.Length > 0 ? $"{ProviderName}/{Name}" : Name;
+
+    /// <summary>
+    /// What the copy action writes: one line with the two facts a reader (or an agent asked to use this model) hands to the tools
+    /// separately - the provider <em>id</em> and the model id exactly as the provider spells it - each behind the name of the
+    /// argument that takes it. The provider is the id and not the display name because that is what the provider matcher compares
+    /// first and what the models tool prints as its block header; the arrow is not a character any id uses, so neither half has to
+    /// be guessed out of a joined string. A model no provider lists any more has no provider to name and carries the model alone.
+    /// </summary>
+    public string ClipboardText => ProviderName.Length > 0 ? $"provider: {ProviderId} → model: {Name}" : $"model: {Name}";
+
+    /// <summary>
+    /// What the row shows as its title. The pinned section flattens the provider groups away, so its rows carry the provider
+    /// in the name ("Pi/claude-sonnet-4-5"); the group's own rows already sit under their provider's band and stay bare.
+    /// </summary>
+    public string Label => IsPinned ? QualifiedName : Name;
 
     public bool IsSelected
     {

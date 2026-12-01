@@ -22,7 +22,7 @@
   <Style Selector="Border.diff-line.hunk">
     <Setter Property="Background" Value="{DynamicResource DiffHunkBrush}" />
   </Style>
-  <!-- 分段开关:Border.segmented 里放 Button.segment,选中的那段是抬起的浅色药丸(拆分|内联、堆叠|单文件、预览|Source)。 -->
+  <!-- 分段开关:Border.segmented 里放 Button.segment,选中的那段是抬起的浅色药丸(预览|Source)。带行里的单选(拆分|内联、堆叠|单文件)不是它:带里用 Button.tab,见 ChromeStyles「带行」。 -->
   <Style Selector="Border.segmented">
     <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
     <Setter Property="CornerRadius" Value="{DynamicResource ControlCornerRadius}" />

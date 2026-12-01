@@ -17,10 +17,68 @@ public sealed class ModelsToolTests : IDisposable
 
     private static ToolContext Context => new("session-models", ".");
 
-    private static Task<ToolResult> RunAsync(ModelsTool tool, string? provider = null)
+    private static Task<ToolResult> RunAsync(ModelsTool tool, string? provider = null, string? model = null)
     {
-        var arguments = provider is null ? "{}" : "{\"provider\":\"" + provider + "\"}";
+        var arguments = "{"
+            + (provider is null ? string.Empty : "\"provider\":\"" + provider + "\"")
+            + (provider is not null && model is not null ? "," : string.Empty)
+            + (model is null ? string.Empty : "\"model\":\"" + model + "\"")
+            + "}";
         return tool.InvokeAsync(new ToolCall("c1", ModelsTool.Name, arguments), Context, CancellationToken.None).AsTask();
+    }
+
+    [Fact]
+    public async Task The_model_argument_finds_one_model_without_reading_a_whole_list()
+    {
+        var catalog = fixture.Create(
+            "opencode",
+            new FixtureProvider("opencode", "OPENCODE", ["kimi-k2", "deepseek-v4.1-flash"]),
+            new FixtureProvider("deepseek", "DEEPSEEK", ["deepseek-flash"]));
+
+        // The id as the picker's copy action hands it over: the provider narrows the list, the model picks the line.
+        var result = await RunAsync(new ModelsTool(() => catalog, null), "deepseek", "deepseek-flash");
+
+        Assert.False(result.IsError);
+        Assert.Equal(
+            "models: 1 provider, 1 model\n" +
+            "\n" +
+            "deepseek (DEEPSEEK)\n" +
+            "  " + "deepseek-flash".PadRight(14) + "  thinking: off, low, high, max",
+            result.Text);
+    }
+
+    [Fact]
+    public async Task The_model_argument_matches_the_way_a_spawn_resolves_a_model()
+    {
+        var catalog = fixture.Create(
+            "openrouter",
+            new FixtureProvider("openrouter", "OpenRouter", ["anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-1"]),
+            new FixtureProvider("openai", "OpenAI", ["gpt-5.1"]));
+
+        // A fragment finds both sonnet and opus under the one provider that serves them; the provider with no match drops out
+        // of the answer instead of printing an empty block. The steps of a known model come from the compiled table, so only the
+        // lines themselves are compared here.
+        var result = await RunAsync(new ModelsTool(() => catalog, null), null, "claude");
+
+        Assert.False(result.IsError);
+        Assert.StartsWith(
+            "models: 1 provider, 2 models\n\nopenrouter (OpenRouter)\n  anthropic/claude-sonnet-4-5  thinking: ",
+            result.Text);
+        Assert.Contains("\n  anthropic/claude-opus-4-1", result.Text);
+        Assert.DoesNotContain("openai (OpenAI)", result.Text);
+        Assert.DoesNotContain("gpt-5.1", result.Text);
+    }
+
+    [Fact]
+    public async Task A_model_argument_that_matches_nothing_is_an_error()
+    {
+        var catalog = fixture.Create("probe", new FixtureProvider("probe", "Probe", ["kimi-k2"]));
+
+        var result = await RunAsync(new ModelsTool(() => catalog, null), null, "sonnet");
+
+        Assert.True(result.IsError);
+        Assert.Contains("no model matching 'sonnet'", result.Text);
+        Assert.Contains("call models with provider=<id> or without 'model'", result.Text);
     }
 
     [Fact]
@@ -120,7 +178,7 @@ public sealed class ModelsToolTests : IDisposable
         Assert.Contains("model-399", result.Text);
         Assert.DoesNotContain("model-400", result.Text);
         Assert.EndsWith(
-            "... 1 more model not shown; call models with provider=<id> to narrow the list.",
+            "... 1 more model not shown; pass provider=<id> or model=<fragment> to narrow the list.",
             result.Text);
     }
 }

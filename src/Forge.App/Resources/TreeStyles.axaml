@@ -109,8 +109,7 @@
   </Style>
 
   <!-- A transparent whole-row hit target for the file tree: the name is plain body text, not a link button. Its height
-       follows the 24 px name surface so the row keeps its 26 px pitch. -->
-  <Style Selector="Button.tree-row-hit">
+       follows the 24 px name surface so the row keeps its 26 px pitch. -->  <Style Selector="Button.tree-row-hit">
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="0" />
@@ -130,6 +129,43 @@
   <Style Selector="Button.tree-row-hit:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <!-- The file tree's git decoration (the files panel's 全部 tab). A changed file's name wears the colour of its own status
+       letter, and the letter - one A/M/D/R/C/U column at the row's right edge, the same 12 px slot the 已改动 tree uses, so
+       switching tabs keeps the letters in one column - wears it too. A folder takes one colour of its own: it only says
+       "something below here changed", never which state, so it is the info blue, a hue apart from every status colour
+       above it. An unchanged row binds none of these classes and keeps the row's own ink. -->
+  <Style Selector="TextBlock.tree-status">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Margin" Value="6,0,0,0" />
+    <Setter Property="TextAlignment" Value="Center" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Border.tree-row.st-added TextBlock.tree-name, Border.tree-row.st-added TextBlock.tree-status">
+    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+  </Style>
+
+  <Style Selector="Border.tree-row.st-modified TextBlock.tree-name, Border.tree-row.st-modified TextBlock.tree-status">
+    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+  </Style>
+
+  <Style Selector="Border.tree-row.st-deleted TextBlock.tree-name, Border.tree-row.st-deleted TextBlock.tree-status">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="Border.tree-row.st-renamed TextBlock.tree-name, Border.tree-row.st-renamed TextBlock.tree-status">
+    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+  </Style>
+
+  <Style Selector="Border.tree-row.st-conflicted TextBlock.tree-name, Border.tree-row.st-conflicted TextBlock.tree-status">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Border.tree-row.st-folder TextBlock.tree-name">
+    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
   </Style>
 
   <!-- A running agent breathes: the one looping animation left in the tree, unconditional now that the reduce-motion switch

@@ -83,11 +83,11 @@ public sealed class GitDockTests : IDisposable
 
     private sealed class RecordingNotifications : INotifications
     {
-        public List<(NotificationLevel Level, string Body, string? Key)> Shown { get; } = [];
+        public List<(string Title, NotificationLevel Level, string Body, string? Key)> Shown { get; } = [];
 
         public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, CancellationToken ct = default)
         {
-            Shown.Add((level, body.Resolve(), key));
+            Shown.Add((title.Resolve(), level, body.Resolve(), key));
             return Task.CompletedTask;
         }
     }
@@ -149,9 +149,48 @@ public sealed class GitDockTests : IDisposable
 
         var log = await git.RunAsync(repo, ["log", "-1", "--format=%s"], TestContext.Current.CancellationToken);
         Assert.Equal("feat: change a", log.StandardOutput.Trim());
-        Assert.Equal([(NotificationLevel.Success, "feat: change a", "git-commit:" + repo)], toasts.Shown);
+        Assert.Equal([(NotificationsStrings.NotificationsTitleGitCommittedText().Resolve(), NotificationLevel.Success, "feat: change a", "git-commit:" + repo)], toasts.Shown);
         Assert.Equal(string.Empty, (await git.RunAsync(repo, ["status", "--porcelain"], TestContext.Current.CancellationToken)).StandardOutput.Trim());
         window.Close();
+    });
+
+    [Fact]
+    public Task Committing_and_pushing_says_both_things_with_their_own_verbs() => SharedUi.RunAsync(async () =>
+    {
+        // A real remote, so the second half of 提交并推送 has something to do: the push runs *inside* the commit's own
+        // command body, so a title read back off the worktree's flag would call it "Git finished".
+        var origin = TempDirectories.Create("forge-dock-push-origin-");
+        try
+        {
+            var init = await git.RunAsync(origin, ["init", "--bare", "-q"], TestContext.Current.CancellationToken);
+            Assert.True(init.Success, $"git init --bare failed: {init.StandardError}");
+            Run("remote", "add", "origin", origin);
+            Run("push", "-q", "--set-upstream", "origin", "HEAD");
+
+            File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+            var toasts = new RecordingNotifications();
+            using var sync = NewSync([], suggestion: "feat: change a", notifications: toasts);
+            sync.Attach(new PanelContext("session", repo, null));
+            await UntilAsync(sync, () => sync.HasChanges && !sync.IsBusy);
+
+            sync.BeginCommitCommand.Execute(null);
+            await UntilAsync(sync, () => sync.IsComposing && !sync.IsBusy);
+            sync.CommitMessage = "feat: change a";
+            Assert.True(sync.CommitAndPushCommand.CanExecute(null));
+            sync.CommitAndPushCommand.Execute(null);
+            await UntilAsync(sync, () => toasts.Shown.Count == 2 && !sync.IsBusy);
+
+            // Two records, each titled by what actually ran: the commit by its subject, the push by its verb.
+            Assert.Equal(2, toasts.Shown.Count);
+            Assert.Equal(NotificationsStrings.NotificationsTitleGitCommittedText().Resolve(), toasts.Shown[0].Title);
+            Assert.Equal("feat: change a", toasts.Shown[0].Body);
+            Assert.Equal(NotificationsStrings.NotificationsTitleGitPushedText().Resolve(), toasts.Shown[1].Title);
+            Assert.NotEmpty(toasts.Shown[1].Body);
+        }
+        finally
+        {
+            TempDirectories.Delete(origin);
+        }
     });
 
     [Fact]
@@ -378,7 +417,7 @@ public sealed class GitDockTests : IDisposable
         await UntilAsync(sync, () => sync.ChangedCount == 2 && !sync.IsBusy);
 
         var row = panel.ChangedRows.Single(candidate => candidate.Name == "README.md");
-        Assert.Equal("U", row.StatusLetter);
+        Assert.Equal("A", row.StatusLetter);
         panel.ChangedTreeForPicking.Toggle(row);
         Assert.True(sync.IsPartial);
         Assert.Equal(1, sync.ScopeCount);
@@ -561,9 +600,10 @@ public sealed class GitDockTests : IDisposable
     });
 
     [Fact]
-    public Task A_failed_fetch_goes_to_a_toast_and_leaves_the_row_without_a_message() => SharedUi.RunAsync(async () =>
+    public Task Every_fetch_outcome_goes_to_a_toast_and_the_row_keeps_no_text() => SharedUi.RunAsync(async () =>
     {
-        // A real remote for the first fetch, so the row's line has something to say: a success keeps its line.
+        // A real remote for the first fetch: the outcome is git's own sentence ("Fetched every remote and pruned deleted
+        // branches."), which used to be printed inside the 28 px branch row.
         var origin = TempDirectories.Create("forge-dock-origin-");
         try
         {
@@ -578,28 +618,32 @@ public sealed class GitDockTests : IDisposable
             await UntilAsync(sync, () => sync.FetchCommand.CanExecute(null));
 
             sync.FetchCommand.Execute(null);
-            await UntilAsync(sync, () => sync.HasMessage && !sync.IsBusy);
-            Assert.Empty(toasts.Shown);
-
-            // The same verb against a remote that is not there: git's own words go to the notification center, and the row
-            // stays empty - that line used to print the error a second time, over the branch name it needed.
-            Run("remote", "set-url", "origin", Path.Combine(repo, "not-a-repository"));
-            sync.FetchCommand.Execute(null);
             await UntilAsync(sync, () => toasts.Shown.Count > 0 && !sync.IsBusy);
 
-            var shown = Assert.Single(toasts.Shown);
-            Assert.Equal(NotificationLevel.Error, shown.Level);
-            Assert.Equal("git-op:" + repo, shown.Key);
+            // A success is a success toast, titled by the verb that finished, and its body is what git said.
+            var fetched = Assert.Single(toasts.Shown);
+            Assert.Equal(NotificationLevel.Success, fetched.Level);
+            Assert.Equal(NotificationsStrings.NotificationsTitleGitFetchedText().Resolve(), fetched.Title);
+            Assert.Contains("Fetched", fetched.Body, StringComparison.Ordinal);
+
+            // The same verb against a remote that is not there: git's own words go to the notification center as an error that
+            // stays until the user closes it, keyed by the worktree so retries count onto one card.
+            Run("remote", "set-url", "origin", Path.Combine(repo, "not-a-repository"));
+            sync.FetchCommand.Execute(null);
+            await UntilAsync(sync, () => toasts.Shown.Count > 1 && !sync.IsBusy);
+
+            var failed = toasts.Shown[^1];
+            Assert.Equal(NotificationLevel.Error, failed.Level);
+            Assert.Equal(NotificationsStrings.NotificationsTitleGitOperationFailedText().Resolve(), failed.Title);
+            Assert.Equal("git-op:" + repo, failed.Key);
 
             // The body is the explanation first, git's own words second: the hint names the cause (here: no such remote, or
             // an unclassified failure) so the toast says something even when stderr is a wall of text.
             Assert.True(
-                shown.Body.StartsWith(GitStrings.GitHintRemoteNotFound + "\n", StringComparison.Ordinal) ||
-                shown.Body.StartsWith(GitStrings.GitHintUnclassified + "\n", StringComparison.Ordinal),
-                shown.Body);
-            Assert.Contains("fatal", shown.Body);
-            Assert.False(sync.HasMessage);
-            Assert.False(sync.MessageIsError);
+                failed.Body.StartsWith(GitStrings.GitHintRemoteNotFound + "\n", StringComparison.Ordinal) ||
+                failed.Body.StartsWith(GitStrings.GitHintUnclassified + "\n", StringComparison.Ordinal),
+                failed.Body);
+            Assert.Contains("fatal", failed.Body);
         }
         finally
         {

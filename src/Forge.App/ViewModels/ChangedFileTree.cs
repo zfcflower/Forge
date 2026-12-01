@@ -16,7 +16,6 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     private bool isExpanded;
     private bool isSelectedFile;
     private bool isPicked;
-    private bool untracked;
 
     public ChangedTreeNodeViewModel(
         string name,
@@ -75,10 +74,11 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     public string? Key => File?.Diff.Path.Replace('\\', '/');
 
     /// <summary>
-    /// The status letter at the row's right edge: U for a file git does not track yet, else the diff's own letter
-    /// (A added, M modified, D deleted, R renamed, C copied). A folder has none.
+    /// The status letter at the row's right edge, the diff's own one (A added, M modified, D deleted, R renamed,
+    /// C copied). An untracked file is an added one: the diff of it is a synthetic add, so it reads A too. A folder
+    /// has none.
     /// </summary>
-    public string StatusLetter => File is null ? string.Empty : untracked ? "U" : File.Badge;
+    public string StatusLetter => File?.Badge ?? string.Empty;
 
     public bool IsStatusAdded => StatusLetter == "A";
 
@@ -88,10 +88,8 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public bool IsStatusRenamed => StatusLetter is "R" or "C";
 
-    public bool IsStatusUntracked => StatusLetter == "U";
-
     /// <summary>A file that is new to the repository: its name is drawn in the "added" green.</summary>
-    public bool IsAdded => StatusLetter is "A" or "U";
+    public bool IsAdded => StatusLetter == "A";
 
     /// <summary>"+3" / "−2" are shown for text files; a binary file shows only its status letter.</summary>
     public bool ShowCounts => File is { IsBinary: false };
@@ -134,23 +132,6 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     /// <summary>What assistive technology hears about the pick: the colour of a picked row is not read out.</summary>
     public string PickedStatus => isPicked ? Forge.App.Localization.Loc.Instance[Forge.App.Localization.GitStrings.Keys.GitDockRowPicked] : string.Empty;
-
-    internal void SetUntracked(bool value)
-    {
-        if (untracked == value)
-        {
-            return;
-        }
-
-        untracked = value;
-        OnPropertyChanged(nameof(StatusLetter));
-        OnPropertyChanged(nameof(IsStatusAdded));
-        OnPropertyChanged(nameof(IsStatusModified));
-        OnPropertyChanged(nameof(IsStatusDeleted));
-        OnPropertyChanged(nameof(IsStatusRenamed));
-        OnPropertyChanged(nameof(IsStatusUntracked));
-        OnPropertyChanged(nameof(IsAdded));
-    }
 
     public string AddedText => File is null ? string.Empty : "+" + File.Added.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -379,15 +360,6 @@ internal sealed class ChangedFileTree
             ? files.Select(static file => file.Diff.Path.Replace('\\', '/')).ToHashSet(StringComparer.Ordinal)
             : [];
         SetPicked(picked.Where(present.Contains).ToHashSet(StringComparer.Ordinal));
-    }
-
-    /// <summary>Marks which files git does not track yet, so their letter reads U rather than A.</summary>
-    public void SetUntracked(ISet<string> paths)
-    {
-        foreach (var node in All().Where(static node => !node.IsDirectory))
-        {
-            node.SetUntracked(paths.Contains(node.Key!));
-        }
     }
 
     private void SetPicked(IEnumerable<string> source)

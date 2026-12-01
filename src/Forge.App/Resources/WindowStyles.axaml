@@ -20,13 +20,13 @@
                   ClipToBounds="True">
             <Grid RowDefinitions="Auto,*,Auto">
 
-              <!-- 标题行：40 px 的 chrome 带，左 16 起、右 8 收；窗口帧的空白处就是拖动区（WindowShell.OnPointerPressed）。 -->
+              <!-- 标题行：40 px 的 chrome 带，左右各 14；窗口帧的空白处就是拖动区（WindowShell.OnPointerPressed）。 -->
               <Border Name="PART_Header"
                       Grid.Row="0"
                       Background="{DynamicResource PanelTitleBarBrush}"
                       BorderBrush="{DynamicResource BorderBrush}"
                       BorderThickness="0,0,0,1">
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="16,0,16,0">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="14,0,14,0">
                   <ContentPresenter Name="PART_Leading"
                                     Grid.Column="0"
                                     IsVisible="False"

@@ -2913,14 +2913,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         new(NewTerminalToolId, TerminalStrings.TerminalNew, "IconPlus", NewTerminalCommand);
 
     /// <summary>
-    /// The project panel's primary tool: adding a project. It is the only way to add one - the green button that used to sit
-    /// at the top of the panel body repeated this action a few pixels below it - so it is drawn green and at 24 px, larger
-    /// than the outlined tools beside it.
+    /// The project panel's primary tool: adding a project. It is the only way to add one - the button that used to sit at the
+    /// top of the panel body repeated this action a few pixels below it - so it is the one icon of the bar drawn in the accent
+    /// colour. Its size is the bar's own: a hero icon beside 14 px ones reads as a second, larger bar.
     /// </summary>
     private PanelToolButton CreateAddProjectTool() =>
         new(AddProjectToolId, ProjectStrings.ProjectAddProjectTooltip, "IconProjectNew", Projects.AddProjectCommand)
         {
-            IconSize = 20,
             IsAccent = true,
         };
 
@@ -2929,13 +2928,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         new(RefreshProjectsToolId, ProjectStrings.ProjectRefreshProjectsName, "IconRefresh", Projects.RefreshCommand);
 
     /// <summary>
-    /// The general-chats panel's "new chat" tool. It is the panel's primary action, so it wears the same accent green and the
-    /// same 24 px icon as the projects panel's add-project tool; rebuilt on a language switch so its tooltip follows.
+    /// The general-chats panel's "new chat" tool. It is the panel's primary action, so it wears the same accent colour as the
+    /// projects panel's add-project tool; rebuilt on a language switch so its tooltip follows.
     /// </summary>
     private PanelToolButton CreateNewGeneralSessionTool() =>
         new(NewGeneralSessionToolId, ProjectStrings.ProjectNewGeneralSession, "IconPlus", GeneralChats.GeneralSessionCommand)
         {
-            IconSize = 20,
             IsAccent = true,
         };
 

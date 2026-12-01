@@ -136,6 +136,46 @@
   <Style Selector="Border.menu-row:pressed">
     <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
   </Style>
+  <!-- A collapsible group header: the row that opens a block, worn as a band so a list of many groups reads as blocks rather
+       than as one long column. Its band is one step under a hover, and its hover goes past the band - a header that lights up
+       to the colour of a hovering row would read as a row. Declared after the plain row rules, which would otherwise win on an
+       equal selector. The 1 px below is a gap, so two groups never share an edge. -->
+  <Style Selector="Border.menu-row.menu-band">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Margin" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.menu-row.menu-band:pointerover">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+  </Style>
+  <!-- A row whose host paints the fill. The model picker's row is two hit targets (select, pin) that share one rounded
+       background on the wrapper around them, so neither half may paint a fill of its own - including on hover and press,
+       where the sheet would otherwise draw a second rectangle over the host's. -->
+  <Style Selector="Border.menu-row.menu-plain">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.menu-row.menu-plain:pointerover">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.menu-row.menu-plain:pressed">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <!-- A row that is one icon at the end of another row (a pin, a copy): it keeps the row's hit behaviour but wears the chrome's
+       icon-button box and its two greys, so it reads as one of the window's own icon buttons rather than as a second entry. -->
+  <Style Selector="Border.menu-row.menu-icon-action">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+  </Style>
+  <Style Selector="Border.menu-row.menu-icon-action:pointerover">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+  </Style>
+  <Style Selector="Border.menu-row.menu-icon-action:pressed">
+    <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+  </Style>
   <Style Selector="Border.menu-row.selected">
     <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>

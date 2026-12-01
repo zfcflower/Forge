@@ -53,12 +53,102 @@ internal sealed record FileClipboardActions(
     Func<bool> HasRemembered);
 
 /// <summary>
+/// The working tree's git status as the <c>全部</c> tree draws it: one letter per changed path and the folders that hold at
+/// least one of them. Built once per refresh (on a pool thread, like the index it decorates) and shared read-only by every
+/// row, so a rebuild never re-reads it per node.
+/// </summary>
+internal sealed class FileStatusMap
+{
+    /// <summary>No status at all: a directory outside a repository, an unreadable one, and the artifacts tree's paths.</summary>
+    public static readonly FileStatusMap None = new([], []);
+
+    private readonly Dictionary<string, string> letters;
+    private readonly HashSet<string> folders;
+
+    private FileStatusMap(Dictionary<string, string> letters, HashSet<string> folders)
+    {
+        this.letters = letters;
+        this.folders = folders;
+    }
+
+    /// <summary>
+    /// The status of every entry, keyed the way the tree names its rows (session-relative): an entry outside the session
+    /// directory (<paramref name="prefix"/>) is another worktree's file and is dropped.
+    /// </summary>
+    public static FileStatusMap From(IReadOnlyList<GitStatusEntry> entries, string prefix)
+    {
+        if (entries.Count == 0)
+        {
+            return None;
+        }
+
+        var letters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
+        {
+            var path = entry.Path.Replace('\\', '/');
+            if (prefix.Length > 0)
+            {
+                if (!path.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                path = path[prefix.Length..];
+            }
+
+            if (path.Length == 0)
+            {
+                continue;
+            }
+
+            letters[path] = Letter(entry);
+            for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
+            {
+                folders.Add(path[..slash]);
+            }
+        }
+
+        return new FileStatusMap(letters, folders);
+    }
+
+    /// <summary>The row's letter (A/M/D/R/C/U), or empty for a path git reports as unchanged.</summary>
+    public string LetterFor(string relativePath) => letters.TryGetValue(relativePath, out var letter) ? letter : string.Empty;
+
+    /// <summary>Whether this folder holds a changed file at any depth.</summary>
+    public bool HoldsChanges(string relativeDirectory) => folders.Contains(relativeDirectory);
+
+    /// <summary>The one letter a status entry gets: added, modified, deleted, renamed, copied or conflicted.</summary>
+    public static string Letter(GitStatusEntry entry) => entry.Kind switch
+    {
+        GitStatusKind.Untracked => "A",
+        GitStatusKind.Renamed => "R",
+        GitStatusKind.Copied => "C",
+        GitStatusKind.Unmerged => "U",
+        _ => entry.IsStaged ? entry.IndexStatus switch
+        {
+            GitEntryStatus.Added => "A",
+            GitEntryStatus.Deleted => "D",
+            GitEntryStatus.Renamed => "R",
+            _ => "M",
+        }
+        : entry.WorkTreeStatus switch
+        {
+            GitEntryStatus.Added => "A",
+            GitEntryStatus.Deleted => "D",
+            _ => "M",
+        },
+    };
+}
+
+/// <summary>
 /// One node of the lazy file tree. Children come from the immutable <see cref="FileIndex"/>, and the tree is shown as one
 /// flat, virtualized list of the rows that are currently visible (see <see cref="FlatTree{T}"/>).
 /// </summary>
 internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNodeViewModel>
 {
     private readonly FileIndex index;
+    private readonly FileStatusMap status;
     private readonly FileRowActions actions;
     private readonly Action<FileNodeViewModel> expansionChanged;
     private readonly FileNodeViewModel? parent;
@@ -69,6 +159,7 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     public FileNodeViewModel(
         FileEntry entry,
         FileIndex index,
+        FileStatusMap status,
         FileRowActions actions,
         int depth,
         FileNodeViewModel? parent,
@@ -78,7 +169,10 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         RelativePath = entry.RelativePath;
         IsDirectory = entry.IsDirectory;
         Depth = depth;
+        StatusLetter = entry.IsDirectory ? string.Empty : status.LetterFor(entry.RelativePath);
+        HoldsChanges = entry.IsDirectory && status.HoldsChanges(entry.RelativePath);
         this.index = index;
+        this.status = status;
         this.actions = actions;
         this.expansionChanged = expansionChanged;
         this.parent = parent;
@@ -99,6 +193,28 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     public string RelativePath { get; }
 
     public bool IsDirectory { get; }
+
+    /// <summary>
+    /// The status letter the row draws at its right edge (A added, M modified, D deleted, R renamed, C copied,
+    /// U conflicted); empty for a folder and for a file git reports as unchanged.
+    /// </summary>
+    public string StatusLetter { get; }
+
+    /// <summary>
+    /// A folder that holds at least one changed file at any depth: its name takes the one "something below here changed"
+    /// colour, because the folder itself has no A/M/D of its own. Always false for a file.
+    /// </summary>
+    public bool HoldsChanges { get; }
+
+    public bool IsAdded => StatusLetter == "A";
+
+    public bool IsModified => StatusLetter == "M";
+
+    public bool IsDeleted => StatusLetter == "D";
+
+    public bool IsRenamed => StatusLetter is "R" or "C";
+
+    public bool IsConflicted => StatusLetter == "U";
 
     public int Depth { get; }
 
@@ -207,7 +323,7 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
 
         foreach (var entry in index.List(RelativePath))
         {
-            children.Add(new FileNodeViewModel(entry, index, actions, Depth + 1, this, expansionChanged));
+            children.Add(new FileNodeViewModel(entry, index, status, actions, Depth + 1, this, expansionChanged));
         }
     }
 
@@ -382,7 +498,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         if (gitSync is not null)
         {
             changedTree.PicksChanged += OnPicksChanged;
-            gitSync.WorkingTreeChanged += OnWorkingTreeChanged;
         }
 
         ChangedCommand = new AsyncRelayCommand(ct => RefreshAsync(ct), () => true, OnFailed);
@@ -531,21 +646,12 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         changedTree.Prune(CanPick);
         if (gitSync is not null)
         {
-            OnWorkingTreeChanged();
-
             // Every rebuild states the pick to the dock again: the dock forgets it on a worktree switch, the tree may not.
             OnPicksChanged();
         }
     }
 
     private void OnPicksChanged() => gitSync?.SetPicked([.. changedTree.Picked]);
-
-    /// <summary>The dock re-read git status: the files it lists as untracked read U in the tree.</summary>
-    private void OnWorkingTreeChanged() =>
-        changedTree.SetUntracked(gitSync!.WorkingTree
-            .Where(static entry => entry.Kind == GitStatusKind.Untracked)
-            .Select(static entry => entry.Path.Replace('\\', '/'))
-            .ToHashSet(StringComparer.Ordinal));
 
     private void OnChangeReviewPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -676,7 +782,11 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         HashSet<string> expanded,
         CancellationToken ct)
     {
-        var built = await FileIndex.BuildAsync(workingDirectory, git, ct).ConfigureAwait(false);
+        // The status read runs beside the index walk: the tree decorates what it lists, it never waits twice for git.
+        var indexTask = FileIndex.BuildAsync(workingDirectory, git, ct);
+        var statusTask = ReadFileStatusAsync(workingDirectory, ct);
+        var built = await indexTask.ConfigureAwait(false);
+        var status = await statusTask.ConfigureAwait(false);
         var actions = new FileRowActions(
             openFile,
             openFileInNewTab,
@@ -687,12 +797,29 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         var roots = new List<FileNodeViewModel>();
         foreach (var entry in built.List(string.Empty))
         {
-            var node = new FileNodeViewModel(entry, built, actions, 0, null, OnExpansionChanged);
+            var node = new FileNodeViewModel(entry, built, status, actions, 0, null, OnExpansionChanged);
             Expand(node, expanded);
             roots.Add(node);
         }
 
         return (built, FlatTree<FileNodeViewModel>.Flatten(roots));
+    }
+
+    /// <summary>
+    /// What the tree marks: the working tree's own status. A read that fails leaves the tree unmarked rather than empty -
+    /// a directory that git cannot describe still lists its files.
+    /// </summary>
+    private async Task<FileStatusMap> ReadFileStatusAsync(string workingDirectory, CancellationToken ct)
+    {
+        try
+        {
+            var (entries, prefix) = await ReadRepositoryStatusAsync(workingDirectory, ct).ConfigureAwait(false);
+            return FileStatusMap.From(entries, prefix);
+        }
+        catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException)
+        {
+            return FileStatusMap.None;
+        }
     }
 
     /// <summary>Moves one path to the OS recycle bin, then rebuilds the tree; the row's DeleteCommand.</summary>
@@ -754,23 +881,13 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     private async Task<IReadOnlyList<ChangedFileViewModel>> ReadStatusAsync(string workingDirectory, CancellationToken ct)
     {
-        if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
+        var (entries, prefix) = await ReadRepositoryStatusAsync(workingDirectory, ct).ConfigureAwait(false);
+        if (entries.Count == 0)
         {
             return [];
         }
 
-        var entries = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
         var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
-        var prefix = root is null ? string.Empty : Path.GetRelativePath(root, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
-        if (string.Equals(prefix, ".", StringComparison.Ordinal))
-        {
-            prefix = string.Empty;
-        }
-        else if (prefix.Length > 0)
-        {
-            prefix += "/";
-        }
-
         var counts = await ReadLineCountsAsync(workingDirectory, root ?? workingDirectory, entries, ct).ConfigureAwait(false);
         var result = new List<ChangedFileViewModel>(entries.Count);
         foreach (var entry in entries)
@@ -789,7 +906,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             var known = counts.TryGetValue(path.Replace(Path.DirectorySeparatorChar, '/'), out var lines);
             result.Add(new ChangedFileViewModel(
                 path,
-                Status(entry),
+                FileStatusMap.Letter(entry),
                 known ? lines.Added : null,
                 known ? lines.Removed : null,
                 known && lines.IsBinary,
@@ -798,6 +915,35 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
         result.Sort(static (left, right) => string.Compare(left.Path, right.Path, StringComparison.OrdinalIgnoreCase));
         return result;
+    }
+
+    /// <summary>
+    /// The repository's status entries plus the prefix that turns a repository-relative path into a session-relative one
+    /// (a session in a subdirectory - <c>docs/</c>, the general workspace's <c>scratch/…</c> - sees only its own files).
+    /// Empty when the directory is not a repository.
+    /// </summary>
+    private async Task<(IReadOnlyList<GitStatusEntry> Entries, string Prefix)> ReadRepositoryStatusAsync(
+        string workingDirectory,
+        CancellationToken ct)
+    {
+        if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
+        {
+            return ([], string.Empty);
+        }
+
+        var entries = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
+        var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        var prefix = root is null ? string.Empty : Path.GetRelativePath(root, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
+        if (string.Equals(prefix, ".", StringComparison.Ordinal))
+        {
+            prefix = string.Empty;
+        }
+        else if (prefix.Length > 0)
+        {
+            prefix += "/";
+        }
+
+        return (entries, prefix);
     }
 
     /// <summary>
@@ -925,26 +1071,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     /// <summary>An immutable fingerprint/result pair so the two halves of the line-count cache can only be read and written together.</summary>
     internal sealed record CountsSnapshot(string Fingerprint, Dictionary<string, LineCount> Counts);
 
-    private static string Status(GitStatusEntry entry) => entry.Kind switch
-    {
-        GitStatusKind.Untracked => "A",
-        GitStatusKind.Renamed => "R",
-        GitStatusKind.Copied => "C",
-        GitStatusKind.Unmerged => "U",
-        _ => entry.IsStaged ? entry.IndexStatus switch
-        {
-            GitEntryStatus.Added => "A",
-            GitEntryStatus.Deleted => "D",
-            GitEntryStatus.Renamed => "R",
-            _ => "M",
-        } : entry.WorkTreeStatus switch
-        {
-            GitEntryStatus.Added => "A",
-            GitEntryStatus.Deleted => "D",
-            _ => "M",
-        },
-    };
-
     private static LocText Describe(GitStatusEntry entry) =>
         InspectorStrings.ChangeDescription(entry.IsStaged, entry.IsUnstaged);
 
@@ -1044,10 +1170,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
         changedTree.FoldingChanged -= OnChangedFoldingChanged;
         changedTree.PicksChanged -= OnPicksChanged;
-        if (gitSync is not null)
-        {
-            gitSync.WorkingTreeChanged -= OnWorkingTreeChanged;
-        }
 
         watcher?.Dispose();
         watcher = null;
