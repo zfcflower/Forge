@@ -26,15 +26,15 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        // A picker rather than three buttons: the project panel's title bar already carries refresh and new-session, and a
-        // fourth icon would say nothing about what it does.
-        var choice = await dialogs.PickAsync(
+        // A capsule rather than a list: the three modes are one either/or choice, so they are drawn as the appearance page's
+        // segmented control - pick a segment, then continue. The project panel's title bar keeps its single add-project icon.
+        var choice = await dialogs.PickSegmentAsync(
                 ProjectFlowStrings.ProjectFlowAddTitle,
                 ProjectFlowStrings.ProjectFlowAddQuestion,
                 [
-                    new PickEntry(ProjectFlowStrings.ProjectFlowAddExisting),
-                    new PickEntry(ProjectFlowStrings.ProjectFlowAddClone),
-                    new PickEntry(ProjectFlowStrings.ProjectFlowAddCreate),
+                    ProjectFlowStrings.ProjectFlowAddExisting,
+                    ProjectFlowStrings.ProjectFlowAddClone,
+                    ProjectFlowStrings.ProjectFlowAddCreate,
                 ])
             .ConfigureAwait(true);
 

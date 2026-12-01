@@ -1,0 +1,47 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using Forge.App.Views;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// The capsule the appearance page's theme switch and the add-project dialog's mode choice share. Its clicks are covered
+/// through the appearance page (a click there has to reach the preference); what only this control can get wrong is a new
+/// label list: the labels are rebuilt in the current language, and the chosen segment has to stay chosen, or a language
+/// switch would leave the theme switch looking like nothing is selected.
+/// </summary>
+[Collection("forge-app-ui")]
+public sealed class SegmentPickerTests
+{
+    [Fact]
+    public Task The_choice_survives_a_new_label_list() => SharedUi.RunAsync(() =>
+    {
+        var picker = new SegmentPicker { Labels = ["系统", "浅色", "深色"] };
+        var window = new Window { Width = 400, Height = 120, Content = picker };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var segments = Segments(picker);
+        segments[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SharedUi.Settle(window);
+        Assert.Equal(1, picker.SelectedIndex);
+
+        // The same three segments in another language: new labels, same choice, and the fill still on the middle one.
+        picker.Labels = ["System", "Light", "Dark"];
+        SharedUi.Settle(window);
+
+        var rebuilt = Segments(picker);
+        Assert.Equal(new[] { "System", "Light", "Dark" }, rebuilt.Select(segment => segment.Content));
+        Assert.Equal(1, picker.SelectedIndex);
+        Assert.Equal(new[] { 1 }, Enumerable.Range(0, rebuilt.Length).Where(index => rebuilt[index].Classes.Contains("selected")).ToArray());
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    /// <summary>The segments the capsule drew, left to right.</summary>
+    private static Button[] Segments(SegmentPicker picker) =>
+        picker.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("capsule-segment")).ToArray();
+}

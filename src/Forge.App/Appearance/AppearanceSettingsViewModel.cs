@@ -43,9 +43,6 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
         dispatcher = Application.Current is { } app && app.CheckAccess() ? app.Dispatcher : null;
         Ui = new FontGroupViewModel(preferences, FontGroupKind.Ui);
         Code = new FontGroupViewModel(preferences, FontGroupKind.Code);
-        ThemeSystemCommand = new RelayCommand(() => SetTheme(ThemeMode.System));
-        ThemeLightCommand = new RelayCommand(() => SetTheme(ThemeMode.Light));
-        ThemeDarkCommand = new RelayCommand(() => SetTheme(ThemeMode.Dark));
 
         preferences.PropertyChanged += OnPreferencesChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -59,37 +56,44 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
 
     public FontGroupViewModel Code { get; }
 
-    /// <summary>One command per segment: the view highlights a segment from the flags below, never by comparing an enum.</summary>
-    public RelayCommand ThemeSystemCommand { get; }
-
-    public RelayCommand ThemeLightCommand { get; }
-
-    public RelayCommand ThemeDarkCommand { get; }
-
-    public bool IsThemeSystem => preferences.Theme == ThemeMode.System;
-
-    public bool IsThemeLight => preferences.Theme == ThemeMode.Light;
-
-    public bool IsThemeDark => preferences.Theme == ThemeMode.Dark;
+    /// <summary>
+    /// The theme segments in <see cref="ThemeOrder"/> order, in the current language: the capsule draws one segment per entry.
+    /// </summary>
+    public IReadOnlyList<string> ThemeLabels { get; private set; } = ThemeText();
 
     /// <summary>
-    /// Writes the chosen variant. The <see cref="AppearanceApplier"/> that already listens to the preferences pushes it onto
-    /// the application, so the switch needs no apply step of its own here.
+    /// The chosen segment. <see cref="ThemeOrder"/> is the one place that says which index means which variant - both this
+    /// property and <see cref="ThemeLabels"/> are built from it, so an index can never name one mode in the data and another
+    /// in the UI. Writing it stores the variant; the <see cref="AppearanceApplier"/> that already listens to the preferences
+    /// pushes it onto the application, so the switch needs no apply step of its own here.
     /// </summary>
-    private void SetTheme(ThemeMode mode)
+    public int ThemeIndex
     {
-        if (preferences.Theme != mode)
+        get => Array.IndexOf(ThemeOrder, preferences.Theme);
+        set
         {
-            preferences.Theme = mode;
+            if (value >= 0 && value < ThemeOrder.Length && preferences.Theme != ThemeOrder[value])
+            {
+                preferences.Theme = ThemeOrder[value];
+            }
         }
     }
 
     private void RaiseTheme()
     {
-        OnPropertyChanged(nameof(IsThemeSystem));
-        OnPropertyChanged(nameof(IsThemeLight));
-        OnPropertyChanged(nameof(IsThemeDark));
+        OnPropertyChanged(nameof(ThemeIndex));
     }
+
+    /// <summary>The segments' order: index i is <c>ThemeLabels[i]</c> and means <c>ThemeOrder[i]</c>.</summary>
+    private static readonly ThemeMode[] ThemeOrder = [ThemeMode.System, ThemeMode.Light, ThemeMode.Dark];
+
+    /// <summary>The three segment labels, read in the current language and in <see cref="ThemeOrder"/> order.</summary>
+    private static string[] ThemeText() =>
+    [
+        AppearanceStrings.AppearanceThemeSystem,
+        AppearanceStrings.AppearanceThemeLight,
+        AppearanceStrings.AppearanceThemeDark,
+    ];
 
     /// <summary>Unsubscribes from the preferences and <c>Loc.LanguageChanged</c>. Idempotent.</summary>
     public void Dispose()
@@ -197,6 +201,8 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        ThemeLabels = ThemeText();
+        OnPropertyChanged(nameof(ThemeLabels));
         Ui.RefreshText();
         Code.RefreshText();
     }

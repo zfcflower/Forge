@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.Agents;
 using Forge.App.ViewModels;
@@ -12,8 +14,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The resource window's two new shapes, rendered: a tool category really reveals its tools when its row is clicked, and
-/// the prompt row's file is a working link rather than text that looks like one.
+/// The resource window's three shapes, rendered: a tool category and the skill index each reveal their contents by
+/// clicking anywhere on their row, and the prompt row's file is a working link rather than text that looks like one.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class ResourceInspectorViewTests
@@ -89,6 +91,86 @@ public sealed class ResourceInspectorViewTests
         window.Close();
         return Task.CompletedTask;
     });
+
+    /// <summary>
+    /// The skill index row is one whole toggle, exactly like a tool category: its far right is inside the hit target, the
+    /// pointer paints the row on the same two greys, and letting go reveals the skills behind it.
+    /// </summary>
+    [Fact]
+    public Task The_skill_index_row_toggles_and_paints_from_anywhere_on_it() => SharedUi.RunAsync(() =>
+    {
+        var source = new FakeSource
+        {
+            Usage = new ResourceUsage(
+                [],
+                [],
+                [
+                    new PromptUsageRow(
+                        PromptUsageKind.Skills,
+                        new UsageSize(90, 23),
+                        Parts:
+                        [
+                            new PromptPartUsage(PromptPartKind.Framework, "Routing", new UsageSize(30, 8), null),
+                            new PromptPartUsage(
+                                PromptPartKind.Skill,
+                                "brainstorming",
+                                new UsageSize(60, 15),
+                                new PromptFile("/ws/.github/skills/brainstorming/SKILL.md", ".github/skills/brainstorming/SKILL.md")),
+                        ]),
+                ]),
+        };
+        using var model = new ResourceInspectorViewModel(source, mcp: null, openFile: _ => { }, post: action => action());
+        model.Start();
+
+        var window = new Window { Width = 760, Height = 680, Content = new ResourceInspectorView { DataContext = model } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var toggle = Assert.Single(
+            window.GetVisualDescendants().OfType<Button>(),
+            button => AutomationProperties.GetAutomationId(button) == "inspector-skill-index");
+        var row = toggle.GetVisualAncestors().OfType<Border>().First(border => border.Classes.Contains("res-row"));
+        var farRight = row.TranslatePoint(new Point(row.Bounds.Width - 12, row.Bounds.Height / 2), window)!.Value;
+
+        // 1. The far right of the row - the ≈token column, far from the chevron - is inside the toggle.
+        var hit = window.InputHitTest(farRight);
+        Assert.True(
+            hit is Visual visual && (visual == toggle || visual.GetVisualAncestors().Contains(toggle)),
+            $"the row's right edge at {farRight} is not part of its toggle but {hit?.GetType().Name ?? "nothing"}");
+
+        // 2. The pointer paints the row on a tool category's two greys.
+        var surface = toggle.GetVisualDescendants().OfType<ContentPresenter>()
+            .First(presenter => presenter.Name == "PART_ContentPresenter");
+        window.MouseMove(farRight);
+        SharedUi.Settle(window);
+        Assert.Equal(Colour(window, "SurfaceHoverBrush"), ColourOf(surface.Background));
+
+        window.MouseDown(farRight, MouseButton.Left);
+        SharedUi.Settle(window);
+        Assert.Equal(Colour(window, "SurfaceSelectedBrush"), ColourOf(surface.Background));
+
+        // 3. A held row must not shrink: Fluent's :pressed scales a button to 0.98, which pulls a long row's tint in
+        //    from both ends while the button is down.
+        Assert.Equal(Matrix.Identity, toggle.RenderTransform?.Value ?? Matrix.Identity);
+
+        window.MouseUp(farRight, MouseButton.Left);
+        SharedUi.Settle(window);
+
+        // 4. Letting go reveals the skills behind the row.
+        Assert.Contains(
+            window.GetVisualDescendants().OfType<TextBlock>(),
+            text => text.Text == "brainstorming" && text.IsEffectivelyVisible);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    private static Color Colour(Control context, string key) =>
+        ColourOf(context.TryFindResource(key, context.ActualThemeVariant, out var value) && value is not null
+            ? value
+            : throw new InvalidOperationException("no resource " + key));
+
+    private static Color ColourOf(object? brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
 
     /// <summary>A real pointer click at the control's centre, so the row must be hit-testable, visible and unclipped.</summary>
     private static void Click(Window window, Control control)

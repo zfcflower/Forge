@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Forge.App.Views.SegmentPicker">
+  <!-- The capsule: one row of mutually exclusive segments on the pale brand tint. The appearance page's theme switch and the
+       add-project flow's "where does this project come from" are this one control, so its geometry is written here instead of
+       once per caller. The track wears the brand's own hairline, the chosen segment is filled with the brand action colour and
+       inked with its on-brand colour, and it keeps the other two's weight - the fill is the emphasis, a heavier glyph would be
+       a second one. Pill radii, so the ends are round rather than merely rounded.
+
+       The inset is one pixel: the chosen pill sits a hairline inside the track instead of floating in a pale gutter, and two
+       neighbouring segments are one pixel apart. Both numbers live here - a caller that wants them other than 1px would be a
+       second capsule, not a knob. -->
+  <UserControl.Styles>
+    <Style Selector="Border.capsule">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+      <Setter Property="Padding" Value="1" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Border.capsule > StackPanel">
+      <Setter Property="Spacing" Value="1" />
+    </Style>
+    <Style Selector="Button.capsule-segment">
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="MinWidth" Value="62" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- The ink sits on the content presenter, not on the button: Fluent's own hover/pressed rules paint that presenter's
+         foreground, and a value set on the button would only be the inherited one it overrides. With the ink here, every
+         state keeps its own colour instead of turning dark on a dark brand fill. -->
+    <Style Selector="Button.capsule-segment /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.capsule-segment:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.capsule-segment:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandTintHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <!-- Declared after the hover and pressed rules: the chosen segment keeps the brand fill and its own ink under the pointer. -->
+    <Style Selector="Button.capsule-segment.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+    </Style>
+  </UserControl.Styles>
+  <Border Classes="capsule">
+    <StackPanel x:Name="Row" Orientation="Horizontal" />
+  </Border>
+</UserControl>

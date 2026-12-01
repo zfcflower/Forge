@@ -324,6 +324,17 @@
                                             ToolTip.Tip="{TemplateBinding CloseTooltip}"
                                             AutomationProperties.Name="{TemplateBinding CloseTooltip}"
                                             AutomationProperties.AutomationId="{TemplateBinding CloseAutomationId}" />
+                  <!-- The panel's primary action, at the row's right end: after every chrome key, so it is the last thing on
+                       the row rather than the first of the tools. -->
+                  <ItemsControl ItemsSource="{TemplateBinding AccentTools}"
+                                ItemTemplate="{StaticResource WorkbenchHeaderToolTemplate}"
+                                VerticalAlignment="Center">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="2" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
                 </StackPanel>
               </Grid>
             </Border>

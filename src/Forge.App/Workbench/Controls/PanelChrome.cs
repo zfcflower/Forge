@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Automation;
@@ -49,6 +51,9 @@ internal sealed partial class PanelChrome : TemplatedControl
     private PanelIconButton? closeButton;
     private TabModel? watchedTab;
     private RegionModel? watchedRegion;
+    private ObservableCollection<object>? watchedTools;
+    private readonly ObservableCollection<object> headerTools = [];
+    private readonly ObservableCollection<object> accentTools = [];
     private bool attached;
     private bool subscribed;
     private int attachedThread;
@@ -83,8 +88,16 @@ internal sealed partial class PanelChrome : TemplatedControl
     [GeneratedStyledProperty]
     public partial TabGroupModel? TabGroup { get; set; }
 
+    /// <summary>The tools before the chrome keys; the accent ones are drawn by <see cref="AccentTools"/> instead.</summary>
     [GeneratedStyledProperty]
     public partial IEnumerable? HeaderTools { get; set; }
+
+    /// <summary>
+    /// A panel's primary action (<see cref="PanelToolButton.IsAccent"/>): the title bar draws it at the row's right end, after
+    /// every chrome key, so the action the panel exists for is the last thing on the row.
+    /// </summary>
+    [GeneratedStyledProperty]
+    public partial IEnumerable? AccentTools { get; set; }
 
     /// <summary>What the body shows: a plain panel's content, or the active tab's content for a tab group.</summary>
     [GeneratedStyledProperty]
@@ -312,6 +325,33 @@ internal sealed partial class PanelChrome : TemplatedControl
         }
     }
 
+    /// <summary>
+    /// Splits the model's tools into the ordinary ones and the panel's primary action; the two groups are drawn on either side
+    /// of the chrome keys.
+    /// </summary>
+    private void SplitTools()
+    {
+        var tools = Model?.HeaderTools;
+        Sync(headerTools, [.. tools?.Where(static tool => tool is not PanelToolButton { IsAccent: true }) ?? []]);
+        Sync(accentTools, [.. tools?.Where(static tool => tool is PanelToolButton { IsAccent: true }) ?? []]);
+
+        // Staying put when the split did not move: a model change that leaves the tools alone (a fold, a title) must not
+        // rebuild every button on the row.
+        static void Sync(ObservableCollection<object> into, object[] wanted)
+        {
+            if (into.SequenceEqual(wanted))
+            {
+                return;
+            }
+
+            into.Clear();
+            foreach (var tool in wanted)
+            {
+                into.Add(tool);
+            }
+        }
+    }
+
     private void Resubscribe()
     {
         Unsubscribe();
@@ -332,6 +372,8 @@ internal sealed partial class PanelChrome : TemplatedControl
 
         subscribed = true;
         model.PropertyChanged += OnModelChanged;
+        watchedTools = model.HeaderTools;
+        watchedTools.CollectionChanged += OnToolsChanged;
         layout.PropertyChanged += OnLayoutChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         watchedRegion = layout.GetRegion(model.Region);
@@ -357,6 +399,12 @@ internal sealed partial class PanelChrome : TemplatedControl
 
         subscribed = false;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        if (watchedTools is not null)
+        {
+            watchedTools.CollectionChanged -= OnToolsChanged;
+            watchedTools = null;
+        }
+
         if (Model is { } model)
         {
             model.PropertyChanged -= OnModelChanged;
@@ -424,6 +472,9 @@ internal sealed partial class PanelChrome : TemplatedControl
         }
     }
 
+    /// <summary>A tool added, removed or replaced in place (a language switch rebuilds each one) re-splits the two groups.</summary>
+    private void OnToolsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SplitTools();
+
     /// <summary>
     /// The button tooltips are built in code, so this control reads them again on a language switch. It is subscribed
     /// only while it is in the visual tree, so a panel of a closed window holds no reference to the static table.
@@ -468,7 +519,10 @@ internal sealed partial class PanelChrome : TemplatedControl
         if (Model is not { } model)
         {
             Body = null;
+            headerTools.Clear();
+            accentTools.Clear();
             HeaderTools = null;
+            AccentTools = null;
             ShowTitle = false;
             ShowTabStrip = false;
             TabGroup = null;
@@ -485,7 +539,9 @@ internal sealed partial class PanelChrome : TemplatedControl
         AutomationProperties.SetAutomationId(this, "panel-" + model.Id);
         AutomationProperties.SetName(this, model.Title);
         HeaderTitle = model.Title;
-        HeaderTools = model.HeaderTools;
+        SplitTools();
+        HeaderTools = headerTools;
+        AccentTools = accentTools;
         ShowTitle = group is null;
         ShowTabStrip = group is not null;
         TabGroup = group;

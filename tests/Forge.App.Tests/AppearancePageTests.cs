@@ -38,7 +38,13 @@ public sealed class AppearancePageTests
         Assert.Same(Resource(window, "BrandTintBorderBrush"), track.BorderBrush);
         Assert.Equal(new Thickness(1), track.BorderThickness);
         Assert.Equal(999, track.CornerRadius.TopLeft);
-        Assert.Equal(30, track.Bounds.Height);
+
+        // One pixel inside the hairline, and one pixel between neighbouring segments: the chosen pill sits on the track's edge
+        // rather than floating in a pale gutter, which is what makes the capsule 28 px high instead of 30.
+        Assert.Equal(new Thickness(1), track.Padding);
+        var row = track.GetVisualDescendants().OfType<StackPanel>().First();
+        Assert.Equal(1, row.Spacing);
+        Assert.Equal(28, track.Bounds.Height);
 
         var segments = view.GetVisualDescendants().OfType<Button>()
             .Where(button => button.Classes.Contains("capsule-segment"))
@@ -75,6 +81,13 @@ public sealed class AppearancePageTests
         window.MouseMove(Centre(window, other));
         SharedUi.Settle(window);
         Assert.Same(Resource(window, "TextSecondaryBrush"), otherFace.Foreground);
+
+        // And the switch still writes the preference: the three commands per segment are gone, so the segment's own index
+        // travels back through the binding now - a page that painted a choice without storing it would forget on reopen.
+        segments[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SharedUi.Settle(window);
+        Assert.Equal(ThemeMode.Dark, preferences.Theme);
+        Assert.Equal(2, section.ThemeIndex);
 
         window.Close();
         return Task.CompletedTask;
