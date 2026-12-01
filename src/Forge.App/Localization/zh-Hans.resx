@@ -6972,7 +6972,7 @@
     <value>读不出更早的对话，点这里重试</value>
   </data>
   <data name="session.chatHint" feature="session" xml:space="preserve">
-    <value>输入消息后按 Enter 发送，Shift+Enter 换行。工具调用与每一轮都会显示为卡片。</value>
+    <value>输入消息后按 Enter 键发送，Shift+Enter 换行。会话进行中按 Enter 插话、按 Ctrl/CMD+Enter 排队消息、按 Ctrl/CMD+Shift+Enter 转弯。</value>
   </data>
   <data name="session.messagePlaceholder" feature="session" xml:space="preserve">
     <value>描述要完成的任务…</value>
@@ -7660,6 +7660,9 @@
   </data>
   <data name="dialog.cancel" feature="shell" xml:space="preserve">
     <value>取消</value>
+  </data>
+  <data name="dialog.continue" feature="shell" xml:space="preserve">
+    <value>继续</value>
   </data>
   <data name="dialog.create" feature="shell" xml:space="preserve">
     <value>新建</value>

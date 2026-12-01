@@ -6947,7 +6947,7 @@ Try again once it is idle.</value>
     <value>Could not read the older messages - click to retry</value>
   </data>
   <data name="session.chatHint" feature="session" xml:space="preserve">
-    <value>Type a message and press Enter to send, Shift+Enter for a new line. Tool calls and every turn appear as cards.</value>
+    <value>Type a message and press Enter to send, Shift+Enter for a new line. While a turn runs, Enter interjects, Ctrl/CMD+Enter queues the message and Ctrl/CMD+Shift+Enter redirects.</value>
   </data>
   <data name="session.messagePlaceholder" feature="session" xml:space="preserve">
     <value>Describe the task…</value>
@@ -7629,6 +7629,9 @@ Try again once it is idle.</value>
   </data>
   <data name="dialog.cancel" feature="shell" xml:space="preserve">
     <value>Cancel</value>
+  </data>
+  <data name="dialog.continue" feature="shell" xml:space="preserve">
+    <value>Continue</value>
   </data>
   <data name="dialog.create" feature="shell" xml:space="preserve">
     <value>Create</value>

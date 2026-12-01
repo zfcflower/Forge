@@ -459,6 +459,39 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     }
 
     /// <summary>
+    /// One mode out of a handful, as the appearance page's capsule: the segments choose, the footer carries the answer on.
+    /// Nothing is chosen to begin with, so the confirm button is disabled until a segment is clicked - a mode the user never
+    /// picked must not be reachable by pressing Enter.
+    /// </summary>
+    public async Task<int> PickSegmentAsync(string title, string question, IReadOnlyList<string> labels)
+    {
+        var picker = new SegmentPicker { Labels = labels };
+        var confirm = DialogFrame.Action(ShellStrings.DialogContinue);
+        confirm.IsEnabled = false;
+        picker.SelectionChanged += (_, _) => confirm.IsEnabled = true;
+
+        var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
+        var dialog = DialogFrame.Create(
+            title,
+            460,
+            new StackPanel
+            {
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = question, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    picker,
+                },
+            },
+            DialogFrame.Row(cancel, confirm));
+
+        confirm.Click += (_, _) => dialog.Close(picker.SelectedIndex);
+        cancel.Click += (_, _) => dialog.Close(-1);
+        var result = await dialog.ShowDialog<int?>(owner);
+        return result ?? -1;
+    }
+
+    /// <summary>
     /// The handover dialog: the commit / carry choice (when the workspace has uncommitted changes) and the context mode
     /// (new session only), then hosted execution - the dialog stays open, shows the error of a failed attempt and lets the
     /// user retry or change the choice. Stop cancels a running attempt (the summary); closing is blocked while it runs.

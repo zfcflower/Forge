@@ -93,7 +93,9 @@
           </ItemsPanelTemplate>
         </ListBox.ItemsPanel>
       </views:TranscriptListBox>
-      <StackPanel IsVisible="{Binding !IsHistoryLoading}">
+      <!-- A Panel, not a StackPanel: a vertical StackPanel measures its child with infinite height and stacks it at its
+           desired height, so the empty state's VerticalAlignment="Center" would collapse back to the top. -->
+      <Panel IsVisible="{Binding !IsHistoryLoading}">
         <StackPanel IsVisible="{Binding Transcript.IsEmpty}"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
@@ -108,9 +110,11 @@
           <!-- The workspace button above already names the folder; the empty state keeps the hint only. -->
           <TextBlock Classes="caption"
                      TextAlignment="Center"
+                     TextWrapping="Wrap"
+                     TextTrimming="None"
                      Text="{Binding [session.chatHint], Source={x:Static loc:Loc.Instance}}" />
         </StackPanel>
-      </StackPanel>
+      </Panel>
       <!-- A tab restored at start-up keeps its history in the store and replays it on first activation; until then the
            transcript is empty, which is not the same thing as a session without messages. -->
       <StackPanel IsVisible="{Binding IsHistoryLoading}"

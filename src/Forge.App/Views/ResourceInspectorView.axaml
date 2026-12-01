@@ -7,6 +7,46 @@
              x:DataType="vm:ResourceInspectorViewModel"
              AutomationProperties.AutomationId="resource-inspector">
 
+  <UserControl.Resources>
+    <!-- One prompt row's cells, drawn once for both shapes of the row: the expandable skill index (inside the row's own
+         button) and a plain source (the row itself, whose only target is the file link). -->
+    <DataTemplate x:Key="PromptRowCells" x:DataType="vm:ResourcePromptRowViewModel">
+      <Grid ColumnDefinitions="200,*,70,80">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Panel Width="16" Height="22">
+            <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                           Classes="tree-chevron"
+                           Width="12"
+                           Height="12"
+                           HorizontalAlignment="Center"
+                           IsVisible="{Binding HasParts}"
+                           Rotated="{Binding IsExpanded}" />
+          </Panel>
+          <TextBlock VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     Text="{Binding Name}" />
+        </StackPanel>
+        <Panel Grid.Column="1">
+          <Button Classes="res-path"
+                  Command="{Binding OpenCommand}"
+                  IsVisible="{Binding IsLink}"
+                  ToolTip.Tip="{Binding FileTooltip}"
+                  AutomationProperties.AutomationId="inspector-open-prompt">
+            <TextBlock Classes="mono" Text="{Binding FileText}" TextTrimming="CharacterEllipsis" />
+          </Button>
+          <TextBlock Classes="caption"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding !IsLink}"
+                     TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding FileTooltip}"
+                     Text="{Binding FileText}" />
+        </Panel>
+        <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CharsText}" />
+        <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding TokensText}" />
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
     <!-- A bordered table: the frame, and a tinted header band. -->
@@ -44,6 +84,9 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="CornerRadius" Value="0" />
+      <!-- A held row must not shrink: Fluent's :pressed state scales a button to 0.98, which over a full-width row pulls
+           the tint about 7 px in from each end (and drags the text with it) for as long as the pointer is down. -->
+      <Setter Property="RenderTransform" Value="none" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -57,23 +100,6 @@
     <Style Selector="Button.res-row-button:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-
-    <!-- The chevron of an expandable row: a hidden one still holds its slot, so names stay in one column. -->
-    <Style Selector="Button.res-chevron">
-      <Setter Property="Width" Value="16" />
-      <Setter Property="Height" Value="22" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.res-chevron:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
     </Style>
 
     <!-- A tool or a skill under its summary row: one indent step in, a size smaller and quieter. -->
@@ -372,44 +398,25 @@
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:ResourcePromptRowViewModel">
                         <StackPanel>
-                          <Border Classes="res-row">
-                            <Grid ColumnDefinitions="200,*,70,80">
-                              <StackPanel Orientation="Horizontal" Spacing="4">
-                                <Panel Width="16" Height="22">
-                                  <Button Classes="res-chevron"
-                                          Command="{Binding ToggleCommand}"
-                                          IsVisible="{Binding HasParts}"
-                                          ToolTip.Tip="{Binding [resources.prompts.skillsTooltip], Source={x:Static loc:Loc.Instance}}"
-                                          AutomationProperties.AutomationId="inspector-skill-index"
-                                          AutomationProperties.Name="{Binding [resources.prompts.skillsTooltip], Source={x:Static loc:Loc.Instance}}">
-                                    <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
-                                                   Width="12"
-                                                   Height="12"
-                                                   Rotated="{Binding IsExpanded}" />
-                                  </Button>
-                                </Panel>
-                                <TextBlock VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis"
-                                           Text="{Binding Name}" />
-                              </StackPanel>
-                              <Panel Grid.Column="1">
-                                <Button Classes="res-path"
-                                        Command="{Binding OpenCommand}"
-                                        IsVisible="{Binding IsLink}"
-                                        ToolTip.Tip="{Binding FileTooltip}"
-                                        AutomationProperties.AutomationId="inspector-open-prompt">
-                                  <TextBlock Classes="mono" Text="{Binding FileText}" TextTrimming="CharacterEllipsis" />
-                                </Button>
-                                <TextBlock Classes="caption"
-                                           VerticalAlignment="Center"
-                                           IsVisible="{Binding !IsLink}"
-                                           TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding FileTooltip}"
-                                           Text="{Binding FileText}" />
-                              </Panel>
-                              <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CharsText}" />
-                              <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding TokensText}" />
-                            </Grid>
+                          <!-- The skill index is the row's own button - a tool category's padding, hover, press and hand
+                               around the whole row - and its chevron is the indicator, not a second target. -->
+                          <Border Classes="res-row" Padding="0" IsVisible="{Binding HasParts}">
+                            <Button Classes="res-row-button"
+                                    Command="{Binding ToggleCommand}"
+                                    ToolTip.Tip="{Binding [resources.prompts.skillsTooltip], Source={x:Static loc:Loc.Instance}}"
+                                    AutomationProperties.AutomationId="inspector-skill-index"
+                                    AutomationProperties.Name="{Binding Name}">
+                              <ContentControl Content="{Binding}"
+                                              ContentTemplate="{StaticResource PromptRowCells}"
+                                              HorizontalContentAlignment="Stretch"
+                                              VerticalContentAlignment="Center" />
+                            </Button>
+                          </Border>
+                          <Border Classes="res-row" IsVisible="{Binding !HasParts}">
+                            <ContentControl Content="{Binding}"
+                                            ContentTemplate="{StaticResource PromptRowCells}"
+                                            HorizontalContentAlignment="Stretch"
+                                            VerticalContentAlignment="Center" />
                           </Border>
                           <ItemsControl ItemsSource="{Binding Parts}" IsVisible="{Binding IsExpanded}">
                             <ItemsControl.ItemTemplate>

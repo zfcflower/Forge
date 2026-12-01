@@ -114,6 +114,13 @@ internal interface IDialogService
         var choice = await ChooseAsync(title, message, options).ConfigureAwait(true);
         return choice >= 0 && choice < enabled.Count ? enabled[choice] : -1;
     }
+
+    /// <summary>
+    /// The same one choice, drawn as the capsule the appearance page's theme switch uses: the labels are the segments, nothing
+    /// is chosen to begin with, and a footer's confirm button carries the answer. Returns the chosen index, -1 when cancelled.
+    /// A host that cannot show it answers -1, so no mode is ever picked on the user's behalf.
+    /// </summary>
+    Task<int> PickSegmentAsync(string title, string question, IReadOnlyList<string> labels) => Task.FromResult(-1);
 }
 
 /// <summary>
