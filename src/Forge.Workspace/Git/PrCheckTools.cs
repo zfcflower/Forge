@@ -26,8 +26,8 @@ public sealed class PrCheckTools
     }
 
     /// <summary>
-    /// <c>{"pr"?: integer, "wait"?: boolean}</c> → by default one reading: every check (name, bucket, link, and the run and
-    /// job ids of failed ones), the draft flag, review decision and merge state, plus a verdict. An empty check list is
+    /// <c>{"pr"?: integer, "wait"?: boolean}</c> → by default one reading: every check (name, bucket, link, and the log
+    /// handle of failed ones), the draft flag, review decision and merge readiness, plus a verdict. An empty check list is
     /// reported as "not determined yet", never as "no CI". With <c>wait</c> it polls through <see cref="PrChecksPoller"/>
     /// using the live options, until the checks settle, the maximum wait elapses or the turn is cancelled. The pull request
     /// defaults to the one of the current branch.
@@ -35,8 +35,8 @@ public sealed class PrCheckTools
     public ITool Checks { get; }
 
     /// <summary>
-    /// <c>{"job_id": integer, "run_id"?: integer}</c> → the log of the failed steps of one job, whole (the platform layer
-    /// keeps the tail of a very long log and says so). Over-length output is spilled to an artifact by the agent loop.
+    /// <c>{"log_ref": string}</c> → the log of the failed steps of one check, whole (the platform layer keeps the tail of a
+    /// very long log and says so). Over-length output is spilled to an artifact by the agent loop.
     /// </summary>
     public ITool CiLog { get; }
 
@@ -88,7 +88,7 @@ internal abstract class PrCheckToolBase : ITool
     protected abstract ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct);
 }
 
-/// <summary>Strict readers for the identifiers of the PR check tools; GitHub run and job ids exceed the 32-bit range.</summary>
+/// <summary>Strict reader for the pull request number of the PR check tools.</summary>
 internal static class PrCheckJson
 {
     public static int? PositiveInt32(JsonElement root, string name) =>
@@ -96,7 +96,7 @@ internal static class PrCheckJson
             ? value <= int.MaxValue ? (int)value : throw new ArgumentException($"'{name}' is too large for a pull request number.")
             : null;
 
-    public static long? PositiveInt64(JsonElement root, string name)
+    private static long? PositiveInt64(JsonElement root, string name)
     {
         if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
         {
@@ -110,7 +110,4 @@ internal static class PrCheckJson
 
         return number;
     }
-
-    public static long RequiredPositiveInt64(JsonElement root, string name) =>
-        PositiveInt64(root, name) ?? throw new ArgumentException($"'{name}' is required and must be a positive integer.");
 }

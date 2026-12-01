@@ -84,7 +84,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private int? pullRequestNumber;
     private string? pullRequestUrl;
     private string? pullRequestProblem;
-    private PrMergeStateStatus pullRequestMergeState = PrMergeStateStatus.Unknown;
+    private PrMergeReadiness pullRequestReadiness = PrMergeReadiness.Unknown;
     private string? defaultBranch;
 
     /// <summary>The read of the attached context; cancelled and cleared by every context change and by <see cref="Dispose"/>.</summary>
@@ -94,8 +94,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <param name="openFile">Opens a conflicted file in the editor; null leaves the banner's rows inert.</param>
     /// <param name="pullRequests">
-    /// The pull-request platform behind the dock: reading the branch's pull request and opening one. Null (a build
-    /// without gh, or a row built on its own) keeps the row local — nothing is asked and the menu offers only local actions.
+    /// The pull-request platform behind the dock: reading the branch's pull request and opening one. Null (a row built on
+    /// its own) keeps the row local — nothing is asked and the menu offers only local actions.
     /// </param>
     /// <param name="composePullRequest">
     /// Asks the user for a title, a body and the draft flag; null when this host cannot show a dialog, in which case the
@@ -440,85 +440,37 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         or PullRequestPhase.Merged or PullRequestPhase.Closed;
 
     /// <summary>
-    /// The compare page of this branch on its remote host (GitHub only), or empty. It is what a user can always fall back to
-    /// when gh is missing: the page creates the pull request with the branch already selected. A published branch needs it
-    /// just as much as an unpublished one - "gh cannot answer" and "the branch is not pushed" are different situations, and
-    /// only the second one has another way to open a pull request.
+    /// The page that opens a pull request for this branch on its hosting platform, or empty when the platform cannot build
+    /// one for this remote. It is what a user can always fall back to when the platform's tool is missing: the page creates
+    /// the pull request with the branch already selected. A published branch needs it just as much as an unpublished one -
+    /// "the platform cannot answer" and "the branch is not pushed" are different situations, and only the second one has
+    /// another way to open a pull request.
     /// </summary>
-    public string CompareUrl
-    {
-        get
-        {
-            if (snapshot.Status?.Branch is not { Length: > 0 } branch
-                || defaultBranch is not { Length: > 0 } baseBranch
-                || WebUrlOf(CompareRemote?.FetchUrl) is not { Length: > 0 } web)
-            {
-                return string.Empty;
-            }
-
-            return web + "/compare/" + Uri.EscapeDataString(baseBranch) + "..." + Uri.EscapeDataString(branch) + "?expand=1";
-        }
-    }
+    public string CompareUrl =>
+        pullRequests is not null
+        && snapshot.Status?.Branch is { Length: > 0 } branch
+        && defaultBranch is { Length: > 0 } baseBranch
+        && CompareRemote?.FetchUrl is { Length: > 0 } remoteUrl
+        && PrPlatformBinding.IsBound(remoteUrl)
+            ? pullRequests.GetCompareUrl(remoteUrl, baseBranch, branch) ?? string.Empty
+            : string.Empty;
 
     public bool HasCompareUrl => CompareUrl.Length > 0;
 
-    /// <summary>The remote the compare page would be built from: <c>origin</c> when there is one, else the first.</summary>
-    private GitRemote? CompareRemote =>
-        snapshot.Remotes.FirstOrDefault(remote => string.Equals(remote.Name, "origin", StringComparison.Ordinal))
-        ?? snapshot.Remotes.FirstOrDefault();
+    /// <summary>The remote a pull request targets: <c>origin</c> when there is one, else the first.</summary>
+    private GitRemote? CompareRemote => PrimaryRemote(snapshot.Remotes);
 
-    /// <summary>
-    /// Turns a git remote URL into the host's web URL for GitHub ("https://github.com/o/r.git" and "git@github.com:o/r.git"
-    /// both become "https://github.com/o/r"). Anything else answers empty: the page shape is host-specific, and guessing one
-    /// would open a 404.
-    /// </summary>
-    internal static string? WebUrlOf(string? fetchUrl)
-    {
-        if (fetchUrl is not { Length: > 0 } url)
-        {
-            return null;
-        }
+    private static GitRemote? PrimaryRemote(IReadOnlyList<GitRemote> remotes) =>
+        remotes.FirstOrDefault(remote => string.Equals(remote.Name, "origin", StringComparison.Ordinal))
+        ?? remotes.FirstOrDefault();
 
-        var trimmed = url.Trim().TrimEnd('/');
-        if (trimmed.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[..^4];
-        }
-
-        if (trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-        {
-            // The host decides, never the text: "https://notgithub.com/o/r" and "https://evil.test/github.com/o/r" both
-            // carry the name and neither is a repository this build can build a compare page for.
-            return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && IsGitHubHost(uri.Host) ? trimmed : null;
-        }
-
-        // scp-like: git@github.com:owner/repo
-        var at = trimmed.IndexOf('@');
-        var colon = trimmed.IndexOf(':', at + 1);
-        if (at <= 0 || colon <= at + 1)
-        {
-            return null;
-        }
-
-        var host = trimmed[(at + 1)..colon];
-        var path = trimmed[(colon + 1)..].TrimStart('/');
-        return path.Length > 0 && IsGitHubHost(host) ? "https://" + host + "/" + path : null;
-    }
-
-    /// <summary>
-    /// True only for <c>github.com</c> itself, the same rule the scp-like form has always used. A host that merely
-    /// contains the name (<c>notgithub.com</c>), a path that carries it (<c>https://evil.test/github.com/o/r</c>) and a
-    /// GitHub subdomain whose pages have another shape (<c>gist.github.com</c>) are all rejected: guessing a compare URL
-    /// for any of them opens a 404.
-    /// </summary>
-    private static bool IsGitHubHost(string host) => string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The pull request's address; the pill opens it in the browser when it is not empty.</summary>
+    /// <summary>The pull request's address; the pill opens it in the browser when it is not empty.</summary>
     public string PullRequestUrl => pullRequestUrl ?? string.Empty;
 
-    /// <summary>Why there is no pull-request state to show (gh missing, not signed in, read failed); empty when read fine.</summary>
+    /// <summary>
+    /// Why there is no pull-request state to show (the remote's platform has no adapter, its tool is missing or not signed
+    /// in, the read failed); empty when read fine.
+    /// </summary>
     public string PullRequestProblemText => pullRequestProblem ?? string.Empty;
 
     /// <summary>The dock's ▲ menu: rows keep their place; an action that does not apply is disabled and says why.</summary>
@@ -559,7 +511,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         && pullRequests is not null
         && composeMerge is not null
         && pullRequestPhase == PullRequestPhase.Open
-        && pullRequestMergeState is PrMergeStateStatus.Clean or PrMergeStateStatus.HasHooks or PrMergeStateStatus.Unstable;
+        && pullRequestReadiness == PrMergeReadiness.Ready;
 
     /// <summary>The remote branch may be cleaned up once the work is in the base branch (merged or closed for good).</summary>
     public bool CanDeleteRemoteBranch =>
@@ -572,7 +524,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>Asks for a title, a body and the draft flag, then opens the pull request.</summary>
     public RelayCommand ComposePullRequestCommand { get; }
 
-    /// <summary>Opens the compare page — the creation path that needs no gh.</summary>
+    /// <summary>Opens the compare page — the creation path that needs no platform tool.</summary>
     public RelayCommand ComparePageCommand { get; }
 
     public RelayCommand RefreshCommand { get; }
@@ -659,7 +611,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Why 在浏览器打开 compare 页面 is unavailable, in the order the user would hit the reasons. It never says "no remote"
-    /// when there is one: a remote that is not on GitHub is its own answer.
+    /// when there is one: a remote whose platform has no adapter, or has no such page, is its own answer.
     /// </summary>
     private string ShipCompareHint()
     {
@@ -673,12 +625,17 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             return GitStrings.GitShipNoRemote;
         }
 
-        if (WebUrlOf(CompareRemote?.FetchUrl) is not { Length: > 0 })
+        if (!PrPlatformBinding.IsBound(CompareRemote?.FetchUrl))
         {
-            return GitStrings.GitShipCompareNotGitHub;
+            return GitStrings.GitShipPlatformUnsupported;
         }
 
-        return defaultBranch is { Length: > 0 } ? string.Empty : GitStrings.GitShipNoDefaultBranch;
+        if (defaultBranch is not { Length: > 0 })
+        {
+            return GitStrings.GitShipNoDefaultBranch;
+        }
+
+        return HasCompareUrl ? string.Empty : GitStrings.GitShipCompareUnavailable;
     }
 
     /// <summary>Why 合并 PR is unavailable: nothing open, a draft, or the platform's own mergeability says no.</summary>
@@ -690,12 +647,12 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         PullRequestPhase.Merged => GitStrings.GitShipMerged,
         PullRequestPhase.Closed => GitStrings.GitShipClosed,
         PullRequestPhase.Unavailable => PullRequestProblemText,
-        _ => pullRequestMergeState switch
+        _ => pullRequestReadiness switch
         {
-            PrMergeStateStatus.Clean or PrMergeStateStatus.HasHooks or PrMergeStateStatus.Unstable => string.Empty,
-            PrMergeStateStatus.Behind => GitStrings.GitShipMergeBehind,
-            PrMergeStateStatus.Dirty => GitStrings.GitShipMergeDirty,
-            PrMergeStateStatus.Blocked => GitStrings.GitShipMergeBlocked,
+            PrMergeReadiness.Ready => string.Empty,
+            PrMergeReadiness.Behind => GitStrings.GitShipMergeBehind,
+            PrMergeReadiness.Conflicting => GitStrings.GitShipMergeConflicting,
+            PrMergeReadiness.Blocked => GitStrings.GitShipMergeBlocked,
             _ => GitStrings.GitShipMergeUnknown,
         },
     };
@@ -710,12 +667,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         _ => GitStrings.GitShipReadyNotDraft,
     };
 
-    /// <summary>Why PR 检查… is unavailable: the pull request number was never read, or the host has no checks panel.</summary>
+    /// <summary>
+    /// Why PR 检查… is unavailable: the platform could not be asked (unbound, its tool missing, not signed in), the pull request
+    /// number was never read, or the host has no checks panel.
+    /// </summary>
     private string ChecksHint()
     {
         if (pullRequestNumber is null)
         {
-            return GitStrings.GitShipChecksNoPullRequest;
+            return pullRequestPhase == PullRequestPhase.Unavailable ? PullRequestProblemText : GitStrings.GitShipChecksNoPullRequest;
         }
 
         return openChecks is null ? GitStrings.GitShipNoDialog : string.Empty;
@@ -724,7 +684,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>Why 打开 PR is unavailable, in the order the user would hit the reasons.</summary>
     private string ShipComposeHint()
     {
-        // The world first, the host last: "this version has no GitHub" is a build detail, and answering it while the branch
+        // The world first, the host last: "this build has no platform" is a build detail, and answering it while the branch
         // is not even published would point the user at the wrong thing.
         if (!HasRemote)
         {
@@ -774,8 +734,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // The platform call and its trailing re-read are a ship write like the others: the row is busy while gh works (a
-        // second click cannot open a second pull request) and released afterwards, which the plain read alone would not do.
+        // The platform call and its trailing re-read are a ship write like the others: the row is busy while the platform
+        // works (a second click cannot open a second pull request) and released afterwards, which the plain read alone would
+        // not do.
         await RunShipWriteAsync(async writing =>
         {
             var baseBranch = await Task.Run(() => git.GetDefaultBranchAsync(directory, lifetime.Token), lifetime.Token)
@@ -1468,17 +1429,12 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var status = await git.GetBranchStatusAsync(workingDirectory, ct).ConfigureAwait(false);
         var remotes = await git.GetRemotesAsync(workingDirectory, ct).ConfigureAwait(false);
         var conflicts = await git.GetConflictStateAsync(workingDirectory, ct).ConfigureAwait(false);
-        var pullRequest = await ReadPullRequestAsync(workingDirectory, status, ct).ConfigureAwait(false);
+        var pullRequest = await ReadPullRequestAsync(workingDirectory, status, PrimaryRemote(remotes), ct).ConfigureAwait(false);
         var defaultBranch = StripRemotePrefix(await git.GetDefaultBranchAsync(workingDirectory, ct).ConfigureAwait(false));
         var dirty = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
         return new GitSnapshot(status, remotes, conflicts, pullRequest, defaultBranch, dirty);
     }
 
-    /// <summary>
-    /// The branch's pull request, read on the pool thread next to the local state. Only a branch that has been published can
-    /// have one, so an unpublished branch costs no gh call at all. "No pull request" is a state, not a failure; gh being
-    /// missing or unauthenticated is <see cref="PullRequestPhase.Unavailable"/>, which must never be drawn as "none".
-    /// </summary>
     /// <summary>
     /// <c>GetDefaultBranchAsync</c> answers with the ref a fresh clone would follow, which can be <c>origin/main</c>; a local
     /// merge needs the branch name in the root checkout, so the remote prefix is stripped.
@@ -1496,11 +1452,23 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             : branch;
     }
 
-    private async Task<PrRead> ReadPullRequestAsync(string workingDirectory, GitBranchStatus status, CancellationToken ct)
+    /// <summary>
+    /// The branch's pull request, read on the pool thread next to the local state. Only a branch that has been published can
+    /// have one, so an unpublished branch costs no platform call at all, and neither does a remote whose platform has no
+    /// adapter (<see cref="PrPlatformBinding"/>): that is <see cref="PullRequestPhase.Unavailable"/> with a fixed reason, while
+    /// local git stays fully usable. "No pull request" is a state, not a failure; the platform's tool being missing or not
+    /// signed in is <see cref="PullRequestPhase.Unavailable"/>, which must never be drawn as "none".
+    /// </summary>
+    private async Task<PrRead> ReadPullRequestAsync(string workingDirectory, GitBranchStatus status, GitRemote? remote, CancellationToken ct)
     {
         if (pullRequests is null || status.Branch is not { Length: > 0 } || status.Upstream is null)
         {
             return PrRead.None;
+        }
+
+        if (!PrPlatformBinding.IsBound(remote?.FetchUrl))
+        {
+            return PrRead.Unavailable(GitStrings.GitShipPlatformUnsupported);
         }
 
         var availability = await pullRequests.GetAvailabilityAsync(workingDirectory, ct).ConfigureAwait(false);
@@ -1518,7 +1486,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 PrState.Closed => PullRequestPhase.Closed,
                 _ => info.IsDraft ? PullRequestPhase.Draft : PullRequestPhase.Open,
             };
-            return new PrRead(phase, info.Number, info.Url, null, info.MergeStateStatus, info.BaseRefName);
+            return new PrRead(phase, info.Number, info.Url, null, info.Readiness, info.BaseRefName);
         }
 
         if (result.PullRequestNotFound)
@@ -1808,7 +1776,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         pullRequestNumber = read.PullRequest.Number;
         pullRequestUrl = read.PullRequest.Url;
         pullRequestProblem = read.PullRequest.Problem;
-        pullRequestMergeState = read.PullRequest.MergeState;
+        pullRequestReadiness = read.PullRequest.Readiness;
         pullRequestBaseBranch = read.PullRequest.BaseBranch;
         defaultBranch = read.DefaultBranch;
         changesGeneration++;
@@ -1901,7 +1869,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         pullRequestNumber = null;
         pullRequestUrl = null;
         pullRequestProblem = null;
-        pullRequestMergeState = PrMergeStateStatus.Unknown;
+        pullRequestReadiness = PrMergeReadiness.Unknown;
         pullRequestBaseBranch = null;
         ConflictedFiles.Clear();
         RaiseTexts();
@@ -2037,14 +2005,20 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         int? Number,
         string? Url,
         string? Problem,
-        PrMergeStateStatus MergeState,
+        PrMergeReadiness Readiness,
         string? BaseBranch)
     {
         /// <summary>Read, and this branch has no pull request — the one state in which creating one is offered.</summary>
-        public static PrRead None { get; } = new(PullRequestPhase.None, null, null, null, PrMergeStateStatus.Unknown, null);
+        public static PrRead None { get; } = new(PullRequestPhase.None, null, null, null, PrMergeReadiness.Unknown, null);
 
         public static PrRead Unavailable(string? problem) =>
-            new(PullRequestPhase.Unavailable, null, null, problem is { Length: > 0 } ? problem : "gh", PrMergeStateStatus.Unknown, null);
+            new(
+                PullRequestPhase.Unavailable,
+                null,
+                null,
+                problem is { Length: > 0 } ? problem : GitStrings.GitShipPlatformUnavailable,
+                PrMergeReadiness.Unknown,
+                null);
     }
 
     /// <summary>

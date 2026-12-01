@@ -26,9 +26,9 @@ internal enum ChecksHandOff
 /// on a background task and report back through <c>post</c>, so every field of this object is only ever written on the UI
 /// thread. It watches until the reading reaches a verdict: a pending check keeps it polling at the configured interval, a
 /// settled one stops and waits for <see cref="RefreshCommand"/>. Nothing changes by itself after a verdict, and every poll
-/// is two gh processes. <see cref="Dispose"/> cancels the poll; the window calls it when the panel closes.</para>
+/// is two platform calls. <see cref="Dispose"/> cancels the poll; the window calls it when the panel closes.</para>
 /// <para>Nothing here writes to the repository or the pull request except <see cref="MarkReadyCommand"/>, which runs
-/// <c>gh pr ready</c> on the draft the user is looking at. A read failure is shown next to the last good reading instead of
+/// "mark ready for review" on the draft the user is looking at. A read failure is shown next to the last good reading instead of
 /// blanking it: the checks did not change because the network did.</para>
 /// </summary>
 internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
@@ -139,7 +139,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
         private set => Set(ref isReading, value);
     }
 
-    /// <summary>The merge state and review decision of the latest reading, as the platform texted them.</summary>
+    /// <summary>The merge readiness and review decision of the latest reading, in Forge's words (the same on every platform).</summary>
     public string DetailText
     {
         get
@@ -150,10 +150,22 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
             }
 
             var merge = current.MergeState;
-            var mergeText = ChecksStrings.ChecksDetailMergeState(                merge.MergeStateStatusText.Length > 0 ? merge.MergeStateStatusText : TextFormat.None);
-            var review = merge.ReviewDecisionText.Length > 0
-                ? ChecksStrings.ChecksDetailReview(merge.ReviewDecisionText)
-                : string.Empty;
+            var mergeText = ChecksStrings.ChecksDetailMergeState(merge.Readiness switch
+            {
+                PrMergeReadiness.Ready => ChecksStrings.ChecksReadinessReady,
+                PrMergeReadiness.Behind => ChecksStrings.ChecksReadinessBehind,
+                PrMergeReadiness.Conflicting => ChecksStrings.ChecksReadinessConflicting,
+                PrMergeReadiness.Blocked => ChecksStrings.ChecksReadinessBlocked,
+                _ => ChecksStrings.ChecksReadinessUnknown,
+            });
+            var review = merge.ReviewDecision switch
+            {
+                PrReviewDecision.None => string.Empty,
+                PrReviewDecision.Approved => ChecksStrings.ChecksDetailReview(ChecksStrings.ChecksReviewApproved),
+                PrReviewDecision.ChangesRequested => ChecksStrings.ChecksDetailReview(ChecksStrings.ChecksReviewChangesRequested),
+                PrReviewDecision.ReviewRequired => ChecksStrings.ChecksDetailReview(ChecksStrings.ChecksReviewReviewRequired),
+                _ => ChecksStrings.ChecksDetailReview(ChecksStrings.ChecksReviewUnknown),
+            };
             return review.Length > 0
                 ? mergeText + ChecksStrings.ChecksCountSeparator + review
                 : mergeText;
@@ -164,12 +176,10 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     public string VerdictText => outcome switch
     {
         PrWaitOutcome.Ready => ChecksStrings.ChecksVerdictReady,
-        PrWaitOutcome.ReadyWithHooks => ChecksStrings.ChecksVerdictReadyWithHooks,
         PrWaitOutcome.ChecksFailed => ChecksStrings.ChecksVerdictFailed,
         PrWaitOutcome.Behind => ChecksStrings.ChecksVerdictBehind,
-        PrWaitOutcome.Dirty => ChecksStrings.ChecksVerdictDirty,
+        PrWaitOutcome.Conflicting => ChecksStrings.ChecksVerdictConflicting,
         PrWaitOutcome.Blocked => ChecksStrings.ChecksVerdictBlocked,
-        PrWaitOutcome.Unstable => ChecksStrings.ChecksVerdictUnstable,
         PrWaitOutcome.Draft => ChecksStrings.ChecksVerdictDraft,
         PrWaitOutcome.NoCi => ChecksStrings.ChecksVerdictNoCi,
         PrWaitOutcome.NotOpen => ChecksStrings.ChecksVerdictNotOpen,
@@ -180,14 +190,14 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
     };
 
     /// <summary>Everything passed and nothing else is in the way.</summary>
-    public bool IsReady => outcome is PrWaitOutcome.Ready or PrWaitOutcome.ReadyWithHooks or PrWaitOutcome.NoCi;
+    public bool IsReady => outcome is PrWaitOutcome.Ready or PrWaitOutcome.NoCi;
 
     /// <summary>A check failed, or the platform could not be read: the red tint.</summary>
     public bool IsFailed => outcome is PrWaitOutcome.ChecksFailed or PrWaitOutcome.Failed;
 
-    /// <summary>The checks are fine but the merge is not (behind, conflicting, blocked, draft, unstable).</summary>
-    public bool IsWarning => outcome is PrWaitOutcome.Behind or PrWaitOutcome.Dirty or PrWaitOutcome.Blocked
-        or PrWaitOutcome.Unstable or PrWaitOutcome.Draft;
+    /// <summary>The checks are fine but the merge is not (behind, conflicting, blocked, draft).</summary>
+    public bool IsWarning => outcome is PrWaitOutcome.Behind or PrWaitOutcome.Conflicting or PrWaitOutcome.Blocked
+        or PrWaitOutcome.Draft;
 
     /// <summary>Nothing is decided yet.</summary>
     public bool IsWaiting => outcome is null;
@@ -234,7 +244,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
 
     public bool HasSummary => SummaryText.Length > 0;
 
-    /// <summary>Why the latest read failed (auth, network, gh missing); empty when it succeeded.</summary>
+    /// <summary>Why the latest read failed (auth, network, the platform tool missing); empty when it succeeded.</summary>
     public string ProblemText => problem;
 
     public bool HasProblem => problem.Length > 0;
@@ -256,7 +266,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
 
     public bool HasStatus => status.Length > 0;
 
-    /// <summary>The pull request is a draft, so <c>gh pr ready</c> has something to do.</summary>
+    /// <summary>The pull request is a draft, so marking it ready for review has something to do.</summary>
     public bool IsDraft => observation?.MergeState.IsDraft == true;
 
     /// <summary>There is at least one failed check and a session to hand it to.</summary>
@@ -338,7 +348,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
                 // Decided off the UI thread: the post may run later, and whether the poll continues must not depend on it.
                 // The same rules as the wait mode: "no CI" needs the configured number of consecutive empty successful
                 // reads (a failed read breaks the run), and the platform CLI missing or MaxConsecutiveFailures failed reads
-                // in a row stop the poll instead of asking gh every interval for nothing.
+                // in a row stop the poll instead of asking the platform every interval for nothing.
                 PrWaitOutcome? verdict = null;
                 bool stop;
                 if (read.Success && read.Value is { } reading)
@@ -363,7 +373,7 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
                 }
 
                 // The same bound the pr_checks tool waits for: a check that never finishes must not keep a foreground panel
-                // asking gh every interval for as long as the window is open. Refresh starts a fresh budget.
+                // asking the platform every interval for as long as the window is open. Refresh starts a fresh budget.
                 if (time.GetElapsedTime(started) >= settings.MaxWait)
                 {
                     post(() =>
@@ -497,12 +507,12 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
 
     private async Task<PrChecksJobLog> ReadLogAsync(PrCheck check, CancellationToken ct)
     {
-        if (check.JobId is not { } job)
+        if (check.LogRef is not { } logRef)
         {
             return new PrChecksJobLog(check, string.Empty, false, ChecksStrings.ChecksLogNone);
         }
 
-        var log = await platform.GetFailedJobLogAsync(workingDirectory, check.RunId, job, ct).ConfigureAwait(true);
+        var log = await platform.GetCheckLogAsync(workingDirectory, logRef, ct).ConfigureAwait(true);
         if (!log.Success || log.Value is not { } text)
         {
             return new PrChecksJobLog(check, string.Empty, false, log.Status.Message);
@@ -722,8 +732,8 @@ internal sealed class ChecksRowViewModel : NotifyingObject
 
     public bool HasLink => Link.Length > 0;
 
-    /// <summary>The check has a workflow job behind it, so its log can be read; an external status context has none.</summary>
-    public bool HasLog => check.JobId is not null;
+    /// <summary>The platform handed out a log handle for the check, so its log can be read; an external status has none.</summary>
+    public bool HasLog => check.LogRef is not null;
 
     /// <summary>The row's log is expanded.</summary>
     public bool IsLogOpen => isLogOpen;
@@ -751,11 +761,8 @@ internal sealed class ChecksRowViewModel : NotifyingObject
 
     public RelayCommand OpenLinkCommand { get; }
 
-    /// <summary>Stable identity of a check across polls: name plus job id, or name plus workflow for external contexts.</summary>
-    public static string KeyOf(PrCheck check) =>
-        check.JobId is { } job
-            ? check.Name + "#" + job.ToString(CultureInfo.InvariantCulture)
-            : check.Name + "#" + check.Workflow;
+    /// <summary>Stable identity of a check across polls: name plus log handle, or name plus workflow for one without a log.</summary>
+    public static string KeyOf(PrCheck check) => check.Name + "#" + (check.LogRef ?? check.Workflow);
 
     /// <summary>Asks the row to re-read its localized texts after a language switch.</summary>
     internal void Relocalize() => OnPropertyChanged(null);

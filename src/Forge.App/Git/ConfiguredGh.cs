@@ -3,12 +3,13 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// The GitHub CLI as the settings currently name it. <see cref="GhCli"/> is immutable (its executable is fixed at
-/// construction), but the <c>gitGhPath</c> preference is loaded after the composition root has built its graph and can
-/// change while the app runs; so every consumer goes through this object, which re-reads the path on each use and builds a
-/// new <see cref="GhCli"/> and <see cref="GitHubPlatform"/> only when the path differs from the one it last built with.
-/// An edit in the settings therefore applies to the next gh call without a restart. Thread-safe: the pair is swapped as one
-/// immutable object.
+/// The GitHub adapter as the settings currently configure it: the one place outside <c>Forge.Workspace</c>'s adapter files
+/// that knows the hosting platform is GitHub (Workspace SPEC "PR 托管平台契约"). <see cref="GhCli"/> is immutable (its
+/// executable is fixed at construction), but the <c>gitGhPath</c> preference is loaded after the composition root has built
+/// its graph and can change while the app runs; so every consumer goes through this object, which re-reads the path on each
+/// use and builds a new <see cref="GhCli"/> and <see cref="GitHubPlatform"/> only when the path differs from the one it last
+/// built with. An edit in the settings therefore applies to the next call without a restart. Thread-safe: the pair is
+/// swapped as one immutable object.
 /// </summary>
 internal sealed class ConfiguredGh
 {
@@ -28,17 +29,20 @@ internal sealed class ConfiguredGh
         this.path = path;
         this.git = git;
         this.networkTimeout = networkTimeout;
+        Platform = new ConfiguredPrPlatform(this);
     }
 
-    /// <summary>The <see cref="GhCli"/> for the path configured right now.</summary>
+    /// <summary>The <see cref="GhCli"/> for the path configured right now (repository creation when pairing a project).</summary>
     public GhCli Cli => Resolve().Cli;
 
-    /// <summary>The pull request platform on top of <see cref="Cli"/>; what the tools and the panel talk to.</summary>
-    public IPrPlatform Platform => Resolve().Platform;
+    /// <summary>The command line tool's own name: what is looked up on PATH while no path is configured.</summary>
+    public string ToolName => GhCli.DefaultExecutable;
 
-    /// <summary>The login lookup of the pull request comment tools, on the gh that is configured when it runs.</summary>
-    public PrUserResolver UserResolver =>
-        (workingDirectory, ct) => PrCommentUser.FromGh(Resolve().Cli)(workingDirectory, ct);
+    /// <summary>The pull request platform that follows the configured path; what the tools, the dock and the settings talk to.</summary>
+    public IPrPlatform Platform { get; }
+
+    /// <summary>The adapter for the path configured right now.</summary>
+    internal IPrPlatform Current => Resolve().Platform;
 
     private Binding Resolve()
     {
@@ -60,17 +64,50 @@ internal sealed class ConfiguredGh
 }
 
 /// <summary>
-/// <see cref="IPrPlatform"/> that forwards every call to the platform of a <see cref="ConfiguredGh"/>, so a tool or the
+/// Which adapter a project's remote belongs to (App SPEC "托管平台绑定与设置"): a pure function of the remote's
+/// address, read from the git configuration without starting a process. A host of another public platform is not bound
+/// (adding one is one more entry in <see cref="OtherPlatformHosts"/>); every other host goes to the GitHub adapter, because
+/// a host name alone cannot tell a GitHub Enterprise server from a self-hosted other platform – the adapter's availability
+/// detail says both when it cannot log in. An address without a host (a local path) has no platform at all.
+/// </summary>
+internal static class PrPlatformBinding
+{
+    private static readonly HashSet<string> OtherPlatformHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gitlab.com",
+        "bitbucket.org",
+        "codeberg.org",
+        "gitea.com",
+        "dev.azure.com",
+        "ssh.dev.azure.com",
+    };
+
+    /// <summary>Whether <paramref name="remoteUrl"/> has an adapter; false for null, a local path and another public platform.</summary>
+    public static bool IsBound(string? remoteUrl) =>
+        GitRemoteAddress.Host(remoteUrl) is { } host && !OtherPlatformHosts.Contains(host);
+}
+
+/// <summary>
+/// <see cref="IPrPlatform"/> that forwards every call to the adapter of a <see cref="ConfiguredGh"/>, so a tool or the
 /// poller built once keeps working after the gh path setting changes. No behaviour of its own.
 /// </summary>
 internal sealed class ConfiguredPrPlatform(ConfiguredGh gh) : IPrPlatform
 {
-    private IPrPlatform Inner => gh.Platform;
+    private IPrPlatform Inner => gh.Current;
 
-    public string Name => Inner.Name;
+    public int MaxBodyLength => Inner.MaxBodyLength;
 
     public Task<PrPlatformAvailability> GetAvailabilityAsync(string workingDirectory, CancellationToken ct = default) =>
         Inner.GetAvailabilityAsync(workingDirectory, ct);
+
+    public Task<string?> GetCurrentUserAsync(string workingDirectory, CancellationToken ct = default) =>
+        Inner.GetCurrentUserAsync(workingDirectory, ct);
+
+    public string? GetCompareUrl(string remoteUrl, string baseBranch, string branch) =>
+        Inner.GetCompareUrl(remoteUrl, baseBranch, branch);
+
+    public string? GetFileUrl(string remoteUrl, string commit, string path) =>
+        Inner.GetFileUrl(remoteUrl, commit, path);
 
     public Task<PrResult<PullRequestInfo>> ViewPullRequestAsync(
         string workingDirectory,
@@ -116,12 +153,8 @@ internal sealed class ConfiguredPrPlatform(ConfiguredGh gh) : IPrPlatform
     public Task<PrResult<PrMergeState>> GetMergeStateAsync(string workingDirectory, int number, CancellationToken ct = default) =>
         Inner.GetMergeStateAsync(workingDirectory, number, ct);
 
-    public Task<PrResult<PrText>> GetFailedJobLogAsync(
-        string workingDirectory,
-        long? runId,
-        long jobId,
-        CancellationToken ct = default) =>
-        Inner.GetFailedJobLogAsync(workingDirectory, runId, jobId, ct);
+    public Task<PrResult<PrText>> GetCheckLogAsync(string workingDirectory, string logRef, CancellationToken ct = default) =>
+        Inner.GetCheckLogAsync(workingDirectory, logRef, ct);
 
     public Task<PrResult<IReadOnlyList<PrReviewThread>>> GetReviewThreadsAsync(
         string workingDirectory,

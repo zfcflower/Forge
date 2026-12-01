@@ -41,14 +41,14 @@ public static class PrWorkflowText
         After the gates it reads the state once more (HEAD unchanged, still clean), refuses if a pull request for the branch already exists (and returns its URL), pushes with -u and a lease taken from a fresh ls-remote, then creates the pull request. The push names the reviewed HEAD itself: a commit that lands after the gates is refused as a gate-to-push race instead of being published, and you read git_diff again. It never merges.
 
         ## After it is created
-        Read phase "checks" to watch CI and understand the merge state. For a change users can see, read phase "screenshots". Use phase "body" to adjust the description.
+        Read phase "checks" to watch CI and understand the merge readiness. For a change users can see, read phase "screenshots". Use phase "body" to adjust the description.
         """;
 
     public const string Syncing = """
         # Bringing a pull request branch up to date (tool: pr_sync)
 
         ## When
-        The branch already has a pull request (pr_create made one) and pr_view or pr_checks reports BEHIND or DIRTY and you decided to update the branch, or pr_create refused gate 2.
+        The branch already has a pull request (pr_create made one) and pr_view or pr_checks reports BEHIND or CONFLICTING and you decided to update the branch, or pr_create refused gate 2.
 
         ## What pr_sync does
         1. Refuses when the branch has no pull request: creating one is pr_create's job, with its gates. It then fetches origin and resolves the base: the open pull request's base branch.
@@ -72,7 +72,7 @@ public static class PrWorkflowText
         - Prefer a section edit: {"section": {"heading": "Testing", "content": "..."}} replaces only that "## " section and leaves every other section as it is. Replace the whole body only when you mean to rewrite all of it.
         - pr_edit reads the current title and body, computes your change, reads again right before writing, writes, and reads back to check it took effect. If someone changed the body in between, a section edit is applied onto the newest body; a full replacement is refused and both versions are shown, so decide how to combine them and call again. A read-back that differs from what was written is reported as an error: do not assume it worked.
         - Keep the description true. After re-running tests or changing the approach, update "## Testing" and "## Changes". The "## Plan" section lists the steps with their commits; update it when steps change.
-        - Say what changed and why it matters, not a diff of the diff. Do not put secrets, tokens or local paths in a body. GitHub accepts at most 65536 characters.
+        - Say what changed and why it matters, not a diff of the diff. Do not put secrets, tokens or local paths in a body. A body longer than the platform accepts is refused before anything is written; shorten it.
         - Screenshots live in the "## Screenshots" section; phase "screenshots" explains how they get there.
         """;
 
@@ -80,25 +80,23 @@ public static class PrWorkflowText
         # Watching a pull request (tools: pr_checks, pr_ci_log, pr_view)
 
         ## Snapshot or wait
-        A snapshot reads the checks and the merge state once and reports what it saw. With wait it polls until a final state, a bounded time at most, and is cancelled with the turn. Use a snapshot to look; use wait right after a push when you have nothing else to do. Report exactly what you observed.
+        A snapshot reads the checks and the merge readiness once and reports what it saw. With wait it polls until a final state, a bounded time at most, and is cancelled with the turn. Use a snapshot to look; use wait right after a push when you have nothing else to do. Report exactly what you observed.
 
         ## Rules for reading the result
         - An empty list of checks means "not determined yet", not "there is no CI": a fresh push may not have registered its checks. Only repeated empty reads justify "this repository has no CI".
         - Pending, queued and UNKNOWN are not results; keep waiting.
-        - The pull request is only good when the merge state is CLEAN or HAS_HOOKS and every check passed.
+        - The pull request is only good when the merge readiness is READY and every check passed. The readiness covers only the required conditions: a failing check that is not required still shows in the check list, so read the list too.
+        - READY never guarantees the merge: the platform runs its own server-side rules when it merges and can still refuse. Tell the user it is ready, not that it will merge.
 
-        ## Merge states and what to do
-        - CLEAN: mergeable and nothing blocks it.
-        - HAS_HOOKS: mergeable with passing checks, but pre-receive hooks still run at merge time; tell the user.
+        ## Merge readiness and what to do
+        - READY: every required merge condition is met.
         - BEHIND: the base moved on. Decide first whether to update: pr_sync (phase "syncing") rebases or merges and pushes. Do not sync by reflex, and do not run git commands to fix it without deciding.
-        - DIRTY: the branch conflicts with the base. Same: decide, then resolve with both sides read (phase "syncing").
-        - BLOCKED: a required check, review or rule is missing. Read the checks and the review decision; do not try to get around the rule.
-        - UNSTABLE: mergeable, but non-required checks are failing. Read their logs; fix what your change caused.
-        - DRAFT: the pull request is a draft. Tell the user; do not mark it ready on your own.
+        - CONFLICTING: the branch conflicts with the base. Same: decide, then resolve with both sides read (phase "syncing").
+        - BLOCKED: a required check, review or rule is missing, or the pull request is a draft. Read the checks, the review decision and the draft flag; do not try to get around the rule. A draft is the user's to mark ready, never yours.
         - UNKNOWN: the platform has not computed it yet. Read again shortly; never treat it as good.
 
         ## A failing check
-        Take the job id from the snapshot and read the failed steps with pr_ci_log; the failure is at the end of the log. Reproduce it locally, fix the cause, push, and watch again. A rerun without reading the log is not a diagnosis.
+        Take the log_ref of the failed check from the snapshot and read the failed steps with pr_ci_log; the failure is at the end of the log. A check without a log_ref has no readable log: follow its link. Reproduce it locally, fix the cause, push, and watch again. A rerun without reading the log is not a diagnosis.
 
         Never merge a pull request yourself. When everything is green, tell the user and stop.
         """;
@@ -116,7 +114,7 @@ public static class PrWorkflowText
         List all threads first, group them by file, judge all of them, then make the changes through the steps they belong to and publish once with pr_sync. After that reply to each thread, then resolve.
 
         ## Resolving
-        Resolve a thread only after you replied to it with apply or push_back. A clarify thread cannot be resolved; the reviewer answers first. Any comment that arrives after your verdict reply blocks resolving, even one written by the same account (the reviewer and you may share one gh login): read it and answer again. Outdated threads still deserve a verdict.
+        Resolve a thread only after you replied to it with apply or push_back. A clarify thread cannot be resolved; the reviewer answers first. Any comment that arrives after your verdict reply blocks resolving, even one written by the same account (the reviewer and you may share one platform account): read it and answer again. A thread that pr_comments marks as "cannot be resolved from here" stays open; your verdict reply is the answer. Outdated threads still deserve a verdict.
 
         ## Local comments
         Comments the user left in the local review pane (review_comments) get the same judgement. Read them with list, decide, make the change, then resolve them with resolve. Only comments that were actually sent can be resolved; a draft has nobody to answer and is refused. A comment belongs to the session that wrote it, and one worktree can host more than one session (the root session and its agent sessions): you only see and answer your own. There is no pull request reply for these.

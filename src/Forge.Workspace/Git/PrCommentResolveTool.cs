@@ -11,9 +11,9 @@ internal sealed class PrCommentResolveTool(PrCommentEnvironment environment) : G
     "Mark one review thread of this branch's pull request resolved. Code-enforced: the thread must carry your own reply " +
     "with verdict apply or push_back (post it with pr_comment_reply first); a clarify reply cannot resolve, and neither " +
     "can a thread that got any comment after your verdict reply – even one from the same account, because the reviewer " +
-    "and you may share one gh login: read what was written and answer again. The thread is " +
-    "re-read right before resolving; one that is already resolved is left alone. Read pr_workflow (phase " +
-    "review-comments) first.",
+    "and you may share one platform account: read what was written and answer again. A thread pr_comments marks as " +
+    "'cannot be resolved from here' stays open: your verdict reply is the answer. The thread is re-read right before " +
+    "resolving; one that is already resolved is left alone. Read pr_workflow (phase review-comments) first.",
     """
     {"type":"object","properties":{"thread_id":{"type":"string","description":"Thread id from pr_comments."}},"required":["thread_id"],"additionalProperties":false}
     """,
@@ -69,6 +69,15 @@ internal sealed class PrCommentResolveTool(PrCommentEnvironment environment) : G
                 IsError: true);
         }
 
+        if (!thread.CanResolve)
+        {
+            return new ToolResult(
+                $"Thread {thread.Id} cannot be resolved by the account the tools act as (the platform does not allow it for " +
+                $"this thread). Your {PrReplyLedger.VerdictName(record.Verdict)} reply is the answer; leave the thread open and " +
+                "tell the user if it has to be closed.",
+                IsError: true);
+        }
+
         var resolved = await environment.Platform.ResolveReviewThreadAsync(directory, thread.Id, ct).ConfigureAwait(false);
         if (!resolved.Success || resolved.Value is null)
         {
@@ -89,7 +98,7 @@ internal sealed class PrCommentResolveTool(PrCommentEnvironment environment) : G
 
     /// <summary>
     /// How many comments follow the verdict reply. Every one counts, whatever its author: the reviewer and the agent may
-    /// act as the same gh login, so "same author" proves nothing about who wrote it or whether it was answered.
+    /// act as the same platform account, so "same author" proves nothing about who wrote it or whether it was answered.
     /// </summary>
     private static int CommentsAfter(PrReviewThread thread, PrReplyRecord record)
     {

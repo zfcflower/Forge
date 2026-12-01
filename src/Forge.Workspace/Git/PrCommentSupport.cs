@@ -19,8 +19,7 @@ internal sealed class PrCommentEnvironment(
     GitCli git,
     IPrPlatform platform,
     GitToolSettings settings,
-    PrReplyLedger ledger,
-    PrUserResolver? users)
+    PrReplyLedger ledger)
 {
     public GitCli Git { get; } = git;
 
@@ -75,25 +74,22 @@ internal sealed class PrCommentEnvironment(
     }
 
     /// <summary>
-    /// The login the tools act as: the resolver's answer, else what the ledger learned from a reply it posted. Null when
+    /// The login the tools act as: the platform's answer, else what the ledger learned from a reply it posted. Null when
     /// neither is known. Never throws except for cancellation – a failing lookup only means less evidence.
     /// </summary>
     public async Task<string?> CurrentUserAsync(string directory, CancellationToken ct)
     {
-        if (users is not null)
+        try
         {
-            try
+            var login = await Platform.GetCurrentUserAsync(directory, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(login))
             {
-                var login = await users(directory, ct).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(login))
-                {
-                    return login;
-                }
+                return login;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                // Falls through to what the ledger knows.
-            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Falls through to what the ledger knows.
         }
 
         return Ledger.CurrentUser;
@@ -121,20 +117,10 @@ internal sealed class PrCommentEnvironment(
                 IsError: true);
         }
 
-        string? hint = null;
-        if (result.Reason == PrFailureReason.PlatformNotInstalled)
-        {
-            hint = "Install the GitHub CLI (https://cli.github.com/) and run gh auth login. Local git tools are unaffected.";
-        }
-        else if (result.Status.Failure == GitRemoteFailureKind.AuthenticationFailed)
-        {
-            hint = "The GitHub CLI is not logged in or lacks access to this repository. Run gh auth login (or gh auth refresh), then retry. Local git tools are unaffected.";
-        }
-
         var status = result.Status.Failure == GitRemoteFailureKind.None
             ? result.Status with { Failure = GitRemoteFailureKind.Other }
             : result.Status;
-        var report = GitToolFailure.ToToolResult(status, hint);
+        var report = GitToolFailure.ToToolResult(status, PrStateText.Hint(result.Reason, status.Failure));
         return new ToolResult(what + " " + report.Content, report.IsError);
     }
 
@@ -177,7 +163,7 @@ internal static class PrCommentText
             text.Append(" (was line ").Append(original.ToString(CultureInfo.InvariantCulture)).Append(')');
         }
 
-        if (string.Equals(thread.DiffSide, "LEFT", StringComparison.OrdinalIgnoreCase))
+        if (thread.DiffSide == PrDiffSide.Old)
         {
             text.Append(" [old side]");
         }
@@ -196,6 +182,11 @@ internal static class PrCommentText
     public static void AppendThread(StringBuilder text, PrReviewThread thread, PrReplyRecord? verdict)
     {
         text.Append("Thread ").Append(thread.Id).Append(" [").Append(thread.IsResolved ? "resolved" : "unresolved");
+        if (!thread.IsResolved && !thread.CanResolve)
+        {
+            text.Append(", cannot be resolved from here");
+        }
+
         if (thread.IsOutdated)
         {
             text.Append(", outdated");

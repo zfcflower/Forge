@@ -349,6 +349,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.Preferences,
             composition.Host?.Client,
             () => RevealBottomGroup(activeSession));
+        composition.GitSettings.AttachPlatform(composition.PullRequests, composition.Gh.ToolName, () => activeSession?.WorkDir, RunInNewTerminal);
         if (ApprovalServices.Current is { } questionServices)
         {
             questionPanels = new QuestionWorkbench(Workbench, questionServices.Queue, () => RevealBottomGroup(activeSession));
@@ -2967,6 +2968,31 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             newGeneralSessionTool = CreateNewGeneralSessionTool();
             generalTools[sessionIndex] = newGeneralSessionTool;
         }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="program"/> (the executable, then its arguments) as its own terminal tab in the active session,
+    /// so the user can answer its questions there; no shell parses it. <paramref name="ended"/> runs on the UI thread once the
+    /// program has exited or could not start. False when there is no active session.
+    /// </summary>
+    private bool RunInNewTerminal(IReadOnlyList<string> program, Action ended)
+    {
+        if (terminals.OpenTerminal(program) is not { } terminal)
+        {
+            return false;
+        }
+
+        void OnStatus(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(TerminalViewModel.Status) && terminal.Status is TerminalStatus.Exited or TerminalStatus.Failed)
+            {
+                terminal.PropertyChanged -= OnStatus;
+                ended();
+            }
+        }
+
+        terminal.PropertyChanged += OnStatus;
+        return true;
     }
 
     /// <summary>Opens a terminal in the active session, or says in the status bar why it cannot.</summary>

@@ -108,6 +108,35 @@ public sealed class GitDockTests : IDisposable
         where T : Control =>
         window.GetVisualDescendants().OfType<T>().Single(control => AutomationProperties.GetAutomationId(control) == automationId);
 
+    /// <summary>
+    /// forge-app 「托管平台绑定与设置」: a published branch whose remote is on a platform without an adapter. Nothing is asked of
+    /// the platform, and every pull request row stays in place, disabled, with the one reason.
+    /// </summary>
+    [Fact]
+    public Task A_remote_without_an_adapter_disables_the_pull_request_rows_and_asks_no_platform() => SharedUi.RunAsync(async () =>
+    {
+        var branch = (await git.RunAsync(repo, ["rev-parse", "--abbrev-ref", "HEAD"], TestContext.Current.CancellationToken)).StandardOutput.Trim();
+        Run("remote", "add", "origin", "https://gitlab.com/o/r.git");
+        Run("update-ref", "refs/remotes/origin/" + branch, "HEAD");
+        Run("branch", "--set-upstream-to=origin/" + branch);
+        var platform = new FakePrPlatform();
+        using var sync = new GitSyncViewModel(
+            git,
+            new GitPanelSettings(() => GitPullStrategy.FastForwardOnly, () => TimeSpan.FromSeconds(30)),
+            pullRequests: platform,
+            openChecks: _ => { });
+
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.PullRequestPhase == PullRequestPhase.Unavailable && !sync.IsBusy);
+
+        Assert.Equal(GitStrings.GitShipPlatformUnsupported, sync.PullRequestProblemText);
+        string[] pullRequestRows = ["compose", "compare", "merge-pr", "ready", "checks"];
+        Assert.Equal(
+            pullRequestRows.Select(static key => (key, false, GitStrings.GitShipPlatformUnsupported)),
+            pullRequestRows.Select(key => sync.ShipActions.Single(row => row.Key == key)).Select(static row => (row.Key, row.IsEnabled, row.DisabledReason)));
+        Assert.Empty(platform.Calls);
+    });
+
     [Fact]
     public Task A_dirty_tree_offers_commit_and_the_commit_lands_in_git() => SharedUi.RunAsync(async () =>
     {

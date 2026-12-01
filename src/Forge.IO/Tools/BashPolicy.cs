@@ -293,7 +293,9 @@ internal static class BashPolicy
     /// <c>gh pr</c>, <c>gh run</c>, <c>gh workflow</c> and <c>gh api</c> (which reaches the same endpoints) are pull-request and CI
     /// operations: an agent that holds no <c>pr_*</c> tool has no such capability, and bash is not a way around that. One that
     /// does hold them may use <c>gh</c> freely (the tools do not cover all of it, and what it does is its own business).
-    /// <c>gh repo sync</c> is a git sync and follows the git rule.
+    /// <c>gh repo sync</c> is a git sync and follows the git rule. The command line is the GitHub adapter's; while it is the
+    /// only hosting platform adapter (Workspace SPEC "PR 托管平台契约") the rule names it here, and it becomes a rule the
+    /// adapter supplies when a second platform's tool needs the same treatment.
     /// </summary>
     private static readonly HashSet<string> GhRepositoryCommands = new(["pr", "run", "workflow", "api"], StringComparer.OrdinalIgnoreCase);
 

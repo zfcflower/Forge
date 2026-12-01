@@ -19,12 +19,7 @@ internal sealed partial class MainWindowViewModel
 
     private void WirePairing(ProjectTreeViewModel tree) => tree.PairRemote = PairRemoteAsync;
 
-    private RemotePairing Pairing => remotePairing ??= new RemotePairing(
-        composition.Git,
-        new ConfiguredGh(
-            () => composition.Preferences.GitGhPath,
-            composition.Git,
-            () => TimeSpan.FromSeconds(composition.Preferences.GitNetworkTimeoutSeconds)));
+    private RemotePairing Pairing => remotePairing ??= new RemotePairing(composition.Git, composition.Gh);
 
     private async Task PairRemoteAsync(ProjectInfo project, CancellationToken ct)
     {

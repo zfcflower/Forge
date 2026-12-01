@@ -126,3 +126,49 @@ public sealed record GitNetworkOptions
     /// <summary>When set, git's own transport allowlist (<c>GIT_ALLOW_PROTOCOL</c>) for this one command.</summary>
     public string? AllowedProtocols { get; init; }
 }
+
+/// <summary>Reads the parts of a git remote address. Pure string work: no process, no configuration, no network.</summary>
+public static class GitRemoteAddress
+{
+    /// <summary>The host of a remote address, or null for a local path (including a Windows drive path) or anything without one.</summary>
+    public static string? Host(string? url) => Split(url)?.Host;
+
+    /// <summary>
+    /// Host, path and scheme of <c>https://host/...</c>, <c>ssh://git@host:22/...</c>, <c>git://host/...</c> (scheme set) or the
+    /// scp-like <c>[user@]host:path</c> (scheme null). Null for a local path – a leading <c>/</c>, <c>.</c>, <c>\</c> or
+    /// <c>~</c>, or a single letter before the colon (a drive) – or anything without a host.
+    /// </summary>
+    public static (string Host, string Path, string? Scheme)? Split(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var text = url.Trim();
+        if (text.Contains("://", StringComparison.Ordinal))
+        {
+            return Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Host.Length > 0
+                ? (uri.Host, uri.AbsolutePath, uri.Scheme)
+                : null;
+        }
+
+        if (text[0] is '/' or '.' or '\\' or '~')
+        {
+            return null;
+        }
+
+        var colon = text.IndexOf(':');
+        if (colon <= 0 || colon == text.Length - 1)
+        {
+            return null;
+        }
+
+        var authority = text[..colon];
+        var at = authority.LastIndexOf('@');
+        var host = at >= 0 ? authority[(at + 1)..] : authority;
+        return host.Length < 2 || host.Contains('/') || host.Contains('\\')
+            ? null
+            : (host, text[(colon + 1)..], null);
+    }
+}

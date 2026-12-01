@@ -26,6 +26,8 @@
 | `codeAction` 的 `only` 过滤 / `disabledSupport` | 只防御性地读并禁用，不按 `only` 过滤；`context.diagnostics` 留空由服务器按范围自算 |
 | 全局 `core.excludesFile` / `.gitmodules` | 不参与忽略判定（需读 git config） |
 | 终端缩放重排行 / OSC 133 / 重启后恢复 / 图片协议 / 双向文本 | 未做；macOS 实机未验证 |
+| GitHub 以外的 PR 托管平台 | 只有 GitHub 适配器。PR 契约已与平台无关，新增平台 = 一个 `IPrPlatform` 适配器（含原值映射）+ 它的可用性/登录提示 + 绑定表一项，其余不改（见 forge-workspace「PR 托管平台契约」）；公共的其它平台主机不注册 PR 工具，自托管的非 GitHub 主机会被当作可能的 GitHub Enterprise，收到“需登录或不受支持”的如实提示，暂无手动指定平台的设置 |
+| 项目配对时新建远端仓库 | 只能建在 GitHub 上（经 `gh`）；按 URL 配对不限平台 |
 | MCP 会话 id 跨重启持久化 | 未做 |
 | MCP `completions/complete` | 未做（按需） |
 | 工作流 `onError: retry/continue`、步骤级超时、`when`/`foreach`、`$expr` | 未实现；格式按可向前兼容设计 |
