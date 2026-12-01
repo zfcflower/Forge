@@ -14,7 +14,7 @@ internal sealed record PrChecksJobLog(PrCheck Check, string Tail, bool Truncated
 
 /// <summary>
 /// The message the checks panel hands to the agent when the user asks it to fix the failing checks: the same English
-/// digest the <c>pr_checks</c> tool returns (verdict first, then every check with the run and job ids), the tail of each
+/// digest the <c>pr_checks</c> tool returns (verdict first, then every check with its log handle), the tail of each
 /// failed job's log, and one closing instruction. It is model input, not UI text, so it is English and lives here rather
 /// than in a string table.
 /// <para>Bounds: each log keeps at most the last <c>tailLines</c> lines (the user's setting) and
@@ -30,7 +30,7 @@ internal static class PrChecksFixMessage
     /// <summary>Characters the whole log section may take; the rest of the message is the digest and the instruction.</summary>
     internal const int MaxTotalLogCharacters = 20000;
 
-    /// <summary>Characters kept of one "the log could not be read" reason; gh's stderr can be long.</summary>
+    /// <summary>Characters kept of one "the log could not be read" reason; the platform tool's stderr can be long.</summary>
     internal const int MaxErrorCharacters = 500;
 
     /// <summary>
@@ -59,7 +59,7 @@ internal static class PrChecksFixMessage
         {
             if (log.Error is { Length: > 0 } error)
             {
-                // gh's reason can be its whole stderr; one line of bounded length is what the agent needs.
+                // The reason can be the platform tool's whole stderr; one line of bounded length is what the agent needs.
                 var reason = error.Length > MaxErrorCharacters ? error[..MaxErrorCharacters] + "..." : error;
                 message.Append("### ").Append(log.Check.Name).Append('\n');
                 message.Append("The log could not be read: ").Append(reason.ReplaceLineEndings(" ")).Append("\n\n");
@@ -105,7 +105,7 @@ internal static class PrChecksFixMessage
         return message.ToString();
     }
 
-    /// <summary>One check's heading line: name, description, and the ids <c>pr_ci_log</c> takes.</summary>
+    /// <summary>One check's heading line: name, description, and the handle <c>pr_ci_log</c> takes.</summary>
     private static string Header(PrCheck check)
     {
         var builder = new StringBuilder(check.Name);
@@ -119,14 +119,9 @@ internal static class PrChecksFixMessage
             builder.Append(" - ").Append(check.Description.ReplaceLineEndings(" "));
         }
 
-        if (check.RunId is { } run)
+        if (check.LogRef is { } logRef)
         {
-            builder.Append(" run_id=").Append(run.ToString(CultureInfo.InvariantCulture));
-        }
-
-        if (check.JobId is { } job)
-        {
-            builder.Append(" job_id=").Append(job.ToString(CultureInfo.InvariantCulture));
+            builder.Append(" log_ref=").Append(logRef);
         }
 
         return builder.ToString();

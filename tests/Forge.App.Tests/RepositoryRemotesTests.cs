@@ -34,6 +34,19 @@ public sealed class RepositoryRemotesTests : IDisposable
         Assert.Equal(expected, RepositoryRemotes.ConfigHasRemote(path));
     }
 
+    /// <summary>The PR tools and the dock bind the platform from this address: origin wins wherever it is declared.</summary>
+    [Theory]
+    [InlineData("[remote \"upstream\"]\n\turl = https://gitlab.com/u/r.git\n[remote \"origin\"]\n\turl = git@github.com:o/r.git\n", "git@github.com:o/r.git")]
+    [InlineData("[core]\n\tbare = false\n[remote \"fork\"]\n\turl = \"https://example.test/f/r\"\n[remote \"other\"]\n\turl = x\n", "https://example.test/f/r")]
+    [InlineData("[remote.origin]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tURL = ssh://h/o/r\n", "ssh://h/o/r")]
+    [InlineData("[core]\n\turl = not-a-remote\n[branch \"main\"]\n\tremote = origin\n", null)]
+    public void PrimaryRemoteUrl_reads_origin_first_then_the_first_remote(string config, string? expected)
+    {
+        Write("repo/.git/config", config);
+
+        Assert.Equal(expected, RepositoryRemotes.PrimaryRemoteUrl(Path.Combine(dir, "repo")));
+    }
+
     [Fact]
     public void A_worktree_resolves_to_the_main_repository_config()
     {

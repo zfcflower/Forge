@@ -32,24 +32,23 @@ public sealed class PrCommentTools
     /// <param name="settings">Live settings; only the network timeout is read.</param>
     /// <param name="ledger">Shared verdict memory.</param>
     /// <param name="reviews">The local review store; null leaves the two local tools out of <see cref="All"/>.</param>
-    /// <param name="currentUser">
-    /// Finds the platform login the tools act as, which is how the markers of earlier runs are recognised after a restart
-    /// (see <see cref="PrCommentUser.FromGh"/>). Without it only replies this process posted count as the agent's own.
-    /// </param>
+    /// <remarks>
+    /// The platform login the tools act as (<see cref="IPrPlatform.GetCurrentUserAsync"/>) is how the markers of earlier
+    /// runs are recognised after a restart; when it cannot be read, only replies this process posted count as the agent's own.
+    /// </remarks>
     public PrCommentTools(
         GitCli git,
         IPrPlatform platform,
         GitToolSettings settings,
         PrReplyLedger ledger,
-        ReviewStore? reviews,
-        PrUserResolver? currentUser = null)
+        ReviewStore? reviews)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(platform);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(ledger);
 
-        var environment = new PrCommentEnvironment(git, platform, settings, ledger, currentUser);
+        var environment = new PrCommentEnvironment(git, platform, settings, ledger);
         Comments = new PrCommentsTool(environment);
         Reply = new PrCommentReplyTool(environment);
         Resolve = new PrCommentResolveTool(environment);
@@ -81,7 +80,7 @@ public sealed class PrCommentTools
 
     /// <summary>
     /// <c>pr_comment_resolve</c> (write): <c>{"thread_id"}</c>. Only for a thread whose latest agent reply is apply or
-    /// push_back and has no later comment from others; clarify never resolves.
+    /// push_back, that has no later comment, and that the platform lets this account resolve; clarify never resolves.
     /// </summary>
     public ITool Resolve { get; }
 

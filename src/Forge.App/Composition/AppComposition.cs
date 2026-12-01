@@ -347,7 +347,10 @@ internal sealed class AppComposition : IAsyncDisposable
     /// The pull-request platform as the files panel's dock sees it: read the branch's pull request and open one.
     /// The same instance backs the agent's <c>pr_*</c> tools; gh is resolved from the live preferences on every call.
     /// </summary>
-    public IPrPlatform PullRequests { get; private set; } = null!;
+    public IPrPlatform PullRequests => Gh.Platform;
+
+    /// <summary>The hosting platform adapter as the settings configure it; the pairing dialog's repository creation uses its CLI.</summary>
+    internal ConfiguredGh Gh { get; private set; } = null!;
 
     /// <summary>The automation engine, runners and watchers; attached to the main window when it opens.</summary>
     public AutomationService Automations { get; private set; } = null!;
@@ -656,7 +659,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // The gh executable is a preference that is loaded after this graph is built and can change while the app runs, so
         // gh, the platform and the poller timing are all resolved from the live preferences on each use.
         var gh = new ConfiguredGh(() => preferences.Current.GitGhPath, git, gitToolSettings.NetworkTimeout);
-        var prPlatform = new ConfiguredPrPlatform(gh);
+        var prPlatform = gh.Platform;
         var prChecksPoller = new PrChecksPoller(prPlatform, TimeProvider.System);
         Func<PrChecksPollerOptions> checksOptions = () => GitToolPreferences.ChecksOptions(preferences.Current);
         IReadOnlyList<ITool> pullRequestTools =
@@ -671,7 +674,7 @@ internal sealed class AppComposition : IAsyncDisposable
                 () => preferences.Current.PlanApprovalRequired).All,
             .. new ScreenshotTools(git, prPlatform, gitToolSettings).All,
             .. new PrCheckTools(prPlatform, prChecksPoller, checksOptions).All,
-            .. new PrCommentTools(git, prPlatform, gitToolSettings, new PrReplyLedger(), workspace?.Reviews, gh.UserResolver).All,
+            .. new PrCommentTools(git, prPlatform, gitToolSettings, new PrReplyLedger(), workspace?.Reviews).All,
         ];
         var runtimeServices = new AgentRuntimeServices(
             providers.CreateProvider,
@@ -838,7 +841,7 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.ToolInventory = runtimeServices.Inventory;
         composition.AgentDefaults = runtimeServices.AgentDefaults;
         composition.TodoStepCommitter = stepCommitter;
-        composition.PullRequests = prPlatform;
+        composition.Gh = gh;
         var reviews = workspace?.Reviews;
         composition.Handover = new HandoverFlow(
             sessions,

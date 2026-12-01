@@ -46,7 +46,7 @@ internal static class GhParsers
             dto.BaseRefName ?? string.Empty,
             dto.HeadRefOid ?? string.Empty,
             dto.IsDraft ?? false,
-            MapMergeStateStatus(dto.MergeStateStatus),
+            MapReadiness(dto.MergeStateStatus, dto.Mergeable, dto.IsDraft ?? false),
             MapReviewDecision(dto.ReviewDecision))
         {
             IsCrossRepository = dto.IsCrossRepository ?? false,
@@ -64,12 +64,8 @@ internal static class GhParsers
         return new PrMergeState(
             MapState(dto.State),
             dto.IsDraft ?? false,
-            MapMergeStateStatus(dto.MergeStateStatus),
-            MapReviewDecision(dto.ReviewDecision),
-            MapMergeable(dto.Mergeable),
-            dto.MergeStateStatus ?? string.Empty,
-            dto.ReviewDecision ?? string.Empty,
-            dto.Mergeable ?? string.Empty);
+            MapReadiness(dto.MergeStateStatus, dto.Mergeable, dto.IsDraft ?? false),
+            MapReviewDecision(dto.ReviewDecision));
     }
 
     /// <summary>Parses the JSON array of <c>gh pr checks --json</c>; an empty array is an empty list, malformed input is null.</summary>
@@ -89,7 +85,6 @@ internal static class GhParsers
                 continue;
             }
 
-            var (runId, jobId) = ParseRunAndJob(dto.Link);
             checks.Add(new PrCheck(
                 dto.Name ?? string.Empty,
                 dto.Workflow ?? string.Empty,
@@ -99,8 +94,7 @@ internal static class GhParsers
                 string.IsNullOrEmpty(dto.Link) ? null : dto.Link,
                 ParseTimestamp(dto.StartedAt),
                 ParseTimestamp(dto.CompletedAt),
-                runId,
-                jobId));
+                LogRefOf(dto.Link)));
         }
 
         return checks;
@@ -150,9 +144,10 @@ internal static class GhParsers
                 node.Line,
                 node.StartLine,
                 node.OriginalLine,
-                node.DiffSide,
+                string.Equals(node.DiffSide, "LEFT", StringComparison.OrdinalIgnoreCase) ? PrDiffSide.Old : PrDiffSide.New,
                 node.ResolvedBy?.Login,
-                comments);
+                comments,
+                node.ViewerCanResolve ?? false);
             threads.Add(new GhThreadWithCursor(
                 thread,
                 node.Comments?.PageInfo?.HasNextPage ?? false,
@@ -215,10 +210,37 @@ internal static class GhParsers
     }
 
     /// <summary>
+    /// The <see cref="PrCheck.LogRef"/> of a check: <c>&lt;run&gt;/&lt;job&gt;</c> for a workflow job link, null for anything
+    /// else (a link to the run alone, an external status, a blank link), because only a job has a failed-step log.
+    /// </summary>
+    public static string? LogRefOf(string? link) =>
+        ParseRunAndJob(link) is ({ } run, { } job)
+            ? run.ToString(CultureInfo.InvariantCulture) + "/" + job.ToString(CultureInfo.InvariantCulture)
+            : null;
+
+    /// <summary>The run and job ids of a <see cref="LogRefOf"/> handle; null for anything this adapter did not hand out.</summary>
+    public static (long RunId, long JobId)? ParseLogRef(string? logRef)
+    {
+        var slash = logRef?.IndexOf('/') ?? -1;
+        if (slash <= 0)
+        {
+            return null;
+        }
+
+        var text = logRef.AsSpan();
+        var runText = text[..slash];
+        var jobText = text[(slash + 1)..];
+        return long.TryParse(runText, NumberStyles.None, CultureInfo.InvariantCulture, out var run) && run > 0
+            && long.TryParse(jobText, NumberStyles.None, CultureInfo.InvariantCulture, out var job) && job > 0
+                ? (run, job)
+                : null;
+    }
+
+    /// <summary>
     /// Run and job id of a workflow job link, <c>https://host/owner/repo/actions/runs/&lt;run&gt;/job/&lt;job&gt;</c>.
     /// A link to the run alone yields only the run id; anything else (an external status, a blank link) yields neither.
     /// </summary>
-    public static (long? RunId, long? JobId) ParseRunAndJob(string? link)
+    private static (long? RunId, long? JobId) ParseRunAndJob(string? link)
     {
         if (string.IsNullOrEmpty(link))
         {
@@ -295,17 +317,32 @@ internal static class GhParsers
         _ => PrState.Unknown,
     };
 
-    public static PrMergeStateStatus MapMergeStateStatus(string? value) => Match(value) switch
+    /// <summary>
+    /// GitHub's <c>mergeStateStatus</c> and <c>mergeable</c> as one neutral readiness. <c>CLEAN</c>, <c>HAS_HOOKS</c> (hooks
+    /// still run at merge time, true of server rules everywhere) and <c>UNSTABLE</c> (only a non-required status fails,
+    /// which the check list shows) are all <see cref="PrMergeReadiness.Ready"/>; <c>DRAFT</c> is
+    /// <see cref="PrMergeReadiness.Blocked"/> (the draft flag says why); a conflict reported by <c>mergeable</c> wins over
+    /// any status, so a draft that conflicts is <see cref="PrMergeReadiness.Conflicting"/>. GitHub has deprecated
+    /// <c>DRAFT</c> in favour of <c>isDraft</c>, so a draft can arrive as <c>CLEAN</c>: the draft flag turns that into
+    /// <see cref="PrMergeReadiness.Blocked"/> too, and a draft is never <see cref="PrMergeReadiness.Ready"/>.
+    /// </summary>
+    public static PrMergeReadiness MapReadiness(string? mergeStateStatus, string? mergeable, bool isDraft)
     {
-        "CLEAN" => PrMergeStateStatus.Clean,
-        "HAS_HOOKS" => PrMergeStateStatus.HasHooks,
-        "BEHIND" => PrMergeStateStatus.Behind,
-        "DIRTY" => PrMergeStateStatus.Dirty,
-        "BLOCKED" => PrMergeStateStatus.Blocked,
-        "UNSTABLE" => PrMergeStateStatus.Unstable,
-        "DRAFT" => PrMergeStateStatus.Draft,
-        _ => PrMergeStateStatus.Unknown,
-    };
+        if (Match(mergeable) == "CONFLICTING")
+        {
+            return PrMergeReadiness.Conflicting;
+        }
+
+        var readiness = Match(mergeStateStatus) switch
+        {
+            "CLEAN" or "HAS_HOOKS" or "UNSTABLE" => PrMergeReadiness.Ready,
+            "BEHIND" => PrMergeReadiness.Behind,
+            "DIRTY" => PrMergeReadiness.Conflicting,
+            "BLOCKED" or "DRAFT" => PrMergeReadiness.Blocked,
+            _ => PrMergeReadiness.Unknown,
+        };
+        return isDraft && readiness == PrMergeReadiness.Ready ? PrMergeReadiness.Blocked : readiness;
+    }
 
     /// <summary>Empty or missing means no review is required (<see cref="PrReviewDecision.None"/>); an unfamiliar value is <c>Unknown</c>.</summary>
     public static PrReviewDecision MapReviewDecision(string? value) => Match(value) switch
@@ -315,13 +352,6 @@ internal static class GhParsers
         "CHANGES_REQUESTED" => PrReviewDecision.ChangesRequested,
         "REVIEW_REQUIRED" => PrReviewDecision.ReviewRequired,
         _ => PrReviewDecision.Unknown,
-    };
-
-    public static PrMergeable MapMergeable(string? value) => Match(value) switch
-    {
-        "MERGEABLE" => PrMergeable.Mergeable,
-        "CONFLICTING" => PrMergeable.Conflicting,
-        _ => PrMergeable.Unknown,
     };
 
     /// <summary>
@@ -392,7 +422,7 @@ internal static class GhParsers
     }
 
     private static PrReviewComment ConvertComment(GhCommentDto dto) =>
-        new(dto.Id ?? string.Empty, dto.DatabaseId, dto.Author?.Login, dto.Body ?? string.Empty, ParseTimestamp(dto.CreatedAt), dto.Url);
+        new(dto.Id ?? string.Empty, dto.Author?.Login, dto.Body ?? string.Empty, ParseTimestamp(dto.CreatedAt), dto.Url);
 
     private static long? ReadNumber(ref ReadOnlySpan<char> text)
     {
@@ -430,46 +460,67 @@ internal static class GhParsers
     }
 }
 
-/// <summary>Extracts the host from the address of a git remote.</summary>
-internal static class GhHostParser
+/// <summary>
+/// A repository on a GitHub host, read from a remote address: <c>https://[user@]host/owner/repo[.git]</c>,
+/// <c>ssh://[user@]host[:port]/owner/repo[.git]</c>, <c>git://host/owner/repo</c> or the scp-like
+/// <c>[user@]host:owner/repo[.git]</c>. Anything else – a local path, a <c>file://</c> address, a path with more or fewer than
+/// two segments – is null: nothing is guessed.
+/// </summary>
+internal sealed record GhRepositoryAddress(string Host, string Owner, string Name)
 {
-    /// <summary>
-    /// Host of a remote address: <c>https://host/...</c>, <c>ssh://git@host:22/...</c>, <c>git://host/...</c> or the
-    /// scp-like <c>git@host:owner/repo</c>. Null for a local path (including a Windows drive path) or anything without a host.
-    /// </summary>
-    public static string? FromRemoteUrl(string? url)
+    public static GhRepositoryAddress? Parse(string? remoteUrl)
     {
-        if (string.IsNullOrWhiteSpace(url))
+        if (GitRemoteAddress.Split(remoteUrl) is not ({ } host, { } path, var scheme)
+            || scheme is not (null or "https" or "http" or "ssh" or "git"))
         {
             return null;
         }
 
-        var text = url.Trim();
-        if (text.Contains("://", StringComparison.Ordinal))
-        {
-            return Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? uri.Host : null;
-        }
-
-        // scp-like syntax: [user@]host:path. A leading '/' or '.', or a single letter before ':' (a drive), is a local path.
-        if (text[0] is '/' or '.' or '\\' or '~')
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length != 2)
         {
             return null;
         }
 
-        var colon = text.IndexOf(':');
-        if (colon <= 0 || colon == text.Length - 1)
+        var repository = segments[1];
+        if (repository.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            repository = repository[..^4];
         }
 
-        var authority = text[..colon];
-        var at = authority.LastIndexOf('@');
-        var host = at >= 0 ? authority[(at + 1)..] : authority;
-        if (host.Length < 2 || host.Contains('/') || host.Contains('\\'))
+        return IsName(segments[0]) && IsName(repository) && IsHost(host)
+            ? new GhRepositoryAddress(host, segments[0], repository)
+            : null;
+    }
+
+    private static bool IsName(string value)
+    {
+        if (value.Length == 0 || value is "." or "..")
         {
-            return null;
+            return false;
         }
 
-        return host;
+        foreach (var character in value)
+        {
+            if (!char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsHost(string value)
+    {
+        foreach (var character in value)
+        {
+            if (!char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return value.Length > 0;
     }
 }

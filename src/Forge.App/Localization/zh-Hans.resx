@@ -1121,23 +1121,17 @@
   <data name="checks.verdict.ready" feature="checks" xml:space="preserve">
     <value>全部通过,可以合并</value>
   </data>
-  <data name="checks.verdict.readyWithHooks" feature="checks" xml:space="preserve">
-    <value>全部通过;合并时仍会执行 pre-receive 钩子,可能被拒绝</value>
-  </data>
   <data name="checks.verdict.failed" feature="checks" xml:space="preserve">
     <value>有检查失败</value>
   </data>
   <data name="checks.verdict.behind" feature="checks" xml:space="preserve">
     <value>基础分支已前进,需要先同步</value>
   </data>
-  <data name="checks.verdict.dirty" feature="checks" xml:space="preserve">
+  <data name="checks.verdict.conflicting" feature="checks" xml:space="preserve">
     <value>与基础分支冲突</value>
   </data>
   <data name="checks.verdict.blocked" feature="checks" xml:space="preserve">
     <value>有要求未满足(例如必需的评审)</value>
-  </data>
-  <data name="checks.verdict.unstable" feature="checks" xml:space="preserve">
-    <value>有非必需的状态未通过</value>
   </data>
   <data name="checks.verdict.draft" feature="checks" xml:space="preserve">
     <value>这是草稿 PR,标记可评审后才会通知评审人</value>
@@ -1189,6 +1183,33 @@
   </data>
   <data name="checks.detail.review" feature="checks" xml:space="preserve">
     <value>评审 {0}</value>
+  </data>
+  <data name="checks.readiness.ready" feature="checks" xml:space="preserve">
+    <value>可以合并</value>
+  </data>
+  <data name="checks.readiness.behind" feature="checks" xml:space="preserve">
+    <value>落后于基线</value>
+  </data>
+  <data name="checks.readiness.conflicting" feature="checks" xml:space="preserve">
+    <value>有冲突</value>
+  </data>
+  <data name="checks.readiness.blocked" feature="checks" xml:space="preserve">
+    <value>被阻止</value>
+  </data>
+  <data name="checks.readiness.unknown" feature="checks" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="checks.review.approved" feature="checks" xml:space="preserve">
+    <value>已批准</value>
+  </data>
+  <data name="checks.review.changesRequested" feature="checks" xml:space="preserve">
+    <value>要求修改</value>
+  </data>
+  <data name="checks.review.reviewRequired" feature="checks" xml:space="preserve">
+    <value>需要评审</value>
+  </data>
+  <data name="checks.review.unknown" feature="checks" xml:space="preserve">
+    <value>未知</value>
   </data>
   <data name="checks.empty.title" feature="checks" xml:space="preserve">
     <value>这个 PR 还没有检查</value>
@@ -2203,7 +2224,7 @@
     <value>失败日志尾行数</value>
   </data>
   <data name="git.settings.checksHint" feature="git" xml:space="preserve">
-    <value>“等待检查”每隔多少秒向 GitHub 查询一次（10–300 秒）、最长等待多少分钟（1–180 分钟）、连续几轮读不到检查才判定没有 CI（1–10 次），以及失败日志交给 Agent 的尾行数（20–2000 行）；改动对下一次等待生效。</value>
+    <value>“等待检查”每隔多少秒向托管平台查询一次（10–300 秒）、最长等待多少分钟（1–180 分钟）、连续几轮读不到检查才判定没有 CI（1–10 次），以及失败日志交给 Agent 的尾行数（20–2000 行）；改动对下一次等待生效。</value>
   </data>
   <data name="git.settings.reviewDiffChars" feature="git" xml:space="preserve">
     <value>评审包 diff 字符上限</value>
@@ -2235,11 +2256,59 @@
   <data name="git.settings.reviewModeHint" feature="git" xml:space="preserve">
     <value>评审方式决定谁来评审：子 Agent 评审每次起一个只读的 Reviewer 跑一遍 request_review，人工则由自己检查。打开上面的开关后，每次步骤提交成功都会请该会话的 Agent 自动评审这一步的提交；人工模式不自动触发。改动对下一次提交生效。</value>
   </data>
-  <data name="git.settings.ghPath" feature="git" xml:space="preserve">
-    <value>gh 可执行文件</value>
+  <data name="git.settings.platform" feature="git" xml:space="preserve">
+    <value>托管平台</value>
   </data>
-  <data name="git.settings.ghPathHint" feature="git" xml:space="preserve">
-    <value>GitHub CLI 的完整路径；留空则使用 PATH 中的 gh。改动对下一次 gh 调用生效，无需重启。</value>
+  <data name="git.settings.platformCheck" feature="git" xml:space="preserve">
+    <value>重新检测</value>
+  </data>
+  <data name="git.settings.platformSignIn" feature="git" xml:space="preserve">
+    <value>在终端中登录</value>
+  </data>
+  <data name="git.settings.platformSetup" feature="git" xml:space="preserve">
+    <value>安装说明</value>
+  </data>
+  <data name="git.settings.platformNoProject" feature="git" xml:space="preserve">
+    <value>打开一个项目的会话后，这里显示它的托管平台。</value>
+  </data>
+  <data name="git.settings.platformNoRemote" feature="git" xml:space="preserve">
+    <value>这个项目没有托管平台上的远端。</value>
+  </data>
+  <data name="git.settings.platformChecking" feature="git" xml:space="preserve">
+    <value>正在检测…</value>
+  </data>
+  <data name="git.settings.platformSignedIn" feature="git" xml:space="preserve">
+    <value>已登录</value>
+  </data>
+  <data name="git.settings.platformSignedInAs" feature="git" xml:space="preserve">
+    <value>已登录：{0}</value>
+  </data>
+  <data name="git.settings.platformNotInstalled" feature="git" xml:space="preserve">
+    <value>未找到命令行工具</value>
+  </data>
+  <data name="git.settings.platformNotSignedIn" feature="git" xml:space="preserve">
+    <value>未登录</value>
+  </data>
+  <data name="git.settings.platformUnverified" feature="git" xml:space="preserve">
+    <value>无法验证登录状态（网络问题）</value>
+  </data>
+  <data name="git.settings.platformSigningIn" feature="git" xml:space="preserve">
+    <value>在终端里完成登录；终端结束后这里会重新检测。</value>
+  </data>
+  <data name="git.settings.platformNoTerminal" feature="git" xml:space="preserve">
+    <value>没有可打开终端的活动会话，请先打开一个会话。</value>
+  </data>
+  <data name="git.settings.platformNoBrowser" feature="git" xml:space="preserve">
+    <value>无法打开浏览器，页面地址：{0}</value>
+  </data>
+  <data name="git.settings.platformCheckFailed" feature="git" xml:space="preserve">
+    <value>检测失败：{0}</value>
+  </data>
+  <data name="git.settings.platformToolPath" feature="git" xml:space="preserve">
+    <value>命令行工具路径</value>
+  </data>
+  <data name="git.settings.platformToolPathHint" feature="git" xml:space="preserve">
+    <value>托管平台命令行工具的完整路径；留空则从 PATH 查找。改动对下一次调用生效，无需重启。</value>
   </data>
 
 
@@ -2423,7 +2492,13 @@
     <value>没有配置远程</value>
   </data>
   <data name="git.ship.noPlatform" feature="git" xml:space="preserve">
-    <value>这个版本没有连接 GitHub</value>
+    <value>这个版本没有连接托管平台</value>
+  </data>
+  <data name="git.ship.platformUnsupported" feature="git" xml:space="preserve">
+    <value>此远端的托管平台暂不受支持；本地 git 照常可用</value>
+  </data>
+  <data name="git.ship.platformUnavailable" feature="git" xml:space="preserve">
+    <value>暂时无法使用托管平台</value>
   </data>
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>这个窗口无法弹出对话框</value>
@@ -2500,11 +2575,11 @@
   <data name="git.ship.comparePage" feature="git" xml:space="preserve">
     <value>在浏览器打开 compare 页面</value>
   </data>
-  <data name="git.ship.compare.notGitHub" feature="git" xml:space="preserve">
-    <value>远端不在 GitHub 上，没有 compare 页面可开</value>
+  <data name="git.ship.compare.unavailable" feature="git" xml:space="preserve">
+    <value>托管平台没有这个远端的 compare 页面</value>
   </data>
   <data name="git.ship.queuedNumber" feature="git" xml:space="preserve">
-    <value>已加入合并队列 PR #{0}（GitHub 会在队列要求满足后合并）。</value>
+    <value>已加入合并队列 PR #{0}（托管平台会在队列要求满足后合并）。</value>
   </data>
   <data name="git.ship.remote.toPush" feature="git" xml:space="preserve">
     <value>{0} 个提交待推送</value>
@@ -2540,10 +2615,10 @@
     <value>合并 PR 到 {0}？</value>
   </data>
   <data name="git.ship.mergeDialog.body" feature="git" xml:space="preserve">
-    <value>GitHub 会合并此拉取请求；这个工作区保留它本地的 {0} 分支。</value>
+    <value>托管平台会合并此拉取请求；这个工作区保留它本地的 {0} 分支。</value>
   </data>
   <data name="git.ship.mergeDialog.delete" feature="git" xml:space="preserve">
-    <value>在 GitHub 上删除 {0}</value>
+    <value>在远端删除 {0}</value>
   </data>
   <data name="git.ship.mergeDialog.go" feature="git" xml:space="preserve">
     <value>合并</value>
@@ -2599,7 +2674,7 @@
   <data name="git.ship.mergeBehind" feature="git" xml:space="preserve">
     <value>PR 落后于基线：先在浏览器里更新分支</value>
   </data>
-  <data name="git.ship.mergeDirty" feature="git" xml:space="preserve">
+  <data name="git.ship.mergeConflicting" feature="git" xml:space="preserve">
     <value>PR 与基线有冲突：先在浏览器里解决</value>
   </data>
   <data name="git.ship.mergeBlocked" feature="git" xml:space="preserve">

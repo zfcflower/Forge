@@ -11,9 +11,9 @@ internal sealed class PrViewTool(GitCli git, IPrPlatform platform) : PrLifecycle
     platform,
     PrTools.ViewName,
     "Show a pull request as the platform reports it right now: number, state, URL, title, head and base branch, draft " +
-    "flag, merge state and review decision, and the description. pr is a number, URL or branch name; without it the " +
+    "flag, merge readiness and review decision, and the description. pr is a number, URL or branch name; without it the " +
     "pull request of the current branch is shown. When there is none, the result says so. Read pr_workflow with phase " +
-    "'checks' to interpret the merge state (CLEAN, BEHIND, DIRTY, BLOCKED and the rest).",
+    "'checks' to interpret the merge readiness (READY, BEHIND, CONFLICTING, BLOCKED, UNKNOWN).",
     """
     {"type":"object","properties":{"pr":{"type":["integer","string"],"description":"Pull request number, URL or branch; default the current branch's pull request."}},"additionalProperties":false}
     """,
@@ -58,9 +58,8 @@ internal sealed class PrViewTool(GitCli git, IPrPlatform platform) : PrLifecycle
         text.Append("Title: ").Append(info.Title).Append('\n');
         text.Append(info.HeadRefName).Append(" -> ").Append(info.BaseRefName)
             .Append(" (head ").Append(PrLifecycleFailure.Short(info.HeadRefOid)).Append(")\n");
-        text.Append("Merge state: ").Append(MergeStateName(info.MergeStateStatus))
-            .Append(" - ").Append(MergeStateMeaning(info.MergeStateStatus)).Append('\n');
-        text.Append("Review decision: ").Append(ReviewName(info.ReviewDecision));
+        text.Append("Merge readiness: ").Append(PrStateText.Readiness(info.Readiness)).Append('\n');
+        text.Append("Review decision: ").Append(PrStateText.ReviewDecision(info.ReviewDecision));
 
         var body = info.Body.Trim();
         if (body.Length == 0)
@@ -89,39 +88,6 @@ internal sealed class PrViewTool(GitCli git, IPrPlatform platform) : PrLifecycle
         PrState.Closed => "closed",
         PrState.Merged => "merged",
         _ => "unknown state",
-    };
-
-    internal static string MergeStateName(PrMergeStateStatus status) => status switch
-    {
-        PrMergeStateStatus.Clean => "CLEAN",
-        PrMergeStateStatus.HasHooks => "HAS_HOOKS",
-        PrMergeStateStatus.Behind => "BEHIND",
-        PrMergeStateStatus.Dirty => "DIRTY",
-        PrMergeStateStatus.Blocked => "BLOCKED",
-        PrMergeStateStatus.Unstable => "UNSTABLE",
-        PrMergeStateStatus.Draft => "DRAFT",
-        _ => "UNKNOWN",
-    };
-
-    private static string MergeStateMeaning(PrMergeStateStatus status) => status switch
-    {
-        PrMergeStateStatus.Clean => "mergeable, nothing blocks it",
-        PrMergeStateStatus.HasHooks => "mergeable with passing checks; pre-receive hooks still run at merge time",
-        PrMergeStateStatus.Behind => "the base moved on; the branch needs updating (pr_sync) once you decided to",
-        PrMergeStateStatus.Dirty => "conflicts with the base",
-        PrMergeStateStatus.Blocked => "a required check, review or rule is not satisfied",
-        PrMergeStateStatus.Unstable => "mergeable, but non-required checks are failing",
-        PrMergeStateStatus.Draft => "still a draft",
-        _ => "not computed yet (or not recognised); read again, do not treat it as good",
-    };
-
-    private static string ReviewName(PrReviewDecision decision) => decision switch
-    {
-        PrReviewDecision.Approved => "APPROVED",
-        PrReviewDecision.ChangesRequested => "CHANGES_REQUESTED",
-        PrReviewDecision.ReviewRequired => "REVIEW_REQUIRED",
-        PrReviewDecision.None => "none (no review required or given)",
-        _ => "UNKNOWN",
     };
 
     private static string? ReadSelector(JsonElement arguments)

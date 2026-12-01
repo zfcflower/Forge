@@ -59,6 +59,119 @@ public sealed class SpecContractTests
     }
 
     /// <summary>
+    /// forge-workspace 「PR 托管平台契约」: platform words and raw platform values. <c>pull request</c>/<c>PR</c> are Forge's own
+    /// term and deliberately absent; each entry here only ever comes from an adapter.
+    /// </summary>
+    private static readonly Regex PlatformWords = new(
+        @"GitHub|github\.com|\bgh\b|mergeStateStatus|\bHAS_HOOKS\b|\bUNSTABLE\b|\bDIRTY\b|\bCLEAN\b|\brun_id\b|\bjob_id\b",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>The GitHub adapter: the only files under <c>src/Forge.Workspace/Git</c> that may name the platform.</summary>
+    private static readonly string[] PlatformAdapterFiles =
+        ["GitHubPlatform.cs", "GhCli.cs", "GhParsers.cs", "GhJson.cs", "GhFailureClassifier.cs"];
+
+    /// <summary>forge-workspace 「PR 托管平台契约」: the agent's git and PR tools read the same on every platform.</summary>
+    [Fact]
+    public async Task The_git_and_pr_tool_definitions_name_no_hosting_platform()
+    {
+        var root = TempDirectories.Create("forge-pr-tools-");
+        try
+        {
+            await using var todos = new Forge.Core.Storage.SqliteTodoStore(Path.Combine(root, "todos"));
+            var git = new GitCli();
+            var settings = new GitToolSettings();
+            var platform = new FakePrPlatform();
+            var ledger = new GitReviewLedger();
+            Forge.Abstractions.ITool[] tools =
+            [
+                .. new GitTools(git, settings, ledger).All,
+                .. new PrTools(git, platform, settings, ledger, todos).All,
+                .. new ScreenshotTools(git, platform, settings).All,
+                .. new PrCheckTools(platform, new PrChecksPoller(platform, TimeProvider.System), static () => new PrChecksPollerOptions()).All,
+                .. new PrCommentTools(git, platform, settings, new PrReplyLedger(), null).All,
+            ];
+
+            var hits = tools
+                .Select(static tool => tool.Definition)
+                .SelectMany(static definition => new[] { definition.Name, definition.Description, definition.InputSchemaJson }
+                    .SelectMany(text => PlatformWords.Matches(text).Select(match => $"{definition.Name}: {match.Value}")))
+                .ToArray();
+
+            Assert.Empty(hits);
+            var ciLog = Assert.Single(tools, static tool => tool.Definition.Name == PrCheckTools.CiLogName);
+            Assert.Contains("\"log_ref\"", ciLog.Definition.InputSchemaJson, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(root);
+        }
+    }
+
+    /// <summary>forge-workspace 「PR 托管平台契约」: the written workflow is one neutral text, not one per platform.</summary>
+    [Fact]
+    public void The_pr_workflow_text_names_no_hosting_platform()
+    {
+        var hits = PrWorkflowText.Phases
+            .SelectMany(phase => PrWorkflowText.TryGet(phase, out var text)
+                ? PlatformWords.Matches(text).Select(match => $"{phase}: {match.Value}")
+                : [$"{phase}: no text"])
+            .ToArray();
+
+        Assert.Empty(hits);
+    }
+
+    /// <summary>
+    /// forge-workspace 「PR 托管平台契约」: outside the adapter files the platform's words do not appear, comments included —
+    /// nor in the built-in skills the agent reads, which describe the same workflow.
+    /// </summary>
+    [Fact]
+    public void Workspace_git_sources_and_built_in_skills_name_no_hosting_platform()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.Workspace/Git", ["*.cs"]).Concat(SourceFiles("src/Forge.App/Skills/BuiltIn", ["*.md"])))
+        {
+            if (PlatformAdapterFiles.Contains(Path.GetFileName(full), StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            var lines = File.ReadAllLines(full);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                hits.AddRange(PlatformWords.Matches(lines[i]).Select(match => $"{relative}:{i + 1}: {match.Value}"));
+            }
+        }
+
+        Assert.Empty(hits);
+    }
+
+    /// <summary>
+    /// forge-app 「托管平台绑定与设置」: the git, checks and PR comment strings the user reads are the same on every platform,
+    /// the row that edits the adapter's own tool path included.
+    /// </summary>
+    [Fact]
+    public void The_pull_request_strings_name_no_hosting_platform()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App/Localization", ["*.resx"]))
+        {
+            foreach (var data in XDocument.Load(full).Root!.Elements("data"))
+            {
+                var name = (string?)data.Attribute("name") ?? string.Empty;
+                var feature = (string?)data.Attribute("feature");
+                if (feature is not ("git" or "checks" or "prComments"))
+                {
+                    continue;
+                }
+
+                hits.AddRange(PlatformWords.Matches((string?)data.Element("value") ?? string.Empty).Select(match => $"{relative} {name}: {match.Value}"));
+            }
+        }
+
+        Assert.Empty(hits);
+    }
+
+    /// <summary>
     /// forge-app 「TODO 与计划面板」: the plan panel writes the user's approval record and nothing else of the plan - never the
     /// summary, a step's status or title, the checklist's shape, or a step commit. Those belong to the agent's <c>todo</c> calls.
     /// </summary>

@@ -207,7 +207,7 @@ internal sealed class PrSyncTool(GitCli git, IPrPlatform platform, GitToolSettin
         }
         else
         {
-            note = "; " + Platform.Name + " is not available: " + availability.Detail.Trim();
+            note = "; the hosting platform is not available: " + availability.Detail.Trim();
         }
 
         var (resolved, error) = await ResolveBaseAsync(directory, null, ct).ConfigureAwait(false);

@@ -59,9 +59,11 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
 
     /// <summary>
     /// Opens a terminal in the active session: the working directory is the session worktree, the shell and its arguments
-    /// come from the preferences. Returns null when there is no active session (the caller reports it in the status bar).
+    /// come from the preferences – or, when <paramref name="program"/> is given, the terminal runs that program with those
+    /// exact arguments instead of a shell (nothing parses them; the tab ends when the program does). Returns null when there
+    /// is no active session (the caller reports it).
     /// </summary>
-    public TerminalViewModel? OpenTerminal()
+    public TerminalViewModel? OpenTerminal(IReadOnlyList<string>? program = null)
     {
         if (Volatile.Read(ref disposed) != 0)
         {
@@ -76,12 +78,15 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
         }
 
         var shell = (preferences.TerminalShell ?? string.Empty).Trim();
-        var request = new TerminalStartRequest(
-            sessionId,
-            workDir,
-            new TerminalSize(TerminalViewModel.InitialColumns, TerminalViewModel.InitialRows),
-            shell.Length == 0 ? null : shell,
-            TerminalCommandLine.Split(preferences.TerminalArguments));
+        var size = new TerminalSize(TerminalViewModel.InitialColumns, TerminalViewModel.InitialRows);
+        var request = program is { Count: > 0 }
+            ? new TerminalStartRequest(sessionId, workDir, size, program[0], program.Skip(1).ToArray())
+            : new TerminalStartRequest(
+                sessionId,
+                workDir,
+                size,
+                shell.Length == 0 ? null : shell,
+                TerminalCommandLine.Split(preferences.TerminalArguments));
 
         var index = ++nextIndex;
         var terminal = new TerminalViewModel(sessionId, index, host, request, preferences);

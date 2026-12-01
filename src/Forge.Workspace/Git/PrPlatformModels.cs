@@ -1,23 +1,18 @@
 namespace Forge.Workspace;
 
-// Platform-neutral models for pull request hosting. Nothing here names GitHub or gh: tools and UI depend on
-// IPrPlatform and these shapes only, so another platform can slot in later. Every enum has an Unknown member (or, for
-// ReviewDecision, a None/Unknown pair) because platforms add states over time; an unrecognised value is mapped there
-// and the raw text is kept next to it where a caller has to report it exactly as observed.
+// Platform-neutral models for pull request hosting (Workspace SPEC "PR 托管平台契约"). Nothing here names a hosting
+// platform or carries one of its raw values: an adapter maps what its platform reports onto these shapes, and tools and UI
+// depend on them and on IPrPlatform only. Every enum an adapter maps from a platform value has an Unknown member (or, for
+// PrReviewDecision, a None/Unknown pair) because platforms add states over time; an unrecognised value is mapped there and
+// never treated as good.
 
 /// <summary>Lifecycle state of a pull request.</summary>
 public enum PrState { Unknown, Open, Closed, Merged }
 
-/// <summary>
-/// Whether the pull request can be merged right now, as the platform computes it. <see cref="HasHooks"/> is mergeable
-/// with passing checks, but pre-receive hooks still run at merge time. <see cref="Unknown"/> covers both "the platform
-/// has not computed it yet" and a value this build does not know; callers keep waiting or report it, never treat it as
-/// good.
-/// </summary>
-/// <summary>How a pull request is merged: the three the platform offers, one per merge, chosen by the user.</summary>
+/// <summary>How a pull request is merged, chosen by the user for one merge.</summary>
 public enum PrMergeMethod
 {
-    /// <summary>One commit on the base branch (the platform's default in most repositories).</summary>
+    /// <summary>One commit on the base branch.</summary>
     Squash,
 
     /// <summary>A merge commit: the branch's commits plus one node that records where they came from.</summary>
@@ -27,18 +22,26 @@ public enum PrMergeMethod
     Rebase,
 }
 
-public enum PrMergeStateStatus { Unknown, Clean, HasHooks, Behind, Dirty, Blocked, Unstable, Draft }
+/// <summary>
+/// Whether the platform would merge the pull request right now. It describes only the platform's <em>required</em> gates:
+/// the result of a non-required check is in the check list, never here. A draft is never <see cref="Ready"/> (it is
+/// <see cref="Blocked"/>, or <see cref="Conflicting"/> when the platform also reports a conflict); whether it is a draft is
+/// <see cref="PullRequestInfo.IsDraft"/>. <see cref="Unknown"/> covers both "not computed yet" and a value the adapter does
+/// not recognise; callers keep waiting or report it, never treat it as good. A <see cref="Ready"/> pull request can still
+/// be refused when it is merged (server-side rules run then), on every platform.
+/// </summary>
+public enum PrMergeReadiness { Unknown, Ready, Behind, Conflicting, Blocked }
 
 /// <summary>Review gate on the pull request. <see cref="None"/> means no review is required or none was given.</summary>
 public enum PrReviewDecision { None, Approved, ChangesRequested, ReviewRequired, Unknown }
 
-/// <summary>Whether the head merges cleanly into the base.</summary>
-public enum PrMergeable { Unknown, Mergeable, Conflicting }
-
-/// <summary>Coarse outcome of one check, in the platform's own bucketing.</summary>
+/// <summary>Coarse outcome of one check.</summary>
 public enum PrCheckBucket { Unknown, Pass, Fail, Pending, Skipping, Cancel }
 
-/// <summary>Whether the platform CLI can be used at all. Local git is unaffected by any value.</summary>
+/// <summary>Which side of the diff a review thread is anchored on.</summary>
+public enum PrDiffSide { New, Old }
+
+/// <summary>Whether the platform's command line tool can be used at all. Local git is unaffected by any value.</summary>
 public enum PrPlatformState { NotInstalled, NotAuthenticated, Ready }
 
 /// <summary>
@@ -55,13 +58,18 @@ public enum PrFailureReason
     /// <summary>A pull request for the same head and base already exists; the message carries its address.</summary>
     PullRequestAlreadyExists,
 
-    /// <summary>The platform CLI could not be started (not installed, not on PATH, not executable).</summary>
+    /// <summary>The platform's command line tool could not be started (not installed, not on PATH, not executable).</summary>
     PlatformNotInstalled,
+
+    /// <summary>The platform cannot do this at all. A real answer, not an error to retry.</summary>
+    NotSupported,
 }
 
 /// <summary>
-/// Whether the platform CLI is installed and logged in. <see cref="Failure"/> is <see cref="GitRemoteFailureKind.None"/>
-/// except when the login could not be verified because of connectivity (<see cref="GitRemoteFailureKind.Network"/> or
+/// Whether the platform's command line tool is installed and logged in for the repository's host. <see cref="Detail"/> is
+/// written by the adapter and is the one user-visible text that names the platform and its tool (what to install, how to
+/// log in); Forge's own wording never does. <see cref="Failure"/> is <see cref="GitRemoteFailureKind.None"/> except when the
+/// login could not be verified because of connectivity (<see cref="GitRemoteFailureKind.Network"/> or
 /// <see cref="GitRemoteFailureKind.TimedOut"/>): <see cref="State"/> is then <see cref="PrPlatformState.NotAuthenticated"/>
 /// (Ready is only ever reported for a verified login) and the caller can tell "log in" from "check the connection".
 /// </summary>
@@ -72,6 +80,15 @@ public sealed record PrPlatformAvailability(
     GitRemoteFailureKind Failure = GitRemoteFailureKind.None)
 {
     public bool IsReady => State == PrPlatformState.Ready;
+
+    /// <summary>The page that explains how to install the tool; set when <see cref="State"/> is <see cref="PrPlatformState.NotInstalled"/>.</summary>
+    public string? SetupUrl { get; init; }
+
+    /// <summary>
+    /// The program and its arguments that log in interactively, started directly in a terminal (no shell parses them);
+    /// set when <see cref="State"/> is <see cref="PrPlatformState.NotAuthenticated"/> and logging in is the fix.
+    /// </summary>
+    public IReadOnlyList<string>? LoginCommand { get; init; }
 }
 
 /// <summary>Where a pull request lives.</summary>
@@ -88,31 +105,24 @@ public sealed record PullRequestInfo(
     string BaseRefName,
     string HeadRefOid,
     bool IsDraft,
-    PrMergeStateStatus MergeStateStatus,
+    PrMergeReadiness Readiness,
     PrReviewDecision ReviewDecision)
 {
     /// <summary>The head branch lives in another repository (a fork): pushing to <c>origin</c> does not reach it.</summary>
     public bool IsCrossRepository { get; init; }
 }
 
-/// <summary>
-/// Merge readiness read in one call. The <c>*Text</c> members are the platform's raw strings, kept so a report can show
-/// the value exactly as observed even when the enum is <c>Unknown</c>.
-/// </summary>
+/// <summary>Merge readiness read in one call, so the values belong together.</summary>
 public sealed record PrMergeState(
     PrState State,
     bool IsDraft,
-    PrMergeStateStatus MergeStateStatus,
-    PrReviewDecision ReviewDecision,
-    PrMergeable Mergeable,
-    string MergeStateStatusText,
-    string ReviewDecisionText,
-    string MergeableText);
+    PrMergeReadiness Readiness,
+    PrReviewDecision ReviewDecision);
 
 /// <summary>
-/// One check on a pull request. <see cref="State"/> is the platform's raw state string; <see cref="Bucket"/> is the
-/// coarse outcome. <see cref="RunId"/> and <see cref="JobId"/> are derived from <see cref="Link"/> when it points at a
-/// workflow run or job, and null for checks that do not (external status contexts).
+/// One check on a pull request. <see cref="State"/> is the platform's own state word, shown as observed;
+/// <see cref="Bucket"/> is the coarse outcome. <see cref="LogRef"/> is an opaque handle the same adapter turns back into
+/// the check's log (<see cref="IPrPlatform.GetCheckLogAsync"/>); null when the check has no log that can be read.
 /// </summary>
 public sealed record PrCheck(
     string Name,
@@ -123,8 +133,7 @@ public sealed record PrCheck(
     string? Link,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
-    long? RunId,
-    long? JobId);
+    string? LogRef);
 
 /// <summary>
 /// The checks reported for a pull request right now. An empty list is a successful read that means "no checks reported
@@ -158,7 +167,6 @@ public sealed record PrText(string Text, bool Truncated);
 /// <summary>One comment inside a review thread.</summary>
 public sealed record PrReviewComment(
     string Id,
-    long? DatabaseId,
     string? Author,
     string Body,
     DateTimeOffset? CreatedAt,
@@ -167,6 +175,8 @@ public sealed record PrReviewComment(
 /// <summary>
 /// A review thread: the anchoring location plus every comment, oldest first. <see cref="Line"/> is the line in the
 /// current diff and is null once the thread is outdated; <see cref="OriginalLine"/> is where it was first placed.
+/// <see cref="CanResolve"/> is whether the account the tools act as may resolve it (false once it is resolved, and on a
+/// platform or for a thread that cannot be resolved at all).
 /// </summary>
 public sealed record PrReviewThread(
     string Id,
@@ -176,19 +186,20 @@ public sealed record PrReviewThread(
     int? Line,
     int? StartLine,
     int? OriginalLine,
-    string? DiffSide,
+    PrDiffSide DiffSide,
     string? ResolvedBy,
-    IReadOnlyList<PrReviewComment> Comments);
+    IReadOnlyList<PrReviewComment> Comments,
+    bool CanResolve);
 
 /// <summary>State of a thread after a resolve call.</summary>
 public sealed record PrThreadResolution(string ThreadId, bool IsResolved);
 
 /// <summary>
 /// Outcome of a platform call. Expected failures (not authenticated, repository or pull request missing, network,
-/// timeout) come back in <see cref="Status"/> with the raw stderr attached; only cancellation throws. A branch without
-/// a pull request is a failure with <see cref="PrFailureReason.PullRequestNotFound"/>, and a pull request without any
-/// checks is not a failure at all (an empty <see cref="PrChecksSnapshot"/>). <see cref="Value"/> is set exactly when
-/// <see cref="Success"/> is true.
+/// timeout, not supported) come back in <see cref="Status"/> with the raw stderr attached; only cancellation throws. A
+/// branch without a pull request is a failure with <see cref="PrFailureReason.PullRequestNotFound"/>, and a pull request
+/// without any checks is not a failure at all (an empty <see cref="PrChecksSnapshot"/>). <see cref="Value"/> is set exactly
+/// when <see cref="Success"/> is true.
 /// </summary>
 public sealed record PrResult<T>(GitRemoteResult Status, T? Value = default, PrFailureReason Reason = PrFailureReason.None)
 {
@@ -205,4 +216,8 @@ public sealed record PrResult<T>(GitRemoteResult Status, T? Value = default, PrF
         string standardError = "",
         PrFailureReason reason = PrFailureReason.None) =>
         new(new GitRemoteResult(kind, message, standardError), default, reason);
+
+    /// <summary>The platform cannot do <paramref name="what"/> at all; the wording is Forge's, the same on every platform.</summary>
+    public static PrResult<T> NotSupported(string what) =>
+        Fail(GitRemoteFailureKind.Other, $"The hosting platform of this project cannot {what}.", reason: PrFailureReason.NotSupported);
 }
