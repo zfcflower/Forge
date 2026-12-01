@@ -6,6 +6,10 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.*" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The GitHub adapter's mapping from gh output to the neutral model is its contract (Workspace SPEC "GitHub 适配器"). -->
+    <InternalsVisibleTo Include="Forge.App.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
     <ProjectReference Include="..\Forge.IO\Forge.IO.csproj" />
   </ItemGroup>

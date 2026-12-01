@@ -142,7 +142,7 @@ internal sealed class PrCommentsViewModel : ObservableObject, IDisposable
         private set => Set(ref isReading, value);
     }
 
-    /// <summary>Why the last read failed (gh missing, not signed in, network); empty when it succeeded.</summary>
+    /// <summary>Why the last read failed (the platform tool missing, not signed in, network); empty when it succeeded.</summary>
     public string ProblemText => problem;
 
     public bool HasProblem => problem.Length > 0;

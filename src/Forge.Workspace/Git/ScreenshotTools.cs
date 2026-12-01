@@ -172,7 +172,7 @@ internal sealed class ScreenshotsTool : PrLifecycleToolBase
 
     /// <summary>
     /// The declaration has to be usable before anything runs, and without a declaration and a command there is nothing to
-    /// capture at all. Checked here so the tool answers before it starts a gh process.
+    /// capture at all. Checked here so the tool answers before it starts any process.
     /// </summary>
     private static ToolResult? ConfigurationRefusal(string worktree, string? command)
     {
@@ -242,7 +242,7 @@ internal sealed class ScreenshotsTool : PrLifecycleToolBase
         {
             var hint = published.Stage switch
             {
-                ScreenshotPublishStage.Remote => "Check the origin remote with git_status; the image links are built from its GitHub address.",
+                ScreenshotPublishStage.Remote => "Check the push remote with git_status; the image links are built from its address by the hosting platform.",
                 ScreenshotPublishStage.Objects => "The images could not be stored; check disk space and that the files are readable PNGs.",
                 _ => null,
             };

@@ -628,10 +628,10 @@ internal sealed class CiChainRunner : IAutomationRunner
             }
 
             report.Append('\n');
-            if (check.JobId is { } jobId && report.Length < MaxTotalChars)
+            if (check.LogRef is { } logRef && report.Length < MaxTotalChars)
             {
                 string body;
-                var log = await pr.GetFailedJobLogAsync(worktree, check.RunId, jobId, ct).ConfigureAwait(false);
+                var log = await pr.GetCheckLogAsync(worktree, logRef, ct).ConfigureAwait(false);
                 if (log.Success && log.Value is { } logText)
                 {
                     body = Tail(logText.Text, MaxLogLines, MaxJobChars);

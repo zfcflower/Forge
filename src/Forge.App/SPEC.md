@@ -335,7 +335,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
   - **窗口。** 设置是独立窗口(`Settings/SettingsWindow`,1040×760,最小 720×480,`BorderOnly` + `WindowShell` 的 40px 标题行):左侧分区导航按 `AGENT` / `界面` / `系统` 三组排(`SettingsGroups`,每行图标来自 `Resources/Icons.axaml` 的 key),右侧正文里一个按选中分区 `ViewModel` 的 `ContentControl`;默认选中 `provider`。**左栏没有收起档**:它恒为 240 DIP(`SidebarWidth="240"`,主题默认 280 留给别的宿主)、图标与名字一起显示——收成 48 DIP 图标条与宽度阈值那一路已删(最小宽 720 时正文仍有 480,不靠折叠腾位置),标题行也就不再有折叠按钮。导航用 `Button` + `Click` 而不是 `ListBox`:分组标题不是可选中的条目。
   - **分区清单。** “提供商”“路径与服务”已改成 `provider`、`paths` 两个分区(顺序来自 `SettingsSectionIds`),内容与行为不变。
   - **git 分区与评审开关。** git 功能新增 `git` 分区(拉取策略 `ff-only`/`rebase`/`merge` 与网络超时 10–600 秒,偏好在 `AppPreferences` 里同名属性、setter 即校验器,存 `settings.json` 的 `preferences` 段)。**评审方式**(`reviewMode`,`subagent`(默认)/`manual`)与**步骤提交后自动评审**(`reviewAfterStepCommit`,默认关)是 W17b 追加的两行:选择器把 token 直接写进偏好(`GitReviewModeOption`,语言切换时重建标签列表,与拉取策略同一手法),开关直写布尔;两者都在每次使用时现读,所以改完对下一次提交生效。这个分区的视图在 `Views/GitSettingsSectionView.axaml`,由组合根用 `SectionViewTemplate.Register<GitSettingsSectionViewModel>` 挂上——`SectionViewTemplate` 排在 `App.axaml` 的应用级模板之前被匹配,所以后加的波次不必改那个文件。
-  - **PR 检查与 `gh` 路径(同在 `git` 分区)。** 五项:轮询间隔 `GitChecksPollSeconds`(默认 30,夹到 10–300;检查面板的轮询也用它)、最长等待 `GitChecksMaxWaitMinutes`(默认 30,夹到 1–180)、「无检查」确认次数 `GitChecksNoChecksConfirmations`(默认 3,夹到 1–10,交给 `PrChecksPollerOptions`)、失败日志尾行数 `GitChecksFailureLogTailLines`(默认 200,夹到 20–2000;面板展开的日志与交给 agent 的消息都用它)、`gh` 可执行文件路径 `GitGhPath`(默认空 = 用 PATH 里的 `gh`,保存时去首尾空白,设置页输入框占位符是 `gh`)。
+  - **PR 检查与托管平台(同在 `git` 分区)。** 四项检查时序:轮询间隔 `GitChecksPollSeconds`(默认 30,夹到 10–300;检查面板的轮询也用它)、最长等待 `GitChecksMaxWaitMinutes`(默认 30,夹到 1–180)、「无检查」确认次数 `GitChecksNoChecksConfirmations`(默认 3,夹到 1–10,交给 `PrChecksPollerOptions`)、失败日志尾行数 `GitChecksFailureLogTailLines`(默认 200,夹到 20–2000;面板展开的日志与交给 agent 的消息都用它)。其后是「托管平台」几行,见「托管平台绑定与设置」。
   - **评审包上限(同在 `git` 分区)。** 四个数值框,`Git/GitSettingsSectionViewModel` 的 `ReviewDiffMaxChars`/`ReviewMaxCommits`/`ReviewMaxFiles`/`ReviewFieldMaxChars` 直接写偏好 `GitReviewDiffMaxChars`(默认 48000,夹到 1000–500000)、`GitReviewMaxCommits`(默认 50,夹到 5–500)、`GitReviewMaxFiles`(默认 200,夹到 20–2000)、`GitReviewFieldMaxChars`(默认 2000,夹到 200–20000):`GitToolPreferences.ReviewLimits` 把它们投成 Core 的 `ReviewPackageLimits`,组合根把 `() => ReviewLimits(preferences.Current)` 交给 `AgentRuntimeServices.ReviewLimits` → `AgentHostOptions.ReviewLimits`,每次评审现读。未跟踪文件 8000 字节探测(`ReviewChangeSetSource.UntrackedProbeBytes`)与 git 的二进制判定窗口一致,保持内部常量。
   - 上面这些(含已删掉的 `GitNotifications`,它只作为迁移兼容的只读旧键保留,实际开关在 `notifications` 分区)都在每次使用时从实时偏好读取,改完不用重启:`gh` 路径在加载偏好之后才有值,所以组合根传给 PR 工具和 Git panel 的是 `ConfiguredGh`/`ConfiguredPrPlatform`(每次调用取当前路径,路径没变就复用同一个 `GhCli`),轮询时间由 `GitToolPreferences.ChecksOptions` 每次现算。设置页自身的文案(面板标题、两个分区标题、路径行标签、两个按钮)注册在 `Localization/CoreStrings.cs`,语言切换时随 `LanguageChanged` 刷新。
   - **计数与只读管理分区。** 输入框上条的四枚计数各开一个分区:`approvals`(审批库记录:插件 id、版本、状态、更新时间,库不可读时说“不可读”)、`skills`(`SkillCatalog.Discover` 的结果:名称、描述、SKILL.md 路径,外加来源徽标 `内置`/`全局`/`项目`/`产品内置`——内置 = `<工作区>/.github/skills`、全局 = `~/.forge/skills`、项目 = `<工作区>/.forge/skills`、产品内置 = 随产品发布并物化到 `<UserData>/builtin-skills/<版本>` 的技能;发现顺序即优先级,由高到低 `内置`(`<工作区>/.github/skills`) > `项目`(`<工作区>/.forge/skills`) > `全局`(`~/.forge/skills`) > `产品内置`,同名只保留优先级最高的一份,徽标用 `prompts` 分区同一套作用域词与配色(产品内置那一档走默认样式),见“与 Skills 的关系”)、`mcp`(`mcp.json` 的服务器:名称、状态、启用与否、最近错误)、`tools`(产品的工具目录,外加一行扩展宿主的插件/工具/命令总数,后者原先是状态栏的内容)。
@@ -364,19 +364,27 @@ dock 与分支行都排在文件列表下方;分支行底色 `PanelBandBrush`(�
 
 ### Git dock 与 PR
 
+**托管平台绑定与设置。** 一个项目只绑一个托管平台,换平台不改 Forge 的功能、流程与文案(契约见 forge-workspace「PR 托管平台契约」)。App 侧只有两处知道平台是谁,都在 `Git/ConfiguredGh.cs`:
+
+- **绑定(`PrPlatformBinding.IsBound`)。** 由主远端(`origin`,否则第一个远端)的地址纯函数决定,只读 git 配置、不起进程:已知的其它公共平台主机(`gitlab.com`、`bitbucket.org`、`codeberg.org`、`gitea.com`、`dev.azure.com`、`ssh.dev.azure.com`)未绑定,本地路径未绑定,其余主机交给 GitHub 适配器——主机名分不出 GitHub Enterprise 与自建的其它平台,适配器登录不上时由它的 `Detail` 如实说出两种可能。新增一个公共平台主机就是表里加一行。
+- **工具准入。** `SessionRuntime` 只在「有远端且已绑定」时注册 `pr_*` 工具(`RepositoryRemotes.PrimaryRemoteUrl` + `IsBound`);不看可用性——没装工具或没登录是会变的运行时状态,工具留着才能把修复提示交给 agent。
+- **未绑定时的 dock。** 不发任何平台调用;PR 状态是 `Unavailable`,菜单里建 PR、合并、标记可评审、检查、compare 各行照常在位但禁用,原因统一是「此远端的托管平台暂不受支持」;本地 git(提交、推送、拉取、本地合并)照常。
+- **设置页「托管平台」(`GitSettingsSectionViewModel`)。** 外壳与文案是 Forge 的、各平台一致,内容来自当前活动会话所在项目绑定的适配器:状态一行(未打开项目 / 没有托管平台上的远端 / 平台暂不受支持 / 检测中 / 未找到命令行工具 / 未登录 / 无法验证 / 检测失败 / 已登录 + 账号,账号取 `GetCurrentUserAsync`)、适配器的 `Detail` 一行(只在未就绪时出现:已登录时状态行已说清,工具的完整报告——令牌掩码、权限范围——不需要用户处理)、「命令行工具路径」一行(中立标签与说明,占位符是适配器给的工具名 `ConfiguredGh.ToolName`;值存在适配器自己的偏好里,GitHub 适配器是 `GitGhPath`,默认空 = 从 PATH 查找该工具,保存时去首尾空白,改动对下一次调用生效)、三个按钮——重新检测、在终端中登录(适配器给出 `LoginCommand` 时出现)、安装说明(适配器给出 `SetupUrl` 时出现)。`LoginCommand` 是参数表,作为活动会话新开终端页签的**程序本身**直接启动(`TerminalWorkbench.OpenTerminal(program)`),不经任何 shell 解析——远端地址里读出的主机名与带空格的路径因此原样到达;用户在那里完成交互,程序结束(或启动失败)后这一区自动重新检测。每次分区出现也重新检测。不提供登出与切换账号:命令行工具的登录属于这台机器、与其它工具共享,Forge 不改它。
+- **单一实例。** 组合根只建一个 `ConfiguredGh`(`AppComposition.Gh`),PR 工具、dock、检查面板、设置页与项目配对共用它。
+
 **远程读数是文本,不是按钮**(对齐 ThinkRail 的 `shell.location.remote.*` 那一格):左侧那格一直回答"我在远端上吗"——
 `没有远程` / `未发布` / `{n} 个提交待推送` / `与 origin 同步` / `落后 origin {n} 个提交`。动词在主按钮与分支行,所以这格永远
 不会因为误点而推送。
 
 **描述预填与 compare 回退(抄 ThinkRail 的两点)。** 打开 PR 的对话框正文一开始就是
 `PrBodyRenderer.Render(计划摘要, 步骤, 分组)` 的结果——和 agent 的 `pr_create` 默认正文同一个来源,不需要再调一次模型;
-用户改完才创建。gh 缺失/未登录时,菜单里有 `在浏览器打开 compare 页面`(`https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`,
-只对 github.com 的远端生成——别的托管是另一套 URL 形状,猜一个只会开 404;宿主按解析出的 host 精确判定,`notgithub.com`
-这类近似名与路径里带 `github.com` 的地址都不算)。可用条件是「远端在 GitHub 上、读得到默认分支、平台没有报出这个分支的
-PR 状态」,与分支是否已发布无关——已发布而 gh 不可用恰恰是这条回退要接住的情形;行不可用时提示按真实原因给(已有 PR /
-没有配置远程 / 远端不在 GitHub / 读不到默认分支),不能拿「没有配置远程」搭一个有远程的仓库。
+用户改完才创建。平台工具缺失/未登录时,菜单里有 `在浏览器打开 compare 页面`,地址由适配器的 `IPrPlatform.GetCompareUrl`
+给出(纯函数;适配器不认识的地址给 null,猜一个只会开 404)。可用条件是「远端已绑定、适配器给得出地址、读得到默认分支、
+平台没有报出这个分支的 PR 状态」,与分支是否已发布无关——已发布而平台工具不可用恰恰是这条回退要接住的情形;行不可用时提示
+按真实原因给(已有 PR / 没有配置远程 / 读不到默认分支 / 平台暂不受支持 / 平台没有这个远端的 compare 页面),不能拿「没有配置
+远程」搭一个有远程的仓库。
 
-**合并队列。** 仓库启用 merge queue 时,`gh pr merge` 成功返回但 PR 仍是 OPEN:这时行里报
+**合并队列。** 平台把合并请求放进队列时,合并调用成功返回但 PR 仍是 OPEN:这时行里报
 `已加入合并队列 PR #n`,不谎报"已合并"(合并发生在队列要求满足之后)。
 
 **推进共享分支前必须确认。** 当推送目标就是默认分支(base)、而且确实有东西要推时,先弹一次
@@ -386,8 +394,8 @@ PR 状态」,与分支是否已发布无关——已发布而 gh 不可用恰恰
 点击时如实回答"已经在 main 里了"即可。(2) 不加"移除工作区(保留分支)"菜单项:`RemovalFlow` 已拥有该动作且项目树
 已经是指定入口,第二个破坏性入口只会复制它的守卫逻辑。;那一行**不再有话要说**(所有结局都是通知,见「行里不写任何结果」):**数字直接跟在会改状态的两个动词后面**,`↓n` 只画在拉取上(警告色)、`↑n` 只画在推送上(强调色),0 不画,超 99 显示 `99+`,抓取不带数字——它是只读刷新,职责只是让这两个数字变成真的。**数字是信息、不是开关**:`CanPull` 只要有仍存在的上游即成立,`CanPush` 只要有远程且不是分离 HEAD 即成立,因为 ahead/behind 只反映上一次抓取,拿它禁用会让“把别人的提交拉进来”这件唯一该做的事不可达;无上游时推送可用(首次即 `push -u`)。三个按钮都不带 force/lease(被拒就是被拒),失败时由常驻 `Error` 通知给出按 `GitRemoteFailureKind` 选出的恢复提示。**rebase/merge 进行中**时树上方出现一条 `Border.git-banner`(唯一使用危险色竖条的地方):操作名、冲突文件(每行可点,打开到编辑器;同样的文件在「已改动」里按普通改动(A/M)出现)、继续/中止。随活动会话刷新(attach、每回合结束、每次操作后;不自动 fetch);超前落后数字只住在这一行——输入框上条不显示它(`Instruments.SetGit` 及其推送链路已删除,无上游或窗口窄时用户也不再看到一段凭空消失的读数)。
 **某个出货动作失败**时结果只写在这一行里(错误底 + 文字转红),不发系统通知(只写结果行;其它失败如 fetch/pull/push、检查点、回合的通知见「通知」节,不在此限)。**PR 表面回来了,但只做"出货",不做"评审"。** dock 的 ▲ 菜单里按状态列出:打开 PR(对话框填标题/正文/草稿 →
-`IPrPlatform.CreatePullRequestAsync`)、在本地合并到默认分支、合并 PR(`gh pr merge --squash|--merge|--rebase [-d]`,
-策略与"合并后删远端分支"开关都在对话框里,策略默认压缩、删除开关默认关)、标记可评审(`gh pr ready`,仅草稿可用,不必
+`IPrPlatform.CreatePullRequestAsync`)、在本地合并到默认分支、合并 PR(`IPrPlatform.MergePullRequestAsync`,压缩/合并提交/变基,
+策略与"合并后删远端分支"开关都在对话框里,策略默认压缩、删除开关默认关)、标记可评审(`MarkPullRequestReadyAsync`,仅草稿可用,不必
 确认:它不删任何东西,已经可评审时按成功处理)、PR 检查…(打开检查面板,见下条)、在浏览器打开、删除远程分支(仅 PR 已
 合并或已关闭时可用,必确认)。**仍归 agent 的 `pr_*` 工具**:改标题正文、同步分支、看检查详情、评审线程的回复与解决。
 已经不需要的东西:UI 从不自动合并、从不强推,任何破坏性动作(合并提交、删远端分支、PR 合并)都要一次确认。
@@ -398,7 +406,7 @@ PR 状态」,与分支是否已发布无关——已发布而 gh 不可用恰恰
 no-op、刷新排队,结束时 `EndWork()` 释放并补跑排队中的刷新):`在本地合并`、`合并 PR`+收尾、`打开 PR`、`标记为可评审`、
 `删除远程分支`。这条纪律同时修掉了原先三处"写完之后行一直 busy"(打开 PR / 标记可评审 / 删除远程分支:它们只调用
 `ReadCoreAsync` 而没有 `EndWork`,`readSource` 清空后没人重算 `busy`,该工作区的所有动词就此永久禁用,直到重新 attach);
-只有成功才重读(`gh pr ready` 被拒时保留平台原话,不用一次读失败把它顶掉)。合并的根检出路径在弹窗与首个 await 之前捕获
+只有成功才重读(标记可评审被拒时保留平台原话,不用一次读失败把它顶掉)。合并的根检出路径在弹窗与首个 await 之前捕获
 ——期间切会话/项目不会把收尾打到别的仓库。收尾全部走
 `GitCli` 已有方法(网络预算与手动 fetch/pull 同一个设置),不加新的 git 原语、不强推、不删本地分支。
 

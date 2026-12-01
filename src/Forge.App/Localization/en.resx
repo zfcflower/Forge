@@ -1130,23 +1130,17 @@
   <data name="checks.verdict.ready" feature="checks" xml:space="preserve">
     <value>Everything passed; it can be merged</value>
   </data>
-  <data name="checks.verdict.readyWithHooks" feature="checks" xml:space="preserve">
-    <value>Everything passed; pre-receive hooks still run at merge and can reject it</value>
-  </data>
   <data name="checks.verdict.failed" feature="checks" xml:space="preserve">
     <value>Some checks failed</value>
   </data>
   <data name="checks.verdict.behind" feature="checks" xml:space="preserve">
     <value>The base branch moved ahead; sync first</value>
   </data>
-  <data name="checks.verdict.dirty" feature="checks" xml:space="preserve">
+  <data name="checks.verdict.conflicting" feature="checks" xml:space="preserve">
     <value>It conflicts with the base branch</value>
   </data>
   <data name="checks.verdict.blocked" feature="checks" xml:space="preserve">
     <value>A requirement is unmet (a required review, for example)</value>
-  </data>
-  <data name="checks.verdict.unstable" feature="checks" xml:space="preserve">
-    <value>A non-required status is not passing</value>
   </data>
   <data name="checks.verdict.draft" feature="checks" xml:space="preserve">
     <value>This is a draft; mark it ready to notify the reviewers</value>
@@ -1198,6 +1192,33 @@
   </data>
   <data name="checks.detail.review" feature="checks" xml:space="preserve">
     <value>review {0}</value>
+  </data>
+  <data name="checks.readiness.ready" feature="checks" xml:space="preserve">
+    <value>ready to merge</value>
+  </data>
+  <data name="checks.readiness.behind" feature="checks" xml:space="preserve">
+    <value>behind the base</value>
+  </data>
+  <data name="checks.readiness.conflicting" feature="checks" xml:space="preserve">
+    <value>conflicting</value>
+  </data>
+  <data name="checks.readiness.blocked" feature="checks" xml:space="preserve">
+    <value>blocked</value>
+  </data>
+  <data name="checks.readiness.unknown" feature="checks" xml:space="preserve">
+    <value>unknown</value>
+  </data>
+  <data name="checks.review.approved" feature="checks" xml:space="preserve">
+    <value>approved</value>
+  </data>
+  <data name="checks.review.changesRequested" feature="checks" xml:space="preserve">
+    <value>changes requested</value>
+  </data>
+  <data name="checks.review.reviewRequired" feature="checks" xml:space="preserve">
+    <value>review required</value>
+  </data>
+  <data name="checks.review.unknown" feature="checks" xml:space="preserve">
+    <value>unknown</value>
   </data>
   <data name="checks.empty.title" feature="checks" xml:space="preserve">
     <value>This pull request has no checks yet</value>
@@ -2209,7 +2230,7 @@ Try again once it is idle.</value>
     <value>Failed log tail lines</value>
   </data>
   <data name="git.settings.checksHint" feature="git" xml:space="preserve">
-    <value>How often waiting for checks asks GitHub (10–300 seconds), the longest it keeps waiting (1–180 minutes), how many polls in a row must find no checks before it concludes there is no CI (1–10), and how many tail lines of a failed log the agent gets (20–2000); a change applies to the next wait.</value>
+    <value>How often waiting for checks asks the hosting platform (10–300 seconds), the longest it keeps waiting (1–180 minutes), how many polls in a row must find no checks before it concludes there is no CI (1–10), and how many tail lines of a failed log the agent gets (20–2000); a change applies to the next wait.</value>
   </data>
   <data name="git.settings.reviewDiffChars" feature="git" xml:space="preserve">
     <value>Review package diff characters</value>
@@ -2241,11 +2262,59 @@ Try again once it is idle.</value>
   <data name="git.settings.reviewModeHint" feature="git" xml:space="preserve">
     <value>The review mode decides who reviews: sub-agent review starts the read-only Reviewer for one request_review pass, manual leaves the check to you. With the switch above on, every committed step asks its own session's agent to review that step's commit; the manual mode never triggers one. A change applies to the next commit.</value>
   </data>
-  <data name="git.settings.ghPath" feature="git" xml:space="preserve">
-    <value>gh executable</value>
+  <data name="git.settings.platform" feature="git" xml:space="preserve">
+    <value>Hosting platform</value>
   </data>
-  <data name="git.settings.ghPathHint" feature="git" xml:space="preserve">
-    <value>Full path of the GitHub CLI; leave empty to use gh from PATH. A change applies to the next gh call, no restart needed.</value>
+  <data name="git.settings.platformCheck" feature="git" xml:space="preserve">
+    <value>Check again</value>
+  </data>
+  <data name="git.settings.platformSignIn" feature="git" xml:space="preserve">
+    <value>Sign in in a terminal</value>
+  </data>
+  <data name="git.settings.platformSetup" feature="git" xml:space="preserve">
+    <value>Installation guide</value>
+  </data>
+  <data name="git.settings.platformNoProject" feature="git" xml:space="preserve">
+    <value>Open a project's session to see its hosting platform.</value>
+  </data>
+  <data name="git.settings.platformNoRemote" feature="git" xml:space="preserve">
+    <value>This project has no remote on a hosting platform.</value>
+  </data>
+  <data name="git.settings.platformChecking" feature="git" xml:space="preserve">
+    <value>Checking…</value>
+  </data>
+  <data name="git.settings.platformSignedIn" feature="git" xml:space="preserve">
+    <value>Signed in</value>
+  </data>
+  <data name="git.settings.platformSignedInAs" feature="git" xml:space="preserve">
+    <value>Signed in as {0}</value>
+  </data>
+  <data name="git.settings.platformNotInstalled" feature="git" xml:space="preserve">
+    <value>The command line tool was not found</value>
+  </data>
+  <data name="git.settings.platformNotSignedIn" feature="git" xml:space="preserve">
+    <value>Not signed in</value>
+  </data>
+  <data name="git.settings.platformUnverified" feature="git" xml:space="preserve">
+    <value>The sign-in could not be verified (network)</value>
+  </data>
+  <data name="git.settings.platformSigningIn" feature="git" xml:space="preserve">
+    <value>Finish signing in in the terminal; this checks again when it ends.</value>
+  </data>
+  <data name="git.settings.platformNoTerminal" feature="git" xml:space="preserve">
+    <value>There is no active session to open a terminal in; open a session first.</value>
+  </data>
+  <data name="git.settings.platformNoBrowser" feature="git" xml:space="preserve">
+    <value>The browser could not be opened; the page is {0}</value>
+  </data>
+  <data name="git.settings.platformCheckFailed" feature="git" xml:space="preserve">
+    <value>The check failed: {0}</value>
+  </data>
+  <data name="git.settings.platformToolPath" feature="git" xml:space="preserve">
+    <value>Command line tool path</value>
+  </data>
+  <data name="git.settings.platformToolPathHint" feature="git" xml:space="preserve">
+    <value>Full path of the hosting platform's command line tool; leave empty to look it up on PATH. A change applies to the next call, no restart needed.</value>
   </data>
   <data name="git.button.abort" feature="git" xml:space="preserve">
     <value>Abort</value>
@@ -2395,7 +2464,13 @@ Try again once it is idle.</value>
     <value>No remote is configured</value>
   </data>
   <data name="git.ship.noPlatform" feature="git" xml:space="preserve">
-    <value>This build is not connected to GitHub</value>
+    <value>This build has no hosting platform connected</value>
+  </data>
+  <data name="git.ship.platformUnsupported" feature="git" xml:space="preserve">
+    <value>The hosting platform of this remote is not supported yet; local git works as usual</value>
+  </data>
+  <data name="git.ship.platformUnavailable" feature="git" xml:space="preserve">
+    <value>The hosting platform cannot be used right now</value>
   </data>
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>This window cannot show the dialog</value>
@@ -2472,11 +2547,11 @@ Try again once it is idle.</value>
   <data name="git.ship.comparePage" feature="git" xml:space="preserve">
     <value>Open the compare page in the browser</value>
   </data>
-  <data name="git.ship.compare.notGitHub" feature="git" xml:space="preserve">
-    <value>The remote is not on GitHub, so there is no compare page to open</value>
+  <data name="git.ship.compare.unavailable" feature="git" xml:space="preserve">
+    <value>The hosting platform has no compare page for this remote</value>
   </data>
   <data name="git.ship.queuedNumber" feature="git" xml:space="preserve">
-    <value>PR #{0} is in the merge queue (GitHub merges it once the queue's requirements pass).</value>
+    <value>PR #{0} is in the merge queue (the platform merges it once the queue's requirements pass).</value>
   </data>
   <data name="git.ship.remote.toPush" feature="git" xml:space="preserve">
     <value>{0} to push</value>
@@ -2512,10 +2587,10 @@ Try again once it is idle.</value>
     <value>Merge the pull request into {0}?</value>
   </data>
   <data name="git.ship.mergeDialog.body" feature="git" xml:space="preserve">
-    <value>GitHub merges the pull request; this workspace keeps its local branch {0}.</value>
+    <value>The hosting platform merges the pull request; this workspace keeps its local branch {0}.</value>
   </data>
   <data name="git.ship.mergeDialog.delete" feature="git" xml:space="preserve">
-    <value>Delete {0} on GitHub</value>
+    <value>Delete {0} on the remote</value>
   </data>
   <data name="git.ship.mergeDialog.go" feature="git" xml:space="preserve">
     <value>Merge</value>
@@ -2571,7 +2646,7 @@ Try again once it is idle.</value>
   <data name="git.ship.mergeBehind" feature="git" xml:space="preserve">
     <value>The pull request is behind its base: update it in the browser first</value>
   </data>
-  <data name="git.ship.mergeDirty" feature="git" xml:space="preserve">
+  <data name="git.ship.mergeConflicting" feature="git" xml:space="preserve">
     <value>The pull request conflicts with its base: resolve it in the browser first</value>
   </data>
   <data name="git.ship.mergeBlocked" feature="git" xml:space="preserve">

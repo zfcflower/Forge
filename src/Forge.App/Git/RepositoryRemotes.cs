@@ -110,7 +110,70 @@ internal static class RepositoryRemotes
         return false;
     }
 
-    /// <summary>Whether the directory belongs to a repository that has a remote.</summary>
-    public static bool HasRemote(string workingDirectory) =>
-        FindConfig(workingDirectory) is { } config && ConfigHasRemote(config);
+    /// <summary>
+    /// The address of the remote a pull request targets – <c>origin</c>, else the first remote with an address – read
+    /// straight from the repository's git config (no git process). Null when the directory is not in a repository, it has
+    /// no remote, or the config cannot be read. Like <see cref="ConfigHasRemote"/>, included files are not followed.
+    /// </summary>
+    public static string? PrimaryRemoteUrl(string workingDirectory)
+    {
+        if (FindConfig(workingDirectory) is not { } config)
+        {
+            return null;
+        }
+
+        string? section = null;
+        string? first = null;
+        try
+        {
+            foreach (var raw in File.ReadLines(config))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith('['))
+                {
+                    section = RemoteNameOf(line);
+                    continue;
+                }
+
+                var equals = line.IndexOf('=');
+                if (section is null || equals <= 0 || !line.AsSpan(0, equals).Trim().Equals("url", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var url = line[(equals + 1)..].Trim().Trim('"');
+                if (string.Equals(section, "origin", StringComparison.Ordinal))
+                {
+                    return url;
+                }
+
+                first ??= url;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            AppLogs.Session.ZLogWarning($"the git config could not be read: {exception.Message}");
+            return null;
+        }
+
+        return first;
+    }
+
+    /// <summary>The remote a section header names – <c>[remote "name"]</c> or the deprecated <c>[remote.name]</c> – else null.</summary>
+    private static string? RemoteNameOf(string header)
+    {
+        var inner = header.TrimStart('[').TrimEnd(']').Trim();
+        if (!inner.StartsWith("remote", StringComparison.OrdinalIgnoreCase) || inner.Length < 8)
+        {
+            return null;
+        }
+
+        var rest = inner[6..].TrimStart();
+        if (rest.Length >= 2 && rest[0] == '"' && rest[^1] == '"')
+        {
+            return rest[1..^1];
+        }
+
+        return inner[6] == '.' ? inner[7..] : null;
+    }
 }

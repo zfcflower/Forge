@@ -48,11 +48,6 @@ public static class PrCheckText
         AppendHeader(text, number, url);
         text.Append("Waited ").Append(Duration(result.Elapsed)).Append(" over ").Append(N(result.Polls)).Append(" poll(s).\n");
         text.Append("Verdict: ").Append(Verdict(result.Outcome, result.Observation, result.Polls, result)).Append('\n');
-        if (result.Note is { Length: > 0 } note && result.Outcome != PrWaitOutcome.ReadyWithHooks)
-        {
-            text.Append("Note: ").Append(note).Append('\n');
-        }
-
         if (result.Observation is { } observation)
         {
             AppendFacts(text, observation);
@@ -81,17 +76,13 @@ public static class PrCheckText
     {
         var passed = observation?.PassedCount ?? 0;
         var skipped = observation?.SkippedCount ?? 0;
-        var status = observation?.MergeState.MergeStateStatusText ?? string.Empty;
 
         switch (outcome)
         {
             case PrWaitOutcome.Ready:
                 return $"READY. All {N(passed)} check(s) passed" + (skipped > 0 ? $" ({N(skipped)} of them skipped/neutral)" : string.Empty) +
-                    " and the merge state is CLEAN. There is nothing left to wait for. Never merge the pull request yourself: tell the user it is ready.";
-
-            case PrWaitOutcome.ReadyWithHooks:
-                return $"READY WITH A CAVEAT. All {N(passed)} check(s) passed and the merge state is HAS_HOOKS. " +
-                    (wait?.Note ?? PrChecksPoller.HooksCaveat);
+                    " and every required merge condition is met. There is nothing left to wait for. The platform can still refuse " +
+                    "the merge itself (server-side rules run then). Never merge the pull request yourself: tell the user it is ready.";
 
             case PrWaitOutcome.ChecksFailed:
             {
@@ -109,7 +100,7 @@ public static class PrCheckText
                 var builder = new StringBuilder(256);
                 builder.Append("CHECKS FAILED. ").Append(N(failing.Count)).Append(" check(s) failed or were cancelled");
                 builder.Append(pending > 0 ? $"; {N(pending)} more are still running. " : ". ");
-                builder.Append("Read why with pr_ci_log using the job_id (and run_id) listed below, fix the cause, commit and push, then check again.");
+                builder.Append("Read why with pr_ci_log using the log_ref listed below, fix the cause, commit and push, then check again.");
                 if (cancelled > 0)
                 {
                     builder.Append(" A cancelled check never counts as passed; it usually has no failed-step log.");
@@ -122,18 +113,14 @@ public static class PrCheckText
                 return "BEHIND. The checks have finished, but the base branch has commits this branch lacks. Nothing was synced. " +
                     "Sync the branch (pr_sync), push, then wait for the checks again.";
 
-            case PrWaitOutcome.Dirty:
-                return "CONFLICTS (DIRTY). The branch conflicts with its base. Nothing was changed. " +
+            case PrWaitOutcome.Conflicting:
+                return "CONFLICTING. The branch conflicts with its base. Nothing was changed. " +
                     "Resolve the conflicts through pr_sync, push, then wait for the checks again; CI often does not run while a pull request has conflicts.";
 
             case PrWaitOutcome.Blocked:
-                return "BLOCKED. The checks have finished, but GitHub says a merge requirement is unmet" +
-                    (observation is { } blocked ? $" (review decision: {ReviewDecision(blocked.MergeState)})" : string.Empty) +
+                return "BLOCKED. The checks have finished, but the platform says a required merge condition is unmet" +
+                    (observation is { } blocked ? $" (review decision: {PrStateText.ReviewDecision(blocked.MergeState.ReviewDecision)})" : string.Empty) +
                     ", typically a required review or a required check that never reported. Nothing was changed; report it to the user.";
-
-            case PrWaitOutcome.Unstable:
-                return "UNSTABLE. The pull request is mergeable, but a non-required status is failing or not passing. " +
-                    "Look at the checks below; nothing was changed.";
 
             case PrWaitOutcome.Draft:
                 return "DRAFT. The checks have finished, but the pull request is still a draft. " +
@@ -141,9 +128,8 @@ public static class PrCheckText
 
             case PrWaitOutcome.NoCi:
                 return $"NO CI. No checks were reported by {N(polls)} poll(s) in a row, so this pull request has no CI " +
-                    "(or none of its workflows run for pull requests), and nothing else is wrong with it" +
-                    (string.IsNullOrEmpty(status) ? "." : $" (merge state {status}).") +
-                    (wait?.Note is { Length: > 0 } hooks ? " " + hooks : string.Empty);
+                    "(or none of its workflows run for pull requests), and every required merge condition is met. The platform " +
+                    "can still refuse the merge itself.";
 
             case PrWaitOutcome.NotOpen:
                 return observation?.MergeState.State == PrState.Merged
@@ -180,16 +166,16 @@ public static class PrCheckText
             return builder.Append("). Call again later, or with wait true to wait for them.").ToString();
         }
 
-        return "NOT DETERMINED YET. All checks have finished and passed, but GitHub has not computed the merge state yet (UNKNOWN). " +
-            "Check again shortly, or call with wait true.";
+        return "NOT DETERMINED YET. All checks have finished and passed, but the platform has not computed the merge readiness " +
+            "yet (UNKNOWN). Check again shortly, or call with wait true.";
     }
 
     private static void AppendFacts(StringBuilder text, PrChecksObservation observation)
     {
         var merge = observation.MergeState;
         text.Append("State: ").Append(PullRequestState(merge.State)).Append(". Draft: ").Append(merge.IsDraft ? "yes" : "no").Append(".\n");
-        text.Append("Merge state: ").Append(MergeStateText(merge)).Append('\n');
-        text.Append("Review decision: ").Append(ReviewDecision(merge)).Append('\n');
+        text.Append("Merge readiness: ").Append(PrStateText.Readiness(merge.Readiness)).Append('\n');
+        text.Append("Review decision: ").Append(PrStateText.ReviewDecision(merge.ReviewDecision)).Append('\n');
 
         var checks = observation.Checks;
         if (checks.NoneReported)
@@ -234,14 +220,9 @@ public static class PrCheckText
             text.Append(" - ").Append(OneLine(check.Description));
         }
 
-        if (check.RunId is { } run)
+        if (check.LogRef is { } logRef)
         {
-            text.Append(" run_id=").Append(run.ToString(CultureInfo.InvariantCulture));
-        }
-
-        if (check.JobId is { } job)
-        {
-            text.Append(" job_id=").Append(job.ToString(CultureInfo.InvariantCulture));
+            text.Append(" log_ref=").Append(logRef);
         }
 
         if (!string.IsNullOrEmpty(check.Link))
@@ -282,33 +263,6 @@ public static class PrCheckText
         PrState.Closed => "closed",
         PrState.Merged => "merged",
         _ => "unknown",
-    };
-
-    private static string MergeStateText(PrMergeState merge)
-    {
-        var raw = merge.MergeStateStatusText.Trim();
-        return merge.MergeStateStatus switch
-        {
-            PrMergeStateStatus.Clean => "CLEAN - can be merged; every requirement is met.",
-            PrMergeStateStatus.HasHooks => "HAS_HOOKS - mergeable with passing checks, but pre-receive hooks run at merge time and can still reject it.",
-            PrMergeStateStatus.Behind => "BEHIND - the base branch has commits this branch lacks.",
-            PrMergeStateStatus.Dirty => "DIRTY - the branch conflicts with the base branch.",
-            PrMergeStateStatus.Blocked => "BLOCKED - a requirement is unmet, e.g. a required check or review.",
-            PrMergeStateStatus.Unstable => "UNSTABLE - mergeable, but a non-required status is not passing.",
-            PrMergeStateStatus.Draft => "DRAFT - the pull request is a draft.",
-            _ when raw.Length == 0 => "not reported.",
-            _ when string.Equals(raw, "UNKNOWN", StringComparison.OrdinalIgnoreCase) => "UNKNOWN - GitHub has not computed it yet.",
-            _ => raw + " - a value this version does not recognise; treat it as not determined.",
-        } + (merge.Mergeable == PrMergeable.Conflicting ? " Mergeable: CONFLICTING." : string.Empty);
-    }
-
-    private static string ReviewDecision(PrMergeState merge) => merge.ReviewDecision switch
-    {
-        PrReviewDecision.None => "none (no review required or given)",
-        PrReviewDecision.Approved => "approved",
-        PrReviewDecision.ChangesRequested => "changes requested",
-        PrReviewDecision.ReviewRequired => "review required",
-        _ => merge.ReviewDecisionText.Length > 0 ? merge.ReviewDecisionText + " (not recognised)" : "unknown",
     };
 
     private static void AppendNames(StringBuilder builder, IReadOnlyList<PrCheck> checks, int limit)
@@ -359,20 +313,74 @@ public static class PrCheckText
 internal static class PrCheckFailure
 {
     public static ToolResult ToToolResult(GitRemoteResult status, PrFailureReason reason) =>
-        GitToolFailure.ToToolResult(status, Hint(status.Failure, reason));
+        GitToolFailure.ToToolResult(
+            status,
+            reason == PrFailureReason.PullRequestNotFound
+                ? "There is no such pull request. Push the branch and open one with pr_create, or pass pr with the number."
+                : PrStateText.Hint(reason, status.Failure));
+}
 
-    private static string Hint(GitRemoteFailureKind kind, PrFailureReason reason)
+/// <summary>
+/// Forge's own words for the neutral pull request states and for what to do about a platform failure: the same on every
+/// hosting platform. What names a platform or its tool comes from the adapter (the failure message, the availability
+/// detail), never from here.
+/// </summary>
+internal static class PrStateText
+{
+    /// <summary>Where the user sees the platform's state and signs in.</summary>
+    private const string SettingsPlace = "Settings → Git → Hosting platform";
+
+    public static string Readiness(PrMergeReadiness readiness) => ReadinessName(readiness) + " - " + readiness switch
     {
-        switch (reason)
-        {
-            case PrFailureReason.PlatformNotInstalled:
-                return "Install the GitHub CLI (gh) and log in with gh auth login. Only the pull request tools need it; local git keeps working.";
-            case PrFailureReason.PullRequestNotFound:
-                return "There is no such pull request. Push the branch and open one with pr_create, or pass pr with the number.";
-        }
+        PrMergeReadiness.Ready => "every required merge condition is met.",
+        PrMergeReadiness.Behind => "the base branch has commits this branch lacks; update it (pr_sync) once you decided to.",
+        PrMergeReadiness.Conflicting => "the branch conflicts with the base branch.",
+        PrMergeReadiness.Blocked => "a required review, check or rule is not satisfied, or the pull request is a draft.",
+        _ => "not computed yet (or not recognised); read again, do not treat it as good.",
+    };
 
-        return kind == GitRemoteFailureKind.AuthenticationFailed
-            ? "The GitHub CLI is not logged in or its token was rejected. Ask the user to run gh auth login, then retry."
-            : GitToolFailure.DefaultHint(kind);
-    }
+    public static string ReadinessName(PrMergeReadiness readiness) => readiness switch
+    {
+        PrMergeReadiness.Ready => "READY",
+        PrMergeReadiness.Behind => "BEHIND",
+        PrMergeReadiness.Conflicting => "CONFLICTING",
+        PrMergeReadiness.Blocked => "BLOCKED",
+        _ => "UNKNOWN",
+    };
+
+    public static string ReviewDecision(PrReviewDecision decision) => decision switch
+    {
+        PrReviewDecision.None => "none (no review required or given)",
+        PrReviewDecision.Approved => "approved",
+        PrReviewDecision.ChangesRequested => "changes requested",
+        PrReviewDecision.ReviewRequired => "review required",
+        _ => "unknown",
+    };
+
+    /// <summary>The next step for a failed platform call; empty when the failure kind's default hint is all there is.</summary>
+    public static string Hint(PrFailureReason reason, GitRemoteFailureKind kind) => reason switch
+    {
+        PrFailureReason.PlatformNotInstalled => NotInstalled,
+        PrFailureReason.NotSupported =>
+            "This hosting platform has no such capability; report it to the user instead of retrying.",
+        _ => kind switch
+        {
+            GitRemoteFailureKind.AuthenticationFailed => NotSignedIn,
+            GitRemoteFailureKind.Network => "The hosting platform could not be reached. Check the connection and any proxy, then retry.",
+            GitRemoteFailureKind.TimedOut => "The call to the hosting platform hit the network timeout. Retry, or raise the timeout in settings.",
+            GitRemoteFailureKind.RemoteNotFound =>
+                "The hosting platform could not find the repository. Check that the origin remote points at a repository you can access.",
+            _ => GitToolFailure.DefaultHint(kind),
+        },
+    };
+
+    /// <summary>The platform's command line tool is missing; the message beside this says which tool and where it comes from.</summary>
+    public const string NotInstalled =
+        "The hosting platform's command line tool is not installed; the message says which one and where to get it. Ask the user " +
+        "to install it (" + SettingsPlace + " shows the state). Only the pull request tools need it; local git keeps working.";
+
+    /// <summary>Not signed in, or the account lacks access.</summary>
+    public const string NotSignedIn =
+        "The hosting platform is not signed in, or the account lacks access to this repository. Ask the user to sign in (" +
+        SettingsPlace + " has a sign-in button), then retry. Local git keeps working.";
 }

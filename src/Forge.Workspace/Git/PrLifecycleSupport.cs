@@ -6,8 +6,8 @@ namespace Forge.Workspace;
 
 /// <summary>
 /// Shared plumbing for the pull request lifecycle tools (<c>pr_view</c>, <c>pr_create</c>, <c>pr_sync</c>,
-/// <c>pr_edit</c>): the git helper and the hosting platform, plus the "is gh usable" check that runs before anything
-/// reaches the network.
+/// <c>pr_edit</c>): the git helper and the hosting platform, plus the "is the platform usable" check that runs before
+/// anything reaches the network.
 /// </summary>
 internal abstract class PrLifecycleToolBase : GitToolBase
 {
@@ -25,11 +25,11 @@ internal abstract class PrLifecycleToolBase : GitToolBase
 
     protected IPrPlatform Platform { get; }
 
-    /// <summary>Null when the platform CLI is installed and logged in; otherwise the tool error to return.</summary>
+    /// <summary>Null when the platform's tool is installed and logged in; otherwise the tool error to return.</summary>
     protected async Task<ToolResult?> RequireReadyAsync(string workingDirectory, CancellationToken ct)
     {
         var availability = await Platform.GetAvailabilityAsync(workingDirectory, ct).ConfigureAwait(false);
-        return availability.IsReady ? null : PrLifecycleFailure.NotReady(Platform.Name, availability);
+        return availability.IsReady ? null : PrLifecycleFailure.NotReady(availability);
     }
 
     /// <summary>
@@ -114,26 +114,27 @@ internal static class PrLifecycleFailure
         return new ToolResult(text.ToString(), IsError: true);
     }
 
-    public static ToolResult NotReady(string platformName, PrPlatformAvailability availability)
+    /// <summary>The platform cannot be used; the adapter's detail says why in its own words, the next step is Forge's.</summary>
+    public static ToolResult NotReady(PrPlatformAvailability availability)
     {
         var detail = string.IsNullOrWhiteSpace(availability.Detail) ? "no further detail" : availability.Detail.Trim();
         if (availability.State == PrPlatformState.NotInstalled)
         {
             return Error(
                 GitRemoteFailureKind.Other,
-                $"The {platformName} command line tool is not available: {detail}",
-                "Install the GitHub CLI (gh) and have the user run 'gh auth login'. The local git tools still work.");
+                $"The hosting platform's command line tool is not available: {detail}",
+                PrStateText.NotInstalled);
         }
 
         return availability.Failure is GitRemoteFailureKind.Network or GitRemoteFailureKind.TimedOut
             ? Error(
                 availability.Failure,
-                $"The {platformName} login could not be verified: {detail}",
+                $"The hosting platform login could not be verified: {detail}",
                 GitToolFailure.DefaultHint(availability.Failure))
             : Error(
                 GitRemoteFailureKind.AuthenticationFailed,
-                $"{platformName} is not logged in: {detail}",
-                "Ask the user to run 'gh auth login' (gh cannot prompt here); the local git tools still work.");
+                $"The hosting platform is not signed in: {detail}",
+                PrStateText.NotSignedIn);
     }
 
     public static string HintFor(PrFailureReason reason, GitRemoteFailureKind kind) => reason switch
@@ -142,18 +143,7 @@ internal static class PrLifecycleFailure
             "There is no pull request for this branch yet; create one with pr_create (read pr_workflow phase 'creating' first).",
         PrFailureReason.PullRequestAlreadyExists =>
             "Use pr_view to see it, pr_edit to change its title or body and pr_sync to bring its branch up to date.",
-        PrFailureReason.PlatformNotInstalled =>
-            "Install the GitHub CLI (gh) and have the user run 'gh auth login'. The local git tools still work.",
-        _ => kind switch
-        {
-            GitRemoteFailureKind.AuthenticationFailed =>
-                "Ask the user to run 'gh auth login' (gh cannot prompt here), then retry.",
-            GitRemoteFailureKind.Network => "gh could not reach the host. Check the connection and any proxy, then retry.",
-            GitRemoteFailureKind.TimedOut => "The gh call hit the network timeout. Retry, or raise the timeout in settings.",
-            GitRemoteFailureKind.RemoteNotFound =>
-                "gh could not find the repository. Check that the origin remote points at a repository you can access.",
-            _ => GitToolFailure.DefaultHint(kind),
-        },
+        _ => PrStateText.Hint(reason, kind),
     };
 
     /// <summary>Up to ten paths, one per line, with a count of the rest.</summary>

@@ -93,8 +93,6 @@ internal sealed class GhCommentDto
 {
     public string? Id { get; set; }
 
-    public long? DatabaseId { get; set; }
-
     public GhActorDto? Author { get; set; }
 
     public string? Body { get; set; }
@@ -128,6 +126,8 @@ internal sealed class GhThreadDto
     public int? OriginalLine { get; set; }
 
     public string? DiffSide { get; set; }
+
+    public bool? ViewerCanResolve { get; set; }
 
     public GhActorDto? ResolvedBy { get; set; }
 

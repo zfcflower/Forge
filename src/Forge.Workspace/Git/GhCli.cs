@@ -60,7 +60,8 @@ public sealed record GhRunOptions
 /// </summary>
 public sealed class GhCli
 {
-    private const string FallbackExecutable = "gh";
+    /// <summary>The executable looked up on PATH when no path is configured.</summary>
+    public const string DefaultExecutable = "gh";
     private const int ErrorCaptureCharacters = 64 * 1024;
     private const int ByteBufferSize = 16 * 1024;
     private const int MaxCaptureCeiling = 256 * 1024 * 1024;
@@ -100,7 +101,7 @@ public sealed class GhCli
 
     public GhCli(string? executablePath = null, GitCli? git = null)
     {
-        ExecutablePath = string.IsNullOrWhiteSpace(executablePath) ? FallbackExecutable : executablePath;
+        ExecutablePath = string.IsNullOrWhiteSpace(executablePath) ? DefaultExecutable : executablePath;
         this.git = git ?? new GitCli();
     }
 
@@ -192,7 +193,7 @@ public sealed class GhCli
             {
                 if (string.Equals(remote.Name, DefaultRemoteName, StringComparison.Ordinal))
                 {
-                    return GhHostParser.FromRemoteUrl(remote.FetchUrl);
+                    return GitRemoteAddress.Host(remote.FetchUrl);
                 }
             }
         }

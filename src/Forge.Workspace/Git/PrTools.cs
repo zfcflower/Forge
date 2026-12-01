@@ -48,7 +48,7 @@ public sealed class PrTools
     /// <summary>
     /// <c>{"pr"?: number|string}</c> (ReadOnly) → number, state, URL, title, head and base branch, draft flag, merge state,
     /// review decision and the description of the given pull request (number, URL or branch), or of the current branch's.
-    /// "No pull request" and "gh not ready" each get a clear message.
+    /// "No pull request" and "the platform is not ready" each get a clear message.
     /// </summary>
     public ITool View { get; }
 

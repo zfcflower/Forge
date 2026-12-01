@@ -279,10 +279,13 @@ public sealed class ComposerBarStyleTests : IDisposable
         }
 
         // 6. An action paints the chrome's icon-button greys: the hover one under the pointer and the deeper one while it is
-        //    down. The answer is read off whichever action the pointer is really over.
+        //    down. The answer is read off whichever action the pointer is really over. The copy action is the target on purpose:
+        //    pressing it writes the clipboard, while the pin beside it would toggle a setting the rest of the answer depends on.
         MenuRow UnderPointer() => window.GetVisualDescendants().OfType<MenuRow>()
             .Single(action => action.Classes.Contains("menu-icon-action") && action.IsPointerOver);
-        window.MouseMove(Centre(Actions(Rows()[0])[0], window));
+        var copyAction = Rows()[0].GetVisualDescendants().OfType<MenuRow>()
+            .Single(action => AutomationProperties.GetAutomationId(action) == "composer-model-copy");
+        window.MouseMove(Centre(copyAction, window));
         SharedUi.Settle(window);
         Assert.Equal(
             Color(Resource(window, "IconButtonHoverBrush")),
@@ -392,6 +395,10 @@ public sealed class ComposerBarStyleTests : IDisposable
             runtime,
             checkpoints: null,
             store: TempDirectories.Sessions(directory),
-            catalog);
+            catalog,
+            // The picker's pins live in a shared file under the data root; a test that took the process-wide store wrote the
+            // developer's own composer.json (a pinned "alpha" appeared in every picker). The session takes a store of its own
+            // here, so a pin toggled by a click below stays in this test's directory.
+            composerPreferences: new ComposerPreferences(Path.Combine(directory, "composer.json")));
     }
 }

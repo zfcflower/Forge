@@ -7,26 +7,20 @@ namespace Forge.Workspace;
 /// </summary>
 public enum PrWaitOutcome
 {
-    /// <summary>Merge state CLEAN and every check passed (skipped and neutral count as passed).</summary>
+    /// <summary>Readiness Ready and every check passed (skipped and neutral count as passed).</summary>
     Ready,
-
-    /// <summary>Merge state HAS_HOOKS and every check passed; pre-receive hooks still run when merging (see <see cref="PrWaitResult.Note"/>).</summary>
-    ReadyWithHooks,
 
     /// <summary>At least one check failed or was cancelled. Reported as soon as it is seen, even while other checks still run.</summary>
     ChecksFailed,
 
-    /// <summary>Checks settled and the base branch has moved ahead (BEHIND).</summary>
+    /// <summary>Checks settled and the base branch has moved ahead (readiness Behind).</summary>
     Behind,
 
-    /// <summary>Checks settled and the branch conflicts with the base (DIRTY or mergeable = CONFLICTING).</summary>
-    Dirty,
+    /// <summary>Checks settled and the branch conflicts with the base (readiness Conflicting).</summary>
+    Conflicting,
 
-    /// <summary>Checks settled and a requirement other than the checks is unmet (BLOCKED), e.g. a required review.</summary>
+    /// <summary>Checks settled and a requirement other than the checks is unmet (readiness Blocked), e.g. a required review.</summary>
     Blocked,
-
-    /// <summary>Checks settled, mergeable, but a non-required status is not passing (UNSTABLE).</summary>
-    Unstable,
 
     /// <summary>Checks settled and the pull request is a draft.</summary>
     Draft,
@@ -37,10 +31,10 @@ public enum PrWaitOutcome
     /// <summary>The pull request was merged or closed while waiting, so there is nothing left to wait for.</summary>
     NotOpen,
 
-    /// <summary>The maximum wait elapsed with checks still running or the merge state still UNKNOWN.</summary>
+    /// <summary>The maximum wait elapsed with checks still running or the readiness still Unknown.</summary>
     TimedOut,
 
-    /// <summary>The platform could not be read (auth, network, gh missing) on several consecutive polls.</summary>
+    /// <summary>The platform could not be read (auth, network, its tool missing) on several consecutive polls.</summary>
     Failed,
 }
 
@@ -101,18 +95,16 @@ public sealed record PrChecksObservation(PrChecksSnapshot Checks, PrMergeState M
 /// The end of a wait. <see cref="Observation"/> is the last successful reading (null only when no read ever succeeded);
 /// <see cref="Failure"/> is the failure of the most recent poll when that poll failed – always set for
 /// <see cref="PrWaitOutcome.Failed"/>, and possibly set for <see cref="PrWaitOutcome.TimedOut"/> when the last reads failed.
-/// <see cref="Note"/> carries a caveat the caller must pass on (the HAS_HOOKS warning), otherwise null.
 /// </summary>
 public sealed record PrWaitResult(
     PrWaitOutcome Outcome,
     PrChecksObservation? Observation,
     int Polls,
     TimeSpan Elapsed,
-    string? Note = null,
     GitRemoteResult? Failure = null,
     PrFailureReason FailureReason = PrFailureReason.None)
 {
-    /// <summary>The failing checks of the last observation, with the run and job ids <c>pr_ci_log</c> needs.</summary>
+    /// <summary>The failing checks of the last observation, with the log handles <c>pr_ci_log</c> needs.</summary>
     public IReadOnlyList<PrCheck> FailedChecks => Observation?.FailingChecks ?? [];
 }
 
@@ -136,28 +128,21 @@ public sealed record PrWaitResult(
 /// treated as passed). A check passes when its bucket is <c>Pass</c> or <c>Skipping</c> (skipped, neutral, stale).
 /// </item>
 /// <item>
-/// Checks settled (all passed, or none and confirmed): mergeable = CONFLICTING or merge state DIRTY → <c>Dirty</c>;
-/// BEHIND → <c>Behind</c>; draft flag or merge state DRAFT → <c>Draft</c>; BLOCKED → <c>Blocked</c>; UNSTABLE →
-/// <c>Unstable</c>; UNKNOWN → keep waiting; CLEAN → <c>Ready</c> (<c>NoCi</c> when there are no checks); HAS_HOOKS →
-/// <c>ReadyWithHooks</c> with the hooks caveat in <see cref="PrWaitResult.Note"/> (<c>NoCi</c> plus the same note when
-/// there are no checks).
+/// Checks settled (all passed, or none and confirmed): readiness Conflicting → <c>Conflicting</c>; Behind →
+/// <c>Behind</c>; the draft flag → <c>Draft</c>; Blocked → <c>Blocked</c>; Unknown → keep waiting; Ready → <c>Ready</c>
+/// (<c>NoCi</c> when there are no checks).
 /// </item>
 /// </list>
 /// A failed read is retried on the next tick; <see cref="MaxConsecutiveFailures"/> in a row (or the platform CLI not
 /// being installed at all) end the wait with <see cref="PrWaitOutcome.Failed"/>. When <see cref="PrChecksPollerOptions.MaxWait"/>
 /// has elapsed the wait ends with <see cref="PrWaitOutcome.TimedOut"/> after one last poll at the deadline. Cancellation
 /// throws <see cref="OperationCanceledException"/>. The review decision never changes the outcome (a missing required
-/// review already shows up as BLOCKED); it is part of the observation for the caller to report.
+/// review already shows up as Blocked); it is part of the observation for the caller to report.
 /// </remarks>
 public sealed class PrChecksPoller
 {
     /// <summary>Consecutive failed reads after which a wait gives up.</summary>
     public const int MaxConsecutiveFailures = 3;
-
-    /// <summary>The caveat attached to a HAS_HOOKS verdict.</summary>
-    public const string HooksCaveat =
-        "The merge state is HAS_HOOKS: the pull request is mergeable with passing checks, but pre-receive hooks run when " +
-        "it is merged and can still reject the merge. Tell the user; do not assume the merge will succeed.";
 
     private readonly IPrPlatform platform;
     private readonly TimeProvider time;
@@ -171,8 +156,8 @@ public sealed class PrChecksPoller
     }
 
     /// <summary>
-    /// The verdict one reading supports, or null when it is not determined yet (checks still running, merge state still
-    /// UNKNOWN, or an empty list that could still be a workflow that has not registered – the app's panel shows a snapshot
+    /// The verdict one reading supports, or null when it is not determined yet (checks still running, readiness still
+    /// Unknown, or an empty list that could still be a workflow that has not registered – the app's panel shows a snapshot
     /// with this, the wait modes go through <see cref="WaitAsync"/>). A snapshot never concludes "no CI": that needs the
     /// consecutive empty reads only <see cref="WaitAsync"/> counts.
     /// </summary>
@@ -221,7 +206,7 @@ public sealed class PrChecksPoller
 
         if (!merge.Success || merge.Value is null)
         {
-            return Forward(merge, "Could not read the merge state.");
+            return Forward(merge, "Could not read the merge readiness.");
         }
 
         return PrResult<PrChecksObservation>.Ok(new PrChecksObservation(checks.Value, merge.Value, time.GetUtcNow()));
@@ -270,12 +255,7 @@ public sealed class PrChecksPoller
 
                 if (Evaluate(observation, noChecksStreak, options.NoChecksConfirmations) is { } outcome)
                 {
-                    return new PrWaitResult(
-                        outcome,
-                        observation,
-                        polls,
-                        time.GetElapsedTime(started),
-                        NoteFor(outcome, observation));
+                    return new PrWaitResult(outcome, observation, polls, time.GetElapsedTime(started));
                 }
             }
             else
@@ -294,7 +274,6 @@ public sealed class PrChecksPoller
                         last,
                         polls,
                         time.GetElapsedTime(started),
-                        null,
                         lastFailure,
                         lastFailureReason);
                 }
@@ -308,7 +287,6 @@ public sealed class PrChecksPoller
                     last,
                     polls,
                     time.GetElapsedTime(started),
-                    null,
                     lastFailure,
                     lastFailureReason);
             }
@@ -354,37 +332,26 @@ public sealed class PrChecksPoller
             return null;
         }
 
-        var status = merge.MergeStateStatus;
-        if (status == PrMergeStateStatus.Dirty || merge.Mergeable == PrMergeable.Conflicting)
+        switch (merge.Readiness)
         {
-            return PrWaitOutcome.Dirty;
+            case PrMergeReadiness.Conflicting:
+                return PrWaitOutcome.Conflicting;
+            case PrMergeReadiness.Behind:
+                return PrWaitOutcome.Behind;
         }
 
-        if (status == PrMergeStateStatus.Behind)
-        {
-            return PrWaitOutcome.Behind;
-        }
-
-        if (status == PrMergeStateStatus.Draft || merge.IsDraft)
+        if (merge.IsDraft)
         {
             return PrWaitOutcome.Draft;
         }
 
-        return status switch
+        return merge.Readiness switch
         {
-            PrMergeStateStatus.Blocked => PrWaitOutcome.Blocked,
-            PrMergeStateStatus.Unstable => PrWaitOutcome.Unstable,
-            PrMergeStateStatus.Clean => noChecks ? PrWaitOutcome.NoCi : PrWaitOutcome.Ready,
-            PrMergeStateStatus.HasHooks => noChecks ? PrWaitOutcome.NoCi : PrWaitOutcome.ReadyWithHooks,
+            PrMergeReadiness.Blocked => PrWaitOutcome.Blocked,
+            PrMergeReadiness.Ready => noChecks ? PrWaitOutcome.NoCi : PrWaitOutcome.Ready,
             _ => null,
         };
     }
-
-    private static string? NoteFor(PrWaitOutcome outcome, PrChecksObservation observation) =>
-        outcome == PrWaitOutcome.ReadyWithHooks
-        || (outcome == PrWaitOutcome.NoCi && observation.MergeState.MergeStateStatus == PrMergeStateStatus.HasHooks)
-            ? HooksCaveat
-            : null;
 
     private static PrResult<PrChecksObservation> Forward<T>(PrResult<T> failed, string fallbackMessage)
     {

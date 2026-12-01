@@ -17,7 +17,7 @@ internal sealed record PullRequestMergeChoice(PrMergeMethod Method, bool DeleteB
 internal sealed record PullRequestDraft(string Title, string Body, bool Draft);
 
 /// <summary>
-/// The four states a pull request puts the row in, plus the two "we do not know" cases: no gh, or the read failed. The
+/// The four states a pull request puts the row in, plus the two "we do not know" cases: no platform, or the read failed. The
 /// distinction matters — <see cref="Unavailable"/> must not be drawn as "no pull request", because the menu then offers to
 /// create one that may already exist.
 /// </summary>
@@ -35,7 +35,7 @@ internal enum PullRequestPhase
     Merged,
     Closed,
 
-    /// <summary>gh is missing, not signed in, or the read failed; the local repository is unaffected.</summary>
+    /// <summary>The remote's platform has no adapter, its tool is missing or not signed in, or the read failed; the local repository is unaffected.</summary>
     Unavailable,
 }
 

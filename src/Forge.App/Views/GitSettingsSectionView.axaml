@@ -5,7 +5,7 @@
              x:Class="Forge.App.Views.GitSettingsSectionView"
              x:DataType="git:GitSettingsSectionViewModel">
   <!-- The `git` section body: pull strategy, network timeout, step commits and the review rows of wave W17b, the checks
-       wait timing, the review package limits and the gh path, each edited live on the preference it belongs to. This
+       wait timing, the review package limits and the hosting platform, each edited live on the preference it belongs to. This
        control is the section's view: SectionViewTemplate is matched before the app-level templates. -->
   <StackPanel Spacing="6">
     <Grid ColumnDefinitions="150,*" Margin="0,3">
@@ -180,20 +180,56 @@
     <TextBlock Classes="caption"
                TextWrapping="Wrap"
                Text="{Binding [git.settings.reviewHint], Source={x:Static loc:Loc.Instance}}" />
+    <!-- Hosting platform (App SPEC "托管平台绑定与设置"): the same rows and words on every platform; only the detail line and
+         the tool path's placeholder come from the adapter. Checked again each time the section is shown. -->
     <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
       <TextBlock Classes="label"
                  VerticalAlignment="Center"
-                 Text="{Binding [git.settings.ghPath], Source={x:Static loc:Loc.Instance}}" />
-      <TextBox Grid.Column="1"
-               MinWidth="260"
-               HorizontalAlignment="Left"
-               PlaceholderText="gh"
-               Text="{Binding GhPath, Mode=TwoWay}"
-               AutomationProperties.AutomationId="git-gh-path"
-               AutomationProperties.Name="{Binding [git.settings.ghPath], Source={x:Static loc:Loc.Instance}}" />
+                 Text="{Binding [git.settings.platform], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Grid.Column="1"
+                 VerticalAlignment="Center"
+                 TextWrapping="Wrap"
+                 Text="{Binding PlatformStatusText}"
+                 AutomationProperties.AutomationId="git-platform-status" />
     </Grid>
     <TextBlock Classes="caption"
                TextWrapping="Wrap"
-               Text="{Binding [git.settings.ghPathHint], Source={x:Static loc:Loc.Instance}}" />
+               IsVisible="{Binding HasPlatformDetail}"
+               Text="{Binding PlatformDetail}"
+               AutomationProperties.AutomationId="git-platform-detail" />
+    <Grid ColumnDefinitions="150,*" Margin="0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [git.settings.platformToolPath], Source={x:Static loc:Loc.Instance}}" />
+      <TextBox Grid.Column="1"
+               MinWidth="260"
+               HorizontalAlignment="Left"
+               PlaceholderText="{Binding PlatformToolPlaceholder}"
+               Text="{Binding PlatformToolPath, Mode=TwoWay}"
+               AutomationProperties.AutomationId="git-platform-tool-path"
+               AutomationProperties.Name="{Binding [git.settings.platformToolPath], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [git.settings.platformToolPathHint], Source={x:Static loc:Loc.Instance}}" />
+    <WrapPanel Orientation="Horizontal">
+      <Button Classes="outline"
+              Margin="0,0,6,0"
+              IsEnabled="{Binding CanCheckPlatform}"
+              Command="{Binding CheckPlatformCommand}"
+              Content="{Binding [git.settings.platformCheck], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="git-platform-check" />
+      <Button Classes="outline"
+              Margin="0,0,6,0"
+              IsVisible="{Binding CanSignIn}"
+              Command="{Binding SignInCommand}"
+              Content="{Binding [git.settings.platformSignIn], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="git-platform-sign-in" />
+      <Button Classes="outline"
+              IsVisible="{Binding HasSetupUrl}"
+              Command="{Binding OpenSetupPageCommand}"
+              Content="{Binding [git.settings.platformSetup], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="git-platform-setup" />
+    </WrapPanel>
   </StackPanel>
 </UserControl>

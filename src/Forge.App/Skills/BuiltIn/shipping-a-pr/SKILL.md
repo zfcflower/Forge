@@ -53,8 +53,8 @@ fix the cause and call again. Never retry a gate into passing and never work aro
   "no CI". Pending, queued and unknown are not results.
 - A failing check is a bug in your change until proven otherwise: read the failed job's log tail, reproduce it
   locally, fix the cause, publish, watch again. A rerun without reading the log is not a diagnosis.
-- The merge state and what each one means are in phase `checks`. Never report green while a check is pending or the
-  state is unknown.
+- The merge readiness and what each value means are in phase `checks`. Never report green while a check is pending or
+  the readiness is unknown.
 
 ## Publish, and the base moved
 
@@ -85,5 +85,5 @@ A CI failure or a review comment is not answered on the pull request. It goes ba
 
 ## Done
 
-When the checks are green, the merge state is clean, and the description is true: tell the user the pull request
+When the checks are green, the merge readiness is READY, and the description is true: tell the user the pull request
 URL and what remains (a human merge, a required review), then stop. The delivery ends here.

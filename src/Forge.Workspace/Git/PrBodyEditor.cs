@@ -17,9 +17,6 @@ public sealed record PrSectionEdit(string Heading, string Content);
 /// </summary>
 public sealed class PrBodyEditor(IPrPlatform platform)
 {
-    /// <summary>GitHub rejects a pull request body longer than this many characters.</summary>
-    public const int MaxBodyLength = 65536;
-
     private const int ShownCharacters = 4000;
 
     /// <summary>Replaces one <c>## heading</c> section of the current branch's pull request, leaving the rest of the body alone.</summary>
@@ -83,12 +80,12 @@ public sealed class PrBodyEditor(IPrPlatform platform)
 
         var number = first.Value.Number;
         var newBody = body ?? (section is null ? null : PrBodyRenderer.ReplaceSection(first.Value.Body, section.Heading, section.Content));
-        if (newBody is not null && newBody.Length > MaxBodyLength)
+        if (newBody is not null && newBody.Length > platform.MaxBodyLength)
         {
             return PrResult<PullRequestInfo>.Fail(
                 GitRemoteFailureKind.Other,
                 $"The new body is {newBody.Length.ToString(CultureInfo.InvariantCulture)} characters; the platform accepts at most " +
-                $"{MaxBodyLength.ToString(CultureInfo.InvariantCulture)}. Shorten it and call pr_edit again.");
+                $"{platform.MaxBodyLength.ToString(CultureInfo.InvariantCulture)}. Shorten it and call pr_edit again.");
         }
 
         // Read 2: immediately before the write, by number so a branch rename or a second pull request cannot confuse it.
@@ -118,12 +115,12 @@ public sealed class PrBodyEditor(IPrPlatform platform)
             {
                 newBody = PrBodyRenderer.ReplaceSection(current.Body, section.Heading, section.Content);
                 merged = true;
-                if (newBody.Length > MaxBodyLength)
+                if (newBody.Length > platform.MaxBodyLength)
                 {
                     return PrResult<PullRequestInfo>.Fail(
                         GitRemoteFailureKind.Other,
                         "The body changed on the platform while you were editing, and the section edit no longer fits the " +
-                        $"{MaxBodyLength.ToString(CultureInfo.InvariantCulture)} character limit on top of it. Nothing was written.");
+                        $"{platform.MaxBodyLength.ToString(CultureInfo.InvariantCulture)} character limit on top of it. Nothing was written.");
                 }
             }
         }

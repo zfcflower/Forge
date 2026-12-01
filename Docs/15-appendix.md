@@ -41,7 +41,7 @@
 | `pr_view` | PR | R | * | PR 概览 |
 | `pr_workflow` | PR | R | * | 六段 PR 流程文本 |
 | `pr_checks` | PR | R | * | 检查与判决 |
-| `pr_ci_log` | PR | R | * | 失败作业日志尾 |
+| `pr_ci_log` | PR | R | * | 失败检查的日志尾（参数 `log_ref`） |
 | `pr_comments` | PR | R | * | PR 评审线程 |
 | `review_comments` | PR | R | * | 本地行评审 |
 | `pr_create` | PR | W | * | 五道闸门后创建 PR |

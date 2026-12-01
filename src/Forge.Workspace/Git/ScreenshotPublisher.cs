@@ -7,14 +7,10 @@ namespace Forge.Workspace;
 /// Puts screenshots into the pull request description without ever adding them to the pull request's files. The PNG files become
 /// the root of an orphan commit (no parent: <c>hash-object -w</c>, <c>mktree</c>, <c>commit-tree</c>) that is pushed to
 /// <c>refs/heads/assets/&lt;branch slug&gt;</c> with a lease taken from a fresh <c>ls-remote</c>, so a previous run's assets are
-/// replaced but nobody else's push is overwritten unseen. The <c>## Screenshots</c> section then gets a table of
-/// <c>![](https://host/owner/repo/blob/&lt;sha&gt;/&lt;file&gt;?raw=true)</c> images pinned to that commit, written through
-/// <see cref="PrBodyEditor"/> (read, edit, re-read, write, read back, verify).
-/// <para>
-/// Owner, repository and host come from the push remote's address (https, ssh and scp-like forms), because
-/// <see cref="IPrPlatform"/> does not expose them. The links are GitHub's; any other address is refused with a clear message
-/// rather than guessed.
-/// </para>
+/// replaced but nobody else's push is overwritten unseen. The <c>## Screenshots</c> section then gets a table of images
+/// pinned to that commit (<see cref="IPrPlatform.GetFileUrl"/> builds each address from the push remote's address), written
+/// through <see cref="PrBodyEditor"/> (read, edit, re-read, write, read back, verify). An address the platform cannot build
+/// links for is refused with a clear message rather than guessed.
 /// </summary>
 public sealed class ScreenshotPublisher(GitCli git, IPrPlatform platform, GitToolSettings settings)
 {
@@ -25,6 +21,11 @@ public sealed class ScreenshotPublisher(GitCli git, IPrPlatform platform, GitToo
     public const string AssetsBranchPrefix = "assets/";
 
     private const int MaxSlugLength = 80;
+
+    /// <summary>A placeholder commit for asking whether links can be built at all (see <see cref="PublishAsync"/>).</summary>
+    private const string ProbeCommit = "0000000000000000000000000000000000000000";
+
+    private const string ProbeFile = "probe.png";
 
     private readonly GitCli git = git ?? throw new ArgumentNullException(nameof(git));
     private readonly IPrPlatform platform = platform ?? throw new ArgumentNullException(nameof(platform));
@@ -91,14 +92,16 @@ public sealed class ScreenshotPublisher(GitCli git, IPrPlatform platform, GitToo
 
         var remote = await git.ResolvePushRemoteAsync(worktree, branch, null, ct).ConfigureAwait(false);
         var address = await RemoteAddressAsync(worktree, remote, ct).ConfigureAwait(false);
-        var repository = GitHubRepository.Parse(address);
-        if (repository is null)
+
+        // The links name a commit that does not exist yet; whether the platform can build them for this address at all
+        // does not depend on which commit, so a placeholder answers it before anything is stored or pushed.
+        if (address is null || platform.GetFileUrl(address, ProbeCommit, ProbeFile) is null)
         {
             return Failed(
                 ScreenshotPublishStage.Remote,
                 address is null
                     ? $"Remote '{remote}' has no address, so the image links cannot be built."
-                    : $"Remote '{remote}' ({Redact(address)}) is not a GitHub address (https://host/owner/repo or git@host:owner/repo), so the image links cannot be built.");
+                    : $"Remote '{remote}' ({Redact(address)}) is not an address the hosting platform can build image links for, so the images were not published.");
         }
 
         var assetsBranch = AssetsBranchFor(branch);
@@ -131,7 +134,7 @@ public sealed class ScreenshotPublisher(GitCli git, IPrPlatform platform, GitToo
         var caption = baseLabel is null
             ? $"Images are stored on the branch `{assetsBranch}` and are not part of this pull request's files."
             : $"Before: `{baseLabel}`. After: `{branch}`. Images are stored on the branch `{assetsBranch}` and are not part of this pull request's files.";
-        var markdown = ScreenshotMarkdown.Render(pairs, repository, commit, caption);
+        var markdown = ScreenshotMarkdown.Render(pairs, file => platform.GetFileUrl(address, commit, file)!, caption);
 
         var edit = await new PrBodyEditor(platform).ReplaceSectionAsync(worktree, SectionHeading, markdown, ct).ConfigureAwait(false);
         if (!edit.Success)
@@ -249,14 +252,14 @@ public sealed class ScreenshotPublisher(GitCli git, IPrPlatform platform, GitToo
 public static class ScreenshotMarkdown
 {
     /// <summary>
-    /// A table with one row per screen (<c>Screen | Before | After</c>), each cell an image link pinned to <paramref name="commit"/>;
-    /// a side without an image says so in italics. <paramref name="caption"/>, when given, follows the table as a plain paragraph.
+    /// A table with one row per screen (<c>Screen | Before | After</c>), each cell an image whose address
+    /// <paramref name="imageUrl"/> builds from the stored file name; a side without an image says so in italics.
+    /// <paramref name="caption"/>, when given, follows the table as a plain paragraph.
     /// </summary>
-    public static string Render(IReadOnlyList<ScreenshotPair> pairs, GitHubRepository repository, string commit, string? caption = null)
+    public static string Render(IReadOnlyList<ScreenshotPair> pairs, Func<string, string> imageUrl, string? caption = null)
     {
         ArgumentNullException.ThrowIfNull(pairs);
-        ArgumentNullException.ThrowIfNull(repository);
-        ArgumentException.ThrowIfNullOrWhiteSpace(commit);
+        ArgumentNullException.ThrowIfNull(imageUrl);
 
         var text = new StringBuilder(256 + pairs.Count * 320);
         text.Append("| Screen | Before | After |\n| --- | --- | --- |\n");
@@ -265,7 +268,7 @@ public static class ScreenshotMarkdown
             text.Append("| ").Append(pair.Name).Append(" | ");
             if (pair.HasBefore)
             {
-                text.Append("![").Append(pair.Name).Append(" before](").Append(repository.RawImageUrl(commit, pair.BeforeFileName)).Append(')');
+                text.Append("![").Append(pair.Name).Append(" before](").Append(imageUrl(pair.BeforeFileName)).Append(')');
             }
             else
             {
@@ -275,7 +278,7 @@ public static class ScreenshotMarkdown
             text.Append(" | ");
             if (pair.HasAfter)
             {
-                text.Append("![").Append(pair.Name).Append(" after](").Append(repository.RawImageUrl(commit, pair.AfterFileName)).Append(')');
+                text.Append("![").Append(pair.Name).Append(" after](").Append(imageUrl(pair.AfterFileName)).Append(')');
             }
             else
             {

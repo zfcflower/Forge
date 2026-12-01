@@ -353,7 +353,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>False for a general-area session: its folder lives inside the shared General repository, so git tools would show every general session's changes at once.</summary>
     private bool gitToolsOn = true;
 
-    /// <summary>True when the session's repository has a remote; the PR tools are only offered then. Re-decided when FORGE's pairing action reports a remote (<see cref="remoteAdded"/>); a remote added from outside is not noticed.</summary>
+    /// <summary>True when the primary remote of the session's repository is bound to a hosting platform adapter; the PR tools are only offered then. Re-decided when FORGE's pairing action reports a remote (<see cref="remoteAdded"/>); a remote added from outside is not noticed.</summary>
     private bool pullRequestToolsOn;
 
     /// <summary>Set by <see cref="RepositoryRemotes.Added"/> for this session's repository; consumed at the next turn boundary.</summary>
@@ -1953,10 +1953,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// Whether the working directory's repository has a remote, read straight from the git config (no git process). A
-    /// directory without a repository has no remote.
+    /// Whether the working directory's repository has a remote whose hosting platform has an adapter, read straight from the
+    /// git config (no git process): the PR tools are offered only then. A remote on another platform would get tools that
+    /// can only fail; whether the platform is signed in is not asked here, because a tool that stays is how the agent learns
+    /// what to fix.
     /// </summary>
-    private bool ProbeRemote() => RepositoryRemotes.HasRemote(Session.WorkspacePath);
+    private bool ProbeRemote() => PrPlatformBinding.IsBound(RepositoryRemotes.PrimaryRemoteUrl(Session.WorkspacePath));
 
     /// <summary>
     /// FORGE's pairing action added a remote to a repository (the event is keyed by the repository's git config): when it is

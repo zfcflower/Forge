@@ -22,33 +22,6 @@ public sealed class ReviewCommentReplyTests : IDisposable
         return (await reviews.MarkSentAsync([comment.Id])).Single();
     }
 
-    private sealed class NoPlatform : IPrPlatform
-    {
-        public string Name => "none";
-
-        public Task<PrPlatformAvailability> GetAvailabilityAsync(string workingDirectory, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PullRequestInfo>> ViewPullRequestAsync(string workingDirectory, string? selector = null, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrChecksSnapshot>> GetChecksAsync(string workingDirectory, int number, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrMergeState>> GetMergeStateAsync(string workingDirectory, int number, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrText>> GetFailedJobLogAsync(string workingDirectory, long? runId, long jobId, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<IReadOnlyList<PrReviewThread>>> GetReviewThreadsAsync(string workingDirectory, int number, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrText>> GetPullRequestDiffAsync(string workingDirectory, int number, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrReviewComment>> ReplyToReviewThreadAsync(string workingDirectory, string threadId, string body, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrReference>> CreatePullRequestAsync(string workingDirectory, string title, string body, string baseBranch, string headBranch, bool draft = false, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrReference>> EditPullRequestAsync(string workingDirectory, int number, string? title = null, string? body = null, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<PrResult<PrThreadResolution>> ResolveReviewThreadAsync(string workingDirectory, string threadId, CancellationToken ct = default) => throw new NotSupportedException();
-    }
-
     private static Task<ToolResult> Resolve(PrCommentTools tools, string json) =>
         tools.ReviewResolve!.InvokeAsync(new ToolCall("c", "review_comment_resolve", json), new ToolContext("s1", Workspace), CancellationToken.None).AsTask();
 
@@ -57,7 +30,7 @@ public sealed class ReviewCommentReplyTests : IDisposable
     {
         var reviews = new ReviewStore(dir);
         var comment = await AddSent(reviews);
-        var tools = new PrCommentTools(new GitCli(), new NoPlatform(), new GitToolSettings(), new PrReplyLedger(), reviews);
+        var tools = new PrCommentTools(new GitCli(), new FakePrPlatform(), new GitToolSettings(), new PrReplyLedger(), reviews);
 
         var asked = await Resolve(tools, $$"""{"id":{{comment.Id}},"verdict":"clarify","note":"Which caller?"}""");
         Assert.False(asked.IsError, asked.Content);
@@ -79,7 +52,7 @@ public sealed class ReviewCommentReplyTests : IDisposable
     {
         var reviews = new ReviewStore(dir);
         var comment = await AddSent(reviews);
-        var tools = new PrCommentTools(new GitCli(), new NoPlatform(), new GitToolSettings(), new PrReplyLedger(), reviews);
+        var tools = new PrCommentTools(new GitCli(), new FakePrPlatform(), new GitToolSettings(), new PrReplyLedger(), reviews);
 
         Assert.True((await Resolve(tools, $$"""{"id":{{comment.Id}},"verdict":"clarify"}""")).IsError);
 
