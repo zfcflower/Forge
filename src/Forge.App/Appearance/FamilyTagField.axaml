@@ -3,6 +3,7 @@
              xmlns:appearance="using:Forge.App.Appearance"
              xmlns:loc="using:Forge.App.Localization"
              xmlns:wc="using:Forge.App.Workbench.Controls"
+             xmlns:views="using:Forge.App.Views"
              x:Class="Forge.App.Appearance.FamilyTagField"
              x:DataType="appearance:FontGroupViewModel">
   <UserControl.Styles>
@@ -73,6 +74,7 @@
       <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Button.tag-remove:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
 
@@ -99,42 +101,8 @@
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxDropDownGlyphForegroundFocused}" />
     </Style>
 
-    <!-- The picker wears the one popup card of the app (Controls.axaml: FlyoutPresenter, MenuFlyoutPresenter, ToolTip): the card
-         surface, the 1 px grey border and the button radius. Fluent's ComboBox drop-down keys are not the contract - they are
-         the surface of one framework template, and a picker of our own has to read like every other flyout here. -->
-    <Style Selector="Border.font-pop">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-      <Setter Property="Padding" Value="4" />
-      <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
-    </Style>
-    <Style Selector="TextBox.font-search">
-      <Setter Property="Margin" Value="0,0,0,6" />
-      <Setter Property="MinHeight" Value="28" />
-    </Style>
-    <Style Selector="Button.font-row">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="8,0" />
-      <Setter Property="Height" Value="28" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.font-row /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    </Style>
-    <Style Selector="Button.font-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <!-- A full chain greys the rows the way a disabled control reads, so "cannot add" is visible before the click. -->
-    <Style Selector="Button.font-row:disabled">
-      <Setter Property="Opacity" Value="0.45" />
-    </Style>
+    <!-- The picker draws the menu card itself because a native Popup has no FlyoutPresenter to inherit one from: `menu-card`
+         is that one card (Resources/MenuStyles), and its rows are the standard menu row. -->
     <Style Selector="Border.font-order">
       <Setter Property="Width" Value="16" />
       <Setter Property="Height" Value="16" />
@@ -211,11 +179,11 @@
            IsLightDismissEnabled="True"
            Opened="OnPickerOpened"
            Closed="OnPickerClosed">
-      <Border Classes="font-pop" Width="420">
+      <Border Classes="menu-card" Width="420">
         <DockPanel>
           <TextBox x:Name="Search"
                    DockPanel.Dock="Top"
-                   Classes="font-search"
+                   Classes="menu-search"
                    PlaceholderText="{Binding SearchHint}"
                    Text="{Binding Filter, Mode=TwoWay}"
                    KeyDown="OnSearchKeyDown"
@@ -223,31 +191,27 @@
                    AutomationProperties.Name="{Binding SearchHint}" />
 
           <TextBlock DockPanel.Dock="Bottom"
-                     Classes="caption"
-                     Margin="4,6,4,2"
-                     TextWrapping="Wrap"
+                     Classes="menu-note"
                      Text="{Binding PickerHint}" />
           <TextBlock DockPanel.Dock="Bottom"
-                     Classes="caption"
-                     Margin="4,6,4,2"
+                     Classes="menu-note"
                      IsVisible="{Binding ShowsLoading}"
                      Text="{Binding [appearance.family.loading], Source={x:Static loc:Loc.Instance}}" />
           <TextBlock DockPanel.Dock="Bottom"
-                     Classes="caption"
-                     Margin="4,6,4,2"
+                     Classes="menu-note"
                      IsVisible="{Binding ShowsNoMatch}"
                      Text="{Binding [appearance.family.noMatch], Source={x:Static loc:Loc.Instance}}" />
 
-          <ScrollViewer MaxHeight="248" HorizontalScrollBarVisibility="Disabled">
+          <ScrollViewer Classes="menu-body">
             <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding CanAdd}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="appearance:FontFamilyItem">
-                  <Button Classes="font-row"
-                          Click="OnPickFamily"
+                  <views:MenuRow Click="OnPickFamily"
                           AutomationProperties.AutomationId="appearance-family-option"
                           AutomationProperties.Name="{Binding Name}">
                     <Grid ColumnDefinitions="*,Auto">
                       <TextBlock Grid.Column="0"
+                                 Classes="menu-label"
                                  Text="{Binding Name}"
                                  FontFamily="{Binding Font}"
                                  VerticalAlignment="Center"
@@ -256,7 +220,7 @@
                         <TextBlock Text="{Binding Order}" />
                       </Border>
                     </Grid>
-                  </Button>
+                  </views:MenuRow>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>

@@ -47,10 +47,29 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
 
     private static readonly char[] TimeSeparators = [',', ';', ' '];
 
+    /// <summary>The hourly trigger's bounds, and the one source of them: the two number fields take them as
+    /// <c>Minimum</c>/<c>Maximum</c> and <see cref="TryBuild"/> re-checks against them, so the field's range and the saved
+    /// value can never disagree (Forge.Abstractions/Automations.cs states the same 1-12 / 0-59 for the wire shape).</summary>
+    public const int MinIntervalHours = 1;
+    public const int MaxIntervalHours = 12;
+    public const int MinMinute = 0;
+    public const int MaxMinute = 59;
+
+    /// <summary>The same four bounds in the type a number field takes them in (<c>Minimum</c>/<c>Maximum</c> are
+    /// <c>decimal</c>). Spelled out rather than handing the view the domain's <c>int</c>, which would leave the widening to
+    /// the XAML layer.</summary>
+    public static decimal MinIntervalHoursBound => MinIntervalHours;
+
+    public static decimal MaxIntervalHoursBound => MaxIntervalHours;
+
+    public static decimal MinMinuteBound => MinMinute;
+
+    public static decimal MaxMinuteBound => MaxMinute;
+
     private readonly Action changed;
     private AutomationTriggerKind kind;
-    private string intervalText = "1";
-    private string minuteText = "0";
+    private decimal? interval = MinIntervalHours;
+    private decimal? minute = MinMinute;
     private string timesText = "09:00";
     private string cronText = string.Empty;
 
@@ -62,8 +81,8 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
         kind = source?.Kind ?? AutomationTriggerKind.Daily;
         if (source is not null)
         {
-            intervalText = source.IntervalHours.ToString(CultureInfo.InvariantCulture);
-            minuteText = source.Minute.ToString(CultureInfo.InvariantCulture);
+            interval = source.IntervalHours;
+            minute = source.Minute;
             timesText = string.Join(", ", source.Times.Select(AutomationText.Time));
             cronText = source.Cron ?? string.Empty;
         }
@@ -129,24 +148,26 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
 
     public bool IsCron => kind == AutomationTriggerKind.Cron;
 
-    public string IntervalText
+    /// <summary>Every how many hours, for the hourly kind. A number field: <c>null</c> is an empty box, which cannot be saved.</summary>
+    public decimal? Interval
     {
-        get => intervalText;
+        get => interval;
         set
         {
-            if (Set(ref intervalText, value ?? string.Empty))
+            if (Set(ref interval, IntegerField.Of(value)))
             {
                 changed();
             }
         }
     }
 
-    public string MinuteText
+    /// <summary>The minute past the hour, for the hourly kind; empty cannot be saved.</summary>
+    public decimal? Minute
     {
-        get => minuteText;
+        get => minute;
         set
         {
-            if (Set(ref minuteText, value ?? string.Empty))
+            if (Set(ref minute, IntegerField.Of(value)))
             {
                 changed();
             }
@@ -184,17 +205,20 @@ internal sealed class AutomationTriggerEditorViewModel : NotifyingObject
         switch (kind)
         {
             case AutomationTriggerKind.Hourly:
-                if (!TryInt(IntervalText, 1, 12, out var interval))
+                // A number field's range is the control's (Minimum/Maximum), so what is left to decide here is only whether
+                // the box has a number at all - and the range check keeps the value correct even if a caller ever builds this
+                // row without the two bounds.
+                if (Interval is not { } intervalHours || intervalHours is < MinIntervalHours or > MaxIntervalHours)
                 {
                     return (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorInterval]);
                 }
 
-                if (!TryInt(MinuteText, 0, 59, out var minute))
+                if (Minute is not { } minuteOfHour || minuteOfHour is < MinMinute or > MaxMinute)
                 {
                     return (null, loc[AutomationSettingsStrings.Keys.AutomationsSettingsErrorMinute]);
                 }
 
-                return (new AutomationTrigger(kind) { IntervalHours = interval, Minute = minute }, null);
+                return (new AutomationTrigger(kind) { IntervalHours = (int)intervalHours, Minute = (int)minuteOfHour }, null);
 
             case AutomationTriggerKind.Daily:
             case AutomationTriggerKind.Weekly:

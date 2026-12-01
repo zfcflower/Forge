@@ -2,10 +2,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wc="using:Forge.App.Workbench.Controls">
 
-  <!-- The composer's chips and the rows of the pickers that open from them (agent, model, orchestration). Shared by the toolbar
-       and the suggestion list, so they live here instead of in either view. The chip and the composer's icon buttons wear the
-       light, borderless tier: one grey fill at rest, two deeper ones under the pointer, so a chip reads as a button without
-       drawing a second outline inside the card's own. -->
+  <!-- The composer's chips and the model picker's own content. Shared by the toolbar and the suggestion list, so they live here
+       instead of in either view. The menu card, its rows and their states are the app-wide menu sheet's (Resources/MenuStyles);
+       this file only shapes what sits inside a row. The chip and the composer's icon buttons wear the light, borderless tier:
+       one grey fill at rest, two deeper ones under the pointer, so a chip reads as a button without drawing a second outline
+       inside the card's own. -->
     <Style Selector="Button.composer-chip">
       <Setter Property="MinHeight" Value="24" />
       <Setter Property="Padding" Value="7,2" />
@@ -67,10 +68,8 @@
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.composer-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <Style Selector="Button.composer-row.selected /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
     </Style>
     <Style Selector="Button.composer-mini">
       <Setter Property="MinWidth" Value="20" />
@@ -78,32 +77,12 @@
       <Setter Property="Padding" Value="4" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
-    <!-- The picker rows (PickerRow): a plain decorator, so a popup that attaches dozens of them stays cheap. The transparent
-         fill is what makes the row hit-testable; it lives here rather than in the control, because a local value would
-         outrank the `:pointerover` fill below and no picker row would ever highlight. -->
-    <Style Selector="Border.picker-row">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="Padding" Value="8,6" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    </Style>
-    <!-- One hover fill for every row of every flyout menu (model rows, provider groups, the agent and orchestration
-         pickers): `SurfaceHoverBrush`, the one tint a menu row takes under the pointer. -->
-    <Style Selector="Border.picker-row:pointerover">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <Style Selector="Border.picker-row:focus-visible">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <Style Selector="Border.picker-row.pin">
-      <Setter Property="Padding" Value="6,5" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
 
-    <!-- Rows of the model picker: the pinned caption, one header per provider and the models under it. A model row carries
-         the list's one light rule at its bottom - a rectangle inset to the name's edge (26 px = the row padding + the check
-         column), not a border, because a border cannot start mid-row. Hovering paints the whole row, pin included, so the
-         hit target and the highlight are the same rectangle. -->
+    <!-- Rows of the model picker: the card and the rows come from Resources/MenuStyles, so what is left here is the one thing
+         the list owns apart from the standard row - the light rule under a model, drawn as a rectangle inset to the name's
+         edge (26 px = the row padding + the check column), not a border, because a border cannot start mid-row. Hovering
+         paints the whole row, pin included (`Border.model-row` is the wrapper around both), so the hit target and the
+         highlight are the same rectangle. -->
     <Style Selector="Border.model-row:pointerover">
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
@@ -112,54 +91,6 @@
       <Setter Property="Height" Value="1" />
       <Setter Property="VerticalAlignment" Value="Bottom" />
       <Setter Property="Margin" Value="26,0,0,0" />
-    </Style>
-    <!-- The model id itself: the body size, the same as the provider headers above it and as the composer that named the model. -->
-    <Style Selector="TextBlock.model-name">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    </Style>
-    <!-- The provider header is a band: the same grey as a panel's scope row, at the body size, with 2 px more headroom than a
-         model row on each side - the group names the block below it instead of looking like one more entry. Declared after
-         the generic row hover, so its band and the hover tint above it need their own, later rules. -->
-    <Style Selector="Border.picker-row.model-group">
-      <Setter Property="Padding" Value="8,8" />
-      <Setter Property="CornerRadius" Value="0" />
-      <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
-      <!-- 1 px of card below each band: collapsed groups would otherwise touch and read as one grey block. -->
-      <Setter Property="Margin" Value="0,0,0,1" />
-    </Style>
-    <Style Selector="Border.picker-row.model-group:pointerover">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <Style Selector="Border.picker-row.model-group:focus-visible">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <Style Selector="TextBlock.model-group-name">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="FontWeight" Value="Medium" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-    </Style>
-    <!-- The pinned section is a caption, not a group to open: no chevron, no count - but at body size and bold, so the
-         word that names the block reads on its own instead of hiding under the provider headers. -->
-    <Style Selector="Border.picker-row.model-group.section">
-      <Setter Property="Padding" Value="8,4" />
-      <Setter Property="Cursor" Value="Arrow" />
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Border.picker-row.model-group.section:pointerover">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
-    <Style Selector="Border.picker-row.model-group.section TextBlock.model-group-name">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="FontWeight" Value="Bold" />
-      <Setter Property="LetterSpacing" Value="0.6" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    </Style>
-    <!-- The price line under the model id: one size with the id above it (the body size), quieter only through its colour. -->
-    <Style Selector="TextBlock.model-price">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="TextWrapping" Value="NoWrap" />
     </Style>
     <!-- The pin: hollow while the model is not pinned, filled while it is. Icons rather than glyphs, like every other mark in the
          app; the state is told twice, by shape and by colour. -->
@@ -274,6 +205,7 @@
       <Setter Property="Padding" Value="8,3" />
     </Style>
     <Style Selector="Button.composer-row.outlined:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
     </Style>
@@ -290,19 +222,10 @@
       <Setter Property="MinHeight" Value="26" />
       <Setter Property="Padding" Value="8,3" />
     </Style>
-    <!-- The Chat History flyout: one block per round - the user's message, then the answer it got. The block's two lines are
-         the fill target (one message, one answer), so that button is bare chrome and takes no hover fill of its own: a tint
-         under the words would read as selection, and the two icon buttons beside them are separate targets with their own. -->
-    <Style Selector="Border.composer-history-row">
-      <Setter Property="Padding" Value="4,3" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <!-- The row is the hover surface: the whole row - message, answer, age and the two actions - lights up together, because the
-         whole row is what the pointer is on. The text block inside paints nothing of its own, so the tint is never doubled. -->
-    <Style Selector="Border.composer-history-row:pointerover">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    </Style>
+    <!-- The Chat History flyout: one block per round - the user's message, then the answer it got. The row itself is the
+         standard menu row (Resources/MenuStyles) and is the hover surface, so the block's own button is bare chrome and takes
+         no fill of its own: a tint under the words would read as selection, and the two icon buttons beside them are separate
+         targets with their own. -->
     <Style Selector="Button.composer-history-block">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -317,9 +240,11 @@
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.composer-history-block:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Button.composer-history-block:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="Transparent" />
     </Style>
     <!-- The block's two lines: the user's own words in the body ink on one line (the whole message is its tooltip), the
@@ -334,7 +259,8 @@
       <Setter Property="MaxLines" Value="1" />
     </Style>
     <Style Selector="TextBlock.composer-history-text.agent">
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
       <Setter Property="MaxLines" Value="2" />
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="MaxWidth" Value="240" />
@@ -372,6 +298,7 @@
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
     <Style Selector="Button.composer-history-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
       <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
     </Style>
 </Styles>

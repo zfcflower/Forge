@@ -86,19 +86,19 @@ public sealed class ComposerBarStyleTests : IDisposable
     });
 
     [Fact]
-    public Task The_composer_field_and_the_model_picker_rows_are_the_body_size() => SharedUi.RunAsync(async () =>
+    public Task The_composer_field_and_the_menu_rows_use_the_two_type_steps() => SharedUi.RunAsync(async () =>
     {
         var session = await SessionAsync();
         var view = new SessionView { DataContext = session };
-        // A model picker's row label: the class is what the picker's rows wear, so its resolved size is the row's size.
-        var modelName = new Avalonia.Controls.TextBlock { Classes = { "model-name" }, Text = "provider/model" };
-        // The price line under it: the same size, quieter only through its ink.
-        var modelPrice = new Avalonia.Controls.TextBlock { Classes = { "model-price" }, Text = "$1 / $2" };
+        // A menu row's label and the remark under it: the menu sheet's two steps (Resources/MenuStyles), which is what the
+        // model picker's rows now wear - the picker no longer owns a type scale of its own.
+        var rowLabel = new Avalonia.Controls.TextBlock { Classes = { "menu-label" }, Text = "provider/model" };
+        var rowHint = new Avalonia.Controls.TextBlock { Classes = { "menu-hint" }, Text = "$1 / $2" };
         var window = new Window
         {
             Width = 900,
             Height = 640,
-            Content = new Panel { Children = { view, modelName, modelPrice } },
+            Content = new Panel { Children = { view, rowLabel, rowHint } },
         };
         window.Show();
         SharedUi.Settle(window);
@@ -106,9 +106,12 @@ public sealed class ComposerBarStyleTests : IDisposable
         var input = view.GetVisualDescendants().OfType<TextBox>()
             .Single(box => AutomationProperties.GetAutomationId(box) == "session-input");
         var body = Assert.IsType<double>(Resource(input, "FontSizeBase"));
+        var small = Assert.IsType<double>(Resource(input, "FontSizeSm"));
         Assert.Equal(body, input.FontSize);
-        Assert.Equal(body, modelName.FontSize);
-        Assert.Equal(body, modelPrice.FontSize);
+        Assert.Equal(body, rowLabel.FontSize);
+        Assert.Equal(small, rowHint.FontSize);
+        // The remark is quieter through its ink as well, not only through its size.
+        Assert.Same(Resource(input, "TextMutedBrush"), rowHint.Foreground);
 
         session.Dispose();
         window.Close();

@@ -1,7 +1,6 @@
 ---
 id: forge-approval
 type: module-design
-status: draft
 title: Forge.Approval
 parent: forge-architecture
 ---

@@ -16,8 +16,7 @@
         WindowStartupLocation="CenterScreen"
         WindowDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="-1"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        ExtendClientAreaTitleBarHeightHint="-1">
   <Window.Styles>
     <Style Selector="TextBlock">
       <Setter Property="VerticalAlignment" Value="Center"/>
@@ -27,19 +26,14 @@
   <!-- Window key bindings are built in code by KeymapApplier from the keymap catalog and the stored overrides, so a
        rebind applies without touching this file. -->
 
-  <Grid RowDefinitions="Auto,*">
-
-    <!-- Window top: the same chrome colour as every panel title bar below it, so the whole top edge of the window reads
-    as one surface. The caption buttons are drawn here because the client area extends into the title bar. -->
-    <Border x:Name="TitleBar"
-            Grid.Row="0"
-            Height="40"
-            PointerPressed="OnTitleBarPointerPressed"
-            Background="{DynamicResource PanelTitleBarBrush}"
-            BorderBrush="{DynamicResource BorderBrush}"
-            BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="Auto,*" Margin="12,0,8,0">
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+  <!-- The window is the shell: its 40 px title row carries the brand lockup on the left and the app's own tools on the
+       right, the shell draws the caption buttons and owns the drag rule. The body is the workbench canvas, edge to edge. -->
+  <wc:WindowShell Frame="Window"
+                  CanMinimize="True"
+                  CanMaximize="True"
+                  BodyBleed="True">
+    <wc:WindowShell.HeaderLeading>
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <!-- The title row carries the logo lockup only: the project tree on the left already shows the open session
           and its branch, so repeating them here was redundant. The wordmark is the product's own name, so it is
           not translated. -->
@@ -106,19 +100,17 @@
             </StackPanel>
           </Button>
         </StackPanel>
+    </wc:WindowShell.HeaderLeading>
 
-        <!-- The right side is one cluster: search, prompt reload, plan, the terminal, settings, then the caption buttons.
-        One box (30x26) and one gap (2 px) for all of them - a row of icons is spaced evenly or it reads as two rows; the
-        same rule covers the settings window's title row (SPEC, 控件形态「一行里的图标按钮是一个簇」). The search button opens
-        the palette (disabled until wave W3). -->
-        <StackPanel Grid.Column="1"
-                    Orientation="Horizontal"
+    <!-- The right side is one cluster: search, prompt reload, plan, the terminal, settings, then the shell's caption buttons.
+    One box (30x26) and one gap (2 px) for all of them - a row of icons is spaced evenly or it reads as two rows; the same
+    rule covers every other title row (SPEC, 控件形态「一行里的图标按钮是一个簇」). -->
+    <wc:WindowShell.HeaderActions>
+        <StackPanel Orientation="Horizontal"
                     Spacing="2"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center">
-          <Button Classes="ghost icon"
-                  Width="30"
-                  Height="26"
+          <Button Classes="ghost icon title-box"
                   Command="{Binding OpenPaletteCommand}"
                   ToolTip.Tip="{Binding [shell.searchPlaceholder], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.Name="{Binding [shell.search], Source={x:Static loc:Loc.Instance}}"
@@ -132,9 +124,7 @@
                on disk reaches it only through this button (a hot reload; the prompt cache is lost once). The dot says a
                watched file changed after the session's snapshot. Reload or open a new session: the user's call. -->
           <Button x:Name="PromptReloadButton"
-                  Classes="ghost icon"
-                  Width="30"
-                  Height="26"
+                  Classes="ghost icon title-box"
                   Command="{Binding HotReloadPromptsCommand}"
                   ToolTip.Tip="{Binding [session.prompts.reloadTip], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.AutomationId="prompts-reload"
@@ -155,9 +145,7 @@
           </Button>
           <!-- The plan panel of the active session: one click opens the plan summary, the steps and the revision
                history, and a second click closes it again. Disabled while no session is open, because there is no plan. -->
-          <Button Classes="ghost icon"
-                  Width="30"
-                  Height="26"
+          <Button Classes="ghost icon title-box"
                   Command="{Binding OpenPlanCommand}"
                   ToolTip.Tip="{Binding [plan.tooltip], Source={x:Static loc:Loc.Instance}}"
                   AutomationProperties.AutomationId="plan-open"
@@ -180,18 +168,14 @@
           </Button>
           <!-- Terminal and settings are actions too, so they sit in the same cluster; only the caption buttons change glyph
           size (13 / 12), never their box. -->
-          <Button Classes="ghost icon"
-                  Width="30"
-                  Height="26"
+          <Button Classes="ghost icon title-box"
                   Command="{Binding NewTerminalCommand}"
                   AutomationProperties.AutomationId="terminal-open"
                   AutomationProperties.Name="{Binding TerminalButtonText}"
                   ToolTip.Tip="{Binding TerminalButtonText}">
             <wc:FluentIcon Data="{StaticResource IconTerminal}" Width="15" Height="15" />
           </Button>
-          <Button Classes="ghost icon"
-                  Width="30"
-                  Height="26"
+          <Button Classes="ghost icon title-box"
                   Command="{Binding ToggleSettingsCommand}"
                   AutomationProperties.AutomationId="open-settings" AutomationProperties.Name="{Binding [shell.settings], Source={x:Static loc:Loc.Instance}}"
                   ToolTip.Tip="{Binding [shell.settings], Source={x:Static loc:Loc.Instance}}">
@@ -205,49 +189,24 @@
                   VerticalAlignment="Center"
                   Background="{DynamicResource BorderBrush}"
                   AutomationProperties.AutomationId="window-controls-separator" />
-          <Button x:Name="MinimizeButton"
-                  Classes="ghost icon"
-                  Width="30"
-                  Height="26"
-                  Click="OnMinimizeClick"
-                  AutomationProperties.AutomationId="window-minimize" AutomationProperties.Name="{Binding [window.minimize], Source={x:Static loc:Loc.Instance}}"
-                  ToolTip.Tip="{Binding [window.minimize], Source={x:Static loc:Loc.Instance}}">
-            <wc:FluentIcon Data="{StaticResource IconMinimize}" Width="13" Height="13" />
-          </Button>
-          <Button x:Name="MaximizeButton"
-                  Classes="ghost icon"
-                  Width="30"
-                  Height="26"
-                  Click="OnMaximizeClick"
-                  AutomationProperties.AutomationId="window-maximize">
-            <wc:FluentIcon x:Name="MaximizeIcon" Data="{StaticResource IconMaximize}" Width="13" Height="13" />
-          </Button>
-          <Button x:Name="CloseButton"
-                  Classes="ghost icon"
-                  Width="30"
-                  Height="26"
-                  Click="OnCloseClick"
-                  AutomationProperties.AutomationId="window-close" AutomationProperties.Name="{Binding [window.closeWindow], Source={x:Static loc:Loc.Instance}}"
-                  ToolTip.Tip="{Binding [window.close], Source={x:Static loc:Loc.Instance}}">
-            <wc:FluentIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
-          </Button>
         </StackPanel>
-      </Grid>
-    </Border>
+    </wc:WindowShell.HeaderActions>
 
-    <!-- Workbench: project | main | inspector, rendered from the layout model -->
-    <wb:WorkbenchHost Grid.Row="1" Layout="{Binding Workbench}" />
+    <!-- Workbench: project | main | inspector, rendered from the layout model, with the window's overlays stacked on it. -->
+    <wc:WindowShell.Body>
+      <Grid>
+    <wb:WorkbenchHost Layout="{Binding Workbench}" />
 
     <!-- Approval queue: the non-modal panel in the bottom-right corner. It resolves the shell's approval services from
     its own constructor, so the root view model does not have to carry it. -->
     <!-- Window overlays: each draws the template of its view model (App.axaml) and is empty while the property is null. -->
-    <ContentControl Grid.Row="1" Content="{Binding Checks}" />
-    <ContentControl Grid.Row="1" Content="{Binding Comments}" />
-    <ContentControl Grid.Row="1" Content="{Binding Plan}" />
-    <ContentControl Grid.Row="1" Content="{Binding Inspector}" />
-    <ContentControl Grid.Row="1" Content="{Binding Onboarding}" />
+    <ContentControl Content="{Binding Checks}" />
+    <ContentControl Content="{Binding Comments}" />
+    <ContentControl Content="{Binding Plan}" />
+    <ContentControl Content="{Binding Inspector}" />
+    <ContentControl Content="{Binding Onboarding}" />
 
-    <ap:ApprovalQueueOverlay Grid.Row="1" />
+    <ap:ApprovalQueueOverlay />
 
     <!-- The app status bar is gone: the extension host's state lives in the title row (dot plus tooltip), ahead/behind and
     the CI marker moved into the session composer's strip, the project path into that strip's project button, and the
@@ -256,10 +215,13 @@
     <!-- In-window toasts: the last child of the root grid, so they draw above the workbench. It sits in the workbench row
     (below the 40 px title bar) so a toast never covers the title. The overlay resolves the shell's NotificationCenter from
     its own constructor, and it takes no pointer: the cards are display only. -->
-    <views:NotificationOverlay Grid.Row="1" />
+    <views:NotificationOverlay />
 
-    <!-- The palette's overlay is the last child of the grid, so its scrim dims the workbench, the approvals and the toasts
-         alike: opening it puts the whole window behind one card. The other four overlays keep their order above. -->
-    <ContentControl Grid.Row="1" Content="{Binding Palette}" />
-  </Grid>
+    <!-- The palette's overlay is the last child of the grid, so its transparent hit layer takes every click the workbench,
+         the approvals and the toasts would otherwise get: opening it puts the whole window behind one card without dimming
+         it. The other four overlays keep their order above. -->
+    <ContentControl Content="{Binding Palette}" />
+      </Grid>
+    </wc:WindowShell.Body>
+  </wc:WindowShell>
 </Window>

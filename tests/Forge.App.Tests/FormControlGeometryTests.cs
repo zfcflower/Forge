@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.VisualTree;
@@ -97,6 +98,56 @@ public sealed class FormControlGeometryTests
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// One geometry means the height is 28 whatever sits beside the field. `MinHeight` alone is not that promise: a field's
+    /// default <c>VerticalAlignment</c> is <c>Stretch</c>, so the moment a row also holds something taller than a field - the
+    /// 32 px button tier, most often - a `Grid` row grows to 32 and the box grows with it. That is exactly how the model
+    /// catalogue's URL box and the default-context-window box ended up standing taller than every field around them while
+    /// every attribute in the view stayed legal.
+    /// </summary>
+    [Fact]
+    public Task A_field_is_28_high_even_beside_a_taller_sibling() => SharedUi.RunAsync(() =>
+    {
+        Control Row(Control field) => new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Children =
+            {
+                field,
+                new Button { Content = "x", Classes = { "ghost" }, [Grid.ColumnProperty] = 1 },
+            },
+        };
+
+        // A horizontal StackPanel arranges its children at their own height, so it is the other container type a field can land
+        // in beside a taller sibling - and the one where `VerticalAlignment` cannot help, because nothing is stretched.
+        Control Inline(Control field) => new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { field, new Button { Content = "x", Classes = { "ghost" } } },
+        };
+
+        var box = new TextBox { Text = "x" };
+        var combo = new ComboBox { ItemsSource = new[] { "a" }, SelectedIndex = 0 };
+        var number = new NumericUpDown { Value = 1 };
+        var inlineBox = new TextBox { Text = "y" };
+        var window = Pane(new StackPanel
+        {
+            Children = { Row(box), Row(combo), Row(number), Inline(inlineBox) },
+        });
+
+        // The sibling really is the taller one: without that the check below would prove nothing.
+        var button = window.GetVisualDescendants().OfType<Button>().First();
+        Assert.Equal(32, button.Bounds.Height);
+
+        Assert.Equal(28, box.Bounds.Height);
+        Assert.Equal(28, combo.Bounds.Height);
+        Assert.Equal(28, number.Bounds.Height);
+        Assert.Equal(28, inlineBox.Bounds.Height);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task A_field_still_edits_text_through_the_forge_template() => SharedUi.RunAsync(() =>
     {
@@ -147,12 +198,17 @@ public sealed class FormControlGeometryTests
         Assert.Same(Resource(window, "FieldEdgeBrush"), comboEdge.Background);
         Assert.Equal(1, comboEdge.Bounds.Height);
 
-        // Focus is Fluent's 1 px brand ring on the dropdown, so its edge steps aside instead of doubling the line.
-        ((IPseudoClasses)combo.Classes).Set(":focus-visible", true);
+        // Focus is the same 2 px bottom edge every other shape draws - not a second frame element carrying Fluent's brand
+        // ring. One activation language across the field, the textarea, the dropdown and the number field.
+        ((IPseudoClasses)combo.Classes).Set(":focus", true);
         SharedUi.Settle(window);
-        Assert.False(comboEdge.IsVisible);
-        Assert.True(combo.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "HighlightBackground").IsVisible);
-        ((IPseudoClasses)combo.Classes).Set(":focus-visible", false);
+        Assert.True(comboEdge.IsVisible);
+        Assert.Same(Resource(window, "BrandActionBrush"), comboEdge.Background);
+        Assert.Equal(2, comboEdge.Bounds.Height);
+        Assert.Same(Resource(window, "BorderBrush"), comboTarget.BorderBrush);
+        ((IPseudoClasses)combo.Classes).Set(":focus", false);
+        SharedUi.Settle(window);
+        Assert.Equal(1, comboEdge.Bounds.Height);
 
         // The number field: its own text box draws no frame, the stepper's edge carries the state.
         var spinnerEdge = spinner.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_EdgeLine");
@@ -181,7 +237,7 @@ public sealed class FormControlGeometryTests
         var buttons = new Dictionary<string, Button>();
         foreach (var name in new[] { "ghost", "outline", "flat", "tinted", "primary", "icon" })
         {
-            // The icon tier carries a glyph, not a label, so its box stays the 26 px square its min sizes promise.
+            // The icon tier carries a glyph, not a label: its box is the small tier's square (28), level with a text button.
             Control content = name == "icon" ? new Border { Width = 14, Height = 14 } : new TextBlock { Text = "按钮" };
             var button = new Button { Content = content };
             button.Classes.Add(name);
@@ -206,15 +262,17 @@ public sealed class FormControlGeometryTests
 
         foreach (var name in new[] { "outline", "flat", "tinted" })
         {
-            Assert.Equal(26, buttons[name].Bounds.Height);
-            Assert.Equal(new Thickness(8, 3), buttons[name].Padding);
-            Assert.Equal(12, buttons[name].FontSize);
+            Assert.Equal(28, buttons[name].Bounds.Height);
+            Assert.Equal(new Thickness(8, 2), buttons[name].Padding);
+            Assert.Equal(13, buttons[name].FontSize);
             Assert.Equal(new CornerRadius(5), buttons[name].CornerRadius);
         }
 
-        // The icon button is its own shape: a 26 px box with the small radius and no frame.
-        Assert.Equal(26, buttons["icon"].Bounds.Width);
-        Assert.Equal(26, buttons["icon"].Bounds.Height);
+        // The icon button is its own shape: a small-tier square (the floor both axes share) with the small radius and no
+        // frame. The floor is what makes two icon buttons in a row line up; a stretched container may still widen one.
+        Assert.Equal(28, buttons["icon"].MinWidth);
+        Assert.Equal(28, buttons["icon"].MinHeight);
+        Assert.Equal(28, buttons["icon"].Bounds.Height);
         Assert.Equal(new CornerRadius(4), buttons["icon"].CornerRadius);
         Assert.Equal(new Thickness(0), buttons["icon"].BorderThickness);
 
@@ -244,7 +302,7 @@ public sealed class FormControlGeometryTests
         void AssertStates(string name, string hover, string pressed)
         {
             var presenter = buttons[name].GetVisualDescendants().OfType<ContentPresenter>()
-                .First(p => p.Name == "PART_ContentPresenter");
+                .First(p => p.Name == "PART_Face");
             ((IPseudoClasses)buttons[name].Classes).Set(":pointerover", true);
             SharedUi.Settle(window);
             Assert.Same(Resource(window, hover), presenter.Background);
@@ -303,7 +361,7 @@ public sealed class FormControlGeometryTests
         {
             var button = buttons[name];
             var presenter = button.GetVisualDescendants().OfType<ContentPresenter>()
-                .First(p => p.Name == "PART_ContentPresenter");
+                .First(p => p.Name == "PART_Face");
 
             button.IsEnabled = false;
             SharedUi.Settle(window);
@@ -373,9 +431,9 @@ public sealed class FormControlGeometryTests
 
         Assert.Equal(2, chips.Length);
         Assert.All(chips, chip => Assert.Contains("flat", chip.Classes));
-        Assert.All(chips, chip => Assert.Equal(new Thickness(8, 3), chip.Padding));
-        Assert.All(chips, chip => Assert.Equal(26, chip.Bounds.Height));
-        Assert.Equal(26, discuss.Bounds.Height);
+        Assert.All(chips, chip => Assert.Equal(new Thickness(8, 2), chip.Padding));
+        Assert.All(chips, chip => Assert.Equal(28, chip.Bounds.Height));
+        Assert.Equal(28, discuss.Bounds.Height);
 
         // The footer is its own zone, so it keeps the medium tier rather than following the chip strip down.
         Assert.Contains("ghost", next.Classes);
@@ -385,7 +443,8 @@ public sealed class FormControlGeometryTests
         return Task.CompletedTask;
     });
 
-    /// <summary>A shown window carrying the same geometry sheets a settings page gets (ChromeStyles is per-subtree).</summary>
+    /// <summary>A shown window carrying the same chrome sheet a settings page gets. The field sheet itself is application-wide
+    /// (see src/Forge.App/SPEC.md, 「输入控件」), so a window in this suite already has it.</summary>
     private static Window Pane(Control content)
     {
         var window = new Window { Width = 640, Height = 480, Content = content };

@@ -44,12 +44,8 @@
                      VerticalAlignment="Center"
                      Text="{Binding [codeMode.settings.concurrency], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinCodeScriptMaxConcurrentCalls}"
                          Maximum="{Binding MaxCodeScriptMaxConcurrentCalls}"
-                         Increment="1"
-                         FormatString="0"
                          Value="{Binding CodeScriptMaxConcurrentCalls, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-code-concurrency"
                          AutomationProperties.Name="{Binding [codeMode.settings.concurrency], Source={x:Static loc:Loc.Instance}}" />
@@ -62,12 +58,8 @@
                      VerticalAlignment="Center"
                      Text="{Binding [codeMode.settings.resultChars], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinCodeScriptResultChars}"
                          Maximum="{Binding MaxCodeScriptResultChars}"
-                         Increment="1"
-                         FormatString="0"
                          Value="{Binding CodeScriptResultChars, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-code-result-chars"
                          AutomationProperties.Name="{Binding [codeMode.settings.resultChars], Source={x:Static loc:Loc.Instance}}" />
@@ -80,12 +72,8 @@
                      VerticalAlignment="Center"
                      Text="{Binding [codeMode.settings.innerResultChars], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinCodeScriptInnerResultChars}"
                          Maximum="{Binding MaxCodeScriptInnerResultChars}"
-                         Increment="1"
-                         FormatString="0"
                          Value="{Binding CodeScriptInnerResultChars, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-code-inner-result-chars"
                          AutomationProperties.Name="{Binding [codeMode.settings.innerResultChars], Source={x:Static loc:Loc.Instance}}" />
@@ -115,12 +103,9 @@
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding BashCaptureLabel}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinBashCaptureKilobytes}"
                          Maximum="{Binding MaxBashCaptureKilobytes}"
                          Increment="16"
-                         FormatString="0"
                          Value="{Binding BashCaptureKilobytes, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-bash-capture"
                          AutomationProperties.Name="{Binding BashCaptureLabel}" />
@@ -129,12 +114,9 @@
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding GrepResultsLabel}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinGrepResults}"
                          Maximum="{Binding MaxGrepResults}"
                          Increment="100"
-                         FormatString="0"
                          Value="{Binding GrepMaxResults, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-grep-results"
                          AutomationProperties.Name="{Binding GrepResultsLabel}" />
@@ -152,12 +134,9 @@
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding SpillLabel}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinSpillChars}"
                          Maximum="{Binding MaxSpillChars}"
                          Increment="4000"
-                         FormatString="0"
                          Value="{Binding SpillChars, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-artifact-spill"
                          AutomationProperties.Name="{Binding SpillLabel}" />
@@ -166,12 +145,9 @@
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding PreviewLabel}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinPreviewChars}"
                          Maximum="{Binding MaxPreviewChars}"
                          Increment="500"
-                         FormatString="0"
                          Value="{Binding PreviewChars, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-artifact-preview"
                          AutomationProperties.Name="{Binding PreviewLabel}" />
@@ -205,12 +181,8 @@
                      VerticalAlignment="Center"
                      Text="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="0"
                          Maximum="{Binding MaxTerminalFontSize}"
-                         Increment="1"
-                         FormatString="0"
                          Value="{Binding TerminalFontSize, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-terminal-font-size"
                          AutomationProperties.Name="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
@@ -244,12 +216,9 @@
                      VerticalAlignment="Center"
                      Text="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="{Binding MinTerminalScrollbackLines}"
                          Maximum="{Binding MaxTerminalScrollbackLines}"
                          Increment="1000"
-                         FormatString="0"
                          Value="{Binding TerminalScrollbackLines, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-terminal-scrollback"
                          AutomationProperties.Name="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />

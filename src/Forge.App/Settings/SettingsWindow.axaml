@@ -15,26 +15,9 @@
         ShowInTaskbar="False"
         WindowDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="-1"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        ExtendClientAreaTitleBarHeightHint="-1">
   <Window.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <!-- The column's scroll bar is drawn over its content, so the list keeps a 12 px gutter between itself and the edge.
-         Folded, the gutter is dropped: the rail's entries need that width to stay square. -->
-    <Style Selector="ScrollViewer.settings-nav-scroll">
-      <Setter Property="Padding" Value="0,0,12,0" />
-    </Style>
-    <!-- The toggle wears the column's own state: the section column is open, so the button keeps the active fill; folded it
-         is an ordinary title-bar icon again. -->
-    <Style Selector="Button.icon.active /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-    </Style>
-    <Style Selector="Button.icon.active">
-      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-    <Style Selector="ScrollViewer.settings-nav-scroll.rail">
-      <Setter Property="Padding" Value="0" />
-    </Style>
     <!-- The section column: one flat button per section, green-tinted while selected. -->
     <Style Selector="Button.settings-nav">
       <Setter Property="Background" Value="Transparent" />
@@ -45,25 +28,12 @@
       <Setter Property="HorizontalContentAlignment" Value="Left" />
       <Setter Property="FontWeight" Value="Normal" />
     </Style>
-    <!-- The folded column is an icon rail: each entry is the same square the title bar's icon buttons are (26x26, the
-         small radius, no border), not a stretched row. -->
-    <Style Selector="Button.settings-nav.rail">
-      <Setter Property="Width" Value="26" />
-      <Setter Property="Height" Value="26" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="Margin" Value="0,1,0,1" />
-      <Setter Property="HorizontalAlignment" Value="Center" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    </Style>
-    <Style Selector="Button.settings-nav.rail /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    </Style>
     <Style Selector="Button.settings-nav /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style Selector="Button.settings-nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
     </Style>
     <Style Selector="Button.settings-nav.selected /template/ ContentPresenter#PART_ContentPresenter">
@@ -74,118 +44,57 @@
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="40,*">
-    <!-- Self-drawn title row: the window has no system chrome, so this bar moves it and carries the close affordance. -->
-    <Border x:Name="TitleBar"
-            Grid.Row="0"
-            Background="{DynamicResource PanelTitleBarBrush}"
-            BorderBrush="{DynamicResource BorderBrush}"
-            BorderThickness="0,0,0,1"
-            PointerPressed="OnTitleBarPointerPressed">
-      <Grid ColumnDefinitions="*,Auto" Margin="14,0,8,0">
-        <TextBlock Classes="h2"
-                   VerticalAlignment="Center"
-                   Text="{Binding Title}"
-                   AutomationProperties.AutomationId="settings-title" />
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button Classes="icon"
-                  Width="30"
-                  Height="26"
-                  Classes.active="{Binding IsNavExpanded}"
-                  Click="OnToggleNavClick"
-                  ToolTip.Tip="{Binding NavToggleTip}"
-                  AutomationProperties.AutomationId="settings-nav-toggle"
-                  AutomationProperties.Name="{Binding NavToggleTip}">
-            <wc:FluentIcon Data="{StaticResource IconNavigation}" Width="15" Height="15" />
-          </Button>
-          <Button Classes="icon"
-                  Width="30"
-                  Height="26"
-                  Click="OnReloadClick"
-                  ToolTip.Tip="{Binding ReloadText}"
-                  AutomationProperties.AutomationId="settings-reload"
-                  AutomationProperties.Name="{Binding ReloadText}">
-            <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="15" Height="15" />
-          </Button>
-          <Button Classes="icon"
-                  Width="30"
-                  Height="26"
-                  Click="OnCloseClick"
-                  ToolTip.Tip="{Binding CloseText}"
-                  AutomationProperties.AutomationId="settings-close"
-                  AutomationProperties.Name="{Binding CloseText}">
-            <wc:FluentIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
-          </Button>
-        </StackPanel>
-      </Grid>
-    </Border>
+  <wc:WindowShell HeaderTitle="{Binding Title}" BodyScrolls="True">
+    <wc:WindowShell.HeaderActions>
+      <StackPanel Orientation="Horizontal" Spacing="2">
+        <Button Classes="icon title-box"
+                Click="OnReloadClick"
+                ToolTip.Tip="{Binding ReloadText}"
+                AutomationProperties.AutomationId="settings-reload"
+                AutomationProperties.Name="{Binding ReloadText}">
+          <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="15" Height="15" />
+        </Button>
+      </StackPanel>
+    </wc:WindowShell.HeaderActions>
 
-    <Grid Grid.Row="1">
-      <Grid.ColumnDefinitions>
-        <!-- Auto: the column takes the border's Width, which is the bound value (a ColumnDefinition is not in the
-        logical tree, so a binding on it would not find the page model). -->
-        <ColumnDefinition Width="Auto" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
+    <!-- The section column is always open: 280 wide, its own scroll and the 16,12 padding come from the shell. -->
+    <wc:WindowShell.Sidebar>
+      <ItemsControl ItemsSource="{Binding NavGroups}"
+                    AutomationProperties.AutomationId="settings-nav">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="settings:SettingsNavGroupViewModel">
+            <StackPanel Margin="0,0,0,10">
+              <TextBlock Classes="caption"
+                         Margin="10,4,0,4"
+                         Text="{Binding Title}" />
+              <ItemsControl ItemsSource="{Binding Items}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="settings:SettingsNavItemViewModel">
+                    <Button Classes="settings-nav"
+                            Margin="0,1"
+                            Classes.selected="{Binding IsSelected}"
+                            Click="OnSectionClick"
+                            ToolTip.Tip="{Binding Title}"
+                            AutomationProperties.AutomationId="{Binding Id}"
+                            AutomationProperties.Name="{Binding Title}">
+                      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <wc:FluentIcon Data="{Binding Icon}" Width="15" Height="15" IsVisible="{Binding HasIcon}" />
+                        <TextBlock Text="{Binding Title}"
+                                   TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </wc:WindowShell.Sidebar>
 
-      <!-- Section column. Below AutoCollapseWidth the window folds it into an icon rail; the rail keeps every section
-      reachable, which a hidden column would not. -->
-      <Border Grid.Column="0"
-              Width="{Binding NavWidth}"
-              Background="{DynamicResource SidebarBackgroundBrush}"
-              BorderBrush="{DynamicResource BorderBrush}"
-              BorderThickness="0,0,1,0">
-        <ScrollViewer Classes="settings-nav-scroll"
-                      Classes.rail="{Binding IsNavCollapsed}"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-          <ItemsControl ItemsSource="{Binding NavGroups}"
-                        Margin="8,10"
-                        AutomationProperties.AutomationId="settings-nav">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="settings:SettingsNavGroupViewModel">
-                <StackPanel Margin="0,0,0,10">
-                  <TextBlock Classes="caption"
-                             Margin="10,4,0,4"
-                             Text="{Binding Title}"
-                             IsVisible="{Binding ShowTitle}" />
-                  <ItemsControl ItemsSource="{Binding Items}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="settings:SettingsNavItemViewModel">
-                        <Button Classes="settings-nav"
-                                Margin="0,1"
-                                Classes.selected="{Binding IsSelected}"
-                                Classes.rail="{Binding !ShowTitle}"
-                                Click="OnSectionClick"
-                                ToolTip.Tip="{Binding Title}"
-                                AutomationProperties.AutomationId="{Binding Id}"
-                                AutomationProperties.Name="{Binding Title}">
-                          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <wc:FluentIcon Data="{Binding Icon}" Width="15" Height="15" IsVisible="{Binding HasIcon}" />
-                            <TextBlock Text="{Binding Title}"
-                                       IsVisible="{Binding ShowTitle}"
-                                       TextTrimming="CharacterEllipsis" />
-                          </StackPanel>
-                        </Button>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
-      </Border>
-
-      <!-- The page body is the card surface: white in light, one step below the window in dark, so the section reads as
-           the sheet beside the navigation rail instead of the window's own grey. -->
-      <ScrollViewer Grid.Column="1"
-                    Padding="12,6,12,6"
-                    Background="{DynamicResource CardBackgroundBrush}"
-                    VerticalScrollBarVisibility="Auto"
-                    AutomationProperties.AutomationId="settings-body">
-        <ContentControl Content="{Binding SelectedSection.ViewModel}" />
-      </ScrollViewer>
-    </Grid>
-  </Grid>
+    <!-- The page body is the card surface the shell paints; the section renders from the app-level DataTemplate. -->
+    <wc:WindowShell.Body>
+      <ContentControl Content="{Binding SelectedSection.ViewModel}" />
+    </wc:WindowShell.Body>
+  </wc:WindowShell>
 </Window>

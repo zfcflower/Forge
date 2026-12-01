@@ -1,18 +1,14 @@
-using System.Diagnostics;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Forge.App.ViewModels;
-using Forge.App.Workbench.Controls;
 using Forge.App.Logging;
 using ZLogger;
 
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The settings window. Code-behind only owns what needs a window: the self-drawn title row (move, close, the section
-/// column's fold) and the width-driven auto-fold of that column. Everything else is bound to
-/// <see cref="SettingsViewModel"/>.
+/// The settings window. Code-behind only owns what needs a window: the close affordance and the reload of the shell's own
+/// rows. The title row, the section column and the page surface are the <c>WindowShell</c>'s.
 /// </summary>
 internal sealed partial class SettingsWindow : Window
 {
@@ -22,7 +18,6 @@ internal sealed partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
-        SizeChanged += OnSizeChanged;
     }
 
     public SettingsWindow(SettingsViewModel viewModel)
@@ -35,9 +30,6 @@ internal sealed partial class SettingsWindow : Window
         Closed += OnClosed;
     }
 
-    /// <summary>Where this column folds by itself; the page model owns the threshold.</summary>
-    internal double AutoCollapseWidth => SettingsViewModel.AutoCollapseWidth;
-
     private void OnOpened(object? sender, EventArgs e)
     {
         if (page is null)
@@ -48,7 +40,6 @@ internal sealed partial class SettingsWindow : Window
         page.IsOpen = true;
         page.CloseRequested -= OnCloseRequested;
         page.CloseRequested += OnCloseRequested;
-        page.UpdateAvailableWidth(ClientSize.Width);
     }
 
     private void OnClosed(object? sender, EventArgs e)
@@ -64,10 +55,6 @@ internal sealed partial class SettingsWindow : Window
 
     private void OnCloseRequested(object? sender, EventArgs e) => Close();
 
-    private void OnSizeChanged(object? sender, SizeChangedEventArgs e) => page?.UpdateAvailableWidth(ClientSize.Width);
-
-    private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e) => WindowCaption.Handle(this, e);
-
     private void OnSectionClick(object? sender, RoutedEventArgs e)
     {
         if (page is not null && sender is Button { DataContext: SettingsNavItemViewModel item })
@@ -75,8 +62,6 @@ internal sealed partial class SettingsWindow : Window
             page.SelectedSection = item.Section;
         }
     }
-
-    private void OnToggleNavClick(object? sender, RoutedEventArgs e) => page?.ToggleNav();
 
     /// <summary>The refresh is a file read: it goes to the pool and comes back to this thread before the rows rebuild.</summary>
     private async void OnReloadClick(object? sender, RoutedEventArgs e)
@@ -95,6 +80,4 @@ internal sealed partial class SettingsWindow : Window
             AppLogs.Settings.ZLogWarning($"reload failed: {exception.GetType().Name}");
         }
     }
-
-    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 }

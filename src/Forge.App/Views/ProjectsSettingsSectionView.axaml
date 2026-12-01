@@ -16,12 +16,8 @@
                  VerticalAlignment="Center"
                  Text="{Binding [settings.projects.timeoutLabel], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="{Binding MinCloneTimeoutSeconds}"
                      Maximum="{Binding MaxCloneTimeoutSeconds}"
-                     Increment="1"
-                     FormatString="0"
                      Value="{Binding CloneTimeoutSeconds, Mode=TwoWay}"
                      AutomationProperties.AutomationId="settings-projects-timeout"
                      AutomationProperties.Name="{Binding [settings.projects.timeoutLabel], Source={x:Static loc:Loc.Instance}}" />
@@ -40,14 +36,14 @@
                AutomationProperties.AutomationId="settings-projects-directory"
                AutomationProperties.Name="{Binding [settings.projects.directoryLabel], Source={x:Static loc:Loc.Instance}}" />
       <Button Grid.Column="2"
-              Classes="ghost"
+              Classes="outline"
               Margin="8,0,0,0"
               Content="{Binding [settings.projects.browse], Source={x:Static loc:Loc.Instance}}"
               Command="{Binding BrowseCommand}"
               AutomationProperties.AutomationId="settings-projects-browse"
               AutomationProperties.Name="{Binding [settings.projects.browse], Source={x:Static loc:Loc.Instance}}" />
       <Button Grid.Column="3"
-              Classes="ghost"
+              Classes="outline"
               Margin="8,0,0,0"
               Content="{Binding [settings.projects.clear], Source={x:Static loc:Loc.Instance}}"
               Command="{Binding ClearCommand}"

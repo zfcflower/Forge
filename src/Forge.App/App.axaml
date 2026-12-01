@@ -233,12 +233,8 @@
                      VerticalAlignment="Center"
                      Text="{Binding [editor.settings.indentation], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         MinWidth="120"
-                         HorizontalAlignment="Left"
                          Minimum="1"
                          Maximum="8"
-                         Increment="1"
-                         FormatString="0"
                          Value="{Binding IndentationSize, Mode=TwoWay}"
                          AutomationProperties.AutomationId="editor-settings-indentation" />
         </Grid>
@@ -261,8 +257,6 @@
                      VerticalAlignment="Center"
                      Text="{Binding [editor.settings.theme], Source={x:Static loc:Loc.Instance}}" />
           <ComboBox Grid.Column="1"
-                    MinWidth="170"
-                    HorizontalAlignment="Left"
                     SelectedIndex="{Binding ThemeIndex, Mode=TwoWay}"
                     AutomationProperties.AutomationId="editor-settings-theme">
             <ComboBoxItem Content="{Binding [editor.settings.theme.auto], Source={x:Static loc:Loc.Instance}}" />
@@ -281,7 +275,7 @@
         <Grid ColumnDefinitions="150,*" Margin="0,3">
           <TextBlock Classes="label" VerticalAlignment="Center"
                      Text="{Binding [web.backend], Source={x:Static loc:Loc.Instance}}" />
-          <ComboBox Grid.Column="1" MinWidth="200" HorizontalAlignment="Left"
+          <ComboBox Grid.Column="1" MinWidth="200"
                     ItemsSource="{Binding Backends}"
                     SelectedItem="{Binding SelectedBackend, Mode=TwoWay}"
                     AutomationProperties.AutomationId="web-backend">
@@ -355,7 +349,7 @@
         <StackPanel Spacing="4" IsVisible="{Binding IsDnsServers}">
           <TextBlock Classes="caption" TextWrapping="Wrap"
                      Text="{Binding [network.dns.servers.label], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Classes="multiline" Text="{Binding ServersText, Mode=TwoWay}" AcceptsReturn="True"
+          <TextBox Classes="multiline" Text="{Binding ServersText, Mode=TwoWay}"
                    PlaceholderText="1.1.1.1"
                    AutomationProperties.AutomationId="network-dns-servers-text" />
           <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource StatusErrorBrush}"
@@ -400,7 +394,7 @@
                      AutomationProperties.AutomationId="network-proxy-socks4-hint" />
           <TextBlock Classes="caption" TextWrapping="Wrap"
                      Text="{Binding [network.proxy.bypass], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Classes="multiline" Text="{Binding BypassText, Mode=TwoWay}" AcceptsReturn="True"
+          <TextBox Classes="multiline" Text="{Binding BypassText, Mode=TwoWay}"
                    PlaceholderText="*.corp.example"
                    AutomationProperties.AutomationId="network-proxy-bypass" />
           <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource StatusErrorBrush}"
@@ -503,6 +497,8 @@
         </views:SelectableCard>
         <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left">
           <views:CopyTextButton Classes="ghost icon"
+                                MinWidth="0"
+                                MinHeight="0"
                                 Width="26"
                                 Height="22"
                                 IsVisible="{Binding HasText}"
@@ -668,10 +664,22 @@
     <StyleInclude Source="avares://Forge.App/Views/ComposerStyles.axaml" />
     <Style Selector=":is(Window)">
       <Setter Property="Icon" Value="avares://Forge.App/Assets/forge.ico" />
+      <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
     </Style>
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://Forge.App/Resources/Controls.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
+    <!-- The one button system: template + four palettes x two standard heights, last so its class aliases outrank the
+         shared `Button.link`/`Button.icon` geometry and the per-view sheets. -->
+    <StyleInclude Source="avares://Forge.App/Resources/Buttons.axaml" />
+    <!-- 独立窗口与浮层的骨架：一个 WindowShell 主题 + 页脚动作行。窗口不再自带 chrome 的几何。 -->
+    <StyleInclude Source="avares://Forge.App/Resources/WindowStyles.axaml" />
     <StyleInclude Source="avares://Forge.App/Appearance/AppearanceStyles.axaml" />
+    <!-- Every flyout menu's card, row, groups and states: one sheet for the framework's MenuItem menus and the hand-built
+         cards alike. Deliberately LAST: equal-priority style setters are resolved by sheet order, and a flyout's content is
+         a logical child of the button that opened it - `Button.tinted TextBlock` from the button sheet would otherwise
+         colour every label in a menu opened from a tinted button. -->
+    <StyleInclude Source="avares://Forge.App/Resources/MenuStyles.axaml" />
     <!-- The number inputs read the same format package the strings do, so a decimal separator can never differ between
          what a field shows and what it accepts. -->
     <Style Selector="NumericUpDown">

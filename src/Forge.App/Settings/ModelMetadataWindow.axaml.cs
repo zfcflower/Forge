@@ -355,7 +355,17 @@ internal sealed partial class ModelMetadataWindow : Window
     /// </summary>
     private void OnTableScrolled(object? sender, ScrollChangedEventArgs e)
     {
-        if (e.OffsetDelta == default || e.ExtentDelta != default || e.ViewportDelta != default)
+        // A field that was just handed the keyboard scrolls its row into view, and that scroll can arrive before the row's
+        // new height does (extent still unchanged, so the rule below would read it as the user's). While the editor is
+        // opening there is no user scroll to act on: the flag drops once this turn's focus events have run.
+        // A row that grows for its field moves the extent by a row's worth; a pixel of rounding from the scroll's own
+        // re-measure is not that, and reading it as one left the field open on a scroll near the end of the list.
+        if (openingEditor
+            || e.OffsetDelta == default
+            || Math.Abs(e.ExtentDelta.Y) > 1
+            || e.ExtentDelta.X != 0
+            || Math.Abs(e.ViewportDelta.Y) > 1
+            || e.ViewportDelta.X != 0)
         {
             return;
         }

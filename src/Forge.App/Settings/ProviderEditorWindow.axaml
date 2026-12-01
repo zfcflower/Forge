@@ -1,131 +1,132 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
         xmlns:settings="using:Forge.App.Settings"
         x:Class="Forge.App.Settings.ProviderEditorWindow"
         x:DataType="settings:ProviderEditorViewModel"
         Title="{Binding Title}"
-        Width="480"
+        Width="520"
         SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        MaxHeight="{x:Static wc:WindowShell.DialogMaxHeight}"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1">
   <Window.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
   </Window.Styles>
 
-  <Grid RowDefinitions="Auto,Auto" Margin="18,16">
-    <StackPanel Grid.Row="0" Spacing="12">
-      <StackPanel Spacing="4">
-        <TextBlock Classes="label" Text="{Binding NameLabel}" />
-        <TextBox Text="{Binding Name, Mode=TwoWay}"
-                 Classes.invalid="{Binding HasNameError}"
-                 ToolTip.Tip="{Binding NameError}"
-                 AutomationProperties.AutomationId="provider-editor-name" />
-        <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
-                   IsVisible="{Binding HasNameError}"
+  <wc:WindowShell HeaderTitle="{Binding $parent[Window].Title}" BodyScrolls="True">
+    <wc:WindowShell.Body>
+      <StackPanel Spacing="12">
+        <StackPanel Spacing="4">
+          <TextBlock Classes="label" Text="{Binding NameLabel}" />
+          <TextBox Text="{Binding Name, Mode=TwoWay}"
+                   Classes.invalid="{Binding HasNameError}"
+                   ToolTip.Tip="{Binding NameError}"
+                   AutomationProperties.AutomationId="provider-editor-name" />
+          <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasNameError}"
+                     TextWrapping="Wrap"
+                     Text="{Binding NameError}" />
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+          <TextBlock Classes="label" Text="{Binding BaseUrlLabel}" />
+          <TextBox Text="{Binding BaseUrl, Mode=TwoWay}"
+                   IsReadOnly="{Binding !CanEditBaseUrl}"
+                   Classes.invalid="{Binding HasBaseUrlError}"
+                   ToolTip.Tip="{Binding BaseUrlError}"
+                   AutomationProperties.AutomationId="provider-editor-baseurl" />
+          <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasBaseUrlError}"
+                     TextWrapping="Wrap"
+                     Text="{Binding BaseUrlError}" />
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+          <TextBlock Classes="label" Text="{Binding MaxOutputLabel}" />
+          <!-- Bounds, not validation: the number field refuses anything outside 1..1,000,000 and an empty box is the documented
+               "unknown", so this field no longer needs an error state of its own. -->
+          <NumericUpDown Value="{Binding MaxOutput, Mode=TwoWay}"
+                         Minimum="{x:Static settings:ProviderEditorViewModel.MinMaxOutputBound}"
+                         Maximum="{x:Static settings:ProviderEditorViewModel.MaxMaxOutputBound}"
+                         AutomationProperties.Name="{Binding MaxOutputLabel}"
+                         AutomationProperties.AutomationId="provider-editor-max-output" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding MaxOutputHint}" />
+        </StackPanel>
+
+        <StackPanel Spacing="6" IsVisible="{Binding ShowsKey}">
+          <TextBlock Classes="label" Text="{Binding KeyLabel}" />
+          <CheckBox Content="{Binding KeyAsSecretText}"
+                    IsChecked="{Binding KeyIsSecret, Mode=TwoWay}"
+                    AutomationProperties.AutomationId="provider-editor-key-as-secret" />
+          <TextBox IsVisible="{Binding KeyIsSecret}"
+                   Text="{Binding KeyText, Mode=TwoWay}"
+                   PasswordChar="•"
+                   Classes.invalid="{Binding HasKeyError}"
+                   ToolTip.Tip="{Binding KeyError}"
+                   PlaceholderText="{Binding KeyPlaceholder}"
+                   AutomationProperties.AutomationId="provider-editor-secret" />
+          <TextBox IsVisible="{Binding !KeyIsSecret}"
+                   Text="{Binding KeyText, Mode=TwoWay}"
+                   Classes.invalid="{Binding HasKeyError}"
+                   ToolTip.Tip="{Binding KeyError}"
+                   AutomationProperties.Name="{Binding KeyVariableLabel}"
+                   AutomationProperties.AutomationId="provider-editor-envvar" />
+          <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasKeyError}"
+                     TextWrapping="Wrap"
+                     Text="{Binding KeyError}" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding KeyHint}" />
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+          <TextBlock Classes="label" Text="{Binding HeadersLabel}" />
+          <TextBox Text="{Binding HeadersText, Mode=TwoWay}"
+                   Classes="multiline mono"
+                   TextWrapping="NoWrap"
+                   MaxHeight="120"
+                   Classes.invalid="{Binding HasHeadersError}"
+                   ToolTip.Tip="{Binding HeadersError}"
+                   AutomationProperties.Name="{Binding HeadersLabel}"
+                   AutomationProperties.AutomationId="provider-editor-headers" />
+          <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasHeadersError}"
+                     TextWrapping="Wrap"
+                     Text="{Binding HeadersError}" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding HeadersHint}" />
+        </StackPanel>
+
+        <TextBlock Classes="caption"
+                   IsVisible="{Binding HasStatus}"
                    TextWrapping="Wrap"
-                   Text="{Binding NameError}" />
-      </StackPanel>
-
-      <StackPanel Spacing="4">
-        <TextBlock Classes="label" Text="{Binding BaseUrlLabel}" />
-        <TextBox Text="{Binding BaseUrl, Mode=TwoWay}"
-                 IsReadOnly="{Binding !CanEditBaseUrl}"
-                 Classes.invalid="{Binding HasBaseUrlError}"
-                 ToolTip.Tip="{Binding BaseUrlError}"
-                 AutomationProperties.AutomationId="provider-editor-baseurl" />
-        <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
-                   IsVisible="{Binding HasBaseUrlError}"
+                   Foreground="{DynamicResource StatusSuccessBrush}"
+                   Text="{Binding Status}"
+                   AutomationProperties.AutomationId="provider-editor-status" />
+        <TextBlock Classes="caption"
+                   IsVisible="{Binding HasError}"
                    TextWrapping="Wrap"
-                   Text="{Binding BaseUrlError}" />
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   Text="{Binding Error}"
+                   AutomationProperties.AutomationId="provider-editor-error" />
       </StackPanel>
-
-      <StackPanel Spacing="4">
-        <TextBlock Classes="label" Text="{Binding MaxOutputLabel}" />
-        <TextBox Text="{Binding MaxOutputText, Mode=TwoWay}"
-                 Width="120"
-                 HorizontalAlignment="Left"
-                 Classes.invalid="{Binding HasMaxOutputError}"
-                 ToolTip.Tip="{Binding MaxOutputError}"
-                 AutomationProperties.Name="{Binding MaxOutputLabel}"
-                 AutomationProperties.AutomationId="provider-editor-max-output" />
-        <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
-                   IsVisible="{Binding HasMaxOutputError}"
-                   TextWrapping="Wrap"
-                   Text="{Binding MaxOutputError}" />
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding MaxOutputHint}" />
+    </wc:WindowShell.Body>
+    <wc:WindowShell.Footer>
+      <StackPanel Classes="footer-actions">
+        <Button Classes="ghost"
+                IsCancel="True"
+                Command="{Binding CancelCommand}"
+                Content="{Binding CancelText}"
+                AutomationProperties.AutomationId="provider-editor-cancel" />
+        <Button Classes="primary"
+                IsDefault="True"
+                Command="{Binding TestOrSaveCommand}"
+                Content="{Binding TestOrSaveText}"
+                AutomationProperties.AutomationId="provider-editor-test-or-save" />
       </StackPanel>
-
-      <StackPanel Spacing="6" IsVisible="{Binding ShowsKey}">
-        <TextBlock Classes="label" Text="{Binding KeyLabel}" />
-        <CheckBox Content="{Binding KeyAsSecretText}"
-                  IsChecked="{Binding KeyIsSecret, Mode=TwoWay}"
-                  AutomationProperties.AutomationId="provider-editor-key-as-secret" />
-        <TextBox IsVisible="{Binding KeyIsSecret}"
-                 Text="{Binding KeyText, Mode=TwoWay}"
-                 PasswordChar="•"
-                 Classes.invalid="{Binding HasKeyError}"
-                 ToolTip.Tip="{Binding KeyError}"
-                 PlaceholderText="{Binding KeyPlaceholder}"
-                 AutomationProperties.AutomationId="provider-editor-secret" />
-        <TextBox IsVisible="{Binding !KeyIsSecret}"
-                 Text="{Binding KeyText, Mode=TwoWay}"
-                 Classes.invalid="{Binding HasKeyError}"
-                 ToolTip.Tip="{Binding KeyError}"
-                 AutomationProperties.Name="{Binding KeyVariableLabel}"
-                 AutomationProperties.AutomationId="provider-editor-envvar" />
-        <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
-                   IsVisible="{Binding HasKeyError}"
-                   TextWrapping="Wrap"
-                   Text="{Binding KeyError}" />
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding KeyHint}" />
-      </StackPanel>
-
-      <StackPanel Spacing="4">
-        <TextBlock Classes="label" Text="{Binding HeadersLabel}" />
-        <TextBox Text="{Binding HeadersText, Mode=TwoWay}"
-                 AcceptsReturn="True"
-                 TextWrapping="NoWrap"
-                 MinHeight="56"
-                 MaxHeight="120"
-                 FontFamily="{DynamicResource FontMono}"
-                 Classes.invalid="{Binding HasHeadersError}"
-                 ToolTip.Tip="{Binding HeadersError}"
-                 AutomationProperties.Name="{Binding HeadersLabel}"
-                 AutomationProperties.AutomationId="provider-editor-headers" />
-        <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
-                   IsVisible="{Binding HasHeadersError}"
-                   TextWrapping="Wrap"
-                   Text="{Binding HeadersError}" />
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding HeadersHint}" />
-      </StackPanel>
-
-      <TextBlock Classes="caption"
-                 IsVisible="{Binding HasStatus}"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusSuccessBrush}"
-                 Text="{Binding Status}"
-                 AutomationProperties.AutomationId="provider-editor-status" />
-      <TextBlock Classes="caption"
-                 IsVisible="{Binding HasError}"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 Text="{Binding Error}"
-                 AutomationProperties.AutomationId="provider-editor-error" />
-    </StackPanel>
-
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="0,16,0,0">
-      <Button Grid.Column="0"
-              Classes="ghost"
-              Command="{Binding CancelCommand}"
-              Content="{Binding CancelText}"
-              AutomationProperties.AutomationId="provider-editor-cancel" />
-      <Button Grid.Column="2"
-              Classes="primary"
-              Command="{Binding TestOrSaveCommand}"
-              Content="{Binding TestOrSaveText}"
-              AutomationProperties.AutomationId="provider-editor-test-or-save" />
-    </Grid>
-  </Grid>
+    </wc:WindowShell.Footer>
+  </wc:WindowShell>
 </Window>

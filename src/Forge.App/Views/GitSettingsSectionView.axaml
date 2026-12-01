@@ -13,8 +13,6 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.pullStrategy], Source={x:Static loc:Loc.Instance}}" />
       <ComboBox Grid.Column="1"
-                MinWidth="170"
-                HorizontalAlignment="Left"
                 ItemsSource="{Binding PullStrategies}"
                 SelectedItem="{Binding SelectedPullStrategy, Mode=TwoWay}"
                 AutomationProperties.AutomationId="git-pull-strategy"
@@ -31,12 +29,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.networkTimeout], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="10"
                      Maximum="600"
                      Increment="10"
-                     FormatString="0"
                      Value="{Binding NetworkTimeoutSeconds, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-network-timeout"
                      AutomationProperties.Name="{Binding [git.settings.networkTimeout], Source={x:Static loc:Loc.Instance}}" />
@@ -61,8 +56,6 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewMode], Source={x:Static loc:Loc.Instance}}" />
       <ComboBox Grid.Column="1"
-                MinWidth="170"
-                HorizontalAlignment="Left"
                 ItemsSource="{Binding ReviewModes}"
                 SelectedItem="{Binding SelectedReviewMode, Mode=TwoWay}"
                 AutomationProperties.AutomationId="git-review-mode"
@@ -91,12 +84,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.checksPoll], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="10"
                      Maximum="300"
                      Increment="5"
-                     FormatString="0"
                      Value="{Binding ChecksPollSeconds, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-checks-poll"
                      AutomationProperties.Name="{Binding [git.settings.checksPoll], Source={x:Static loc:Loc.Instance}}" />
@@ -106,12 +96,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.checksMaxWait], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="1"
                      Maximum="180"
                      Increment="5"
-                     FormatString="0"
                      Value="{Binding ChecksMaxWaitMinutes, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-checks-max-wait"
                      AutomationProperties.Name="{Binding [git.settings.checksMaxWait], Source={x:Static loc:Loc.Instance}}" />
@@ -121,12 +108,8 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.checksNoChecks], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="1"
                      Maximum="10"
-                     Increment="1"
-                     FormatString="0"
                      Value="{Binding ChecksNoChecksConfirmations, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-checks-no-checks"
                      AutomationProperties.Name="{Binding [git.settings.checksNoChecks], Source={x:Static loc:Loc.Instance}}" />
@@ -136,12 +119,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.checksLogTail], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="20"
                      Maximum="2000"
                      Increment="10"
-                     FormatString="0"
                      Value="{Binding ChecksFailureLogTailLines, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-checks-log-tail"
                      AutomationProperties.Name="{Binding [git.settings.checksLogTail], Source={x:Static loc:Loc.Instance}}" />
@@ -154,12 +134,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="1000"
                      Maximum="500000"
                      Increment="1000"
-                     FormatString="0"
                      Value="{Binding ReviewDiffMaxChars, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-review-diff-chars"
                      AutomationProperties.Name="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
@@ -169,12 +146,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewCommits], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="5"
                      Maximum="500"
                      Increment="5"
-                     FormatString="0"
                      Value="{Binding ReviewMaxCommits, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-review-commits"
                      AutomationProperties.Name="{Binding [git.settings.reviewCommits], Source={x:Static loc:Loc.Instance}}" />
@@ -184,12 +158,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewFiles], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="20"
                      Maximum="2000"
                      Increment="10"
-                     FormatString="0"
                      Value="{Binding ReviewMaxFiles, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-review-files"
                      AutomationProperties.Name="{Binding [git.settings.reviewFiles], Source={x:Static loc:Loc.Instance}}" />
@@ -199,12 +170,9 @@
                  VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewFieldChars], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
-                     MinWidth="120"
-                     HorizontalAlignment="Left"
                      Minimum="200"
                      Maximum="20000"
                      Increment="100"
-                     FormatString="0"
                      Value="{Binding ReviewFieldMaxChars, Mode=TwoWay}"
                      AutomationProperties.AutomationId="git-review-field-chars"
                      AutomationProperties.Name="{Binding [git.settings.reviewFieldChars], Source={x:Static loc:Loc.Instance}}" />

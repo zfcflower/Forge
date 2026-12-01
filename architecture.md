@@ -1,7 +1,6 @@
 ---
 id: forge-architecture
 type: architecture-design
-status: active
 title: Forge 架构
 parent: forge-goal
 depends-on: [forge-goal]

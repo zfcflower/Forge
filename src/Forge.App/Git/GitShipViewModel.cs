@@ -63,4 +63,11 @@ internal sealed class ShipActionViewModel(
 
     /// <summary>The reason shown under a disabled row; empty when the row is usable.</summary>
     public string DisabledReason => IsEnabled ? string.Empty : hint();
+
+    /// <summary>
+    /// The same reason for the row's hover, or null when there is nothing to say. The row stays enabled so the pointer can
+    /// light it (that is how a row that explains itself reads), and an empty-string tooltip would open an empty box on every
+    /// row that is usable.
+    /// </summary>
+    public string? DisabledTip => IsEnabled ? null : hint();
 }

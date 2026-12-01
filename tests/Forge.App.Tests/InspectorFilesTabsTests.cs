@@ -161,6 +161,15 @@ public sealed class InspectorFilesTabsTests
     private static List<TabHeaderView> HeadersOf(PanelTabStrip strip) =>
         [.. strip.GetVisualDescendants().OfType<TabHeaderView>()];
 
-    private static object? BodyOf(Window floating) =>
-        floating.GetVisualDescendants().OfType<ContentControl>().Last(control => control.Content is not null).Content;
+    /// <summary>
+    /// The page the floating window shows: the shell's body is the page itself, or the two-column grid whose last column is
+    /// the page (the preview sits to its left).
+    /// </summary>
+    private static object? BodyOf(Window floating)
+    {
+        var shell = Assert.IsType<Forge.App.Workbench.Controls.WindowShell>(floating.Content);
+        return shell.Body is Grid grid
+            ? grid.GetVisualDescendants().OfType<ContentControl>().Last(control => control.Content is not null).Content
+            : ((ContentControl)shell.Body!).Content;
+    }
 }

@@ -136,7 +136,7 @@
       <ContentControl x:Name="PreviewHost" Content="{Binding Preview}" IsVisible="{Binding HasPreview}"
                       AutomationProperties.AutomationId="file-preview" />
       <Canvas x:Name="ReviewLayer" ClipToBounds="True">
-        <Button x:Name="ReviewIconButton" Classes="reviewIcon" Width="26" Height="26" IsVisible="False"
+        <Button x:Name="ReviewIconButton" Classes="reviewIcon" MinWidth="0" MinHeight="0" Width="26" Height="26" IsVisible="False"
                 AutomationProperties.AutomationId="review-add">
           <wc:FluentIcon Classes="reviewGlyph" Data="{DynamicResource IconCommentAdd}" Width="14" Height="14" />
         </Button>
@@ -144,7 +144,7 @@
                 AutomationProperties.AutomationId="review-composer">
           <StackPanel Spacing="6">
             <TextBlock x:Name="ReviewRangeText" Classes="mono" />
-            <TextBox x:Name="ReviewBodyBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="160"
+            <TextBox x:Name="ReviewBodyBox" Classes="multiline" MaxHeight="160"
                      AutomationProperties.AutomationId="review-body" />
             <TextBlock x:Name="ReviewComposerStatus" Classes="caption" TextWrapping="Wrap" IsVisible="False"
                        Foreground="{DynamicResource TextMutedBrush}" />

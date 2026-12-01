@@ -29,14 +29,16 @@ internal sealed class PickerPopup
     {
         this.chip = chip;
         presenter = new FlyoutPresenter { Content = content };
+        // The presenter is the card (Resources/MenuStyles gives it the surface, the hairline and the radius); this border only
+        // puts it in the overlay layer, so it draws nothing of its own. A window's overlay has no platform popup to cast a
+        // shadow, and the class is what asks the presenter's template for one.
+        presenter.Classes.Add("overlay-card");
         KeyboardNavigation.SetTabNavigation(presenter, KeyboardNavigationMode.Cycle);
         host = new Border
         {
             Child = presenter,
             IsVisible = false,
-            CornerRadius = new CornerRadius(8),
         };
-        host.Bind(Border.BoxShadowProperty, host.GetResourceObservable("ShadowCard"));
         host.SizeChanged += (_, e) =>
         {
             if (IsOpen)

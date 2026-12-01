@@ -203,148 +203,137 @@
             <wc:FluentIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12" />
           </StackPanel>
           <Button.Flyout>
-            <Flyout Placement="BottomEdgeAlignedLeft"
-                    FlyoutPresenterClasses="change-flyout"
-                    Opening="OnScopeFlyoutOpening">
-              <Border Classes="change-menu">
-                <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <StackPanel MinWidth="250" MaxWidth="340" Spacing="0">
-                    <Button Classes="change-menu-row"
-                            Classes.selected="{Binding ChangeReview.IsAllChanges}"
-                            Command="{Binding ChangeReview.AllChangesCommand}"
-                            Click="OnScopePicked"
-                            AutomationProperties.AutomationId="changes-scope-all"
-                            AutomationProperties.Name="{Binding [changes.all], Source={x:Static loc:Loc.Instance}}">
-                      <Grid ColumnDefinitions="16,*">
-                        <wc:FluentIcon Classes="change-menu-check"
-                                       Data="{StaticResource IconCheck}"
-                                       IsVisible="{Binding ChangeReview.IsAllChanges}"
-                                       AutomationProperties.AccessibilityView="Raw" />
-                        <TextBlock Grid.Column="1"
-                                   VerticalAlignment="Center"
-                                   Text="{Binding [changes.all], Source={x:Static loc:Loc.Instance}}" />
-                      </Grid>
-                    </Button>
-                    <!-- A clean working tree turns this row into a disabled, muted statement instead of an empty diff. -->
-                    <Button Classes="change-menu-row"
-                            Classes.selected="{Binding ChangeReview.IsUncommitted}"
-                            Command="{Binding ChangeReview.UncommittedCommand}"
-                            IsEnabled="{Binding ChangeReview.HasUncommitted}"
-                            Click="OnScopePicked"
-                            AutomationProperties.AutomationId="changes-scope-uncommitted"
-                            AutomationProperties.Name="{Binding [changes.uncommitted], Source={x:Static loc:Loc.Instance}}">
-                      <Grid ColumnDefinitions="16,*">
-                        <wc:FluentIcon Classes="change-menu-check"
-                                       Data="{StaticResource IconCheck}"
-                                       IsVisible="{Binding ChangeReview.IsUncommitted}"
-                                       AutomationProperties.AccessibilityView="Raw" />
-                        <TextBlock Grid.Column="1"
-                                   VerticalAlignment="Center"
-                                   IsVisible="{Binding ChangeReview.HasUncommitted}"
-                                   Text="{Binding [changes.uncommitted], Source={x:Static loc:Loc.Instance}}" />
-                        <TextBlock Grid.Column="1"
-                                   VerticalAlignment="Center"
-                                   IsVisible="{Binding ChangeReview.HasNoUncommitted}"
-                                   Text="{Binding [changes.picker.uncommittedNone], Source={x:Static loc:Loc.Instance}}" />
-                      </Grid>
-                    </Button>
-                    <Button Classes="change-menu-row"
-                            Classes.selected="{Binding ChangeReview.IsLatestTurnChecked}"
-                            Command="{Binding ChangeReview.LatestTurnCommand}"
-                            IsVisible="{Binding !ChangeReview.HasNoTurns}"
-                            Click="OnScopePicked"
-                            AutomationProperties.AutomationId="changes-scope-latest-turn"
-                            AutomationProperties.Name="{Binding ChangeReview.LatestTurnShortcutText}">
-                      <Grid ColumnDefinitions="16,18,*">
-                        <wc:FluentIcon Classes="change-menu-check"
-                                       Data="{StaticResource IconCheck}"
-                                       IsVisible="{Binding ChangeReview.IsLatestTurnChecked}"
-                                       AutomationProperties.AccessibilityView="Raw" />
-                        <wc:FluentIcon Grid.Column="1"
-                                       Classes="tree-icon"
-                                       Data="{StaticResource IconBot}"
-                                       HorizontalAlignment="Left" />
-                        <TextBlock Grid.Column="2"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"
-                                   Text="{Binding ChangeReview.LatestTurnShortcutText}" />
-                      </Grid>
-                    </Button>
+            <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnScopeFlyoutOpening">
+              <ScrollViewer Classes="menu-body">
+                <StackPanel MinWidth="250" MaxWidth="340" Spacing="0">
+                  <views:MenuRow Classes.selected="{Binding ChangeReview.IsAllChanges}"
+                                 Command="{Binding ChangeReview.AllChangesCommand}"
+                                 Click="OnScopePicked"
+                                 AutomationProperties.AutomationId="changes-scope-all"
+                                 AutomationProperties.Name="{Binding [changes.all], Source={x:Static loc:Loc.Instance}}">
+                    <Grid ColumnDefinitions="18,*">
+                      <wc:FluentIcon Classes="menu-check"
+                                     Data="{StaticResource IconCheck}"
+                                     IsVisible="{Binding ChangeReview.IsAllChanges}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                      <TextBlock Grid.Column="1"
+                                 Classes="menu-label"
+                                 VerticalAlignment="Center"
+                                 Text="{Binding [changes.all], Source={x:Static loc:Loc.Instance}}" />
+                    </Grid>
+                  </views:MenuRow>
+                  <!-- A clean working tree turns this row into a disabled, muted statement instead of an empty diff. -->
+                  <views:MenuRow Classes.selected="{Binding ChangeReview.IsUncommitted}"
+                                 Command="{Binding ChangeReview.UncommittedCommand}"
+                                 IsEnabled="{Binding ChangeReview.HasUncommitted}"
+                                 Click="OnScopePicked"
+                                 AutomationProperties.AutomationId="changes-scope-uncommitted"
+                                 AutomationProperties.Name="{Binding [changes.uncommitted], Source={x:Static loc:Loc.Instance}}">
+                    <Grid ColumnDefinitions="18,*">
+                      <wc:FluentIcon Classes="menu-check"
+                                     Data="{StaticResource IconCheck}"
+                                     IsVisible="{Binding ChangeReview.IsUncommitted}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                      <TextBlock Grid.Column="1"
+                                 Classes="menu-label"
+                                 VerticalAlignment="Center"
+                                 IsVisible="{Binding ChangeReview.HasUncommitted}"
+                                 Text="{Binding [changes.uncommitted], Source={x:Static loc:Loc.Instance}}" />
+                      <TextBlock Grid.Column="1"
+                                 Classes="menu-label"
+                                 VerticalAlignment="Center"
+                                 IsVisible="{Binding ChangeReview.HasNoUncommitted}"
+                                 Text="{Binding [changes.picker.uncommittedNone], Source={x:Static loc:Loc.Instance}}" />
+                    </Grid>
+                  </views:MenuRow>
+                  <views:MenuRow Classes.selected="{Binding ChangeReview.IsLatestTurnChecked}"
+                                 Command="{Binding ChangeReview.LatestTurnCommand}"
+                                 IsVisible="{Binding !ChangeReview.HasNoTurns}"
+                                 Click="OnScopePicked"
+                                 AutomationProperties.AutomationId="changes-scope-latest-turn"
+                                 AutomationProperties.Name="{Binding ChangeReview.LatestTurnShortcutText}">
+                    <Grid ColumnDefinitions="18,18,*">
+                      <wc:FluentIcon Classes="menu-check"
+                                     Data="{StaticResource IconCheck}"
+                                     IsVisible="{Binding ChangeReview.IsLatestTurnChecked}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                      <wc:FluentIcon Grid.Column="1"
+                                     Classes="tree-icon"
+                                     Data="{StaticResource IconBot}"
+                                     HorizontalAlignment="Left" />
+                      <TextBlock Grid.Column="2"
+                                 Classes="menu-label"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis"
+                                 Text="{Binding ChangeReview.LatestTurnShortcutText}" />
+                    </Grid>
+                  </views:MenuRow>
 
-                    <Border Classes="divider" Margin="4,4" />
-                    <TextBlock Classes="change-menu-group"
-                               Text="{Binding [changes.picker.turns], Source={x:Static loc:Loc.Instance}}" />
-                    <ItemsControl ItemsSource="{Binding ChangeReview.Turns}"
-                                  AutomationProperties.AutomationId="changes-turn-list">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TurnChoiceViewModel">
-                          <Button Classes="change-menu-row"
-                                  Classes.selected="{Binding IsChecked}"
-                                  Command="{Binding SelectCommand}"
-                                  Click="OnScopePicked"
-                                  AutomationProperties.AutomationId="{Binding AutomationId}"
-                                  AutomationProperties.Name="{Binding Title}">
-                            <Grid ColumnDefinitions="16,18,*">
-                              <wc:FluentIcon Classes="change-menu-check"
-                                             Data="{StaticResource IconCheck}"
-                                             IsVisible="{Binding IsChecked}"
-                                             AutomationProperties.AccessibilityView="Raw" />
-                              <wc:FluentIcon Grid.Column="1"
-                                             Classes="tree-icon"
-                                             Data="{StaticResource IconBot}"
-                                             HorizontalAlignment="Left" />
-                              <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Classes="change-menu-hint"
-                                           Text="{Binding Subtitle}"
-                                           TextTrimming="CharacterEllipsis" />
-                              </StackPanel>
-                            </Grid>
-                          </Button>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Classes="change-menu-hint"
-                               Margin="8,4"
-                               IsVisible="{Binding ChangeReview.HasNoTurns}"
-                               Text="{Binding [changes.turns.none], Source={x:Static loc:Loc.Instance}}" />
+                  <Border Classes="menu-divider" />
+                  <TextBlock Classes="menu-group"
+                             Text="{Binding [changes.picker.turns], Source={x:Static loc:Loc.Instance}}" />
+                  <ItemsControl ItemsSource="{Binding ChangeReview.Turns}"
+                                AutomationProperties.AutomationId="changes-turn-list">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:TurnChoiceViewModel">
+                        <views:MenuRow Classes.selected="{Binding IsChecked}"
+                                       Command="{Binding SelectCommand}"
+                                       Click="OnScopePicked"
+                                       AutomationProperties.AutomationId="{Binding AutomationId}"
+                                       AutomationProperties.Name="{Binding Title}">
+                          <Grid ColumnDefinitions="18,18,*">
+                            <wc:FluentIcon Classes="menu-check"
+                                           Data="{StaticResource IconCheck}"
+                                           IsVisible="{Binding IsChecked}"
+                                           AutomationProperties.AccessibilityView="Raw" />
+                            <wc:FluentIcon Grid.Column="1"
+                                           Classes="tree-icon"
+                                           Data="{StaticResource IconBot}"
+                                           HorizontalAlignment="Left" />
+                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
+                              <TextBlock Classes="menu-label" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="menu-hint" Text="{Binding Subtitle}" />
+                            </StackPanel>
+                          </Grid>
+                        </views:MenuRow>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Classes="menu-note"
+                             IsVisible="{Binding ChangeReview.HasNoTurns}"
+                             Text="{Binding [changes.turns.none], Source={x:Static loc:Loc.Instance}}" />
 
-                    <Border Classes="divider" Margin="4,4" />
-                    <TextBlock Classes="change-menu-group"
-                               Text="{Binding [changes.picker.commits], Source={x:Static loc:Loc.Instance}}" />
-                    <ItemsControl ItemsSource="{Binding ChangeReview.Commits}"
-                                  AutomationProperties.AutomationId="changes-commit-list">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:CommitChoiceViewModel">
-                          <Button Classes="change-menu-row"
-                                  Classes.selected="{Binding IsChecked}"
-                                  Command="{Binding SelectCommand}"
-                                  Click="OnScopePicked"
-                                  AutomationProperties.AutomationId="{Binding AutomationId}"
-                                  AutomationProperties.Name="{Binding Subject}">
-                            <Grid ColumnDefinitions="16,*">
-                              <wc:FluentIcon Classes="change-menu-check"
-                                             Data="{StaticResource IconCheck}"
-                                             IsVisible="{Binding IsChecked}"
-                                             AutomationProperties.AccessibilityView="Raw" />
-                              <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Subject}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Classes="change-menu-hint"
-                                           Text="{Binding Subtitle}"
-                                           TextTrimming="CharacterEllipsis" />
-                              </StackPanel>
-                            </Grid>
-                          </Button>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Classes="change-menu-hint"
-                               Margin="8,4"
-                               IsVisible="{Binding ChangeReview.HasNoCommits}"
-                               Text="{Binding [changes.picker.noCommits], Source={x:Static loc:Loc.Instance}}" />
-                  </StackPanel>
-                </ScrollViewer>
-              </Border>
+                  <Border Classes="menu-divider" />
+                  <TextBlock Classes="menu-group"
+                             Text="{Binding [changes.picker.commits], Source={x:Static loc:Loc.Instance}}" />
+                  <ItemsControl ItemsSource="{Binding ChangeReview.Commits}"
+                                AutomationProperties.AutomationId="changes-commit-list">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:CommitChoiceViewModel">
+                        <views:MenuRow Classes.selected="{Binding IsChecked}"
+                                       Command="{Binding SelectCommand}"
+                                       Click="OnScopePicked"
+                                       AutomationProperties.AutomationId="{Binding AutomationId}"
+                                       AutomationProperties.Name="{Binding Subject}">
+                          <Grid ColumnDefinitions="18,*">
+                            <wc:FluentIcon Classes="menu-check"
+                                           Data="{StaticResource IconCheck}"
+                                           IsVisible="{Binding IsChecked}"
+                                           AutomationProperties.AccessibilityView="Raw" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                              <TextBlock Classes="menu-label" Text="{Binding Subject}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="menu-hint" Text="{Binding Subtitle}" />
+                            </StackPanel>
+                          </Grid>
+                        </views:MenuRow>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Classes="menu-note"
+                             IsVisible="{Binding ChangeReview.HasNoCommits}"
+                             Text="{Binding [changes.picker.noCommits], Source={x:Static loc:Loc.Instance}}" />
+                </StackPanel>
+              </ScrollViewer>
             </Flyout>
           </Button.Flyout>
         </Button>
@@ -364,7 +353,7 @@
             <wc:FluentIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12" />
           </StackPanel>
           <Button.Flyout>
-            <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="change-flyout">
+            <Flyout Placement="BottomEdgeAlignedRight">
               <views:BranchPickerView DataContext="{Binding ChangeReview.Picker}" BranchSelected="OnBranchPicked" />
             </Flyout>
           </Button.Flyout>
@@ -492,10 +481,7 @@
 
         <StackPanel Spacing="6" IsVisible="{Binding Git.IsComposing}" AutomationProperties.AutomationId="git-commit-form">
           <TextBox Classes="multiline"
-                   MinHeight="64"
                    MaxHeight="120"
-                   AcceptsReturn="True"
-                   TextWrapping="Wrap"
                    Text="{Binding Git.CommitMessage}"
                    PlaceholderText="{Binding [git.dock.commitPlaceholder], Source={x:Static loc:Loc.Instance}}"
                    AutomationProperties.AutomationId="git-commit-message"
@@ -546,49 +532,52 @@
             <wc:FluentIcon Data="{StaticResource IconChevronUp}" Width="14" Height="14" />
             <Button.Flyout>
               <Flyout Placement="TopEdgeAlignedRight" Opening="OnDockMenuOpening">
+                <ScrollViewer Classes="menu-body">
                 <StackPanel MinWidth="230" Spacing="0">
                   <ItemsControl ItemsSource="{Binding Git.ShipActions}"
                                 IsVisible="{Binding Git.MenuIsIdle}"
                                 AutomationProperties.AutomationId="git-ship-menu">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="git:ShipActionViewModel">
-                        <Button Classes="git-ship-item"
-                                Classes.disabled="{Binding !IsEnabled}"
+                        <!-- A row that cannot run still explains why: it stays hit-testable (`IsAvailable`, not `IsEnabled`) so
+                             the pointer lights it and the tooltip shows, and the row itself refuses the click. -->
+                        <views:MenuRow IsAvailable="{Binding IsEnabled}"
                                 Command="{Binding Command}"
                                 Click="OnDockMenuItemClick"
-                                ToolTip.Tip="{Binding DisabledReason}"
+                                ToolTip.Tip="{Binding DisabledTip}"
                                 AutomationProperties.AutomationId="{Binding Key}"
                                 AutomationProperties.Name="{Binding Label}">
                           <StackPanel Spacing="1">
-                            <TextBlock Text="{Binding Label}" />
-                            <TextBlock Classes="caption"
+                            <TextBlock Classes="menu-label" Text="{Binding Label}" />
+                            <TextBlock Classes="menu-hint"
                                        IsVisible="{Binding !IsEnabled}"
                                        Text="{Binding DisabledReason}"
                                        TextWrapping="Wrap" />
                           </StackPanel>
-                        </Button>
+                        </views:MenuRow>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
-                  <Button Classes="git-ship-item"
-                          IsVisible="{Binding Git.MenuIsComposing}"
-                          Command="{Binding Git.CommitAndPushCommand}"
-                          Click="OnDockMenuItemClick"
-                          Content="{Binding [git.dock.commitAndPush], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="git-commit-push" />
-                  <Button Classes="git-ship-item"
-                          IsVisible="{Binding Git.MenuIsConfirming}"
-                          Command="{Binding Git.StashCommand}"
-                          Click="OnDockMenuItemClick"
-                          Content="{Binding [git.dock.discardStash], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="git-discard-stash" />
-                  <Button Classes="git-ship-item"
-                          IsVisible="{Binding !Git.MenuIsIdle}"
-                          Command="{Binding Git.CancelDockCommand}"
-                          Click="OnDockMenuItemClick"
-                          Content="{Binding [git.dock.cancel], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="git-dock-cancel" />
+                  <views:MenuRow IsVisible="{Binding Git.MenuIsComposing}"
+                                 Command="{Binding Git.CommitAndPushCommand}"
+                                 Click="OnDockMenuItemClick"
+                                 AutomationProperties.AutomationId="git-commit-push">
+                    <TextBlock Classes="menu-label" Text="{Binding [git.dock.commitAndPush], Source={x:Static loc:Loc.Instance}}" />
+                  </views:MenuRow>
+                  <views:MenuRow IsVisible="{Binding Git.MenuIsConfirming}"
+                                 Command="{Binding Git.StashCommand}"
+                                 Click="OnDockMenuItemClick"
+                                 AutomationProperties.AutomationId="git-discard-stash">
+                    <TextBlock Classes="menu-label" Text="{Binding [git.dock.discardStash], Source={x:Static loc:Loc.Instance}}" />
+                  </views:MenuRow>
+                  <views:MenuRow IsVisible="{Binding !Git.MenuIsIdle}"
+                                 Command="{Binding Git.CancelDockCommand}"
+                                 Click="OnDockMenuItemClick"
+                                 AutomationProperties.AutomationId="git-dock-cancel">
+                    <TextBlock Classes="menu-label" Text="{Binding [git.dock.cancel], Source={x:Static loc:Loc.Instance}}" />
+                  </views:MenuRow>
                 </StackPanel>
+                </ScrollViewer>
               </Flyout>
             </Button.Flyout>
           </Button>

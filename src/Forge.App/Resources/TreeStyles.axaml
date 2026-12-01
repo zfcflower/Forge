@@ -99,10 +99,12 @@
   </Style>
 
   <Style Selector="Button.tree-chevron-button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
   <Style Selector="Button.tree-chevron-button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
@@ -121,10 +123,12 @@
   </Style>
 
   <Style Selector="Button.tree-row-hit:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
   <Style Selector="Button.tree-row-hit:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
   </Style>
 

@@ -1370,9 +1370,6 @@
   <data name="settings.reload" feature="core" xml:space="preserve">
     <value>Reload settings</value>
   </data>
-  <data name="settings.close" feature="core" xml:space="preserve">
-    <value>Close</value>
-  </data>
   <data name="settings.group.agent" feature="core" xml:space="preserve">
     <value>AGENT</value>
   </data>
@@ -1381,12 +1378,6 @@
   </data>
   <data name="settings.group.system" feature="core" xml:space="preserve">
     <value>SYSTEM</value>
-  </data>
-  <data name="settings.collapseNav" feature="core" xml:space="preserve">
-    <value>Collapse the section list</value>
-  </data>
-  <data name="settings.expandNav" feature="core" xml:space="preserve">
-    <value>Expand the section list</value>
   </data>
   <data name="settings.section.paths" feature="core" xml:space="preserve">
     <value>Paths and services</value>
@@ -2823,10 +2814,10 @@ Try again once it is idle.</value>
   <data name="home.tests.after" feature="home" xml:space="preserve">
     <value> miss, confirm each gap, and add tests that catch regressions.</value>
   </data>
-  <data name="home.spec.draft" feature="home" xml:space="preserve">
+  <data name="home.spec.prompt" feature="home" xml:space="preserve">
     <value>This project has no spec yet. First ask me about its goals, users and key requirements, then draft the project's spec from them.</value>
   </data>
-  <data name="home.tests.draft" feature="home" xml:space="preserve">
+  <data name="home.tests.prompt" feature="home" xml:space="preserve">
     <value>Write effective tests for this project: find the key behaviors the tests miss, confirm each gap, then add tests that catch regressions.</value>
   </data>
   <data name="session.images.remove" feature="image" xml:space="preserve">
@@ -4162,9 +4153,6 @@ Try again once it is idle.</value>
   <data name="settings.mcp.validation.duplicateKey" feature="mcpSettings" xml:space="preserve">
     <value>{0} has a duplicate key: {1}</value>
   </data>
-  <data name="settings.mcp.validation.timeoutNumber" feature="mcpSettings" xml:space="preserve">
-    <value>timeoutSeconds must be a number or blank</value>
-  </data>
   <data name="settings.mcp.import.title" feature="mcpSettings" xml:space="preserve">
     <value>Import MCP servers</value>
   </data>
@@ -4923,9 +4911,6 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.tooltip" feature="plan" xml:space="preserve">
     <value>Plan summary, steps and revision history</value>
-  </data>
-  <data name="plan.close" feature="plan" xml:space="preserve">
-    <value>Close the plan panel</value>
   </data>
   <data name="plan.noSession" feature="plan" xml:space="preserve">
     <value>No session is open, so there is no plan to show.</value>
@@ -6070,9 +6055,6 @@ Try again once it is idle.</value>
   <data name="providers.editor.maxOutputHint" feature="provider" xml:space="preserve">
     <value>The largest single reply this provider's models accept — also each request's max_tokens. Empty = unknown, and compaction then reserves 20% of the window for output (larger than needed). Claude models are usually 8192, some take 32000–64000; each model can override it.</value>
   </data>
-  <data name="providers.editor.maxOutputInvalid" feature="provider" xml:space="preserve">
-    <value>Max output must be between 1 and {0}</value>
-  </data>
   <data name="providers.editor.test" feature="provider" xml:space="preserve">
     <value>Test connection</value>
   </data>
@@ -6621,12 +6603,6 @@ Try again once it is idle.</value>
   </data>
   <data name="resources.title" feature="resourceInspector" xml:space="preserve">
     <value>Resources</value>
-  </data>
-  <data name="resources.close" feature="resourceInspector" xml:space="preserve">
-    <value>Close</value>
-  </data>
-  <data name="resources.closeTooltip" feature="resourceInspector" xml:space="preserve">
-    <value>Close the resource window</value>
   </data>
   <data name="resources.button.tooltip" feature="resourceInspector" xml:space="preserve">
     <value>Resources: automation agents, MCP servers and the context the tools and prompts take</value>

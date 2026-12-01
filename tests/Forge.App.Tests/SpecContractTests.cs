@@ -390,6 +390,630 @@ public sealed class SpecContractTests
         Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
     }
 
+    /// <summary>
+    /// forge-app 「输入控件」: a field's geometry and colours come from the field sheet, never from the view. The scar this
+    /// bars is the one this repository's own history shows: 16 multi-line boxes with four different minimum heights, 37
+    /// identical `MinWidth="120" HorizontalAlignment="Left"` pairs on number fields, and a palette search box that silently
+    /// ran on Fluent's stock text box because its view had forgotten a style include. None of those broke a behaviour test.
+    /// <para>What stays allowed, because it is the standard's own vocabulary rather than a number picked in a view: any
+    /// attribute on a control carrying one of the named variants, and the three placement properties - <c>Width</c>,
+    /// <c>MinWidth</c>, <c>HorizontalAlignment</c>, plus <c>Margin</c> - because how wide a field is and where it sits is the
+    /// row's decision (a path field is wider than a port field), not the field's look.</para>
+    /// </summary>
+    [Fact]
+    public void A_view_writes_no_field_geometry_or_colour()
+    {
+        string[] controls = ["TextBox", "ComboBox", "NumericUpDown"];
+        string[] geometry =
+        [
+            "Height", "MinHeight", "MaxHeight", "Padding", "CornerRadius", "BorderThickness",
+            "FontSize", "FontFamily", "Background", "Foreground", "BorderBrush", "CaretBrush", "SelectionBrush",
+            "VerticalContentAlignment",
+        ];
+        string[] variants = ["multiline", "composer-input", "row-input", "cell-field", "output-well"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            // The field sheet is where a field's geometry lives; the sheet is also the one place that names the template
+            // parts these attributes would otherwise land on.
+            if (relative.EndsWith("/FieldStyles.axaml", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            foreach (var element in document.Descendants())
+            {
+                var name = element.Name.LocalName;
+                if (!controls.Contains(name, StringComparer.Ordinal))
+                {
+                    continue;
+                }
+
+                var classes = ((string?)element.Attribute("Classes") ?? string.Empty)
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (classes.Any(variants.Contains))
+                {
+                    continue;
+                }
+
+                hits.AddRange(element.Attributes()
+                    .Where(attribute => geometry.Contains(Local(attribute.Name.LocalName), StringComparer.Ordinal))
+                    .Select(attribute => $"{relative}:{((IXmlLineInfo)attribute).LineNumber}: <{name} {Local(attribute.Name.LocalName)}=\"{attribute.Value}\"> - the field sheet owns this"));
+            }
+
+            // A view-local style block is the other way to re-specify a field, and the one this change had to delete twice
+            // (`TextBox.todo-input` carried four template rules, two of them no-ops): scanning only the control elements
+            // would let the next one back in - a `MinHeight` on `TextBox.palette-query` - with every check still green.
+            // The box is what is protected here, so the two type properties are left out of this half: a shared class that
+            // sets the code font on a text box (`.mono` in Controls.axaml) changes the text, not the field.
+            string[] box = [.. geometry.Where(static property => property is not ("FontSize" or "FontFamily"))];
+            foreach (var style in document.Descendants().Where(static element => element.Name.LocalName == "Style"))
+            {
+                var selector = (string?)style.Attribute("Selector") ?? string.Empty;
+                if (!controls.Any(control => selector.Contains(control, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                hits.AddRange(style.Elements()
+                    .Where(static setter => setter.Name.LocalName == "Setter")
+                    .Where(setter => box.Contains((string?)setter.Attribute("Property") ?? string.Empty, StringComparer.Ordinal))
+                    .Select(setter => $"{relative}:{((IXmlLineInfo)setter).LineNumber}: <Style Selector=\"{selector}\"> sets {(string?)setter.Attribute("Property")} - the field sheet owns this"));
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>The one sheet a flyout menu's card and rows may come from.</summary>
+    private const string MenuSheet = "src/Forge.App/Resources/MenuStyles.axaml";
+
+    /// <summary>forge-app 「弹层一个样」: the card is the menu sheet's, and a view cannot repaint or reshape it.</summary>
+    /// <remarks>
+    /// Seven hand-built menus each drew their own card before this rule - four paddings, three corner radii, two border
+    /// colours, and one presenter deliberately flattened to transparent so a border inside it could draw a second card.
+    /// A menu that inherits the presenter gets the standard for free; the one menu inside a native <c>Popup</c> (the
+    /// appearance page's font picker) draws <c>Border.menu-card</c>, and only there.
+    /// </remarks>
+    [Fact]
+    public void A_menu_card_comes_only_from_the_menu_sheet()
+    {
+        string[] presenters = ["FlyoutPresenter", "MenuFlyoutPresenter", "ContextMenu"];
+        string[] owned =
+        [
+            "Background", "BorderBrush", "BorderThickness", "CornerRadius", "Padding", "MaxHeight", "MinHeight", "BoxShadow",
+        ];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            if (relative == MenuSheet)
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(full);
+            if (text.Contains("FlyoutPresenterClasses", StringComparison.Ordinal))
+            {
+                hits.Add($"{relative}: a flyout selects its own presenter classes; the menu sheet owns the card");
+            }
+
+            foreach (var element in XDocument.Load(full, LoadOptions.SetLineInfo).Descendants())
+            {
+                var name = element.Name.LocalName;
+                var line = ((IXmlLineInfo)element).LineNumber;
+                var classes = ((string?)element.Attribute("Classes") ?? string.Empty)
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+                if (presenters.Contains(name, StringComparer.Ordinal))
+                {
+                    hits.AddRange(element.Attributes()
+                        .Where(attribute => owned.Contains(Local(attribute.Name.LocalName), StringComparer.Ordinal))
+                        .Select(attribute => $"{relative}:{line}: <{name} {Local(attribute.Name.LocalName)}=\"{attribute.Value}\"> - the menu sheet owns this"));
+                }
+
+                if (classes.Contains("menu-card", StringComparer.Ordinal)
+                    && !element.Ancestors().Any(static ancestor => ancestor.Name.LocalName == "Popup"))
+                {
+                    hits.Add($"{relative}:{line}: <{name} Classes=\"menu-card\"> outside a Popup - a Flyout already has a card");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// The row vocabulary is closed: <c>menu-row</c> and the four text classes carry no geometry of their own anywhere but
+    /// the sheet, and no other file may style them at all. The seven row variants this replaces (26 / 28 / 30 px, paddings
+    /// 6,3 through 11,4,11,7, radii 0 through 6, and two hover greys) all began as one host's local override.
+    /// <para>A row's <c>Margin</c>, width, text wrapping and lines are its content's business and stay allowed.</para>
+    /// </summary>
+    [Fact]
+    public void A_menu_row_comes_only_from_the_menu_sheet()
+    {
+        string[] classes = ["menu-row", "menu-label", "menu-hint", "menu-group", "menu-subgroup", "menu-note"];
+        string[] owned = ["MinHeight", "Padding", "CornerRadius", "Background", "FontSize", "Foreground", "FontWeight"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            if (relative == MenuSheet)
+            {
+                continue;
+            }
+
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            foreach (var style in document.Descendants().Where(static element => element.Name.LocalName == "Style"))
+            {
+                var selector = (string?)style.Attribute("Selector") ?? string.Empty;
+                if (classes.Any(item => selector.Contains(item, StringComparison.Ordinal)))
+                {
+                    hits.Add($"{relative}:{((IXmlLineInfo)style).LineNumber}: <Style Selector=\"{selector}\"> - the menu sheet owns menu rows");
+                }
+            }
+
+            foreach (var element in document.Descendants())
+            {
+                var classes_here = ((string?)element.Attribute("Classes") ?? string.Empty)
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (!classes_here.Any(classes.Contains))
+                {
+                    continue;
+                }
+
+                hits.AddRange(element.Attributes()
+                    .Where(attribute => owned.Contains(Local(attribute.Name.LocalName), StringComparer.Ordinal))
+                    .Select(attribute => $"{relative}:{((IXmlLineInfo)element).LineNumber}: <{element.Name.LocalName} {Local(attribute.Name.LocalName)}=\"{attribute.Value}\"> - the menu sheet owns this"));
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// forge-app 「弹层一个样」: a menu row is a <c>MenuItem</c> or a <c>MenuRow</c>, never a button. A full-width button inside a
+    /// flyout is the shape that produced the MCP preset list's 26 px rows and the font picker's 28 px ones; a button that is
+    /// only as wide as its own glyph (a row's inline action) is not a row and stays allowed.
+    /// </summary>
+    [Fact]
+    public void A_flyout_menu_puts_no_stretched_button_in_its_rows()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            foreach (var button in XDocument.Load(full, LoadOptions.SetLineInfo).Descendants()
+                         .Where(static element => element.Name.LocalName == "Button"))
+            {
+                if ((string?)button.Attribute("HorizontalAlignment") != "Stretch")
+                {
+                    continue;
+                }
+
+                if (button.Ancestors().Any(static ancestor => ancestor.Name.LocalName is "Flyout" or "Popup"))
+                {
+                    hits.Add($"{relative}:{((IXmlLineInfo)button).LineNumber}: a full-width Button in a menu - use views:MenuRow or a MenuItem");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// A menu's scrolling body caps itself with a menu token, not with a number: the seven hand-written ceilings (220 through
+    /// 440) were the same decision made seven times, and the body also has to reserve the scroll bar's strip, which the
+    /// <c>menu-body</c> class does and an inline height cannot.
+    /// </summary>
+    [Fact]
+    public void A_menu_scroll_ceiling_is_a_menu_token()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            foreach (var element in XDocument.Load(full, LoadOptions.SetLineInfo).Descendants())
+            {
+                var maxHeight = (string?)element.Attribute("MaxHeight");
+                if (maxHeight is null || maxHeight.Contains("MenuMaxHeight", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (element.Ancestors().Any(static ancestor => ancestor.Name.LocalName is "Flyout" or "Popup"))
+                {
+                    hits.Add($"{relative}:{((IXmlLineInfo)element).LineNumber}: MaxHeight=\"{maxHeight}\" in a menu - use {{StaticResource MenuMaxHeight}} or MenuMaxHeightCompact");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// The framework's own menu keys are pinned in <c>Tokens.axaml</c>, because a <c>MenuFlyoutPresenter</c>, a
+    /// <c>ContextMenu</c> and the submenu popup inside every <c>MenuItem</c> template bind them directly: a missing one
+    /// silently restores Fluent's geometry (row padding 11,4,11,7, presenter padding 0, item hover from a second colour ramp)
+    /// in a place no style in the app can reach.
+    /// </summary>
+    [Fact]
+    public void The_menu_sheet_pins_every_framework_menu_key()
+    {
+        string[] keys =
+        [
+            "FlyoutBorderThemePadding",
+            "MenuFlyoutPresenterThemePadding",
+            "MenuFlyoutPresenterBorderThemeThickness",
+            "MenuFlyoutScrollerMargin",
+            "MenuFlyoutItemThemePaddingNarrow",
+            "MenuFlyoutSeparatorThemePadding",
+            "MenuFlyoutPresenterBackground",
+            "MenuFlyoutPresenterBorderBrush",
+            "MenuFlyoutItemBackgroundPointerOver",
+            "MenuFlyoutItemBackgroundPressed",
+            "MenuFlyoutItemForeground",
+            "MenuFlyoutItemForegroundPointerOver",
+            "MenuFlyoutItemForegroundPressed",
+            "MenuFlyoutItemForegroundDisabled",
+            "MenuFlyoutItemKeyboardAcceleratorTextForeground",
+        ];
+
+        var tokens = File.ReadAllText(Path.Combine(RepositoryRoot, "src/Forge.App/Resources/Tokens.axaml"));
+        var missing = keys.Where(key => !tokens.Contains($"x:Key=\"{key}\"", StringComparison.Ordinal)).ToArray();
+
+        Assert.Empty(missing);
+    }
+
+    /// <summary>
+    /// A resource dictionary defines a key once. `ResourceDictionary.Add` throws on a repeat, so a duplicate is not a silent
+    /// override - it is an <c>App.Initialize()</c> that dies before the first window, with every UI test falling over and
+    /// nothing naming the cause (attempting to add `MenuFlyoutPresenterBackground` twice took 199 of them down at once).
+    /// Nothing else catches it: the key exists, so the menu-sheet contract passes; the XAML is well formed; the build is clean.
+    /// <para>Scoped per dictionary, because the two theme dictionaries are supposed to carry the same key set - that is the
+    /// invariant the tokens file relies on, and it is checked as agreement. What is barred here is one dictionary listing a
+    /// key twice.</para>
+    /// </summary>
+    [Fact]
+    public void A_resource_dictionary_defines_each_key_once()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+
+            // Three places build a dictionary, and all three throw on a repeated key: the root when it is one (Tokens.axaml),
+            // a nested <ResourceDictionary> (the two theme dictionaries), and the `X.Resources` property element - which is a
+            // dictionary too even though its tag is not, and is where `FieldStyles.axaml` keeps its three ControlThemes.
+            var dictionaries = new List<XElement>();
+            if (document.Root!.Name.LocalName == "ResourceDictionary")
+            {
+                dictionaries.Add(document.Root);
+            }
+
+            dictionaries.AddRange(document.Descendants()
+                .Where(static element => element.Name.LocalName == "ResourceDictionary"
+                    || element.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal)));
+
+            foreach (var dictionary in dictionaries)
+            {
+                var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+
+                // Only this dictionary's own entries: a nested ResourceDictionary answers for its own keys.
+                foreach (var entry in dictionary.Elements().Where(static element => element.Name.LocalName != "ResourceDictionary"))
+                {
+                    if ((string?)entry.Attribute(XamlKey) is not { } key)
+                    {
+                        continue;
+                    }
+
+                    if (seen.TryGetValue(key, out var first))
+                    {
+                        hits.Add($"{relative}:{((IXmlLineInfo)entry).LineNumber}: '{key}' repeats the definition at line {first} of the same dictionary");
+                        continue;
+                    }
+
+                    seen[key] = ((IXmlLineInfo)entry).LineNumber;
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// forge-app「独立窗口与浮层」: an independent window is built on the one shell, so its header, body padding, scroll
+    /// gutter, footer band and caption buttons cannot be re-invented per window. <c>MainWindow</c> is the only one left (its
+    /// title row carries the product lockup and the app's own tools); <c>FloatingPanelWindow</c> builds its chrome in code
+    /// and is not an <c>.axaml</c> window.
+    /// </summary>
+    [Fact]
+    public void A_window_is_built_on_the_shell()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            if (document.Root is not { } root || root.Name.LocalName != "Window")
+            {
+                continue;
+            }
+
+            var content = FirstContent(root);
+            if (content is null || content.Name.LocalName == "WindowShell")
+            {
+                continue;
+            }
+
+            hits.Add($"{relative}:{((IXmlLineInfo)content).LineNumber}: <Window> hosts <{content.Name.LocalName}> - a window is built on <WindowShell>");
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// The shell owns the window's surface: a window that still sets its own <c>Background</c>, padding or border paints the
+    /// chrome twice and drifts from the standard the first time either side changes.
+    /// </summary>
+    [Fact]
+    public void A_window_writes_no_chrome_geometry_or_colour()
+    {
+        string[] chrome = ["Background", "BorderBrush", "BorderThickness", "Padding", "Foreground", "FontSize"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            if (document.Root is not { } root || root.Name.LocalName != "Window" || FirstContent(root)?.Name.LocalName != "WindowShell")
+            {
+                continue;
+            }
+
+            hits.AddRange(root.Attributes()
+                .Where(attribute => chrome.Contains(Local(attribute.Name.LocalName), StringComparer.Ordinal))
+                .Select(attribute => $"{relative}:{((IXmlLineInfo)attribute).LineNumber}: <Window {Local(attribute.Name.LocalName)}=\"{attribute.Value}\"> - the shell owns the window's chrome"));
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// The window-level cards (the plan panel, the command palette, the first-run wizard, the approval queue and the two
+    /// pull-request popovers) wear the same shell as a window's
+    /// inner frame, and none of them dims the workbench behind it: the card is pinned over it, a transparent layer takes the
+    /// click that dismisses it. Both halves are invisible to a rendering test — headless draws no shadow and no dimming.
+    /// </summary>
+    [Fact]
+    public void A_window_level_card_is_built_on_the_shell()
+    {
+        string[] cards =
+        [
+            "src/Forge.App/Views/PlanPanelView.axaml",
+            "src/Forge.App/Views/PaletteView.axaml",
+            "src/Forge.App/Views/OnboardingView.axaml",
+            "src/Forge.App/Approval/ApprovalQueueOverlay.axaml",
+            "src/Forge.App/Views/ChecksPanelView.axaml",
+            "src/Forge.App/Views/PrCommentsView.axaml",
+            "src/Forge.App/Views/ResourceInspectorView.axaml",
+        ];
+
+        var hits = new List<string>();
+        foreach (var relative in cards)
+        {
+            var document = XDocument.Load(Path.Combine(RepositoryRoot, relative), LoadOptions.SetLineInfo);
+            var shell = document.Descendants().FirstOrDefault(static element => element.Name.LocalName == "WindowShell");
+            if (shell is null || (string?)shell.Attribute("Frame") != "Overlay")
+            {
+                hits.Add($"{relative}: a window-level card is a <WindowShell Frame=\"Overlay\">");
+            }
+
+            if (document.Descendants().Any(static element => (string?)element.Attribute("Background") == "{DynamicResource BackdropScrimBrush}"))
+            {
+                hits.Add($"{relative}: a card does not dim what is behind it - drop the BackdropScrimBrush layer");
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// A card floats over the workbench; nothing dims it. Scanned across every view so a card nobody listed in the guard
+    /// above cannot bring the scrim back: the decision is "the card is pinned, the background is not darkened".
+    /// </summary>
+    [Fact]
+    public void No_card_dims_the_workbench()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            // The token sheet defines the brush; the ban is on views painting it behind a card.
+            if (relative.EndsWith("/Tokens.axaml", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var lines = File.ReadAllLines(full);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].Contains("BackdropScrimBrush", StringComparison.Ordinal))
+                {
+                    hits.Add($"{relative}:{i + 1}: BackdropScrimBrush - a card does not dim what is behind it");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// A window built in code has no XAML for the decoration guard above to read, so the same rule is checked where the
+    /// window is declared: no system title bar next to the shell's own.
+    /// </summary>
+    [Fact]
+    public void A_code_built_window_hides_the_system_title_bar()
+    {
+        var hits = new List<string>();
+        var declares = new Regex(
+            @"class\s+\w+\s*:\s*Window|new Window\s*[({]|Window\s+\w+\s*\(",
+            RegexOptions.CultureInvariant);
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.cs"]))
+        {
+            var text = File.ReadAllText(full);
+            if (!declares.IsMatch(text))
+            {
+                continue;
+            }
+
+            // A partial class's window attributes live in its .axaml, which the guard above already covers.
+            if (File.Exists(Path.ChangeExtension(full, ".axaml")))
+            {
+                continue;
+            }
+
+            if (!text.Contains("WindowDecorations.BorderOnly", StringComparison.Ordinal))
+            {
+                hits.Add($"{relative}: a window built in code sets WindowDecorations.BorderOnly - the shell draws the title row");
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// Every window draws its own title row, so none of them may also show the system one: with the default decorations a
+    /// dialog shows two title bars and two close buttons, and no rendering test can see it because headless has no system
+    /// chrome at all. Scanned for every <c>Window</c> in the tree, including the one the shell has not taken over yet.
+    /// </summary>
+    [Fact]
+    public void A_window_hides_the_system_title_bar()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            if (document.Root is not { } root || root.Name.LocalName != "Window")
+            {
+                continue;
+            }
+
+            if ((string?)root.Attribute("WindowDecorations") != "BorderOnly")
+            {
+                hits.Add($"{relative}: WindowDecorations is not BorderOnly - the shell draws the title row, the system must not");
+            }
+
+            if ((string?)root.Attribute("ExtendClientAreaToDecorationsHint") != "True")
+            {
+                hits.Add($"{relative}: ExtendClientAreaToDecorationsHint is not True - the client area has to reach the top edge");
+            }
+
+            if ((string?)root.Attribute("ExtendClientAreaTitleBarHeightHint") != "-1")
+            {
+                hits.Add($"{relative}: ExtendClientAreaTitleBarHeightHint is not -1 - a system-high band would stay above the shell");
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// A window whose height follows its content is a dialog, and a dialog takes one of the three widths — the same three
+    /// every other prompt uses, so two dialogs opened in a row do not jump from 460 to 470.
+    /// </summary>
+    [Fact]
+    public void A_content_sized_window_takes_one_of_the_three_widths()
+    {
+        string[] widths = ["460", "520", "560"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            if (document.Root is not { } root || root.Name.LocalName != "Window")
+            {
+                continue;
+            }
+
+            if ((string?)root.Attribute("SizeToContent") != "Height")
+            {
+                continue;
+            }
+
+            if (root.Attribute("Width") is not { } width || widths.Contains(width.Value, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            hits.Add($"{relative}:{((IXmlLineInfo)width).LineNumber}: Width=\"{width.Value}\" - a content-sized dialog is 460, 520 or 560 wide");
+        }
+
+        // The code-built prompts take the same three widths, and the scan above cannot see them: the frame is built in C#.
+        var literal = new Regex(@"DialogFrame\.Create\(\s*[^,]+,\s*(\d+)", RegexOptions.CultureInvariant);
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.cs"]))
+        {
+            foreach (Match match in literal.Matches(File.ReadAllText(full)))
+            {
+                if (widths.Contains(match.Groups[1].Value, StringComparer.Ordinal))
+                {
+                    continue;
+                }
+
+                hits.Add($"{relative}: DialogFrame.Create width {match.Groups[1].Value} - a content-sized dialog is 460, 520 or 560 wide");
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
+    /// The footer is where a window answers: every action there wears one of the button tiers (never Fluent's unclassed
+    /// default), and the band shows at most one filled action — two brand fills in one footer read as two main actions.
+    /// </summary>
+    [Fact]
+    public void A_window_footer_button_carries_a_tier()
+    {
+        string[] tiers = ["primary", "ghost", "outline", "tinted", "flat"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            var footer = document.Descendants().FirstOrDefault(static element => element.Name.LocalName == "WindowShell.Footer");
+            if (footer is null)
+            {
+                continue;
+            }
+
+            var primaries = 0;
+            foreach (var button in footer.Descendants().Where(static element => element.Name.LocalName == "Button"))
+            {
+                var classes = ((string?)button.Attribute("Classes") ?? string.Empty)
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (!classes.Any(tier => tiers.Contains(tier, StringComparer.Ordinal)))
+                {
+                    hits.Add($"{relative}:{((IXmlLineInfo)button).LineNumber}: footer <Button> has no tier class - a footer action is primary/ghost/outline/tinted/flat");
+                    continue;
+                }
+
+                if (classes.Contains("primary", StringComparer.Ordinal) && ++primaries > 1)
+                {
+                    hits.Add($"{relative}:{((IXmlLineInfo)button).LineNumber}: a footer shows more than one primary action");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>The first child element that is content rather than a property (<c>Window.Styles</c> carries a dot).</summary>
+    private static XElement? FirstContent(XElement root) =>
+        root.Elements().FirstOrDefault(static element => !element.Name.LocalName.Contains('.'));
+
+    /// <summary>The <c>x:Key</c> of a dictionary entry, as the attribute name it is.</summary>
+    private static readonly XName XamlKey = XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml");
+
+    /// <summary><c>ToolTip.Tip</c> / <c>Grid.Column</c>: the property name without its namespace.</summary>
+    private static string Local(string attribute) => attribute[(attribute.LastIndexOf('.') + 1)..];
+
     /// <summary>The 26 px tiers, and the 32 px ones their rows must not sit beside (the four in the SPEC's button table).</summary>
     private static readonly string[] smallTier = ["flat", "outline", "tinted"];
 

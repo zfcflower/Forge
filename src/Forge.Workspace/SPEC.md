@@ -1,7 +1,6 @@
 ---
 id: forge-workspace
 type: module-design
-status: draft
 title: Forge.Workspace
 parent: forge-architecture
 ---

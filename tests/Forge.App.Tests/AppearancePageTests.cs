@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.Appearance;
 using Forge.App.Preferences;
+using Forge.App.Views;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -52,7 +53,7 @@ public sealed class AppearancePageTests
         Assert.Contains("selected", chosen.Classes);
         Assert.Equal(FontWeight.Normal, chosen.FontWeight);
 
-        var face = chosen.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+        var face = chosen.GetVisualDescendants().OfType<ContentPresenter>().First(p => p.Name is "PART_Face" or "PART_ContentPresenter");
         Assert.Same(Resource(window, "BrandActionBrush"), face.Background);
         Assert.Same(Resource(window, "TextOnBrandBrush"), face.Foreground);
 
@@ -70,7 +71,7 @@ public sealed class AppearancePageTests
 
         // An unselected segment keeps the secondary ink through hover, and only gains the tint behind it.
         var other = segments[1];
-        var otherFace = other.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+        var otherFace = other.GetVisualDescendants().OfType<ContentPresenter>().First(p => p.Name is "PART_Face" or "PART_ContentPresenter");
         window.MouseMove(Centre(window, other));
         SharedUi.Settle(window);
         Assert.Same(Resource(window, "TextSecondaryBrush"), otherFace.Foreground);
@@ -137,19 +138,17 @@ public sealed class AppearancePageTests
 
         // The picker wears the app's one popup card: white surface, grey hairline, the button radius - not Fluent's dropdown keys.
         var card = Assert.IsType<Border>(popup.Child);
-        Assert.Contains("font-pop", card.Classes);
+        Assert.Contains("menu-card", card.Classes);
         Assert.Same(Resource(window, "CardBackgroundBrush"), card.Background);
         Assert.Same(Resource(window, "BorderBrush"), card.BorderBrush);
         Assert.Equal(new Thickness(1), card.BorderThickness);
         Assert.Equal(new CornerRadius(5), card.CornerRadius);
 
-        var rows = ((Control)popup.Child!).GetVisualDescendants().OfType<Button>()
-            .Where(button => button.Classes.Contains("font-row"))
-            .ToArray();
+        var rows = ((Control)popup.Child!).GetVisualDescendants().OfType<MenuRow>().ToArray();
         Assert.Equal(new[] { "Consolas", "Segoe UI" }, rows.Select(row => ((FontFamilyItem)row.DataContext!).Name).ToArray());
 
         // Picking appends the family to the chain; the row the control was built for is the one that got added.
-        rows[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        rows[0].RaiseEvent(new RoutedEventArgs(MenuRow.ClickEvent));
         Assert.Equal("Consolas", preferences.UiFontFamily);
         Assert.Equal(new[] { "Consolas" }, section.Ui.Tags.Select(tag => tag.Name).ToArray());
 
@@ -157,9 +156,7 @@ public sealed class AppearancePageTests
         section.Ui.Filter = "sego";
         SharedUi.Settle(window);
         Assert.Equal(new[] { "Segoe UI" }, section.Ui.Options.Select(option => option.Name).ToArray());
-        Assert.Equal(
-            1,
-            ((Control)popup.Child!).GetVisualDescendants().OfType<Button>().Count(button => button.Classes.Contains("font-row")));
+        Assert.Single(((Control)popup.Child!).GetVisualDescendants().OfType<MenuRow>());
 
         // Closing (a light dismiss in the app) drops the open state and the plate's filter.
         popup.IsOpen = false;

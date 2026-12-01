@@ -19,6 +19,7 @@
       <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style Selector="Button.prompt-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
     </Style>
     <Style Selector="Button.prompt-row.selected /template/ ContentPresenter#PART_ContentPresenter">
@@ -198,20 +199,18 @@
                   <TextBlock Grid.Row="0" Classes="label" VerticalAlignment="Center" Text="{Binding KindLabel}" />
                   <ComboBox Grid.Row="0" Grid.Column="1"
                             MinWidth="160"
-                            HorizontalAlignment="Left"
                             ItemsSource="{Binding KindChoices}"
                             SelectedItem="{Binding SelectedKind, Mode=TwoWay}"
                             AutomationProperties.AutomationId="prompts-new-kind" />
                   <TextBlock Grid.Row="1" Classes="label" VerticalAlignment="Center" Text="{Binding ScopeLabel}" />
                   <ComboBox Grid.Row="1" Grid.Column="1"
                             MinWidth="160"
-                            HorizontalAlignment="Left"
                             ItemsSource="{Binding ScopeChoices}"
                             SelectedItem="{Binding SelectedScope, Mode=TwoWay}"
                             AutomationProperties.AutomationId="prompts-new-scope" />
                   <TextBlock Grid.Row="2" Classes="label" VerticalAlignment="Center" Text="{Binding IdLabel}" />
                   <TextBox Grid.Row="2" Grid.Column="1"
-                           FontFamily="{DynamicResource FontMono}"
+                           Classes="mono"
                            MaxLength="64"
                            Text="{Binding Id, Mode=TwoWay}"
                            AutomationProperties.AutomationId="prompts-new-id" />
@@ -219,12 +218,9 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding ShowsNoWorkspaceHint}" Text="{Binding NoWorkspaceHint}" />
 
                 <TextBlock Classes="label" Text="{Binding TextLabel}" />
-                <TextBox Classes="multiline"
-                         AcceptsReturn="True"
-                         TextWrapping="Wrap"
+                <TextBox Classes="multiline mono"
                          Height="360"
                          IsReadOnly="{Binding IsReadOnly}"
-                         FontFamily="{DynamicResource FontMono}"
                          Text="{Binding Text, Mode=TwoWay}"
                          AutomationProperties.AutomationId="prompts-text" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsBuiltIn}" Text="{Binding AppendHint}" />

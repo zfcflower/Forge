@@ -20,8 +20,8 @@ internal enum CaptionPress
 /// <summary>
 /// The rule behind every self-drawn caption. Both windows drop the system title bar
 /// (<c>WindowDecorations.BorderOnly</c>), so the OS never moves them and the app's own title row has to. It is written
-/// once here for <see cref="MainWindow"/> and <see cref="FloatingPanelWindow"/>, so the exclusion of buttons and text
-/// boxes cannot drift apart between them.
+/// once here for <see cref="MainWindow"/>, <see cref="FloatingPanelWindow"/> and every <see cref="WindowShell"/> header, so
+/// the exclusion of buttons and text boxes cannot drift apart between them.
 /// </summary>
 internal static class WindowCaption
 {
@@ -43,7 +43,10 @@ internal static class WindowCaption
                 : CaptionPress.Move;
 
     /// <summary>Handles one press on a caption area.</summary>
-    internal static void Handle(Window window, PointerPressedEventArgs e)
+    /// <param name="window">The window the press belongs to.</param>
+    /// <param name="e">The press.</param>
+    /// <param name="canMaximize">False for a window that has no maximize button: a double press moves it instead.</param>
+    internal static void Handle(Window window, PointerPressedEventArgs e, bool canMaximize = true)
     {
         var press = Classify(
             e.GetCurrentPoint(window).Properties.IsLeftButtonPressed,
@@ -54,8 +57,11 @@ internal static class WindowCaption
             case CaptionPress.Move:
                 BeginMove(window, e);
                 break;
-            case CaptionPress.ToggleMaximize:
+            case CaptionPress.ToggleMaximize when canMaximize:
                 ToggleMaximize(window);
+                break;
+            case CaptionPress.ToggleMaximize:
+                BeginMove(window, e);
                 break;
         }
     }

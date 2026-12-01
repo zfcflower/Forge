@@ -1,7 +1,6 @@
 ---
 id: forge-editor
 type: module-design
-status: draft
 title: Forge.Editor
 parent: forge-architecture
 ---

@@ -44,12 +44,14 @@ public sealed class InputBorderColorTests
         Assert.Same(Shared("BorderStrongBrush"), Shared("TextControlBorderBrushPointerOver"));
         Assert.Same(Shared("BorderBrush"), Shared("TextControlBorderBrushDisabled"));
         Assert.Same(Shared("BrandActionBrush"), Shared("TextControlBorderBrushFocused"));
-        Assert.Same(Shared("BrandActionBrush"), Shared("ComboBoxBackgroundBorderBrushFocused"));
         Assert.Same(Shared("BorderBrush"), Shared("ComboBoxBorderBrush"));
         Assert.Same(Shared("BorderStrongBrush"), Shared("ComboBoxBorderBrushPointerOver"));
         Assert.Same(Shared("BorderStrongBrush"), Shared("ComboBoxBorderBrushPressed"));
         Assert.Same(Shared("BorderBrush"), Shared("ComboBoxBorderBrushDisabled"));
         Assert.Same(Shared("StatusErrorBrush"), Shared("SystemControlErrorTextForegroundBrush"));
+        // The sixth state: a disabled field's fill and ink are Forge tokens too, not Fluent's own greys.
+        Assert.Same(Shared("SurfaceInputDisabledBrush"), Shared("TextControlBackgroundDisabled"));
+        Assert.Same(Shared("TextDisabledBrush"), Shared("TextControlForegroundDisabled"));
         return Task.CompletedTask;
     });
 

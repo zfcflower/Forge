@@ -21,7 +21,7 @@ public partial class ResourceInspectorView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         Bind(DataContext as ResourceInspectorViewModel);
-        CloseButton?.Focus();
+        Scrim.Focus();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

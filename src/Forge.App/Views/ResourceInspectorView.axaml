@@ -9,24 +9,6 @@
 
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <!-- The scrim covers the whole workbench row: it dims what is behind the window and takes the click that closes it. -->
-    <Style Selector="Grid.inspector-scrim">
-      <Setter Property="Background" Value="{DynamicResource BackdropScrimBrush}" />
-    </Style>
-
-    <Style Selector="Border.inspector-card">
-      <Setter Property="MaxWidth" Value="760" />
-      <Setter Property="MaxHeight" Value="680" />
-      <Setter Property="Margin" Value="16,0" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
-      <Setter Property="BoxShadow" Value="{DynamicResource ShadowMd}" />
-    </Style>
-
     <!-- A bordered table: the frame, and a tinted header band. -->
     <Style Selector="Border.res-table">
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -81,39 +63,24 @@
     </Style>
   </UserControl.Styles>
 
+  <!-- The card is the shell's: 40 px header with the title and the shell's ✕, and a scrolling body. The layer behind it
+       takes the clicks that dismiss it without dimming the workbench. -->
   <Grid x:Name="Scrim"
-        Classes="inspector-scrim"
+        Background="Transparent"
         Focusable="True"
         PointerPressed="OnScrimPressed"
         KeyDown="OnKeyDown">
-    <Border Classes="inspector-card">
-      <Grid RowDefinitions="Auto,*">
-        <Border Grid.Row="0"
-                BorderThickness="0,0,0,1"
-                BorderBrush="{DynamicResource BorderBrush}"
-                Padding="14,10,10,10">
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="label"
-                       FontWeight="SemiBold"
-                       FontSize="{DynamicResource FontSizeBase}"
-                       VerticalAlignment="Center"
-                       Text="{Binding Title}" />
-            <Button Grid.Column="1"
-                    x:Name="CloseButton"
-                    Classes="ghost icon"
-                    Width="28"
-                    Height="24"
-                    Command="{Binding CloseCommand}"
-                    ToolTip.Tip="{Binding CloseTooltip}"
-                    AutomationProperties.AutomationId="inspector-close"
-                    AutomationProperties.Name="{Binding CloseLabel}">
-              <wc:FluentIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
-            </Button>
-          </Grid>
-        </Border>
-
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="14,10,14,14" Spacing="16">
+    <wc:WindowShell Frame="Overlay"
+                    HeaderTitle="{Binding Title}"
+                    CloseCommand="{Binding CloseCommand}"
+                    BodyScrolls="True"
+                    MaxWidth="760"
+                    MaxHeight="680"
+                    Margin="16"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Center">
+      <wc:WindowShell.Body>
+          <StackPanel Spacing="16">
 
             <!-- 1. Automation agents that are running: names open the agent's tab. -->
             <StackPanel Spacing="6">
@@ -297,8 +264,7 @@
 
             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding HasUsage}" Text="{Binding EstimateNote}" />
           </StackPanel>
-        </ScrollViewer>
-      </Grid>
-    </Border>
+      </wc:WindowShell.Body>
+    </wc:WindowShell>
   </Grid>
 </UserControl>

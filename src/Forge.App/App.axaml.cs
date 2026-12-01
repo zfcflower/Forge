@@ -127,23 +127,21 @@ public partial class App : Application
     private static Window AlreadyRunningWindow()
     {
         var ok = DialogFrame.Action(ShellStrings.DialogOk);
-        ok.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
 
         // There is nothing to cancel: the close box ends the notice exactly like the button does.
         ok.IsCancel = true;
         var window = DialogFrame.Create(
             LifecycleStrings.LifecycleAlreadyRunningTitle,
-            360,
+            460,
             new StackPanel
             {
-                Margin = new Thickness(16),
                 Spacing = 14,
                 Children =
                 {
                     new TextBlock { Text = LifecycleStrings.LifecycleAlreadyRunningMessage, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                    ok,
                 },
             },
+            DialogFrame.Row(ok),
             WindowStartupLocation.CenterScreen);
         ok.Click += (_, _) => window.Close();
         return window;

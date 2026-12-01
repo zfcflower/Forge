@@ -1,7 +1,6 @@
 ---
 id: forge-core
 type: module-design
-status: draft
 title: Forge.Core
 parent: forge-architecture
 depends-on: [forge-architecture]

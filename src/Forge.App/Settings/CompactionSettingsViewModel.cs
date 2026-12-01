@@ -1,4 +1,3 @@
-using System.Globalization;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -17,14 +16,29 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
     private readonly AppPreferences? preferences;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool enabled;
-    private string triggerText = string.Empty;
-    private string keepRecentTurnsText = string.Empty;
-    private string emergencyText = string.Empty;
+    private decimal? trigger;
+    private decimal? keepRecentTurns;
+    private decimal? emergency;
     private string? triggerError;
     private string? keepRecentTurnsError;
     private string? emergencyError;
     private string? saveError;
     private bool loading;
+
+    /// <summary>The three fields' bounds, as the number field takes them (<c>Minimum</c>/<c>Maximum</c> are <c>decimal</c>).
+    /// Declared here rather than handed to the view as the domain's <c>int</c>: <c>x:Static</c> would otherwise leave the
+    /// widening to the XAML layer. The domain record stays the one owner of the numbers.</summary>
+    public const decimal MinTriggerBound = CompactionSettings.MinTriggerPercent;
+
+    public const decimal MaxTriggerBound = CompactionSettings.MaxTriggerPercent;
+
+    public const decimal MinKeepRecentTurnsBound = CompactionSettings.MinKeepRecentTurns;
+
+    public const decimal MaxKeepRecentTurnsBound = CompactionSettings.MaxKeepRecentTurns;
+
+    public const decimal MinEmergencyBound = CompactionSettings.MinEmergencyPercent;
+
+    public const decimal MaxEmergencyBound = CompactionSettings.MaxEmergencyPercent;
 
     public CompactionSettingsViewModel(CompactionSettingsStore store, AppPreferences? preferences = null)
     {
@@ -53,13 +67,14 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
 
     public string EmergencyHint => CompactionStrings.CompactionSettingsEmergencyHint;
 
-    /// <summary>The line a running turn compacts at, in percent of the usable input; empty is never valid.</summary>
-    public string EmergencyText
+    /// <summary>The line a running turn compacts at, in percent of the usable input; empty is never valid. A number field: the
+    /// box's range is the domain's, and the one rule a range cannot express - it must sit above the trigger - is checked here.</summary>
+    public decimal? Emergency
     {
-        get => emergencyText;
+        get => emergency;
         set
         {
-            if (Set(ref emergencyText, value ?? string.Empty))
+            if (Set(ref emergency, IntegerField.Of(value)))
             {
                 Validate();
             }
@@ -75,12 +90,12 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
     public bool HasEmergencyError => emergencyError is not null;
 
     /// <summary>How many of the newest finished turns a fold leaves alone; turns, not tokens, because a turn folds whole.</summary>
-    public string KeepRecentTurnsText
+    public decimal? KeepRecentTurns
     {
-        get => keepRecentTurnsText;
+        get => keepRecentTurns;
         set
         {
-            if (Set(ref keepRecentTurnsText, value ?? string.Empty))
+            if (Set(ref keepRecentTurns, IntegerField.Of(value)))
             {
                 Validate();
             }
@@ -107,12 +122,13 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         }
     }
 
-    public string TriggerText
+    /// <summary>The line a finished request compacts at, in percent of each model's usable window; empty is never valid.</summary>
+    public decimal? Trigger
     {
-        get => triggerText;
+        get => trigger;
         set
         {
-            if (Set(ref triggerText, value ?? string.Empty))
+            if (Set(ref trigger, IntegerField.Of(value)))
             {
                 Validate();
             }
@@ -138,23 +154,23 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
     /// <summary>Saves the percentages and the kept-turn count when all are valid; false when a value is invalid or the write failed.</summary>
     public bool Commit()
     {
-        if (!Validate(out var trigger, out var keepRecentTurns, out var emergency))
+        if (!Validate(out var triggerPercent, out var keepTurns, out var emergencyPercent))
         {
             return false;
         }
 
         var current = store.Current;
-        if (current.TriggerPercent == trigger && current.KeepRecentTurns == keepRecentTurns
-            && current.EmergencyPercent == emergency)
+        if (current.TriggerPercent == triggerPercent && current.KeepRecentTurns == keepTurns
+            && current.EmergencyPercent == emergencyPercent)
         {
             return true;
         }
 
         return Save(current with
         {
-            TriggerPercent = trigger,
-            KeepRecentTurns = keepRecentTurns,
-            EmergencyPercent = emergency,
+            TriggerPercent = triggerPercent,
+            KeepRecentTurns = keepTurns,
+            EmergencyPercent = emergencyPercent,
         });
     }
 
@@ -173,9 +189,9 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         try
         {
             Enabled = current.Enabled;
-            TriggerText = current.TriggerPercent.ToString(CultureInfo.InvariantCulture);
-            KeepRecentTurnsText = current.KeepRecentTurns.ToString(CultureInfo.InvariantCulture);
-            EmergencyText = current.EmergencyPercent.ToString(CultureInfo.InvariantCulture);
+            Trigger = current.TriggerPercent;
+            KeepRecentTurns = current.KeepRecentTurns;
+            Emergency = current.EmergencyPercent;
             }
         finally
         {
@@ -204,21 +220,33 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
 
     private void Validate() => Validate(out _, out _, out _);
 
-    private bool Validate(out int trigger, out int keepRecentTurns, out int emergency)
+    private bool Validate(out int triggerPercent, out int keepTurns, out int emergencyPercent)
     {
-        var triggerOk = int.TryParse(triggerText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out trigger)
-                        && CompactionSettings.IsValidTrigger(trigger);
+        var triggerOk = InDomain(trigger, CompactionSettings.IsValidTrigger, out triggerPercent);
         TriggerError = triggerOk ? null : CompactionStrings.SettingsTriggerInvalid;
         // The emergency line is checked against the typed trigger when that is valid, else against the saved one.
-        var against = triggerOk ? trigger : store.Current.TriggerPercent;
-        var keepRecentTurnsOk = int.TryParse(keepRecentTurnsText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out keepRecentTurns)
-                           && CompactionSettings.IsValidKeepRecentTurns(keepRecentTurns);
-        KeepRecentTurnsError = keepRecentTurnsOk ? null : CompactionStrings.SettingsKeepRecentTurnsInvalid;
-        // The emergency line has to sit above the typed trigger (or the saved one when the trigger is invalid).
-        var emergencyOk = int.TryParse(emergencyText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out emergency)
-                          && CompactionSettings.IsValidEmergency(emergency, against);
+        var against = triggerOk ? triggerPercent : store.Current.TriggerPercent;
+        var keepTurnsOk = InDomain(keepRecentTurns, CompactionSettings.IsValidKeepRecentTurns, out keepTurns);
+        KeepRecentTurnsError = keepTurnsOk ? null : CompactionStrings.SettingsKeepRecentTurnsInvalid;
+        // The emergency line has to sit above the trigger: the one rule the field's own bounds cannot express.
+        var emergencyOk = InDomain(emergency, percent => CompactionSettings.IsValidEmergency(percent, against), out emergencyPercent);
         EmergencyError = emergencyOk ? null : CompactionStrings.CompactionSettingsEmergencyInvalid;
-        return triggerOk && keepRecentTurnsOk && emergencyOk;
+        return triggerOk && keepTurnsOk && emergencyOk;
+    }
+
+    /// <summary>A number field's value as the domain's integer. The box already refuses a value outside its
+    /// <c>Minimum</c>/<c>Maximum</c>; this is the half that keeps the settings file honest when the box is empty or when a page
+    /// was built without those two bounds.</summary>
+    private static bool InDomain(decimal? box, Func<int, bool> isValid, out int value)
+    {
+        value = 0;
+        if (box is not { } number)
+        {
+            return false;
+        }
+
+        value = (int)number;
+        return isValid(value);
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)

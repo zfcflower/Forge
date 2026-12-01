@@ -109,7 +109,7 @@ internal static class TreeMenuControls
             header.Children.Add(new TextBlock
             {
                 Text = kind.Description,
-                Classes = { "caption" },
+                Classes = { "menu-hint" },
                 TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 320,
             });

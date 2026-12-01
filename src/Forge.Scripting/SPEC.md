@@ -1,7 +1,6 @@
 ---
 id: forge-scripting
 type: module-design
-status: draft
 title: Forge.Scripting
 parent: forge-architecture
 depends-on: [forge-script-runtime]

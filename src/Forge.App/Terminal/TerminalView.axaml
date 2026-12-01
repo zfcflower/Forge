@@ -54,9 +54,8 @@
                  AutomationProperties.AutomationId="terminal-search-query"
                  AutomationProperties.Name="{Binding SearchPlaceholder}" />
         <ToggleButton Grid.Column="1"
+                      Classes="outline"
                       Margin="6,0,0,0"
-                      Padding="7,0"
-                      MinHeight="26"
                       VerticalContentAlignment="Center"
                       IsChecked="{Binding SearchCaseSensitive}"
                       Content="{Binding SearchCaseText}"
@@ -76,9 +75,8 @@
                    IsVisible="{Binding ShowSearchNoMatches}"
                    AutomationProperties.AutomationId="terminal-search-empty" />
         <Button Grid.Column="4"
-                Classes="ghost"
+                Classes="outline"
                 MinWidth="28"
-                MinHeight="26"
                 Margin="8,0,0,0"
                 Padding="6,0"
                 Content="&#x2191;"
@@ -87,9 +85,8 @@
                 AutomationProperties.AutomationId="terminal-search-previous"
                 AutomationProperties.Name="{Binding SearchPreviousText}" />
         <Button Grid.Column="5"
-                Classes="ghost"
+                Classes="outline"
                 MinWidth="28"
-                MinHeight="26"
                 Margin="4,0,0,0"
                 Padding="6,0"
                 Content="&#x2193;"
@@ -98,9 +95,8 @@
                 AutomationProperties.AutomationId="terminal-search-next"
                 AutomationProperties.Name="{Binding SearchNextText}" />
         <Button Grid.Column="6"
-                Classes="ghost"
+                Classes="outline"
                 MinWidth="28"
-                MinHeight="26"
                 Margin="4,0,0,0"
                 Padding="6,0"
                 Content="&#x2715;"

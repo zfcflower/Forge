@@ -533,7 +533,7 @@ public sealed class GitDockTests : IDisposable
         var main = Find<Button>(window, "git-primary");
         Assert.False(main.IsEnabled);
         Assert.Equal(0.45d, main.Opacity);
-        var face = main.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
+        var face = main.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_Face");
         Assert.Equal(Color(Resource("BrandTintBrush")), Color(face.Background));
         Assert.Equal(Color(Resource("BrandInteractiveBrush")), Color(face.BorderBrush));
 
@@ -555,7 +555,7 @@ public sealed class GitDockTests : IDisposable
         SharedUi.Settle(window);
         Assert.False(push.IsEnabled);
         Assert.Equal(0.45d, push.Opacity);
-        var pushFace = push.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter");
+        var pushFace = push.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name is "PART_Face" or "PART_ContentPresenter");
         Assert.Equal(Color(Brushes.Transparent), Color(pushFace.Background));
         window.Close();
     });

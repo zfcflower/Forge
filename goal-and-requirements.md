@@ -1,7 +1,6 @@
 ---
 id: forge-goal
 type: goal-and-requirements
-status: active
 title: Forge — C# 编码 Agent Harness
 ---
 

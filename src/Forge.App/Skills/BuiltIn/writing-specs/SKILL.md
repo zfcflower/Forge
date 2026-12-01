@@ -60,7 +60,7 @@ is wrong after the next edit.
 Every new spec starts with a frontmatter block, or the spec tools cannot see it:
 
 - `id` (stable, unique, kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`,
-  `submodule-design` or `task-spec`), `title`, `status` (`draft`, `active`, `stale`, `done` or `deprecated`).
+  `submodule-design` or `task-spec`) and `title`.
 - When they apply: `parent` (the tree edge), `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
 
 ## Size

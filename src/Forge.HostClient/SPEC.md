@@ -1,7 +1,6 @@
 ---
 id: forge-host-client
 type: module-design
-status: draft
 title: Forge.HostClient
 parent: forge-architecture
 depends-on: [forge-ipc]

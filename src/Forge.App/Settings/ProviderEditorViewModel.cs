@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Localization;
@@ -53,7 +52,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private bool keyIsSecret = true;
     private string keyText = string.Empty;
     private string headersText = string.Empty;
-    private string maxOutputText = string.Empty;
+    private decimal? maxOutput;
     private ProviderTestState testState;
     private IReadOnlyList<string>? testedModels;
     private string? draftId;
@@ -68,7 +67,6 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private InputError? baseUrlError;
     private InputError? keyError;
     private string? headersError;
-    private string? maxOutputError;
 
     /// <summary>
     /// Opens the dialog for a new provider (<paramref name="startPreset"/> is the built-in vendor, or the custom entry) or for an
@@ -107,9 +105,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             keyIsSecret = definition.EnvironmentVariable is null;
             keyText = definition.EnvironmentVariable ?? string.Empty;
             headersText = FormatHeaders(definition.Headers);
-            maxOutputText = definition.MaxOutputTokens is { } cap
-                ? cap.ToString(CultureInfo.InvariantCulture)
-                : string.Empty;
+            maxOutput = definition.MaxOutputTokens;
             testedModels = definition.Models;
             // Editing a provider that already works: saving needs no re-test until the URL or the key changes.
             testState = ProviderTestState.Passed;
@@ -303,61 +299,24 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     public bool HasHeadersError => headersError is { Length: > 0 };
 
-    public string? MaxOutputError => maxOutputError;
-
-    public bool HasMaxOutputError => maxOutputError is { Length: > 0 };
-
     /// <summary>
     /// The largest single reply this provider's models accept, in tokens; empty means unknown, which makes compaction reserve
-    /// 20% of the window instead. It is also the request's <c>max_tokens</c>, so a wrong value truncates replies or wastes input.
+    /// 20% of the window instead. It is also the request's <c>max_tokens</c>, so a wrong value truncates replies or wastes input
+    /// - which is why the field's bounds are the rule and why there is no error state left: a number field refuses a value
+    /// outside <see cref="MinMaxOutputBound"/>/<see cref="MaxMaxOutputBound"/> and an empty box is the documented "unknown",
+    /// so the box cannot hold anything this dialog would have to reject.
     /// </summary>
-    public string MaxOutputText
+    public decimal? MaxOutput
     {
-        get => maxOutputText;
-        set
-        {
-            if (Set(ref maxOutputText, value ?? string.Empty))
-            {
-                RevalidateMaxOutput();
-            }
-        }
+        get => maxOutput;
+        set => Set(ref maxOutput, IntegerField.Of(value));
     }
 
-    private void RevalidateMaxOutput()
-    {
-        if (maxOutputError is not null)
-        {
-            SetMaxOutputError(DescribeMaxOutput());
-        }
-    }
+    /// <summary>The bounds as the number field takes them (<c>Minimum</c>/<c>Maximum</c> are <c>decimal</c>); the ceiling is a
+    /// typo guard, not a window.</summary>
+    public static decimal MinMaxOutputBound => 1;
 
-    /// <summary>The box's error, or null when it is empty (unknown) or a positive number up to the ceiling.</summary>
-    private string? DescribeMaxOutput()
-    {
-        var text = maxOutputText.Trim();
-        if (text.Length == 0)
-        {
-            return null;
-        }
-
-        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value is > 0 and <= MaxOutputCeiling
-            ? null
-            : ProviderStrings.ProvidersEditorMaxOutputInvalid(MaxOutputCeiling);
-    }
-
-    private int? ParseMaxOutput() =>
-        int.TryParse(maxOutputText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
-
-    private void SetMaxOutputError(string? value)
-    {
-        if (!Set(ref maxOutputError, value))
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(MaxOutputError));
-        OnPropertyChanged(nameof(HasMaxOutputError));
-    }
+    public static decimal MaxMaxOutputBound => MaxOutputCeiling;
 
     private void RevalidateName()
     {
@@ -440,8 +399,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
         var headersOk = TryParseHeaders(HeadersText, out var headers, out var badLine);
         SetHeadersError(headersOk ? null : ProviderStrings.ProvidersEditorHeadersInvalid(badLine));
-        SetMaxOutputError(DescribeMaxOutput());
-        if (nameError is not null || baseUrlError is not null || keyError is not null || headersError is not null || HasMaxOutputError)
+        if (nameError is not null || baseUrlError is not null || keyError is not null || headersError is not null)
         {
             Error = null;
             return null;
@@ -471,7 +429,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             DefaultModel = defaultModel,
             Thinking = original?.Thinking ?? DefaultThinking,
             Headers = headers,
-            MaxOutputTokens = ParseMaxOutput(),
+            MaxOutputTokens = (int?)maxOutput,
         };
     }
 
@@ -528,8 +486,6 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(HasBaseUrlError));
         OnPropertyChanged(nameof(KeyError));
         OnPropertyChanged(nameof(HasKeyError));
-        OnPropertyChanged(nameof(MaxOutputError));
-        OnPropertyChanged(nameof(HasMaxOutputError));
         if (headersError is not null)
         {
             RevalidateHeaders();

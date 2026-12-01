@@ -24,7 +24,6 @@ namespace Forge.App;
 public partial class MainWindow : Window
 {
     private MainWindowViewModel? viewModel;
-    private int uiThread;
 
     public MainWindow()
     {
@@ -32,7 +31,6 @@ public partial class MainWindow : Window
         ApplyLogo();
         ActualThemeVariantChanged += OnActualThemeVariantChanged;
         ClampToScreen();
-        ApplyWindowStateChrome();
     }
 
     private void OnActualThemeVariantChanged(object? sender, EventArgs e) => ApplyLogo();
@@ -44,34 +42,6 @@ public partial class MainWindow : Window
         {
             AppLogo.Source = BrandLogo.For(ActualThemeVariant);
         }
-    }
-
-    /// <summary>The maximize button shows what it will do: maximize while normal, restore while maximized.</summary>
-    protected override void OnPropertyChanged(Avalonia.AvaloniaPropertyChangedEventArgs change)
-    {
-        base.OnPropertyChanged(change);
-        if (change.Property == WindowStateProperty)
-        {
-            ApplyWindowStateChrome();
-        }
-    }
-
-    private void ApplyWindowStateChrome()
-    {
-        if (MaximizeButton is null || MaximizeIcon is null)
-        {
-            return;
-        }
-
-        var maximized = WindowState == WindowState.Maximized;
-        if (this.TryFindResource(maximized ? "IconRestore" : "IconMaximize", out var icon) && icon is Avalonia.Media.Geometry geometry)
-        {
-            MaximizeIcon.Data = geometry;
-        }
-
-        var text = maximized ? ShellStrings.WindowRestore : ShellStrings.WindowMaximize;
-        ToolTip.SetTip(MaximizeButton, text);
-        Avalonia.Automation.AutomationProperties.SetName(MaximizeButton, text);
     }
 
     private void ClampToScreen()
@@ -160,15 +130,6 @@ public partial class MainWindow : Window
     }
 
     /// <summary>The client area extends into the title bar, so the header drags the window and a double click maximizes it.</summary>
-    private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e) => WindowCaption.Handle(this, e);
-
-    private void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-
-    private void OnMaximizeClick(object? sender, RoutedEventArgs e) => ToggleMaximize();
-
-    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
-
-    private void ToggleMaximize() => WindowCaption.ToggleMaximize(this);
 
     protected override void OnOpened(EventArgs e)
     {
@@ -183,8 +144,6 @@ public partial class MainWindow : Window
         }
 
         base.OnOpened(e);
-        uiThread = Environment.CurrentManagedThreadId;
-        Loc.Instance.LanguageChanged += OnLanguageChanged;
         viewModel = DataContext as MainWindowViewModel;
         if (viewModel is null)
         {
@@ -200,22 +159,11 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         KeymapApplier.Changed -= OnKeymapChanged;
-        Loc.Instance.LanguageChanged -= OnLanguageChanged;
         base.OnClosed(e);
     }
 
     /// <summary>The maximize button's tip is owned by the code-behind (it follows the window state), so a language
     /// switch re-applies it here; every other caption text is a binding in the XAML.</summary>
-    private void OnLanguageChanged(object? sender, EventArgs e)
-    {
-        // A window of a session that is already gone may still be subscribed; touching its buttons from
-        // another thread would queue a layout pass on the wrong dispatcher.
-        if (Environment.CurrentManagedThreadId == uiThread)
-        {
-            ApplyWindowStateChrome();
-        }
-    }
-
     /// <summary>Rebuilds the window's four key bindings from the catalog and the live overrides; cheap, idempotent.</summary>
     private void ApplyKeymap()
     {
@@ -347,7 +295,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     public async Task NotifyAsync(string title, string message)
     {
         var content = NoticeContent(message, out var ok);
-        var dialog = DialogFrame.Create(title, 460, content);
+        var dialog = DialogFrame.Create(title, 460, content, DialogFrame.Row(ok));
         ok.Click += (_, _) => dialog.Close(true);
         await dialog.ShowDialog<bool?>(owner).ConfigureAwait(true);
     }
@@ -361,12 +309,10 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         ok.IsCancel = true;
         return new StackPanel
         {
-            Margin = new Avalonia.Thickness(16),
             Spacing = 14,
             Children =
             {
                 new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                DialogFrame.Row(ok),
             },
         };
     }
@@ -375,16 +321,18 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     {
         var confirm = DialogFrame.Action(confirmText);
         var cancel = DialogFrame.Cancel(cancelText);
-        var dialog = DialogFrame.Create(title, 460, new StackPanel
-        {
-            Margin = new Avalonia.Thickness(16),
-            Spacing = 14,
-            Children =
+        var dialog = DialogFrame.Create(
+            title,
+            460,
+            new StackPanel
             {
-                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                DialogFrame.Row(cancel, confirm),
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                },
             },
-        });
+            DialogFrame.Row(cancel, confirm));
 
         confirm.Click += (_, _) => dialog.Close(true);
         cancel.Click += (_, _) => dialog.Close(false);
@@ -401,16 +349,15 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         var input = new TextBox { Text = initial, AcceptsReturn = false };
         var confirm = DialogFrame.Action(ShellStrings.DialogOk);
         var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
-        var dialog = DialogFrame.Create(title, 460, new StackPanel
-        {
-            Margin = new Avalonia.Thickness(16),
-            Spacing = 14,
-            Children =
+        var dialog = DialogFrame.Create(
+            title,
+            460,
+            new StackPanel
             {
-                input,
-                DialogFrame.Row(cancel, confirm),
+                Spacing = 14,
+                Children = { input },
             },
-        });
+            DialogFrame.Row(cancel, confirm));
 
         // Opened rather than constructed: the prefilled text arrives selected and focused, so typing replaces it instead of
         // appending to it, and Enter confirms (the other dialogs' default button).
@@ -427,16 +374,18 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     public async Task<int> ChooseAsync(string title, string message, IReadOnlyList<string> options)
     {
         var buttons = DialogFrame.Row();
-        var dialog = DialogFrame.Create(title, 480, new StackPanel
-        {
-            Margin = new Avalonia.Thickness(16),
-            Spacing = 14,
-            Children =
+        var dialog = DialogFrame.Create(
+            title,
+            460,
+            new StackPanel
             {
-                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                buttons,
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                },
             },
-        });
+            buttons);
 
         // The last option is the cancel button; the first is the default. A middle option is neither, so it keeps the
         // light tier without cancel's Esc role - one prompt never shows two brand-filled buttons.
@@ -489,17 +438,19 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
             list.Children.Add(radio);
         }
 
-        var dialog = DialogFrame.Create(title, 560, new StackPanel
-        {
-            Margin = new Avalonia.Thickness(16),
-            Spacing = 14,
-            Children =
+        var dialog = DialogFrame.Create(
+            title,
+            560,
+            new StackPanel
             {
-                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                new ScrollViewer { MaxHeight = 360, Content = list },
-                DialogFrame.Row(cancel, confirm),
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new ScrollViewer { MaxHeight = 360, Content = list },
+                },
             },
-        });
+            DialogFrame.Row(cancel, confirm));
 
         confirm.Click += (_, _) => dialog.Close(chosen);
         cancel.Click += (_, _) => dialog.Close(-1);
@@ -514,7 +465,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     /// </summary>
     public async Task<bool?> RunHandoverAsync(Lifecycle.HandoverDialogModel model, CancellationToken ct)
     {
-        var body = new StackPanel { Margin = new Avalonia.Thickness(16), Spacing = 10 };
+        var body = new StackPanel { Spacing = 10 };
         var controls = new List<Control>();
         if (model.Style == Lifecycle.HandoverDialogStyle.NewRootSession)
         {
@@ -594,8 +545,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
         body.Children.Add(error);
         body.Children.Add(progress);
-        body.Children.Add(DialogFrame.Row(cancel, confirm));
-        var dialog = DialogFrame.Create(title, 520, body);
+        var dialog = DialogFrame.Create(title, 520, body, DialogFrame.Row(cancel, confirm));
 
         void Sync()
         {
@@ -659,7 +609,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
     /// </summary>
     public async Task<bool?> RunForkAsync(Lifecycle.ForkDialogModel model, CancellationToken ct)
     {
-        var body = new StackPanel { Margin = new Avalonia.Thickness(16), Spacing = 10 };
+        var body = new StackPanel { Spacing = 10 };
         body.Children.Add(new TextBlock { Text = ForkStrings.Intro(model.SourceBranch, model.StartCommit), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         var controls = new List<Control>();
         body.Children.Add(new TextBlock { Text = ForkStrings.LifecycleForkBranchLabel });
@@ -695,8 +645,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
         body.Children.Add(error);
         body.Children.Add(progress);
-        body.Children.Add(DialogFrame.Row(cancel, confirm));
-        var dialog = DialogFrame.Create(ForkStrings.LifecycleForkTitle, 560, body);
+        var dialog = DialogFrame.Create(ForkStrings.LifecycleForkTitle, 560, body, DialogFrame.Row(cancel, confirm));
 
         void Sync()
         {

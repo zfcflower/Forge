@@ -627,7 +627,7 @@ public sealed class SpecGraph
 
         public string Id => Frontmatter.Id!;
 
-        public SpecNodeSummary Summary => new(Id, Frontmatter.Type!, Frontmatter.Title, Frontmatter.Status, RelativePath);
+        public SpecNodeSummary Summary => new(Id, Frontmatter.Type!, Frontmatter.Title, RelativePath);
     }
 
     private sealed class Snapshot

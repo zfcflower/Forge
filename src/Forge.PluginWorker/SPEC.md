@@ -1,7 +1,6 @@
 ---
 id: forge-plugin-worker
 type: module-design
-status: draft
 title: Forge.PluginWorker
 parent: forge-architecture
 depends-on: [forge-ipc, forge-scripting]

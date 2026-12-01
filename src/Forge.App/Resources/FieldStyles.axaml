@@ -1,15 +1,22 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-  <!-- The three controls a form is built from, each with a Forge frame instead of Fluent's: the frame is a hairline on the
-       top and the sides, and the bottom edge is a line of its own so it can be the heaviest line and change with the state
-       (resting ink, 2 px brand while focused, error red). A Border paints all four sides with one brush, so the frame and
-       the bottom edge have to be two elements - that is the whole reason these themes exist. Everything else in them is
-       Fluent's structure copied verbatim (same part names, same bindings, same states), so text editing, the dropdown's
-       popup and the spinner wiring keep working exactly as they did.
+  <!-- The whole input system: the controls a form is built from, with a Forge frame instead of Fluent's. The frame is a
+       hairline on the top and the sides, and the bottom edge is a line of its own so it can be the heaviest line and change
+       with the state (resting ink, 2 px brand while focused, error red). A Border paints all four sides with one brush, so
+       the frame and the bottom edge have to be two elements - that is the whole reason these themes exist. Everything else in
+       them is Fluent's structure copied verbatim (same part names, same bindings, same states), so text editing, the
+       dropdown's popup and the spinner wiring keep working exactly as they did.
 
-       Included by `ChromeStyles.axaml`, i.e. by panels, dialogs and settings pages. The transcript and the editor never pull
-       this sheet in, so their own text controls are untouched. -->
+       Application-wide (see App.axaml). The sheet holds three control-type selectors and no class a transcript row or a code
+       editor surface would wear, so being global costs those types one match each and removes the failure mode that made it
+       per-subtree: a view that forgot the include ran on Fluent's stock text box and nobody noticed.
+
+       Contract, in this order: four shapes (field, `.multiline`, ComboBox, NumericUpDown), a second height for the textarea
+       (`.multiline.tall`), four named not-a-field variants (`.row-input`, `.composer-input`, `.output-well`, `.cell-field`),
+       and six states (rest, hover, focus, disabled, invalid, read-only) whose declarations appear rest -> hover -> focus ->
+       disabled -> invalid, because Avalonia compares no selector weights and the last rule wins.
+       See src/Forge.App/SPEC.md, 「控件形态 › 输入控件」. -->
 
   <Styles.Resources>
     <!-- The stock cut/copy/paste menu Fluent attaches to a text field; losing it would be a regression, so the theme keeps
@@ -40,6 +47,10 @@
       <Setter Property="CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
       <Setter Property="MinHeight" Value="{DynamicResource TextControlThemeMinHeight}" />
       <Setter Property="MinWidth" Value="{DynamicResource TextControlThemeMinWidth}" />
+      <!-- Center, not the default Stretch: `MinHeight` is a floor, and a stretched field takes the row's height instead of
+           its own - which is how a 28 px box beside a 32 px button became a 32 px box. One geometry means the field picks
+           28 and the row is free to be however tall the things beside it are. -->
+      <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="Padding" Value="{DynamicResource TextControlThemePadding}" />
       <Setter Property="FocusAdorner" Value="{x:Null}" />
       <Setter Property="ScrollViewer.IsScrollChainingEnabled" Value="True" />
@@ -156,14 +167,6 @@
         <Setter Property="Height" Value="2" />
       </Style>
 
-      <Style Selector="^:error /template/ Border#PART_BorderElement">
-        <Setter Property="BorderBrush" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
-      </Style>
-
-      <Style Selector="^:error /template/ Border#PART_EdgeLine">
-        <Setter Property="Background" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
-      </Style>
-
       <Style Selector="^:disabled">
         <Setter Property="Foreground" Value="{DynamicResource TextControlForegroundDisabled}" />
       </Style>
@@ -201,7 +204,9 @@
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="HorizontalAlignment" Value="Left" />
-      <Setter Property="VerticalAlignment" Value="Top" />
+      <!-- Center for the same reason the text field is centered: a row is as tall as its tallest child, and a dropdown is
+           still 28 px in it. -->
+      <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="PlaceholderForeground" Value="{DynamicResource ComboBoxPlaceHolderForeground}" />
       <Setter Property="Template">
         <ControlTemplate>
@@ -216,14 +221,8 @@
                       CornerRadius="{TemplateBinding CornerRadius}"
                       MinWidth="{DynamicResource ComboBoxThemeMinWidth}" />
 
-              <Border x:Name="HighlightBackground"
-                      Grid.Column="0"
-                      Grid.ColumnSpan="2"
-                      Background="{DynamicResource ComboBoxBackgroundUnfocused}"
-                      BorderBrush="{DynamicResource ComboBoxBackgroundBorderBrushUnfocused}"
-                      BorderThickness="{TemplateBinding BorderThickness}"
-                      CornerRadius="{TemplateBinding CornerRadius}"
-                      IsVisible="False" />
+              <!-- No HighlightBackground: focus is the same 2 px bottom edge every other field draws, not a second frame
+                   element carrying Fluent's brand ring. One activation language across the four shapes. -->
               <TextBlock x:Name="PlaceholderTextBlock"
                          Grid.Column="0"
                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -337,24 +336,12 @@
         <Setter Property="BorderBrush" Value="{DynamicResource ComboBoxBorderBrushPressed}" />
       </Style>
 
-      <!-- Error paints the frame and the bottom edge; focus hands the field over to Fluent's 1 px brand ring, so the edge
-           steps aside instead of drawing a second, darker line under it. -->
-      <Style Selector="^:error /template/ Border#Background">
-        <Setter Property="BorderBrush" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
-      </Style>
-
-      <Style Selector="^:error /template/ Border#PART_EdgeLine">
-        <Setter Property="Background" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
-      </Style>
-
-      <Style Selector="^:focus-visible /template/ Border#HighlightBackground">
-        <Setter Property="IsVisible" Value="True" />
-        <Setter Property="BorderBrush" Value="{DynamicResource ComboBoxBackgroundBorderBrushFocused}" />
-        <Setter Property="BorderThickness" Value="1" />
-      </Style>
-
-      <Style Selector="^:focus-visible /template/ Border#PART_EdgeLine">
-        <Setter Property="IsVisible" Value="False" />
+      <!-- Error is the `.invalid` class only (see the bottom of this sheet): the `:error` pseudo-class needs a
+           DataValidationErrors source, and the app has none - every page validates through InputRules and marks the field
+           itself. A rule that can never match is not a state, it is debt. -->
+      <Style Selector="^:focus /template/ Border#PART_EdgeLine">
+        <Setter Property="Background" Value="{DynamicResource TextControlBorderBrushFocused}" />
+        <Setter Property="Height" Value="2" />
       </Style>
 
       <Style Selector="^:focus:pressed /template/ ContentControl#ContentPresenter">
@@ -491,19 +478,47 @@
         <Setter Property="Height" Value="2" />
       </Style>
 
+      <Style Selector="^:disabled /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="{DynamicResource TextControlBackgroundDisabled}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushDisabled}" />
+      </Style>
+
       <Style Selector="^:disabled /template/ Border#PART_EdgeLine">
         <Setter Property="Background" Value="{DynamicResource TextControlBorderBrushDisabled}" />
       </Style>
     </ControlTheme>
   </Styles.Resources>
 
-  <!-- One mapping per field control: the theme above is what a field inside a panel, a dialog or a settings page uses. -->
+  <!-- One mapping per field control: the theme above is what every field in the app wears (the sheet is application-wide, so
+       there is no subtree left that could forget it). -->
   <Style Selector="TextBox">
     <Setter Property="Theme" Value="{StaticResource ForgeTextField}" />
   </Style>
 
+  <!-- Not a form field: the code editor's find and replace boxes. AvaloniaEdit builds them itself, sizes them from its own
+       SearchPanelFontSize token and puts them in a one-line toolbar, so the field theme's 28 px floor and 2 px bottom edge
+       would either clip the text or hang a heavy line out of the bar. They keep the framework's own text box. -->
+  <Style Selector="TextBox#PART_searchTextBox, TextBox#PART_replaceTextBox">
+    <Setter Property="Theme" Value="{x:Null}" />
+  </Style>
+
+  <!-- The dropdown and the number field keep Fluent's own type theme (only ButtonSpinner is ours inside a NumericUpDown), so
+       their standard width is set here rather than at 37 call sites: a number field is a 120 px box that hugs its column's left
+       edge, a dropdown is 170. A page that needs a wider one sets MinWidth on that control; a table cell (`.cell-field`) resets
+       both. FormatString defaults to 0 because 43 of the 47 number fields hold integers - the four that hold prices
+       (0.######) say so themselves. Increment stays Avalonia's 1 and is never written out. -->
+  <Style Selector="NumericUpDown">
+    <Setter Property="MinWidth" Value="120" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <!-- Same reason as the other three shapes: a number field is 28 px whatever the row beside it does. -->
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FormatString" Value="0" />
+  </Style>
+
   <Style Selector="ComboBox">
     <Setter Property="Theme" Value="{StaticResource ForgeComboBox}" />
+    <Setter Property="MinWidth" Value="170" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
   </Style>
 
   <Style Selector="ButtonSpinner">
@@ -512,10 +527,9 @@
 
   <!-- A number field's own text box is the field's *content*: the stepper draws the frame and the bottom edge, so the inner
        box keeps its frame (it sits exactly on top of the stepper's, which is what makes its hover line land on the field's
-       outline) but never draws an edge of its own. -->
-  <!-- Not "transparent": the field's state styles would ink it again on hover/focus, which is exactly the stray vertical
-       line the text area showed against the stepper. The part only draws the frame, so hiding it removes the line and
-       leaves the layout untouched. -->
+       outline) but never draws an edge of its own. Not "transparent": the field's state styles would ink it again on
+       hover/focus, which is exactly the stray vertical line the text area showed against the stepper. The part only draws the
+       frame, so hiding it removes the line and leaves the layout untouched. -->
   <Style Selector="ButtonSpinner TextBox /template/ Border#PART_BorderElement">
     <Setter Property="IsVisible" Value="False" />
   </Style>
@@ -524,21 +538,122 @@
     <Setter Property="IsVisible" Value="False" />
   </Style>
 
-  <!-- The multi-line field (the prototype's textarea): 64 px minimum and 8/10 of padding, because a box that holds several
-       lines needs the room a one-line box does not. Anything taller (the prompt body editor) sets its own Height on top. -->
+  <!-- The long-text field. A box that holds several lines needs the room a one-line box does not, so the class carries the
+       whole shape - not just the two numbers: `AcceptsReturn` and `TextWrapping` are what make it a textarea, and a call
+       site that has to remember them is a call site that will forget one. Fourteen attributes per box become one class.
+       Anything taller than 64 (a prompt body, a review body) adds `.tall` below; a one-off editor that needs an exact height
+       sets `Height` on top. -->
   <Style Selector="TextBox.multiline">
     <Setter Property="MinHeight" Value="64" />
     <Setter Property="Padding" Value="8,10" />
+    <Setter Property="AcceptsReturn" Value="True" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <!-- Text starts at the top: a box that holds several lines and centres them reads as a one-line field that has been
+         stretched, and the first line drifts as the caret moves down. -->
+    <Setter Property="VerticalContentAlignment" Value="Top" />
   </Style>
 
-  <!-- The error state of a field. The pages that validate on their own carry no DataValidationErrors, so they put this class
-       on the control: one colour, on the frame and on the bottom edge, so the line is red whether or not the field has
-       focus. -->
+  <!-- The second and last height tier: 120 px at rest, 240 before it starts scrolling. Used where the box is the page's
+       main editor rather than one field among many (a prompt body, a request-header block, a review body). -->
+  <Style Selector="TextBox.multiline.tall">
+    <Setter Property="MinHeight" Value="120" />
+    <Setter Property="MaxHeight" Value="240" />
+  </Style>
+
+  <!-- The compact table variant: a field that is a table cell. The column owns the layout, so the cell fills its column and
+       drops the 120 px floor a settings-page field carries, and its padding tightens to leave the row's own line visible. This
+       is the one place a field is allowed to be narrower than the standard. -->
+  <Style Selector="NumericUpDown.cell-field">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="6,4" />
+  </Style>
+
+  <!-- The three not-a-field variants. Each is text typed into something that already draws the box, which is the whole
+       reason for existing: the field must not draw a second frame inside a row, a card or a table cell that owns its own.
+       Placement (Margin, Grid.Column, HorizontalAlignment) stays at the call site - a class carries what it looks like, not
+       where it sits. -->
+
+  <!-- 1. A line of text typed straight into a row: the TODO queue's new-item box, where the row itself is the box, carries the
+       hover and takes the click. (The palette query and the pickers' search fields are NOT this - they are ordinary fields,
+       framed and all, with a magnifier in InnerLeftContent.) One class instead of a hand-written "transparent, no border, no
+       edge, and say it again on hover and on focus". -->
+  <Style Selector="TextBox.row-input">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- 2. The session's message box: a body-size multi-line field that sits borderless on the composer card, grows to 180
+       before it scrolls, and starts at 44 so one empty line still looks like a place to type. -->
+  <Style Selector="TextBox.composer-input">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinHeight" Value="44" />
+    <Setter Property="MaxHeight" Value="180" />
+    <Setter Property="Padding" Value="10,8,10,4" />
+    <!-- The body size, stated here rather than inherited: the session's input is the one field a user types whole messages
+         into, and it must stay at the body size no matter what the theme does to a text box. -->
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    <Setter Property="AcceptsReturn" Value="True" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+  </Style>
+
+  <!-- Both borderless variants share one mechanic: Fluent's own :pointerover / :focus rules ink the frame again, so each has
+       to say "none" in each, and the bottom edge is ours and has to be switched off rather than drawn under a row that is
+       already a box. One rule per state, two selector arms - not four rules per variant. -->
+  <Style Selector="TextBox.row-input:pointerover /template/ Border#PART_BorderElement, TextBox.composer-input:pointerover /template/ Border#PART_BorderElement, TextBox.output-well:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <Style Selector="TextBox.row-input:focus /template/ Border#PART_BorderElement, TextBox.composer-input:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <Style Selector="TextBox.row-input /template/ Border#PART_EdgeLine, TextBox.composer-input /template/ Border#PART_EdgeLine">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <!-- 3. A read-only well of lines: the checks log. It is a TextBox so the text can be selected and copied, not because
+       anyone types into it - so it draws no frame and no edge, and it steps one size below a field's own type because a log is
+       read in bulk rather than edited. It carries no height, deliberately: the site wraps it in a ScrollViewer, which measures
+       the box at its full content height and scrolls, and that wrapper is what shows the bar. A MaxHeight here would cap the
+       box before the wrapper ever had something to scroll, which is how this well used to hide everything past its first
+       screenful. -->
+  <Style Selector="TextBox.output-well">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+  </Style>
+
+  <Style Selector="TextBox.output-well /template/ Border#PART_EdgeLine">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <!-- The error state of a field: one colour, on the frame and on the bottom edge, so the line is red whether or not the
+       field has focus. Declared last in the sheet on purpose - Avalonia compares no selector weights, so a later rule wins,
+       and this one has to beat :focus and :disabled. Pages that validate themselves put the class on the control. -->
   <Style Selector="TextBox.invalid /template/ Border#PART_BorderElement">
     <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
   <Style Selector="TextBox.invalid /template/ Border#PART_EdgeLine">
+    <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="ComboBox.invalid /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="ComboBox.invalid /template/ Border#PART_EdgeLine">
     <Setter Property="Background" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 

@@ -94,20 +94,22 @@ internal sealed partial class UpdatesSettingsSectionView : UserControl
         var confirm = DialogFrame.Action(UpdatesStrings.UpdatesInstallConfirmAction);
         var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
 
-        var dialog = DialogFrame.Create(UpdatesStrings.UpdatesInstallConfirmTitle, 460, new StackPanel
-        {
-            Margin = new Thickness(16),
-            Spacing = 14,
-            Children =
+        var dialog = DialogFrame.Create(
+            UpdatesStrings.UpdatesInstallConfirmTitle,
+            460,
+            new StackPanel
             {
-                new TextBlock
+                Spacing = 14,
+                Children =
                 {
-                    Text = UpdatesStrings.UpdatesInstallConfirmMessageText(version).Resolve(),
-                    TextWrapping = TextWrapping.Wrap,
+                    new TextBlock
+                    {
+                        Text = UpdatesStrings.UpdatesInstallConfirmMessageText(version).Resolve(),
+                        TextWrapping = TextWrapping.Wrap,
+                    },
                 },
-                DialogFrame.Row(cancel, confirm),
             },
-        });
+            DialogFrame.Row(cancel, confirm));
 
         confirm.Click += (_, _) => dialog.Close(true);
         cancel.Click += (_, _) => dialog.Close(false);

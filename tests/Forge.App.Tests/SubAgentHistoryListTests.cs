@@ -63,10 +63,7 @@ public sealed class SubAgentHistoryListTests
         window.Show();
         SharedUi.Settle(window);
 
-        var rows = window.GetVisualDescendants()
-            .OfType<Button>()
-            .Where(b => b.Classes.Contains("finished-row"))
-            .ToArray();
+        var rows = window.GetVisualDescendants().OfType<MenuRow>().ToArray();
         Assert.Equal(3, rows.Length);
 
         // The newest row is the lived one that ended last, and its dot wears the shell's live tint - even though the
@@ -128,13 +125,13 @@ public sealed class SubAgentHistoryListTests
         return SubAgentViewModel.FromStored("session-1", row, "root", SubAgentStatus.Completed);
     }
 
-    private static Avalonia.Controls.TextBlock RowText(Button row) =>
+    private static Avalonia.Controls.TextBlock RowText(MenuRow row) =>
         Assert.IsType<Avalonia.Controls.TextBlock>(Assert.Single(row.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()));
 
-    private static Avalonia.Controls.Shapes.Ellipse RowDot(Button row) =>
+    private static Avalonia.Controls.Shapes.Ellipse RowDot(MenuRow row) =>
         Assert.Single(row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>());
 
-    private static string TipText(Button row) =>
+    private static string TipText(MenuRow row) =>
         Assert.IsType<string>(row.GetValue(ToolTip.TipProperty));
 
     /// <summary>The named brush of the window's current theme; a missing key fails here instead of comparing two nulls.</summary>

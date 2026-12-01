@@ -446,8 +446,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private List<ComposerOrchestrationOption>? orchestrations;
     private ComposerOrchestrationOption? selectedOrchestration;
 
-    /// <summary>A pick asked for before the skills scan listed it (<see cref="PickOrchestration"/>); taken once it is listed.</summary>
-    private OrchestrationChoice? wantedOrchestration;
     private string model = string.Empty;
     private ThinkingEffort effort;
     // The thumb's continuous position while it is being dragged, and whether the step is being read from that position rather
@@ -611,7 +609,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         {
             ArgumentNullException.ThrowIfNull(value);
             EnsureOrchestrations();
-            wantedOrchestration = null;
             if (ReferenceEquals(selectedOrchestration, value))
             {
                 return;
@@ -624,22 +621,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             OnPropertyChanged(nameof(OrchestrationLabel));
             OnPropertyChanged(nameof(HasOrchestrationOverride));
         }
-    }
-
-    /// <summary>
-    /// Picks <paramref name="choice"/> for the next message, as if the user had chosen it in the chip (the home page's flow
-    /// cards). A workflow the skills scan has not listed yet is picked when the scan lists it.
-    /// </summary>
-    public void PickOrchestration(OrchestrationChoice choice)
-    {
-        EnsureOrchestrations();
-        if (orchestrations!.FirstOrDefault(option => option.Choice == choice) is { } listed)
-        {
-            SelectedOrchestration = listed;
-            return;
-        }
-
-        wantedOrchestration = choice;
     }
 
     /// <summary>The chip text for a non-Auto choice.</summary>
@@ -717,12 +698,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         };
         list.AddRange(workflows);
         var keep = selectedOrchestration?.Choice ?? OrchestrationChoice.Auto;
-        if (wantedOrchestration is { } wanted && list.Exists(option => option.Choice == wanted))
-        {
-            keep = wanted;
-            wantedOrchestration = null;
-        }
-
         foreach (var option in list)
         {
             option.Selected += OnOrchestrationSelected;

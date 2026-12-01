@@ -20,6 +20,8 @@
     <!-- The row under the reply: the copy button of the whole text. -->
     <StackPanel Orientation="Horizontal" Spacing="6">
       <views:CopyTextButton Classes="ghost icon"
+                            MinWidth="0"
+                            MinHeight="0"
                             Width="26"
                             Height="22"
                             HorizontalAlignment="Left"
