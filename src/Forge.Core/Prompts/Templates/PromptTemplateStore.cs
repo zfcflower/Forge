@@ -265,7 +265,7 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
                     default:
                         if (Registry.Find(kind, top.Id) is { } slot)
                         {
-                            slots[top.Id] = new ResolvedSlot(body, slot.Placeholders, top.Scope);
+                            slots[top.Id] = new ResolvedSlot(body, slot.Placeholders, top.Scope, top.Path);
                         }
 
                         break;

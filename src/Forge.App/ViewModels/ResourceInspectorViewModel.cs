@@ -50,20 +50,256 @@ internal interface IResourceInspectorSource
     event EventHandler? RunningResourcesChanged;
 }
 
-/// <summary>One line of a usage table: a name with its tool count and its size in context.</summary>
-internal sealed class ResourceUsageLineViewModel(string name, int tools, UsageSize size, bool isTotal = false)
+/// <summary>One tool of a group: its name and what its definition costs.</summary>
+internal sealed record ResourceToolViewModel(string Name, UsageSize Size)
 {
-    public string Name { get; } = name;
+    public string CharsText => TextFormat.Number(Size.Chars);
 
-    public int Tools { get; } = tools;
+    public string TokensText => "≈ " + TextFormat.Number(Size.Tokens);
+}
 
-    public string ToolsText => TextFormat.Number(Tools);
+/// <summary>
+/// One tool category: the summary line the table always had, and the tools behind it once the row is expanded. The
+/// expanded state lives in the window, not here, so a refresh that keeps the row does not fold it.
+/// </summary>
+internal sealed class ResourceToolGroupViewModel : NotifyingObject
+{
+    private readonly ObservableCollection<ResourceToolViewModel> tools = [];
+    private readonly Action toggle;
+    private string name;
+    private int count;
+    private UsageSize size;
+    private bool isExpanded;
+
+    public ResourceToolGroupViewModel(string key, string name, ToolUsageRow row, bool isExpanded, Action toggle)
+    {
+        Key = key;
+        this.name = name;
+        this.isExpanded = isExpanded;
+        this.toggle = toggle;
+        Tools = new ReadOnlyObservableCollection<ResourceToolViewModel>(tools);
+        ToggleCommand = new RelayCommand(() => this.toggle());
+        Update(row, name);
+    }
+
+    /// <summary>The group key (<see cref="ToolGroups"/>), which is also how the window remembers the expanded state.</summary>
+    public string Key { get; }
+
+    public string Name => name;
+
+    public ReadOnlyObservableCollection<ResourceToolViewModel> Tools { get; }
+
+    public string ToolsText => TextFormat.Number(count);
 
     public string CharsText => TextFormat.Number(size.Chars);
 
     public string TokensText => "≈ " + TextFormat.Number(size.Tokens);
 
-    public bool IsTotal { get; } = isTotal;
+    public bool IsExpanded
+    {
+        get => isExpanded;
+        set => Set(ref isExpanded, value);
+    }
+
+    public RelayCommand ToggleCommand { get; }
+
+    /// <summary>Applies one usage row, raising only what moved; the tool list is rebuilt only when a name or size changed.</summary>
+    internal void Update(ToolUsageRow row, string groupName)
+    {
+        if (!string.Equals(name, groupName, StringComparison.Ordinal))
+        {
+            name = groupName;
+            OnPropertyChanged(nameof(Name));
+        }
+
+        if (count != row.Count || size != row.Size)
+        {
+            count = row.Count;
+            size = row.Size;
+            OnPropertyChanged(nameof(ToolsText));
+            OnPropertyChanged(nameof(CharsText));
+            OnPropertyChanged(nameof(TokensText));
+        }
+
+        var same = tools.Count == row.Entries.Count;
+        for (var index = 0; same && index < tools.Count; index++)
+        {
+            same = string.Equals(tools[index].Name, row.Entries[index].Name, StringComparison.Ordinal)
+                && tools[index].Size == row.Entries[index].Size;
+        }
+
+        if (same)
+        {
+            return;
+        }
+
+        tools.Clear();
+        foreach (var entry in row.Entries)
+        {
+            tools.Add(new ResourceToolViewModel(entry.Name, entry.Size));
+        }
+    }
+}
+
+/// <summary>The bold total line under a usage table.</summary>
+internal sealed class ResourceUsageTotalsViewModel : NotifyingObject
+{
+    private int count;
+    private UsageSize size;
+
+    public string CountText => TextFormat.Number(count);
+
+    public string CharsText => TextFormat.Number(size.Chars);
+
+    public string TokensText => "≈ " + TextFormat.Number(size.Tokens);
+
+    internal void Update(int tools, UsageSize usage)
+    {
+        if (tools == count && usage == size)
+        {
+            return;
+        }
+
+        count = tools;
+        size = usage;
+        OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(CharsText));
+        OnPropertyChanged(nameof(TokensText));
+    }
+}
+
+/// <summary>One line of the skill index's breakdown: its name, what it costs and the file it was read from.</summary>
+internal sealed class ResourcePromptPartViewModel
+{
+    public ResourcePromptPartViewModel(PromptPartUsage part, Action<string>? open)
+    {
+        IsFramework = part.Kind == PromptPartKind.Framework;
+        Name = IsFramework ? ResourceInspectorStrings.ResourcesPromptsFramework : part.Name;
+        CharsText = TextFormat.Number(part.Size.Chars);
+        TokensText = "≈ " + TextFormat.Number(part.Size.Tokens);
+        FileText = part.File?.DisplayPath ?? (IsFramework ? ResourceInspectorStrings.ResourcesPromptsGenerated : ResourceInspectorStrings.ResourcesPromptsBuiltin);
+        FileTooltip = part.File?.Path ?? (IsFramework ? ResourceInspectorStrings.ResourcesPromptsGeneratedTooltip : ResourceInspectorStrings.ResourcesPromptsSkillBuiltinTooltip);
+        IsLink = part.File is not null && open is not null;
+        OpenCommand = IsLink ? new RelayCommand(() => open!(part.File!.Path)) : null;
+    }
+
+    /// <summary>The fixed text around the index, shown as a plain label rather than a skill's mono name.</summary>
+    public bool IsFramework { get; }
+
+    public string Name { get; }
+
+    public string CharsText { get; }
+
+    public string TokensText { get; }
+
+    /// <summary>The file, or the muted word that says why there is none.</summary>
+    public string FileText { get; }
+
+    public string FileTooltip { get; }
+
+    public bool IsLink { get; }
+
+    public RelayCommand? OpenCommand { get; }
+}
+
+/// <summary>
+/// One prompt source: its name and what it costs, the file it came from (a click opens it), and — for the skill index —
+/// the skills behind the single row.
+/// </summary>
+internal sealed class ResourcePromptRowViewModel : NotifyingObject
+{
+    private readonly IReadOnlyList<ResourcePromptPartViewModel> parts;
+    private bool isExpanded;
+
+    public ResourcePromptRowViewModel(PromptUsageRow row, bool expanded, Action toggle, Action<string>? open)
+    {
+        Kind = row.Kind;
+        Name = ResourceInspectorStrings.PromptSource(row.Kind);
+        CharsText = TextFormat.Number(row.Size.Chars);
+        TokensText = "≈ " + TextFormat.Number(row.Size.Tokens);
+
+        if (row.Parts is { Count: > 0 } breakdown)
+        {
+            parts = [.. breakdown.Select(part => new ResourcePromptPartViewModel(part, open))];
+            HasParts = true;
+            isExpanded = expanded;
+            ToggleCommand = new RelayCommand(toggle);
+            FileText = ResourceInspectorStrings.SkillsCount(Math.Max(0, parts.Count - 1));
+            FileTooltip = ResourceInspectorStrings.ResourcesPromptsSkillsCountTooltip;
+            return;
+        }
+
+        parts = [];
+        FilePath = row.File?.Path;
+        FileText = row.File?.DisplayPath
+            ?? (row.Kind == PromptUsageKind.Rendering ? ResourceInspectorStrings.ResourcesPromptsGenerated : ResourceInspectorStrings.ResourcesPromptsBuiltin);
+        FileTooltip = row.File?.Path
+            ?? (row.Kind == PromptUsageKind.System ? ResourceInspectorStrings.ResourcesPromptsBuiltinTooltip : ResourceInspectorStrings.ResourcesPromptsGeneratedTooltip);
+        IsLink = row.File is not null && open is not null;
+        OpenCommand = IsLink ? new RelayCommand(() => open!(row.File!.Path)) : null;
+    }
+
+    public PromptUsageKind Kind { get; }
+
+    public string Name { get; }
+
+    public string CharsText { get; }
+
+    public string TokensText { get; }
+
+    /// <summary>The absolute path the row's link opens; null for a source without a file.</summary>
+    public string? FilePath { get; }
+
+    /// <summary>The file as the row spells it, or the muted word that says why there is none (the skill count for the index).</summary>
+    public string FileText { get; }
+
+    public string FileTooltip { get; }
+
+    public bool IsLink { get; }
+
+    public RelayCommand? OpenCommand { get; }
+
+    /// <summary>True for the skill index, whose row expands into the skills it names.</summary>
+    public bool HasParts { get; }
+
+    public IReadOnlyList<ResourcePromptPartViewModel> Parts => parts;
+
+    public RelayCommand? ToggleCommand { get; }
+
+    public bool IsExpanded
+    {
+        get => isExpanded;
+        set => Set(ref isExpanded, value);
+    }
+
+    /// <summary>Whether another row shows the same thing, so a refresh can keep this one (and its open state) as it is.</summary>
+    internal bool Matches(ResourcePromptRowViewModel other)
+    {
+        if (Kind != other.Kind
+            || Name != other.Name
+            || FileText != other.FileText
+            || FilePath != other.FilePath
+            || CharsText != other.CharsText
+            || TokensText != other.TokensText
+            || IsLink != other.IsLink
+            || parts.Count != other.parts.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < parts.Count; index++)
+        {
+            if (parts[index].Name != other.parts[index].Name
+                || parts[index].FileText != other.parts[index].FileText
+                || parts[index].CharsText != other.parts[index].CharsText
+                || parts[index].TokensText != other.parts[index].TokensText)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 /// <summary>One MCP server in the window's table: its run state, what its tools cost and the buttons that act on it.</summary>
@@ -172,12 +408,13 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
 
 /// <summary>
 /// The resource window: for the one session whose composer button opened it, the automation agents that are running, the MCP
-/// servers (with their reconnect and stop), what the tool definitions cost and what the prompt snapshot costs.
+/// servers (with their reconnect and stop), what the tool definitions cost — down to each tool — and what the prompt snapshot
+/// costs, down to the file each part came from.
 /// <para>It is event-driven, not polled: <see cref="Refresh"/> runs when the session says its automation set or prompt
 /// snapshot changed, when the MCP manager reports a state or tool change (posted to the UI thread, coalesced into one
 /// background-priority pass however many arrive in a burst) and when the language changes. Rows are reconciled in place, so a
-/// binding and the scroll position survive every pass. The window holds listeners only while it is open (see
-/// <see cref="Dispose"/>).</para>
+/// binding, the scroll position and an expanded category survive every pass. The window holds listeners only while it is open
+/// (see <see cref="Dispose"/>).</para>
 /// </summary>
 internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 {
@@ -188,13 +425,16 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
     private readonly McpServices? mcp;
     private readonly Action? close;
     private readonly Action? reloadPrompts;
+    private readonly Action<string>? openFile;
     private readonly Action<Action> post;
     private readonly List<SubAgentViewModel> agentBuffer = [];
     private readonly ObservableCollection<SubAgentViewModel> agents = [];
     private readonly ObservableCollection<ResourceMcpRowViewModel> mcpRows = [];
-    private readonly ObservableCollection<ResourceUsageLineViewModel> toolRows = [];
-    private readonly ObservableCollection<ResourceUsageLineViewModel> promptRows = [];
+    private readonly ObservableCollection<ResourceToolGroupViewModel> toolRows = [];
+    private readonly ObservableCollection<ResourcePromptRowViewModel> promptRows = [];
     private readonly Dictionary<string, ResourceMcpRowViewModel> mcpByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ResourceToolGroupViewModel> toolByGroup = new(StringComparer.Ordinal);
+    private readonly HashSet<string> expandedToolGroups = new(StringComparer.Ordinal);
     private readonly EventHandler onSourceChanged;
     private readonly Action<McpServerState> onMcpState;
     private readonly Action onMcpTools;
@@ -203,6 +443,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     private bool promptsStale;
     private PromptReloadState reloadState;
+    private bool skillsExpanded;
     private int refreshQueued;
 
     // The usage snapshot costs a pass over every tool definition; a server flapping between states does not change it, so only
@@ -215,12 +456,14 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
     /// <param name="mcp">The app-wide MCP services; null when the app runs without any.</param>
     /// <param name="close">Closes the overlay (its close button, Escape or a click on the scrim).</param>
     /// <param name="reloadPrompts">Reloads the session's prompt snapshot (and tells the user how it went).</param>
+    /// <param name="openFile">Opens a prompt file in the editor; the window closes after it, so the file is in sight.</param>
     /// <param name="post">How a coalesced refresh is queued; defaults to one background-priority dispatcher post.</param>
     public ResourceInspectorViewModel(
         IResourceInspectorSource source,
         McpServices? mcp,
         Action? close = null,
         Action? reloadPrompts = null,
+        Action<string>? openFile = null,
         Action<Action>? post = null)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -228,6 +471,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         this.mcp = mcp;
         this.close = close;
         this.reloadPrompts = reloadPrompts;
+        this.openFile = openFile;
         this.post = post ?? DefaultPost;
         onSourceChanged = (_, _) => RequestRefresh(usageChanged: true);
         onMcpState = _ => RequestRefresh(usageChanged: false);
@@ -236,10 +480,13 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
         Agents = new ReadOnlyObservableCollection<SubAgentViewModel>(agents);
         McpServers = new ReadOnlyObservableCollection<ResourceMcpRowViewModel>(mcpRows);
-        Tools = new ReadOnlyObservableCollection<ResourceUsageLineViewModel>(toolRows);
-        Prompts = new ReadOnlyObservableCollection<ResourceUsageLineViewModel>(promptRows);
+        Tools = new ReadOnlyObservableCollection<ResourceToolGroupViewModel>(toolRows);
+        Prompts = new ReadOnlyObservableCollection<ResourcePromptRowViewModel>(promptRows);
+        ToolsTotal = new ResourceUsageTotalsViewModel();
+        PromptsTotal = new ResourceUsageTotalsViewModel();
         CloseCommand = new RelayCommand(() => this.close?.Invoke(), () => !disposed);
         ReloadCommand = new RelayCommand(Reload, () => !disposed && reloadState == PromptReloadState.Ready);
+        ExpandAllCommand = new RelayCommand(ExpandAll, () => !disposed && toolRows.Count > 0);
 
         source.RunningResourcesChanged += onSourceChanged;
         if (mcp is not null)
@@ -255,13 +502,25 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public ReadOnlyObservableCollection<ResourceMcpRowViewModel> McpServers { get; }
 
-    public ReadOnlyObservableCollection<ResourceUsageLineViewModel> Tools { get; }
+    public ReadOnlyObservableCollection<ResourceToolGroupViewModel> Tools { get; }
 
-    public ReadOnlyObservableCollection<ResourceUsageLineViewModel> Prompts { get; }
+    public ReadOnlyObservableCollection<ResourcePromptRowViewModel> Prompts { get; }
+
+    public ResourceUsageTotalsViewModel ToolsTotal { get; }
+
+    public ResourceUsageTotalsViewModel PromptsTotal { get; }
 
     public RelayCommand CloseCommand { get; }
 
     public RelayCommand ReloadCommand { get; }
+
+    /// <summary>Expands every tool category, or folds them all when at least one is open.</summary>
+    public RelayCommand ExpandAllCommand { get; }
+
+    /// <summary>The label of <see cref="ExpandAllCommand"/>: it says what the next click does, not what the state is.</summary>
+    public string ExpandAllText => toolRows.Any(static row => row.IsExpanded)
+        ? ResourceInspectorStrings.ResourcesToolsCollapseAll
+        : ResourceInspectorStrings.ResourcesToolsExpandAll;
 
     public bool HasAgents => agents.Count > 0;
 
@@ -287,8 +546,6 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
     public string ReloadTooltip => ReloadBlockedReason ?? ResourceInspectorStrings.ResourcesPromptsReloadTooltip;
 
     public string Title => ResourceInspectorStrings.ResourcesTitle;
-
-
 
     public string AgentsTitle => ResourceInspectorStrings.ResourcesAgentsTitle;
 
@@ -318,11 +575,15 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public string PromptsSourceHeader => ResourceInspectorStrings.ResourcesPromptsSource;
 
+    public string PromptsFileHeader => ResourceInspectorStrings.ResourcesPromptsFile;
+
     public string PromptsEmpty => ResourceInspectorStrings.ResourcesPromptsEmpty;
 
     public string PromptsStaleText => ResourceInspectorStrings.ResourcesPromptsStale;
 
     public string PromptsReloadText => ResourceInspectorStrings.ResourcesPromptsReload;
+
+    public string TotalLabel => ResourceInspectorStrings.ResourcesTotal;
 
     public string ColumnTools => ResourceInspectorStrings.ResourcesColumnTools;
 
@@ -369,9 +630,26 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         }
 
         var usage = usageSnapshot;
+        var hadTools = HasTools;
+        var hadPrompts = HasPrompts;
+        var hadUsage = HasUsage;
         RefreshMcp(usage);
         RefreshTools(usage);
         RefreshPrompts(usage);
+        if (hadTools != HasTools)
+        {
+            OnPropertyChanged(nameof(HasTools));
+        }
+
+        if (hadPrompts != HasPrompts)
+        {
+            OnPropertyChanged(nameof(HasPrompts));
+        }
+
+        if (hadUsage != HasUsage)
+        {
+            OnPropertyChanged(nameof(HasUsage));
+        }
 
         var stale = source.PromptsStale;
         var reload = source.PromptReload;
@@ -411,8 +689,12 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         agents.Clear();
         mcpRows.Clear();
         mcpByName.Clear();
+        toolRows.Clear();
+        toolByGroup.Clear();
+        promptRows.Clear();
         CloseCommand.NotifyCanExecuteChanged();
         ReloadCommand.NotifyCanExecuteChanged();
+        ExpandAllCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshAgents()
@@ -493,75 +775,158 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     private void RefreshTools(ResourceUsage usage)
     {
-        var lines = new List<ResourceUsageLineViewModel>(usage.Tools.Count + 1);
-        var total = default(UsageSize);
+        var expandAllText = ExpandAllText;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < usage.Tools.Count; index++)
+        {
+            var group = usage.Tools[index];
+            seen.Add(group.Group);
+            if (!toolByGroup.TryGetValue(group.Group, out var row))
+            {
+                var key = group.Group;
+                row = new ResourceToolGroupViewModel(key, InstrumentsStrings.ToolsGroup(key), group, expandedToolGroups.Contains(key), () => ToggleToolGroup(key));
+                toolByGroup[key] = row;
+                toolRows.Insert(Math.Min(index, toolRows.Count), row);
+            }
+            else
+            {
+                row.Update(group, InstrumentsStrings.ToolsGroup(group.Group));
+                if (index < toolRows.Count && !ReferenceEquals(toolRows[index], row))
+                {
+                    toolRows.Move(toolRows.IndexOf(row), index);
+                }
+            }
+        }
+
+        for (var index = toolRows.Count - 1; index >= 0; index--)
+        {
+            if (!seen.Contains(toolRows[index].Key))
+            {
+                toolByGroup.Remove(toolRows[index].Key);
+                toolRows.RemoveAt(index);
+            }
+        }
+
         var count = 0;
-        foreach (var row in usage.Tools)
+        var size = default(UsageSize);
+        foreach (var group in usage.Tools)
         {
-            lines.Add(new ResourceUsageLineViewModel(InstrumentsStrings.ToolsGroup(row.Group), row.Tools, row.Size));
-            total += row.Size;
-            count += row.Tools;
+            count += group.Count;
+            size += group.Size;
         }
 
-        if (lines.Count > 0)
+        ToolsTotal.Update(count, size);
+        ExpandAllCommand.NotifyCanExecuteChanged();
+        if (ExpandAllText != expandAllText)
         {
-            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.ResourcesTotal, count, total, isTotal: true));
+            OnPropertyChanged(nameof(ExpandAllText));
         }
-
-        ReplaceIfChanged(toolRows, lines, nameof(HasTools), nameof(HasUsage));
     }
 
     private void RefreshPrompts(ResourceUsage usage)
     {
-        var lines = new List<ResourceUsageLineViewModel>(usage.Prompts.Count + 1);
+        var lines = new List<ResourcePromptRowViewModel>(usage.Prompts.Count);
         var total = default(UsageSize);
         foreach (var row in usage.Prompts)
         {
-            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.PromptSource(row.Kind), 0, row.Size));
+            lines.Add(new ResourcePromptRowViewModel(row, skillsExpanded, ToggleSkills, OpenPromptFile));
             total += row.Size;
         }
 
-        if (lines.Count > 0)
-        {
-            lines.Add(new ResourceUsageLineViewModel(ResourceInspectorStrings.ResourcesTotal, 0, total, isTotal: true));
-        }
-
-        ReplaceIfChanged(promptRows, lines, nameof(HasPrompts), nameof(HasUsage));
-    }
-
-    /// <summary>Swaps in the new lines only when text or numbers differ, so an idle pass changes nothing the view sees.</summary>
-    private void ReplaceIfChanged(
-        ObservableCollection<ResourceUsageLineViewModel> target,
-        List<ResourceUsageLineViewModel> lines,
-        string hasProperty,
-        string hasUsageProperty)
-    {
-        var same = target.Count == lines.Count;
+        var same = promptRows.Count == lines.Count;
         for (var index = 0; same && index < lines.Count; index++)
         {
-            same = target[index].Name == lines[index].Name
-                && target[index].ToolsText == lines[index].ToolsText
-                && target[index].CharsText == lines[index].CharsText
-                && target[index].TokensText == lines[index].TokensText;
+            same = promptRows[index].Matches(lines[index]);
         }
 
-        if (same)
+        if (!same)
+        {
+            promptRows.Clear();
+            foreach (var line in lines)
+            {
+                promptRows.Add(line);
+            }
+        }
+
+        PromptsTotal.Update(0, total);
+    }
+
+    /// <summary>Expands every category, or folds them all when one is open; the rows keep their state in the window's set.</summary>
+    private void ExpandAll()
+    {
+        if (disposed)
         {
             return;
         }
 
-        var hadAny = target.Count > 0;
-        target.Clear();
-        foreach (var line in lines)
+        var collapse = toolRows.Any(static row => row.IsExpanded);
+        if (collapse)
         {
-            target.Add(line);
+            expandedToolGroups.Clear();
+        }
+        else
+        {
+            foreach (var row in toolRows)
+            {
+                expandedToolGroups.Add(row.Key);
+            }
         }
 
-        if (hadAny != (target.Count > 0))
+        foreach (var row in toolRows)
         {
-            OnPropertyChanged(hasProperty);
-            OnPropertyChanged(hasUsageProperty);
+            row.IsExpanded = !collapse;
         }
+
+        OnPropertyChanged(nameof(ExpandAllText));
+    }
+
+    private void ToggleToolGroup(string key)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (!expandedToolGroups.Add(key))
+        {
+            expandedToolGroups.Remove(key);
+        }
+
+        if (toolByGroup.TryGetValue(key, out var row))
+        {
+            row.IsExpanded = expandedToolGroups.Contains(key);
+        }
+
+        OnPropertyChanged(nameof(ExpandAllText));
+    }
+
+    private void ToggleSkills()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        skillsExpanded = !skillsExpanded;
+        foreach (var row in promptRows)
+        {
+            if (row.HasParts)
+            {
+                row.IsExpanded = skillsExpanded;
+            }
+        }
+    }
+
+    /// <summary>Opens a prompt file in the editor and closes the window, so the file it opened is in sight.</summary>
+    private void OpenPromptFile(string path)
+    {
+        if (disposed || openFile is null)
+        {
+            return;
+        }
+
+        openFile(path);
+        close?.Invoke();
     }
 
     /// <summary>Brings <paramref name="target"/> to <paramref name="desired"/> keeping instances that stayed.</summary>
@@ -670,9 +1035,8 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
             agent.RefreshText();
         }
 
-        // Names and totals are localized text baked into the lines, so they are rebuilt rather than re-read.
-        toolRows.Clear();
-        promptRows.Clear();
+        // Role names and the total label are localized text: the group names are re-applied in place, the prompt rows
+        // are rebuilt because their names are baked in (their expanded state comes from the window's own flags).
         Refresh();
     }
 }

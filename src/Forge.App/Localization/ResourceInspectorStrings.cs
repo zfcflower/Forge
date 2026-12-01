@@ -18,4 +18,7 @@ internal static partial class ResourceInspectorStrings
         _ => ResourcesPromptsRendering,
     };
 
+    /// <summary>"3 个技能": how many skills the index row expands into.</summary>
+    public static string SkillsCount(int count) => ResourcesPromptsSkillCount(count);
+
 }

@@ -37,6 +37,77 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
+    <!-- A whole-row toggle (a tool category): the row's own padding, hover and cursor, no button chrome. -->
+    <Style Selector="Button.res-row-button">
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.res-row-button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.res-row-button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <!-- The chevron of an expandable row: a hidden one still holds its slot, so names stay in one column. -->
+    <Style Selector="Button.res-chevron">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.res-chevron:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+
+    <!-- A tool or a skill under its summary row: one indent step in, a size smaller and quieter. -->
+    <Style Selector="Border.res-sub-row">
+      <Setter Property="Padding" Value="44,3,10,3" />
+      <Setter Property="BorderThickness" Value="0,1,0,0" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Style>
+    <Style Selector="TextBlock.res-sub">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- A prompt file path: brand-inked mono text that opens the file, not a pill button. -->
+    <Style Selector="Button.res-path">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="FontFamily" Value="{DynamicResource FontMono}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.res-path:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandInteractiveBrush}" />
+    </Style>
+
     <!-- Dots: green while a server is ready, red when it failed. -->
     <Style Selector="Ellipse.res-dot">
       <Setter Property="Width" Value="8" />
@@ -186,12 +257,22 @@
               </Border>
             </StackPanel>
 
-            <!-- 3. Tool definitions the model is sent, by category. -->
+            <!-- 3. Tool definitions the model is sent: the category summary the table always had, expandable into the
+                   tools themselves. -->
             <StackPanel Spacing="6">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Classes="label" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding ToolsTitle}" />
-                <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding ToolsNote}" />
-              </StackPanel>
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="label" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding ToolsTitle}" />
+                  <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding ToolsNote}" />
+                </StackPanel>
+                <Button Grid.Column="2"
+                        Classes="ghost"
+                        VerticalAlignment="Center"
+                        Content="{Binding ExpandAllText}"
+                        Command="{Binding ExpandAllCommand}"
+                        AutomationProperties.AutomationId="inspector-expand-tools"
+                        AutomationProperties.Name="{Binding ExpandAllText}" />
+              </Grid>
               <TextBlock Classes="caption" IsVisible="{Binding !HasTools}" Text="{Binding ToolsEmpty}" />
               <Border Classes="res-table" IsVisible="{Binding HasTools}">
                 <StackPanel>
@@ -205,23 +286,64 @@
                   </Border>
                   <ItemsControl ItemsSource="{Binding Tools}">
                     <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:ResourceUsageLineViewModel">
-                        <Border Classes="res-row" Classes.res-total="{Binding IsTotal}">
-                          <Grid ColumnDefinitions="*,50,80,80">
-                            <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
-                            <TextBlock Grid.Column="1" Classes="res-num" Text="{Binding ToolsText}" />
-                            <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CharsText}" />
-                            <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding TokensText}" />
-                          </Grid>
-                        </Border>
+                      <DataTemplate x:DataType="vm:ResourceToolGroupViewModel">
+                        <StackPanel>
+                          <Border Classes="res-row" Padding="0">
+                            <Button Classes="res-row-button"
+                                    Command="{Binding ToggleCommand}"
+                                    ToolTip.Tip="{Binding [resources.tools.groupTooltip], Source={x:Static loc:Loc.Instance}}"
+                                    AutomationProperties.AutomationId="inspector-tool-group"
+                                    AutomationProperties.Name="{Binding Name}">
+                              <Grid ColumnDefinitions="*,50,80,80">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                  <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                                                 Classes="tree-chevron"
+                                                 Width="12"
+                                                 Height="12"
+                                                 Rotated="{Binding IsExpanded}" />
+                                  <TextBlock VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis"
+                                             Text="{Binding Name}" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Classes="res-num" Text="{Binding ToolsText}" />
+                                <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CharsText}" />
+                                <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding TokensText}" />
+                              </Grid>
+                            </Button>
+                          </Border>
+                          <ItemsControl ItemsSource="{Binding Tools}" IsVisible="{Binding IsExpanded}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:ResourceToolViewModel">
+                                <Border Classes="res-sub-row">
+                                  <Grid ColumnDefinitions="*,50,80,80">
+                                    <TextBlock Classes="res-sub mono"
+                                               TextTrimming="CharacterEllipsis"
+                                               Text="{Binding Name}" />
+                                    <TextBlock Grid.Column="2" Classes="res-sub res-num" Text="{Binding CharsText}" />
+                                    <TextBlock Grid.Column="3" Classes="res-sub res-num" Text="{Binding TokensText}" />
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <Border Classes="res-row res-total" IsVisible="{Binding HasTools}">
+                    <Grid ColumnDefinitions="*,50,80,80">
+                      <TextBlock Text="{Binding TotalLabel}" />
+                      <TextBlock Grid.Column="1" Classes="res-num" Text="{Binding ToolsTotal.CountText}" />
+                      <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding ToolsTotal.CharsText}" />
+                      <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding ToolsTotal.TokensText}" />
+                    </Grid>
+                  </Border>
                 </StackPanel>
               </Border>
             </StackPanel>
 
-            <!-- 4. Prompts in use, with the stale chip and the reload button docked right. -->
+            <!-- 4. Prompts in use: each source's file (a click opens it), the skill index expanded into its skills, the
+                   stale chip and the reload button docked right. -->
             <StackPanel Spacing="6">
               <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                 <TextBlock Classes="label" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding PromptsTitle}" />
@@ -239,25 +361,106 @@
               <Border Classes="res-table" IsVisible="{Binding HasPrompts}">
                 <StackPanel>
                   <Border Classes="res-head">
-                    <Grid ColumnDefinitions="*,80,80">
+                    <Grid ColumnDefinitions="200,*,70,80">
                       <TextBlock Classes="caption" Text="{Binding PromptsSourceHeader}" />
-                      <TextBlock Grid.Column="1" Classes="caption res-num" Text="{Binding ColumnChars}" />
-                      <TextBlock Grid.Column="2" Classes="caption res-num" Text="{Binding ColumnTokens}" />
+                      <TextBlock Grid.Column="1" Classes="caption" Text="{Binding PromptsFileHeader}" />
+                      <TextBlock Grid.Column="2" Classes="caption res-num" Text="{Binding ColumnChars}" />
+                      <TextBlock Grid.Column="3" Classes="caption res-num" Text="{Binding ColumnTokens}" />
                     </Grid>
                   </Border>
                   <ItemsControl ItemsSource="{Binding Prompts}">
                     <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:ResourceUsageLineViewModel">
-                        <Border Classes="res-row" Classes.res-total="{Binding IsTotal}">
-                          <Grid ColumnDefinitions="*,80,80">
-                            <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
-                            <TextBlock Grid.Column="1" Classes="res-num" Text="{Binding CharsText}" />
-                            <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding TokensText}" />
-                          </Grid>
-                        </Border>
+                      <DataTemplate x:DataType="vm:ResourcePromptRowViewModel">
+                        <StackPanel>
+                          <Border Classes="res-row">
+                            <Grid ColumnDefinitions="200,*,70,80">
+                              <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Panel Width="16" Height="22">
+                                  <Button Classes="res-chevron"
+                                          Command="{Binding ToggleCommand}"
+                                          IsVisible="{Binding HasParts}"
+                                          ToolTip.Tip="{Binding [resources.prompts.skillsTooltip], Source={x:Static loc:Loc.Instance}}"
+                                          AutomationProperties.AutomationId="inspector-skill-index"
+                                          AutomationProperties.Name="{Binding [resources.prompts.skillsTooltip], Source={x:Static loc:Loc.Instance}}">
+                                    <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                                                   Width="12"
+                                                   Height="12"
+                                                   Rotated="{Binding IsExpanded}" />
+                                  </Button>
+                                </Panel>
+                                <TextBlock VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Text="{Binding Name}" />
+                              </StackPanel>
+                              <Panel Grid.Column="1">
+                                <Button Classes="res-path"
+                                        Command="{Binding OpenCommand}"
+                                        IsVisible="{Binding IsLink}"
+                                        ToolTip.Tip="{Binding FileTooltip}"
+                                        AutomationProperties.AutomationId="inspector-open-prompt">
+                                  <TextBlock Classes="mono" Text="{Binding FileText}" TextTrimming="CharacterEllipsis" />
+                                </Button>
+                                <TextBlock Classes="caption"
+                                           VerticalAlignment="Center"
+                                           IsVisible="{Binding !IsLink}"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding FileTooltip}"
+                                           Text="{Binding FileText}" />
+                              </Panel>
+                              <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CharsText}" />
+                              <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding TokensText}" />
+                            </Grid>
+                          </Border>
+                          <ItemsControl ItemsSource="{Binding Parts}" IsVisible="{Binding IsExpanded}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:ResourcePromptPartViewModel">
+                                <Border Classes="res-sub-row">
+                                  <Grid ColumnDefinitions="200,*,70,80">
+                                    <Panel>
+                                      <TextBlock Classes="res-sub"
+                                                 VerticalAlignment="Center"
+                                                 IsVisible="{Binding IsFramework}"
+                                                 TextTrimming="CharacterEllipsis"
+                                                 Text="{Binding Name}" />
+                                      <TextBlock Classes="res-sub mono"
+                                                 VerticalAlignment="Center"
+                                                 IsVisible="{Binding !IsFramework}"
+                                                 TextTrimming="CharacterEllipsis"
+                                                 Text="{Binding Name}" />
+                                    </Panel>
+                                    <Panel Grid.Column="1">
+                                      <Button Classes="res-path"
+                                              Command="{Binding OpenCommand}"
+                                              IsVisible="{Binding IsLink}"
+                                              ToolTip.Tip="{Binding FileTooltip}"
+                                              AutomationProperties.AutomationId="inspector-open-skill">
+                                        <TextBlock Classes="mono" Text="{Binding FileText}" TextTrimming="CharacterEllipsis" />
+                                      </Button>
+                                      <TextBlock Classes="caption"
+                                                 VerticalAlignment="Center"
+                                                 IsVisible="{Binding !IsLink}"
+                                                 TextTrimming="CharacterEllipsis"
+                                                 ToolTip.Tip="{Binding FileTooltip}"
+                                                 Text="{Binding FileText}" />
+                                    </Panel>
+                                    <TextBlock Grid.Column="2" Classes="res-sub res-num" Text="{Binding CharsText}" />
+                                    <TextBlock Grid.Column="3" Classes="res-sub res-num" Text="{Binding TokensText}" />
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <Border Classes="res-row res-total" IsVisible="{Binding HasPrompts}">
+                    <Grid ColumnDefinitions="200,*,70,80">
+                      <TextBlock Text="{Binding TotalLabel}" />
+                      <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding PromptsTotal.CharsText}" />
+                      <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding PromptsTotal.TokensText}" />
+                    </Grid>
+                  </Border>
                 </StackPanel>
               </Border>
             </StackPanel>
