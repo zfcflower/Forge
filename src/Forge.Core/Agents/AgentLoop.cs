@@ -1725,7 +1725,7 @@ public sealed class AgentLoop(AgentLoopServices services)
             return new ToolResultBlock(call.Id, ScriptOnlyMessage(call.Name), IsError: true);
         }
 
-        var sideEffect = ToolRegistry.SideEffectOf(tool, call);
+        var sideEffect = IToolSideEffectResolver.Of(tool, call);
         // A read-only call is allowed before its scope is ever read, so that scope is never computed: doing it would parse the
         // arguments of every read/ls/find/grep for an answer nobody consults.
         var scope = sideEffect == ToolSideEffect.ReadOnly
@@ -2054,7 +2054,7 @@ public sealed class AgentLoop(AgentLoopServices services)
 
     private static bool IsReadOnly(ToolRegistry tools, ToolCallBlock block) =>
         tools.TryGet(block.Name, out var tool)
-        && ToolRegistry.SideEffectOf(tool, new ToolCall(block.Id, block.Name, block.ArgumentsJson)) == ToolSideEffect.ReadOnly;
+        && IToolSideEffectResolver.Of(tool, new ToolCall(block.Id, block.Name, block.ArgumentsJson)) == ToolSideEffect.ReadOnly;
 
     /// <summary>
     /// One run's view of the host's live tool surface. The registry is selected once and reused while the published

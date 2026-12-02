@@ -7187,6 +7187,30 @@
   <data name="turn.scriptChanged" feature="session" xml:space="preserve">
     <value>改动的文件</value>
   </data>
+  <data name="turn.scriptStatCalls" feature="session" xml:space="preserve">
+    <value>调用 {0}</value>
+  </data>
+  <data name="turn.scriptStatFailed" feature="session" xml:space="preserve">
+    <value>未成功 {0}</value>
+  </data>
+  <data name="turn.scriptStatReads" feature="session" xml:space="preserve">
+    <value>读 {0} 个文件</value>
+  </data>
+  <data name="turn.scriptStatCommands" feature="session" xml:space="preserve">
+    <value>命令 {0}</value>
+  </data>
+  <data name="turn.scriptStatChanged" feature="session" xml:space="preserve">
+    <value>改动 {0} 个文件</value>
+  </data>
+  <data name="turn.scriptFold" feature="session" xml:space="preserve">
+    <value>脚本 · {0} 行</value>
+  </data>
+  <data name="turn.scriptReturnFold" feature="session" xml:space="preserve">
+    <value>脚本的返回 · {0} 行</value>
+  </data>
+  <data name="turn.scriptUnlisted" feature="session" xml:space="preserve">
+    <value>另有 {0} 个调用未列出</value>
+  </data>
   <data name="turn.scriptLiveCalls" feature="session" xml:space="preserve">
     <value>已完成的调用</value>
   </data>

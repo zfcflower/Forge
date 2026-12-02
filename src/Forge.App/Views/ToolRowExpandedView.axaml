@@ -9,6 +9,10 @@
   <!-- What one tool call looks like when it is open: arguments, result, the result's actions, its images and the live tail of a
        call that has not returned yet. One implementation, used by the inspector row, by the tool card group and by the tool
        row, so the three can never drift apart. -->
+  <UserControl.Styles>
+    <!-- The script source renders as a chat code block: its surface, header and code text come from the shared markdown styles. -->
+    <StyleInclude Source="avares://Forge.App/Resources/MarkdownStyles.axaml" />
+  </UserControl.Styles>
   <views:SelectableCard>
   <StackPanel Spacing="4" Margin="0,2,0,2">
     <TextBlock Classes="label"
@@ -28,21 +32,6 @@
                            Margin="0,0,8,0"
                            Foreground="{DynamicResource TextSecondaryBrush}" />
     </ScrollViewer>
-    <!-- A run_code call shows its script as written, not as the escaped JSON string it travelled in. -->
-    <TextBlock Classes="label"
-               Text="{Binding [turn.toolScript], Source={x:Static loc:Loc.Instance}}"
-               IsVisible="{Binding IsScript}" />
-    <ScrollViewer Classes="tool-body"
-                  MaxHeight="{Binding ResultMaxHeight}"
-                  Focusable="False"
-                  HorizontalScrollBarVisibility="Auto"
-                  VerticalScrollBarVisibility="Auto"
-                  IsVisible="{Binding IsScript}">
-      <views:SelectableBlock Classes="mono"
-                             Text="{Binding ScriptCode}"
-                             TextWrapping="NoWrap"
-                             Margin="0,0,8,0" />
-    </ScrollViewer>
     <!-- The live list of a running script: each tool call as it ends, above the command's own tail. -->
     <StackPanel Spacing="2" IsVisible="{Binding HasLiveCalls}">
       <TextBlock Classes="label" Text="{Binding [turn.scriptLiveCalls], Source={x:Static loc:Loc.Instance}}" />
@@ -54,9 +43,67 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
     </StackPanel>
+    <!-- A finished script, calls first: the ones that did not succeed on their own rows with the reason, then the rest merged
+         per tool, each file a link that opens it. Its counts are on the card already, so no summary line repeats them here. -->
+    <StackPanel Spacing="2" IsVisible="{Binding HasScriptCalls}">
+      <TextBlock Classes="label" Text="{Binding [turn.scriptCalls], Source={x:Static loc:Loc.Instance}}" />
+      <Border Background="{DynamicResource SurfaceSubtleBrush}" CornerRadius="{StaticResource RadiusSm}" Padding="8,6">
+        <StackPanel Spacing="2">
+          <ItemsControl ItemsSource="{Binding ScriptFailedCalls}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ScriptCallRow">
+                <views:ScriptCallRowView />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding ScriptCallGroups}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ScriptCallGroup">
+                <Grid ColumnDefinitions="16,Auto,*" Margin="0,1">
+                  <TextBlock Classes="mono" Text="✓" Foreground="{DynamicResource StatusSuccessBrush}" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="0,0,10,0" MinWidth="76">
+                    <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding Tool}" />
+                    <TextBlock Classes="mono" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding CountText}" />
+                  </StackPanel>
+                  <ItemsControl Grid.Column="2" ItemsSource="{Binding Targets}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ScriptTarget">
+                        <Panel Margin="0,0,12,0">
+                          <Button Classes="link script-file"
+                                  IsVisible="{Binding IsFile}"
+                                  Tag="{Binding Path}"
+                                  ToolTip.Tip="{Binding ToolTip}"
+                                  AutomationProperties.AutomationId="script-open-file"
+                                  AutomationProperties.Name="{Binding ToolTip}">
+                            <TextBlock Classes="mono" Text="{Binding Text}" TextDecorations="Underline" />
+                          </Button>
+                          <TextBlock Classes="mono"
+                                     IsVisible="{Binding IsText}"
+                                     Text="{Binding Text}"
+                                     TextTrimming="CharacterEllipsis"
+                                     ToolTip.Tip="{Binding ToolTip}"
+                                     Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Panel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="caption" Text="{Binding UnlistedCallsText}" IsVisible="{Binding HasUnlistedCalls}" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+    <!-- Any other tool: its result under a label; a result that carries the changed-files block shows the text above it. -->
     <TextBlock Classes="label"
                Text="{Binding [turn.toolResult], Source={x:Static loc:Loc.Instance}}"
-               IsVisible="{Binding HasResult}" />
+               IsVisible="{Binding ShowsResultLabel}" />
     <ScrollViewer Classes="tool-body"
                   MaxHeight="{Binding ResultMaxHeight}"
                   Focusable="False"
@@ -69,58 +116,84 @@
                            Margin="0,0,8,0"
                            Foreground="{DynamicResource TextSecondaryBrush}" />
     </ScrollViewer>
-    <!-- A result that carries the harness's blocks reads as three parts: what the tool returned, the calls a script made
-         (one row each: how it ended, the tool, what it touched or why it did not run), and the files a command changed. -->
-    <StackPanel Spacing="6" IsVisible="{Binding HasReport}">
-      <ScrollViewer Classes="tool-body"
-                    MaxHeight="{Binding ResultMaxHeight}"
-                    Focusable="False"
-                    HorizontalScrollBarVisibility="Disabled"
-                    VerticalScrollBarVisibility="Auto"
-                    IsVisible="{Binding HasReportBody}">
-        <views:SelectableBlock Classes="mono"
-                               Text="{Binding ReportBody}"
-                               TextWrapping="Wrap"
-                               Margin="0,0,8,0"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-      </ScrollViewer>
-      <Border IsVisible="{Binding HasReportCalls}"
-              Background="{DynamicResource SurfaceSubtleBrush}"
-              CornerRadius="{StaticResource RadiusSm}"
-              Padding="8,6">
-        <StackPanel Spacing="2">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Classes="label" Text="{Binding [turn.scriptCalls], Source={x:Static loc:Loc.Instance}}" />
-            <TextBlock Classes="mono caption" Text="{Binding ReportCallsSummary}" />
-          </StackPanel>
-          <ItemsControl ItemsSource="{Binding ReportCalls}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:ScriptCallRow">
-                <views:ScriptCallRowView />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
-      </Border>
-      <Border IsVisible="{Binding HasReportChanged}"
-              Background="{DynamicResource SurfaceSubtleBrush}"
-              CornerRadius="{StaticResource RadiusSm}"
-              Padding="8,6">
-        <StackPanel Spacing="2">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Classes="label" Text="{Binding [turn.scriptChanged], Source={x:Static loc:Loc.Instance}}" />
-            <TextBlock Classes="mono caption" Text="{Binding ReportChangedCount}" />
-          </StackPanel>
-          <ItemsControl ItemsSource="{Binding ReportChanged}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="x:String">
-                <TextBlock Classes="mono" Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
+    <ScrollViewer Classes="tool-body"
+                  MaxHeight="{Binding ResultMaxHeight}"
+                  Focusable="False"
+                  HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto"
+                  IsVisible="{Binding HasReportBody}">
+      <views:SelectableBlock Classes="mono"
+                             Text="{Binding ReportBody}"
+                             TextWrapping="Wrap"
+                             Margin="0,0,8,0"
+                             Foreground="{DynamicResource TextSecondaryBrush}" />
+    </ScrollViewer>
+    <!-- The files a command changed in the working tree, each a link that opens it. -->
+    <StackPanel Spacing="2" IsVisible="{Binding HasReportChanged}">
+      <TextBlock Classes="label" Text="{Binding [turn.scriptChanged], Source={x:Static loc:Loc.Instance}}" />
+      <Border Background="{DynamicResource SurfaceSubtleBrush}" CornerRadius="{StaticResource RadiusSm}" Padding="8,6">
+        <ItemsControl ItemsSource="{Binding ReportChanged}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ScriptTarget">
+              <Button Classes="link script-file"
+                      HorizontalAlignment="Left"
+                      Tag="{Binding Path}"
+                      ToolTip.Tip="{Binding ToolTip}"
+                      AutomationProperties.AutomationId="script-open-file"
+                      AutomationProperties.Name="{Binding ToolTip}">
+                <TextBlock Classes="mono" Text="{Binding Text}" TextDecorations="Underline" TextTrimming="CharacterEllipsis" />
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </Border>
     </StackPanel>
+    <!-- The script as written and what it returned, both closed until asked for: the calls above are what a reader scans. The
+         source is coloured like a chat code block (the same TextMate grammar and theme), built only when the fold opens. -->
+    <Button Classes="link script-fold"
+            IsVisible="{Binding IsScript}"
+            Command="{Binding ToggleScriptCommand}"
+            HorizontalAlignment="Left"
+            AutomationProperties.AutomationId="script-source-toggle">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}" Classes="tree-chevron" Rotated="{Binding IsScriptOpen}" Width="10" Height="10" />
+        <TextBlock Classes="caption" Text="{Binding ScriptFoldText}" />
+      </StackPanel>
+    </Button>
+    <ContentControl Content="{Binding ScriptBody}">
+      <ContentControl.ContentTemplate>
+        <DataTemplate x:DataType="vm:ToolRowViewModel">
+          <views:CodeBlockHost Code="{Binding ScriptCode}" Language="csharp" />
+        </DataTemplate>
+      </ContentControl.ContentTemplate>
+    </ContentControl>
+    <Button Classes="link script-fold"
+            IsVisible="{Binding HasScriptReturn}"
+            Command="{Binding ToggleReturnCommand}"
+            HorizontalAlignment="Left"
+            AutomationProperties.AutomationId="script-return-toggle">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}" Classes="tree-chevron" Rotated="{Binding IsReturnOpen}" Width="10" Height="10" />
+        <TextBlock Classes="caption" Text="{Binding ReturnFoldText}" />
+      </StackPanel>
+    </Button>
+    <ContentControl Content="{Binding ReturnBody}">
+      <ContentControl.ContentTemplate>
+        <DataTemplate x:DataType="vm:ToolRowViewModel">
+          <ScrollViewer Classes="tool-body"
+                        MaxHeight="{Binding ResultMaxHeight}"
+                        Focusable="False"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+            <views:SelectableBlock Classes="mono"
+                                   Text="{Binding ScriptReturn}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,8,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+          </ScrollViewer>
+        </DataTemplate>
+      </ContentControl.ContentTemplate>
+    </ContentControl>
     <TextBlock Classes="caption" Text="{Binding ResultNote}" IsVisible="{Binding HasResultNote}" />
     <!-- Result actions: the whole output to the clipboard, a taller view for a long one, and the file the call worked on. -->
     <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasResult}">

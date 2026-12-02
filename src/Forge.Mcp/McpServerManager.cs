@@ -1195,7 +1195,7 @@ public sealed class McpServerManager : IAsyncDisposable
             exposedName,
             CapDescription(info.Description, options.MaxToolDescriptionChars),
             info.InputSchemaJson,
-            server.Config.IsReadOnlyTool(toolName) ? ToolSideEffect.ReadOnly : ToolSideEffect.Execute,
+            info.ReadOnlyHint || server.Config.IsReadOnlyTool(toolName) ? ToolSideEffect.ReadOnly : ToolSideEffect.Execute,
             (arguments, progress, token) => InvokeToolAsync(serverName, toolName, arguments, progress, token),
             options.MaxResultChars);
     }

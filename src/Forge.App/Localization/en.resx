@@ -7165,6 +7165,30 @@ Try again once it is idle.</value>
   <data name="turn.scriptChanged" feature="session" xml:space="preserve">
     <value>Changed files</value>
   </data>
+  <data name="turn.scriptStatCalls" feature="session" xml:space="preserve">
+    <value>Calls {0}</value>
+  </data>
+  <data name="turn.scriptStatFailed" feature="session" xml:space="preserve">
+    <value>Not ok {0}</value>
+  </data>
+  <data name="turn.scriptStatReads" feature="session" xml:space="preserve">
+    <value>Files read {0}</value>
+  </data>
+  <data name="turn.scriptStatCommands" feature="session" xml:space="preserve">
+    <value>Commands {0}</value>
+  </data>
+  <data name="turn.scriptStatChanged" feature="session" xml:space="preserve">
+    <value>Files changed {0}</value>
+  </data>
+  <data name="turn.scriptFold" feature="session" xml:space="preserve">
+    <value>Script · {0} lines</value>
+  </data>
+  <data name="turn.scriptReturnFold" feature="session" xml:space="preserve">
+    <value>Returned · {0} lines</value>
+  </data>
+  <data name="turn.scriptUnlisted" feature="session" xml:space="preserve">
+    <value>{0} more calls not listed</value>
+  </data>
   <data name="turn.scriptLiveCalls" feature="session" xml:space="preserve">
     <value>Calls so far</value>
   </data>

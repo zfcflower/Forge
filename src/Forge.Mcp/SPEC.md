@@ -12,7 +12,7 @@ MCP(Model Context Protocol)客户端与服务器管理。自写 JSON-RPC 与传�
 ## 边界
 
 - 支持 stdio 本地进程与可流式 HTTP 两种传输,不含旧版 HTTP+SSE 与 `completions`;OAuth、`resources/subscribe` 与进度通知的契约见下「OAuth 与资源订阅」(W10d 定稿),实现以该节为准。
-- 服务器工具经 `McpToolAdapter` 暴露为 `<server>__<tool>`,副作用默认 Execute、配置 `readOnlyTools` 可标只读;脚本/MCP 工具调用仍走主程序审批。
+- 服务器工具经 `McpToolAdapter` 暴露为 `<server>__<tool>`,副作用默认 Execute;**服务器在 `tools/list` 里声明 `annotations.readOnlyHint: true` 的工具,或配置 `readOnlyTools` 点名的工具,是 `ReadOnly`**(2026-12-02 用户决定信任服务器的只读声明:服务器是用户自己配置的,读一律放开,只读工具读工作区外的路径也不出卡;声明不实的服务器能做的事,用户配置它时就已授权给它的执行类工具了)。其余注解(`destructiveHint` 等)不读。脚本/MCP 工具调用仍走主程序审批。
 - 配置读 `~/.forge/mcp.json` 与 `<workspace>/.forge/mcp.json`(项目按名覆盖全局),坏条目产生诊断而不致命;`url` 只接受绝对 http/https URI(拒绝相对路径与 file 等其它 scheme)。
 - **写**同一批文件(增删改/启停标记/从别家配置导入)只替换被编辑的那一条目,其它条目与其它根键原样保留;不展开 `${VAR}`(写回去的永远是占位符),JSON 注释不保留(`JsonNode` 无此能力,文档写明)。文件 IO 与锁不在本库:本库只提供纯文本变换(`McpConfigFile`)与原文形态(`McpServerEntry`),原子写与互斥由 App 的 `McpConfigStore` 复用 `SettingsFileMutex` + `AtomicFile`。
 - 预设(`McpPresets`)只是命令行数据,标题与说明在 App 的字符串表里——本库不含用户可见文案。

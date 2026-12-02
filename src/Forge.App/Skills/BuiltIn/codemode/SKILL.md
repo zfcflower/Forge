@@ -60,7 +60,8 @@ Multi-line text goes in a raw string `"""…"""`. Limits: 60 s by default (600 s
 ## Landmines
 
 - `Read`'s `offset` is a 1-based line, never negative; `Grep` is literal unless `regex: true`, and its output is capped.
-- `Sh` refuses what another tool does (`ls`, `cat`, `head`, `tail`, `grep`, `find`, `sed -i`): call that tool instead.
+- Prefer `Read`/`Grep`/`Find`/`Ls`/`Edit`/`Write`/`WebFetch` over their shell equivalents in `Sh`: bounded output, and
+  their calls are what the harness records (a whole-file `Write` needs a `Read` first). The shell forms still run.
 
 - A whole-file `Write` over an existing file needs a read of that file first — in this script or as the agent — like
   the direct tool; prefer `Edit`.
