@@ -138,6 +138,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// </summary>
     public string CardBody => isAwaitingApproval ? SessionStrings.ToolAwaitingApprovalText().Resolve()
         : IsQuestionCard ? QuestionSummary
+        : HasScriptStats ? ScriptStatsText
         : IsRunning && HasLiveOutput ? LiveTailLine
         : HasInput ? Headline
         : OutputLine;
@@ -281,13 +282,16 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// <summary>The copy button's text: the whole result, not the cut one.</summary>
     public string CopyText => Result ?? string.Empty;
 
-    /// <summary>A result long enough to be worth a taller view.</summary>
+    /// <summary>
+    /// A result long enough to be worth a taller view. Never a script's: its open row shows calls and two folds, and the
+    /// returned text scrolls inside its own fold, so there is nothing for the toggle to lift.
+    /// </summary>
     public bool CanExpandResult
     {
         get
         {
             var text = Result;
-            if (text is null)
+            if (text is null || IsScript)
             {
                 return false;
             }
@@ -459,60 +463,143 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// <summary>The result split into the tool's own text and the harness's <c>[calls]</c> / <c>[changed]</c> blocks.</summary>
     private ScriptReport Report => report ??= ScriptReport.Parse(ResultDisplay ?? string.Empty);
 
-    /// <summary>Whether the result carries a calls ledger or a changed-files block, shown as rows instead of raw text.</summary>
-    public bool HasReport => hasResult && Report.HasBlocks;
+    /// <summary>A finished script whose result carries the harness's blocks: its card shows their counts instead of a line of code.</summary>
+    public bool HasScriptStats => IsScript && hasResult && Report.HasBlocks;
 
-    public bool IsPlainResult => hasResult && !Report.HasBlocks;
+    /// <summary>
+    /// The card's counts of a finished script: calls, files read, commands, files changed - the zero ones left out except the
+    /// calls. The calls that did not succeed come first and on their own (<see cref="ScriptFailedStat"/>), coloured.
+    /// </summary>
+    private string ScriptStatsText
+    {
+        get
+        {
+            var report = Report;
+            var parts = new List<string>(4) { SessionStrings.TurnScriptStatCalls(TextFormat.Number(report.CallsTotal)) };
+            if (report.ReadFiles > 0)
+            {
+                parts.Add(SessionStrings.TurnScriptStatReads(TextFormat.Number(report.ReadFiles)));
+            }
+
+            if (report.Commands > 0)
+            {
+                parts.Add(SessionStrings.TurnScriptStatCommands(TextFormat.Number(report.Commands)));
+            }
+
+            if (report.ChangedTotal > 0)
+            {
+                parts.Add(SessionStrings.TurnScriptStatChanged(TextFormat.Number(report.ChangedTotal)));
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    /// <summary>"Not ok N · " ahead of the card's counts when some of the script's calls did not succeed; empty otherwise.</summary>
+    public string ScriptFailedStat => HasScriptStats && Report.Failed.Count > 0
+        ? SessionStrings.TurnScriptStatFailed(TextFormat.Number(Report.Failed.Count)) + " · "
+        : string.Empty;
+
+    /// <summary>The non-script result layout: a label over the tool's text.</summary>
+    public bool ShowsResultLabel => hasResult && !IsScript;
+
+    public bool HasReport => hasResult && !IsScript && Report.HasBlocks;
+
+    public bool IsPlainResult => hasResult && !IsScript && !Report.HasBlocks;
 
     public string ReportBody => Report.Body;
 
     public bool HasReportBody => HasReport && Report.Body.Length > 0;
 
-    public IReadOnlyList<ScriptCallRow> ReportCalls => Report.Calls;
+    /// <summary>A script's calls that did not succeed, each on its own row with the reason; listed before the rest.</summary>
+    public IReadOnlyList<ScriptCallRow> ScriptFailedCalls => Report.Failed;
 
-    public bool HasReportCalls => Report.CallsTotal > 0;
+    /// <summary>A script's successful calls, merged per tool; what they touched is a link when it is a file.</summary>
+    public IReadOnlyList<ScriptCallGroup> ScriptCallGroups => Report.Groups;
 
-    /// <summary>The ledger's head line: how many calls, then how many of the listed ones ended each way (successes first),
-    /// then how many the ledger only counted - its outcomes are unknown, so the parts always add up to the total.</summary>
-    public string ReportCallsSummary
+    public bool HasScriptCalls => IsScript && hasResult && Report.CallsTotal > 0;
+
+    public bool HasUnlistedCalls => Report.Unlisted > 0;
+
+    public string UnlistedCallsText => SessionStrings.TurnScriptUnlisted(TextFormat.Number(Report.Unlisted));
+
+    public IReadOnlyList<ScriptTarget> ReportChanged => Report.ChangedTargets;
+
+    public bool HasReportChanged => hasResult && Report.ChangedTotal > 0;
+
+    // ---------------------------------------------------------------- the script's two folds
+
+    private bool isScriptOpen;
+    private bool isReturnOpen;
+    private RelayCommand? toggleScriptCommand;
+    private RelayCommand? toggleReturnCommand;
+
+    /// <summary>Whether the script's source is open. Closed by default; the coloured block is built the first time it opens.</summary>
+    public bool IsScriptOpen
     {
-        get
+        get => isScriptOpen;
+        set
         {
-            var culture = System.Globalization.CultureInfo.InvariantCulture;
-            var text = new System.Text.StringBuilder(Report.CallsTotal.ToString(culture));
-            foreach (var group in Report.Calls.GroupBy(static call => call.Outcome).OrderBy(static group => group.Key == "ok" ? 0 : 1))
+            if (Set(ref isScriptOpen, value))
             {
-                text.Append(" · ").Append(group.Count().ToString(culture)).Append(' ').Append(group.Key);
+                OnPropertyChanged(nameof(ScriptBody));
             }
-
-            if (Report.CallsTotal > Report.Calls.Count)
-            {
-                text.Append(" · ").Append((Report.CallsTotal - Report.Calls.Count).ToString(culture)).Append(" more");
-            }
-
-            return text.ToString();
         }
     }
 
-    public IReadOnlyList<string> ReportChanged => Report.Changed;
+    /// <summary>The row while the script is open, null while it is closed: a closed fold builds (and colours) nothing.</summary>
+    public object? ScriptBody => isScriptOpen ? this : null;
 
-    public bool HasReportChanged => Report.ChangedTotal > 0;
+    public RelayCommand ToggleScriptCommand => toggleScriptCommand ??= new RelayCommand(() => IsScriptOpen = !IsScriptOpen);
 
-    public string ReportChangedCount => Report.ChangedTotal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    public string ScriptFoldText => SessionStrings.TurnScriptFold(TextFormat.Number(LineCount(ScriptCode)));
+
+    /// <summary>What the script returned: the tool's own text without the harness's blocks, shown as the model wrote it.</summary>
+    public string ScriptReturn => Report.HasBlocks ? Report.Body : ResultDisplay ?? string.Empty;
+
+    public bool HasScriptReturn => IsScript && hasResult && ScriptReturn.Length > 0;
+
+    public bool IsReturnOpen
+    {
+        get => isReturnOpen;
+        set
+        {
+            if (Set(ref isReturnOpen, value))
+            {
+                OnPropertyChanged(nameof(ReturnBody));
+            }
+        }
+    }
+
+    public object? ReturnBody => isReturnOpen ? this : null;
+
+    public RelayCommand ToggleReturnCommand => toggleReturnCommand ??= new RelayCommand(() => IsReturnOpen = !IsReturnOpen);
+
+    public string ReturnFoldText => SessionStrings.TurnScriptReturnFold(TextFormat.Number(LineCount(ScriptReturn)));
+
+    private static int LineCount(string text) => text.Length == 0 ? 0 : text.Count(static character => character == '\n') + 1;
 
     private void RaiseReport()
     {
         report = null;
+        OnPropertyChanged(nameof(HasScriptStats));
+        OnPropertyChanged(nameof(ScriptFailedStat));
+        OnPropertyChanged(nameof(CardBody));
+        OnPropertyChanged(nameof(ShowsResultLabel));
         OnPropertyChanged(nameof(HasReport));
         OnPropertyChanged(nameof(IsPlainResult));
         OnPropertyChanged(nameof(ReportBody));
         OnPropertyChanged(nameof(HasReportBody));
-        OnPropertyChanged(nameof(ReportCalls));
-        OnPropertyChanged(nameof(HasReportCalls));
-        OnPropertyChanged(nameof(ReportCallsSummary));
+        OnPropertyChanged(nameof(ScriptFailedCalls));
+        OnPropertyChanged(nameof(ScriptCallGroups));
+        OnPropertyChanged(nameof(HasScriptCalls));
+        OnPropertyChanged(nameof(HasUnlistedCalls));
+        OnPropertyChanged(nameof(UnlistedCallsText));
         OnPropertyChanged(nameof(ReportChanged));
         OnPropertyChanged(nameof(HasReportChanged));
-        OnPropertyChanged(nameof(ReportChangedCount));
+        OnPropertyChanged(nameof(ScriptReturn));
+        OnPropertyChanged(nameof(HasScriptReturn));
+        OnPropertyChanged(nameof(ReturnFoldText));
     }
 
     public void Complete(ToolResult toolResult)
@@ -578,6 +665,10 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         OnPropertyChanged(nameof(ResultToggleText));
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(CardBody));
+        OnPropertyChanged(nameof(ScriptFailedStat));
+        OnPropertyChanged(nameof(UnlistedCallsText));
+        OnPropertyChanged(nameof(ScriptFoldText));
+        OnPropertyChanged(nameof(ReturnFoldText));
         RaiseQuestionCard();
         OnPropertyChanged(nameof(LiveElapsedText));
     }

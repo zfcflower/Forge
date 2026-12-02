@@ -3,12 +3,6 @@ using Forge.Core.Tools;
 
 namespace Forge.Core.Agents;
 
-/// <summary>A tool whose approval side effect depends on the arguments of the call, such as a checklist that reads or writes.</summary>
-public interface IToolSideEffectResolver
-{
-    ToolSideEffect Resolve(ToolCall call);
-}
-
 /// <summary>
 /// The tools the host owns, keyed by name. By default sorted ordinally so two agents with the same definition send
 /// byte-identical tool definitions and keep hitting the same prompt cache entry; <see cref="ToolSurface"/> builds its own
@@ -85,10 +79,6 @@ public sealed class ToolRegistry : IToolRegistry
     public IReadOnlyList<ITool> Tools { get; }
 
     public IReadOnlyList<ToolDefinition> Definitions { get; }
-
-    /// <summary>Approval side effect of one call: the tool's own, unless it decides per call.</summary>
-    public static ToolSideEffect SideEffectOf(ITool tool, ToolCall call) =>
-        tool is IToolSideEffectResolver resolver ? resolver.Resolve(call) : tool.SideEffect;
 
     public bool TryGet(string name, out ITool tool) => byName.TryGetValue(name, out tool!);
 

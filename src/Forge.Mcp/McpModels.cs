@@ -55,7 +55,9 @@ public sealed record McpServerCapabilities(
 /// </summary>
 public sealed record McpContent(string Type, string Text, string? MimeType = null, string? Uri = null, long? SizeBytes = null, string? Data = null);
 
-public sealed record McpToolInfo(string Name, string? Description, string InputSchemaJson, string? Title = null);
+/// <summary>One tool a server lists. <paramref name="ReadOnlyHint"/> is the server's own <c>annotations.readOnlyHint</c>: the
+/// tool does not change its environment, so it is approved like any read (forge-mcp "只读").</summary>
+public sealed record McpToolInfo(string Name, string? Description, string InputSchemaJson, string? Title = null, bool ReadOnlyHint = false);
 
 public sealed record McpToolCallResult(string Text, bool IsError = false, IReadOnlyList<McpContent>? Content = null);
 

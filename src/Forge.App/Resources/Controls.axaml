@@ -329,6 +329,13 @@
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
 
+  <!-- A finished script's counts may take a second line; every other card body stays one line. -->
+  <Style Selector="TextBlock.tool-card-body.stats">
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="MaxLines" Value="2" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
   <Style Selector="wc|FluentIcon.tool-status">
     <Setter Property="Width" Value="13" />
     <Setter Property="Height" Value="13" />

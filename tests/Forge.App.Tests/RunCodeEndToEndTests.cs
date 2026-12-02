@@ -158,6 +158,52 @@ public sealed class RunCodeEndToEndTests : IDisposable
         Assert.Equal("seen by the script only", File.ReadAllText(Path.Combine(workspace, "peeked.txt")));
     }
 
+    [Fact]
+    public async Task A_scripts_call_is_approved_by_what_that_call_does_not_by_the_tools_broadest_effect()
+    {
+        // bash reads or executes depending on the line; the script path used to ask with the tool's declared Execute, so a
+        // line that only reads raised a card in a script and none as a direct call.
+        var asked = new List<ToolSideEffect>();
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                await run.CallAsync("probe", """{"mode":"read"}""");
+                await run.CallAsync("probe", """{"mode":"run"}""");
+                return new Sdk.CodeExecutionResult("done");
+            },
+            (request, _) =>
+            {
+                lock (asked)
+                {
+                    asked.Add(request.SideEffect);
+                }
+
+                return ValueTask.FromResult(ApprovalDecision.Allow);
+            });
+        await using (host)
+        await using (client)
+        {
+            var tools = new Registry(new PerCallTool());
+            await RunAsync(client, tools, held: tools);
+        }
+
+        Assert.Equal([ToolSideEffect.ReadOnly, ToolSideEffect.Execute], asked);
+    }
+
+    /// <summary>A tool that declares Execute and answers per call, the way bash does.</summary>
+    private sealed class PerCallTool : ITool, IToolSideEffectResolver
+    {
+        public ToolDefinition Definition { get; } = new("probe", "probe", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.Execute;
+
+        public ToolSideEffect Resolve(ToolCall call) =>
+            call.ArgumentsJson.Contains("read", StringComparison.Ordinal) ? ToolSideEffect.ReadOnly : ToolSideEffect.Execute;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("ok"));
+    }
+
     private async Task<ToolResult> RunAsync(
         ExtensionHostClient client,
         IToolRegistry surface,

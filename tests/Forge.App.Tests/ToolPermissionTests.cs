@@ -153,6 +153,27 @@ public sealed class ToolPermissionTests : IDisposable
     }
 
     [Fact]
+    public void A_scripts_comment_markers_and_regular_expressions_are_not_paths_but_a_share_still_is()
+    {
+        // The script a Worker ran in production (it raised a card inside its own workspace): '//' and '/*' are comment markers
+        // it filters on, '\r?\n' and '\s+' regular expressions - none of them a place.
+        var bash = new BashTool(new NeverRuns());
+        const string Script = """
+            function Get-Stats($files) {
+              foreach ($f in $files) {
+                $content = Get-Content -LiteralPath $f.FullName
+                $code = @($content | Where-Object { $t = $_.Trim(); -not $t.StartsWith('//') -and -not $t.StartsWith('/*') -and -not $t.StartsWith('*/') }).Count
+                $words = ($content -split '\r?\n' | Where-Object { $_ -match '\s+' }).Count
+              }
+            }
+            Get-Stats (Get-ChildItem -Path . -Filter *.js -File)
+            """;
+
+        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command = Script })), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"cp a.txt //host/share/a.txt"}"""), workspace));
+    }
+
+    [Fact]
     public void The_file_tools_report_their_own_boundary()
     {
         var write = new WriteTool();
@@ -164,10 +185,10 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(ToolCallScope.OutsideWorkspace, write.ScopeOf(Call(write, """{"path":"../escape.txt","content":"x"}"""), workspace));
         Assert.Equal(ToolCallScope.OutsideWorkspace, write.ScopeOf(Call(write, JsonSerializer.Serialize(new { path = outside, content = "x" })), workspace));
 
-        // A glob is judged by the directory it starts from.
+        // A copy is judged by where it writes: its sources are only read, and reading is open anywhere.
         var copy = new CopyTool();
-        Assert.Equal(ToolCallScope.InsideWorkspace, copy.ScopeOf(Call(copy, """{"from":"sub/*.txt","to":"dst"}"""), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, copy.ScopeOf(Call(copy, """{"from":"../outside/*.txt","to":"dst"}"""), workspace));
+        Assert.Equal(ToolCallScope.InsideWorkspace, copy.ScopeOf(Call(copy, """{"from":"../outside/*.txt","to":"dst"}"""), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, copy.ScopeOf(Call(copy, """{"from":"sub/*.txt","to":"../outside/"}"""), workspace));
 
         var bash = new BashTool(new NeverRuns());
         Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"git status && dotnet build src/Forge.IO"}"""), workspace));
@@ -508,6 +529,28 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.True(result.IsError);
         Assert.Contains("the .git directory is not deletable", result.Content, StringComparison.Ordinal);
         Assert.True(File.Exists(config));
+    }
+
+    [Fact]
+    public async Task A_copy_from_outside_the_workspace_into_it_runs_without_an_outside_grant()
+    {
+        var source = Path.Combine(root, $"outside-source-{Guid.NewGuid():n}.txt");
+        await File.WriteAllTextAsync(source, "from outside", TestContext.Current.CancellationToken);
+
+        try
+        {
+            var result = await new CopyTool().InvokeAsync(
+                new ToolCall("call", "copy", JsonSerializer.Serialize(new { from = source, to = "in.txt" })),
+                new ToolContext("session", workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.Equal("from outside", await File.ReadAllTextAsync(Path.Combine(workspace, "in.txt"), TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            File.Delete(source);
+        }
     }
 
     [Fact]

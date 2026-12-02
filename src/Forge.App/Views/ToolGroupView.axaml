@@ -52,7 +52,10 @@
                                   IsVisible="{Binding IsRunning}" />
             </Panel>
           </Grid>
-          <TextBlock Classes="mono tool-card-body" Text="{Binding CardBody}" />
+          <!-- One line of what went in; a finished script's counts instead, the calls that did not succeed first and coloured,
+               allowed a second line. Runs keep it one control: every card carries this line. The two runs touch: whitespace
+               between them would be a leading space on every card. -->
+          <TextBlock Classes="mono tool-card-body" Classes.stats="{Binding HasScriptStats}"><Run Text="{Binding ScriptFailedStat}" Foreground="{DynamicResource StatusErrorBrush}" /><Run Text="{Binding CardBody}" /></TextBlock>
         </StackPanel>
       </Button>
     </DataTemplate>

@@ -211,6 +211,23 @@ public interface IToolRegistry
 public enum ToolCallScope { InsideWorkspace, OutsideWorkspace }
 
 /// <summary>
+/// A tool whose approval side effect depends on the arguments of the call: a checklist that reads or writes, a command line
+/// that only reads. Every approval path asks it per call (the agent loop and a script's inner calls alike), so a call is never
+/// judged by the tool's broadest effect when its own is narrower.
+/// </summary>
+public interface IToolSideEffectResolver
+{
+    ToolSideEffect Resolve(ToolCall call);
+
+    /// <summary>The side effect of one call: the tool's own answer for it, or its declared side effect.</summary>
+    static ToolSideEffect Of(ITool tool, ToolCall call)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        return tool is IToolSideEffectResolver resolver ? resolver.Resolve(call) : tool.SideEffect;
+    }
+}
+
+/// <summary>
 /// A tool that can say, before it runs, whether this call would touch a path outside the session's workspace. Implemented by
 /// the file and shell tools (<c>Forge.IO</c>), which resolve exactly the paths they later execute; every other tool falls back
 /// to <see cref="ToolScopes.Of"/>'s argument scan, which is a best effort at path-shaped arguments and no guess at behaviour.
@@ -274,24 +291,47 @@ public static class ToolScopes
     }
 
     /// <summary>
-    /// One word, plus the path glued to a switch in it (<c>-I/abs/include</c>, <c>/log:C:\x</c>). On Windows a word that starts
-    /// with <c>/</c> and has no further separator is a switch (<c>cmd /c</c>, <c>findstr /s</c>, <c>dotnet build /p:X=1</c>), not
-    /// a path: the platform would read it as the current drive's root, which no command means. <c>/dev/null</c> is the one device
-    /// every shell redirects to, on any platform, and touches nothing.
+    /// One word, plus the path glued to a switch in it (<c>-I/abs/include</c>, <c>/log:C:\x</c>), each kept only when it can
+    /// name a place (<see cref="MayBePath"/>). <c>/dev/null</c> is the one device every shell redirects to, on any platform,
+    /// and touches nothing.
     /// </summary>
     private static void AddWord(string word, List<string> into)
     {
-        var separator = word.IndexOfAny(['/', '\\'], word[0] == '/' ? 1 : 0);
-        var isSwitch = OperatingSystem.IsWindows() && word[0] == '/' && separator < 0;
-        if (!isSwitch && !word.Equals("/dev/null", StringComparison.Ordinal))
+        if (MayBePath(word) && !word.Equals("/dev/null", StringComparison.Ordinal))
         {
             into.Add(word);
         }
 
-        if (word[0] is '-' or '/' && separator >= 0)
+        var separator = word.IndexOfAny(['/', '\\'], word[0] == '/' ? 1 : 0);
+        if (word[0] is '-' or '/' && separator >= 0 && MayBePath(word[separator..]))
         {
             into.Add(word[separator..]);
         }
+    }
+
+    /// <summary>
+    /// Whether a fragment of a command line can name a place. A fragment with no letter or digit cannot (a comment marker such
+    /// as <c>//</c> or <c>/*</c> in a script's text, an operator). On Windows a fragment that starts with one <c>/</c> or
+    /// <c>\</c> and no drive is read by the platform as the current drive's root, which a command practically never means:
+    /// there it is a switch (<c>cmd /c</c>, <c>dotnet build /p:X=1</c>) or a regular expression (<c>\s+</c>, <c>\r?\n</c>), so it
+    /// counts only when it reads like a real path - two or more segments of plain path characters (<c>/tmp/out</c>,
+    /// <c>\Users\me\x</c>). A share (<c>\\host\x</c>) and every other fragment are judged as written.
+    /// </summary>
+    private static bool MayBePath(string fragment)
+    {
+        if (!fragment.Any(char.IsLetterOrDigit))
+        {
+            return false;
+        }
+
+        if (!OperatingSystem.IsWindows() || fragment.Length < 2 || fragment[0] is not ('/' or '\\') || fragment[1] is '/' or '\\')
+        {
+            return true;
+        }
+
+        var segments = fragment.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length >= 2 && segments.All(static segment =>
+            segment.All(static character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-' or '~' or '*'));
     }
 
     /// <summary>

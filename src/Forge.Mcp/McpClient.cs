@@ -454,7 +454,9 @@ public sealed class McpClient : IAsyncDisposable
         element.TryGetProperty("inputSchema", out var schema) && schema.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
             ? JsonText.Compact(schema.GetRawText())
             : """{"type":"object","properties":{}}""",
-        ReadString(element, "title"));
+        ReadString(element, "title"),
+        element.TryGetProperty("annotations", out var annotations) && annotations.ValueKind == JsonValueKind.Object
+            && annotations.TryGetProperty("readOnlyHint", out var readOnly) && readOnly.ValueKind == JsonValueKind.True);
 
     private static McpResourceInfo ParseResource(JsonElement element) => new(
         ReadString(element, "uri") ?? throw new McpProtocolException(McpProtocol.ResourcesList, McpErrorCodes.InvalidParams, "resource without a uri"),

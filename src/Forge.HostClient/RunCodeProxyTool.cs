@@ -349,8 +349,10 @@ internal static class RunCodeDescription
             .Append("for paths only.\n");
         text.Append("  - Edit: oldText must match exactly once (whitespace and line ends included) unless replaceAll.\n");
         text.Append("  - Write: overwriting an existing file needs a read of it first, here or earlier; prefer Edit.\n");
-        text.Append("  - Sh: refuses what another tool does (ls, cat, head, tail, grep, find, sed -i, writing files) - use the ")
-            .Append("tool; network only to localhost; heavy commands run one at a time per workspace.\n");
+        text.Append("  - Sh: prefer Read/Grep/Find/Ls/Edit/Write/WebFetch for what they do (bounded output, calls the harness records); ")
+            .Append("the shell equivalents still run. Reading commands joined only by | (no redirection, glob or ~) ask nothing; ")
+            .Append("other commands ask only for a path outside the workspace (the network never asks); non-trivial ")
+            .Append("commands run one at a time per workspace.\n");
         text.Append("  - Tools.Describe takes the tool's name (grep), not the call's (Grep).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)

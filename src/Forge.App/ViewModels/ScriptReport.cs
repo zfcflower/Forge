@@ -29,6 +29,32 @@ internal sealed record ScriptCallRow(string Name, string Outcome, string Summary
 }
 
 /// <summary>
+/// One thing a call touched, as shown: <paramref name="Path"/> is set when it is a file the row can open (it is then shown by
+/// its name and the whole path is the tooltip), null for a command, pattern or address shown as text.
+/// </summary>
+internal sealed record ScriptTarget(string Text, string? Path)
+{
+    public bool IsFile => Path is not null;
+
+    public bool IsText => Path is null;
+
+    public string ToolTip => Path ?? Text;
+
+    /// <summary>A path as a link: its file name, the full path in the tooltip.</summary>
+    public static ScriptTarget File(string path)
+    {
+        var name = System.IO.Path.GetFileName(path.TrimEnd('/', '\\'));
+        return new ScriptTarget(name.Length > 0 ? name : path, path);
+    }
+}
+
+/// <summary>The successful calls of one tool, merged into one row: how many, and each distinct thing they touched.</summary>
+internal sealed record ScriptCallGroup(string Tool, int Count, IReadOnlyList<ScriptTarget> Targets)
+{
+    public string CountText => "×" + Count.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>
 /// A tool result split into what the tool said and the two blocks the harness appends to it: a script's <c>[calls]</c>
 /// ledger (<c>name · outcome · summary</c> lines) and the <c>[changed]</c> files a command left in the working tree. Parsed
 /// from the stored text, so a reopened session shows the same rows; text that does not have the exact shape stays body.
@@ -43,6 +69,53 @@ internal sealed record ScriptReport(
     private const string Separator = " · ";
 
     public bool HasBlocks => CallsTotal > 0 || ChangedTotal > 0;
+
+    /// <summary>
+    /// The tools whose summary is a file that still exists after the call (a copy or move names where it went): shown as a link.
+    /// <c>delete</c> leaves nothing to open and <c>ls</c> names a directory, so theirs stay text.
+    /// </summary>
+    private static readonly HashSet<string> FileTools = new(StringComparer.Ordinal) { "read", "edit", "write", "copy", "move" };
+
+    /// <summary>The listed calls that did not succeed, in the order they ran; each keeps its own row with the reason.</summary>
+    public IReadOnlyList<ScriptCallRow> Failed => [.. Calls.Where(static call => !call.IsOk)];
+
+    /// <summary>
+    /// The listed successful calls merged per tool, the most frequent first (ties keep the order the tools first ran in); each
+    /// group lists every distinct thing its calls touched once. A summary cut short (it ends in …) is not a path to open.
+    /// </summary>
+    public IReadOnlyList<ScriptCallGroup> Groups =>
+    [
+        .. Calls.Where(static call => call.IsOk)
+            .GroupBy(static call => call.Name, StringComparer.Ordinal)
+            .OrderByDescending(static group => group.Count())
+            .Select(static group => new ScriptCallGroup(
+                group.Key,
+                group.Count(),
+                [
+                    .. group.Select(static call => call.Summary)
+                        .Where(static summary => summary.Length > 0)
+                        .Distinct(StringComparer.Ordinal)
+                        .Select(summary => FileTools.Contains(group.Key) && !summary.EndsWith('…')
+                            ? ScriptTarget.File(summary)
+                            : new ScriptTarget(summary, null)),
+                ])),
+    ];
+
+    /// <summary>How many distinct files the script read (successful <c>read</c> calls among the listed ones).</summary>
+    public int ReadFiles => Calls.Where(static call => call.IsOk && call.Name == "read")
+        .Select(static call => call.Summary)
+        .Where(static summary => summary.Length > 0)
+        .Distinct(StringComparer.Ordinal)
+        .Count();
+
+    /// <summary>How many shell commands the script ran (listed <c>bash</c> calls, whatever their outcome).</summary>
+    public int Commands => Calls.Count(static call => call.Name == "bash");
+
+    /// <summary>How many calls the ledger counted but did not list.</summary>
+    public int Unlisted => CallsTotal - Calls.Count;
+
+    /// <summary>The changed files as links, the whole path shown (they share no common tool to group under).</summary>
+    public IReadOnlyList<ScriptTarget> ChangedTargets => [.. Changed.Select(static path => new ScriptTarget(path, path))];
 
     public static ScriptReport Parse(string text)
     {

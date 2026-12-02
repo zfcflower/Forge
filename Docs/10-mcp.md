@@ -29,7 +29,7 @@ FORGE 自写 MCP 客户端与服务器管理，不引用 MCP SDK：JSON-RPC 与�
 ## 10.4 工具暴露
 
 - 服务器工具经 `McpToolAdapter` 暴露为 `<server>__<tool>`；暴露名由（serverName, toolName）的稳定哈希消歧，不依赖列表返回顺序；同一名字在管理器生命周期内不重新绑定到别的工具。
-- 副作用默认 `Execute`，配置 `readOnlyTools` 可标只读；脚本/MCP 工具调用仍走主程序审批。
+- 副作用默认 `Execute`；服务器在 `tools/list` 里声明 `annotations.readOnlyHint: true` 的、或配置 `readOnlyTools` 点名的是只读（读工作区外也不出卡）；执行类工具写的是用户配置的服务器，属于工作区的范围、不出卡；脚本/MCP 工具调用仍走主程序审批。
 - **体积上限**：`inputSchema` 超过 `MaxToolSchemaChars`（默认 64 K 字符，0 关闭）的工具不提供给模型，并在该服务器 `LastError` 写明跳过了几个、第一个是谁；描述超过 `MaxToolDescriptionChars`（默认 4 K）截断加省略号、不拆代理对。
 - **结果按块保留**：`tools/call` 的 `content` 不去程扁平化；图片块解码后超过 5 MB 的丢弃字节只留占位，一次结果合计超过 20 MB 时其后的图片同样只留占位（安全边界，不是可配值）；`audio` 不保留字节。适配器返回块列表（文本优先，随后每张图一个 `ImageBlock`）。
 - **进度**：`tools/call` 携带 `_meta.progressToken`，`notifications/progress` 按 token 路由到该调用的 `ToolContext.Progress`（最新尾快照语义），工具行的实时尾部直接消费；无 token 的进度通知落通用事件。

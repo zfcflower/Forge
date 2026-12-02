@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 /// A non-zero exit code is a normal answer — compilers and tests fail on purpose — so only a command that could not start,
 /// a work directory the user did not allow outside the workspace, or a bad argument is an error result.
 /// </summary>
-public sealed class BashTool : ToolBase, IToolCallScope
+public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
     private const string Schema = """
         {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600, default 120)."},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call."}},"required":["command"],"additionalProperties":false}
@@ -61,11 +61,15 @@ public sealed class BashTool : ToolBase, IToolCallScope
             "Run a command line in the workspace and return its exit code, duration and output. The text is parsed by PowerShell 7 on " +
             "Windows (cmd.exe when it is missing) and by bash or sh on Unix — not by the shell the tool is named after: for several " +
             "lines or nested quotes, write a script with `write` and run that file. For what the built-in tools do not cover: " +
-            "building, testing, running programs, package managers; git subcommands no git_* tool covers, and 'gh pr/run/workflow/api' " +
-            "(each only if you hold git_* / pr_* tools); network only to localhost. " +
-            "Commands a built-in tool already does are refused and say which tool owns them: listing (ls, dir, Get-ChildItem, gci), " +
-            "reading (cat, head, tail, Get-Content, gc, type), searching (grep, rg, findstr, Select-String, find, fd), writing files " +
-            "(tee, Set-Content, Out-File), and 'sed -i' (use edit). " +
+            "building, testing, running programs, package managers. Reading is open (files, git, gh, the network); changing the " +
+            "repository needs a git_* tool and changing PRs a pr_* tool; git aliases and add-ons are refused (run the real command). " +
+            "The network is open, sending included. " +
+            "Prefer the built-in tool where one exists - listing (ls), reading (read), searching (grep, find), writing (write, edit), " +
+            "copy/move/delete, git_status/git_log/git_diff, web_fetch: their output is bounded and their calls are what the harness " +
+            "records (a whole-file write needs the file read by read; pr_create counts only git_diff). The shell equivalents still run, " +
+            "with a note; switching branches and pull/push/rebase/merge stay with git_branch/git_sync. " +
+            "A line of reading commands joined only by | (cat, ls, grep, find, wc, diff, ... with no redirection, glob or ~) is " +
+            "approved like read, anywhere; any other line asks only when it names a path outside the workspace. " +
             "A throwaway program (reshaping data, generating or rewriting many files, scripting other CLIs) is a one-file C# app, not python or node: " +
             "`write` it as .forge/context/_work/scripts/<name>.cs beginning with the lines `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, " +
             "then run `dotnet run --file <path>` (SDK 10+; app arguments after `--`; skill csharp-file-apps if you can load skills). " +
@@ -85,6 +89,33 @@ public sealed class BashTool : ToolBase, IToolCallScope
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) => CallScope.OfCommand(workingDirectory, call);
 
+    /// <summary>
+    /// A line that only reads (<see cref="BashPolicy.IsReadOnly"/>) is approved like the read tools - wherever it reads;
+    /// every other line is an execution, judged by the paths it names.
+    /// </summary>
+    public ToolSideEffect Resolve(ToolCall call)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        try
+        {
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("command", out var value)
+                && value.ValueKind == JsonValueKind.String
+                && value.GetString() is { Length: > 0 } command
+                && BashPolicy.IsReadOnly(command, Workdir(document.RootElement))
+                    ? ToolSideEffect.ReadOnly
+                    : ToolSideEffect.Execute;
+        }
+        catch (JsonException)
+        {
+            return ToolSideEffect.Execute;
+        }
+
+        static string? Workdir(JsonElement arguments) =>
+            arguments.TryGetProperty("workdir", out var workdir) && workdir.ValueKind == JsonValueKind.String ? workdir.GetString() : null;
+    }
+
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var bounds = options();
@@ -98,17 +129,22 @@ public sealed class BashTool : ToolBase, IToolCallScope
         var requestedSeconds = ToolJson.OptionalInt(arguments, "timeout_seconds", bounds.ShellTimeoutSeconds, int.MinValue, int.MaxValue);
         var seconds = Math.Clamp(requestedSeconds, ToolOptions.MinShellTimeoutSeconds, ToolOptions.MaxShellTimeoutSeconds);
         var captureBytes = Math.Clamp(bounds.ShellCaptureBytes, 1, ToolOptions.MaxShellCaptureBytes);
-        var workingDirectory = ResolveWorkingDirectory(Root(context), ToolJson.OptionalString(arguments, "workdir"), context.OutOfWorkspaceAllowed);
+
+        // A line that only reads may read anywhere, the way the read tools do: its work directory may be outside the workspace
+        // and it may name a temporary path. Everything else keeps the boundary its approval was decided on.
+        var commands = BashCommandAnalyzer.Analyze(command);
+        var requestedWorkdir = ToolJson.OptionalString(arguments, "workdir");
+        var readOnly = BashPolicy.IsReadOnly(command, requestedWorkdir);
+        var workingDirectory = ResolveWorkingDirectory(Root(context), requestedWorkdir, context.OutOfWorkspaceAllowed || readOnly);
 
         // A shell is the one tool whose writes the path guards cannot see: the command text is what gets checked, and naming a
         // temporary path at all is the signal (a write there is lost with the process).
-        if (TemporaryCommand.Names(command, Root(context)) is { } temporary)
+        if (!readOnly && TemporaryCommand.Names(command, Root(context)) is { } temporary)
         {
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, temporary), IsError: true);
         }
 
-        var commands = BashCommandAnalyzer.Analyze(command);
-        if (BashPolicy.Check(commands, context.Tools, Root(context)) is { } refusal)
+        if (BashPolicy.Check(commands, context.Tools, Root(context), out var preferred) is { } refusal)
         {
             return new ToolResult(refusal, IsError: true);
         }
@@ -157,7 +193,8 @@ public sealed class BashTool : ToolBase, IToolCallScope
             mode = "script (" + shell.DialectName + ")";
         }
 
-        using var lease = BashPolicy.IsCheap(commands) ? null : await EnterWorkspaceAsync(context, command, ct).ConfigureAwait(false);
+        // The workspace lock keeps builds from fighting over obj/ and bin/; a line that only reads takes no part in that.
+        using var lease = readOnly || BashPolicy.IsCheap(commands) ? null : await EnterWorkspaceAsync(context, command, ct).ConfigureAwait(false);
         if (lease?.Busy is { } busy)
         {
             return new ToolResult(busy, IsError: true);
@@ -169,7 +206,10 @@ public sealed class BashTool : ToolBase, IToolCallScope
             return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"bash: '{request.FileName}' did not start.", IsError: true);
         }
 
-        return new ToolResult(Format(command, mode, lease?.QueuedNote, BashPolicy.ScriptingHint(commands), result, seconds));
+        var note = BashPolicy.ScriptingHint(commands) is { } scripting
+            ? preferred is null ? scripting : preferred + "\nnote: " + scripting
+            : preferred;
+        return new ToolResult(Format(command, mode, lease?.QueuedNote, note, result, seconds));
     }
 
     /// <summary>
@@ -270,7 +310,7 @@ public sealed class BashTool : ToolBase, IToolCallScope
         return tail;
     }
 
-    private static string Format(string command, string mode, string? queuedNote, string? scriptingNote, ProcessResult result, int timeoutSeconds)
+    private static string Format(string command, string mode, string? queuedNote, string? note, ProcessResult result, int timeoutSeconds)
     {
         var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 128);
         text.Append("$ ").Append(command).Append('\n');
@@ -280,9 +320,9 @@ public sealed class BashTool : ToolBase, IToolCallScope
             text.Append(queuedNote).Append('\n');
         }
 
-        if (scriptingNote is not null)
+        if (note is not null)
         {
-            text.Append("note: ").Append(scriptingNote).Append('\n');
+            text.Append("note: ").Append(note).Append('\n');
         }
 
 

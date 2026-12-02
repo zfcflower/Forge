@@ -19,13 +19,14 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
 
     private const string Description =
         "Copy files and directories (cp -r). 'from' takes paths, glob patterns or an array; a single plain path goes to the exact " +
-        "path 'to', anything else goes into the directory 'to/'. Paths inside the workspace are copied straight away; a path " +
-        "outside it asks the user for that call. Existing destinations are errors unless overwrite. " +
+        "path 'to', anything else goes into the directory 'to/'. Sources may be anywhere (reading never asks); a destination " +
+        "outside the workspace asks the user for that call. Existing destinations are errors unless overwrite. " +
         "Symbolic links and .git inside a copied directory are skipped and counted. " +
         "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
 
+    /// <summary>Only the destination is a boundary: copying reads its sources, and reading is open wherever they are.</summary>
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
-        CallScope.Of(workingDirectory, call, "from", "to");
+        CallScope.Of(workingDirectory, call, "to");
 
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -33,14 +34,13 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
         var to = ToolJson.RequiredString(arguments, "to");
         var overwrite = ToolJson.OptionalBool(arguments, "overwrite", false);
         var root = Root(context);
-        var allowOutside = context.OutOfWorkspaceAllowed;
         var sources = PathPatterns.Expand(
             root,
             froms,
-            plain => WorkspacePath.Resolve(root, plain, rootIsReal: true, allowOutside),
+            plain => WorkspacePath.Resolve(root, plain, rootIsReal: true, allowOutside: true),
             includeLinks: false,
             ct,
-            allowOutside);
+            allowOutside: true);
         var into = to[^1] is '/' or '\\';
         var several = sources.Count > 1 || froms.Any(PathPatterns.IsPattern);
         if (several && !into)

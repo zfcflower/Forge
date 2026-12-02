@@ -147,15 +147,18 @@ internal static class FileOps
     {
         var bytes = 0L;
         var skipped = 0;
-        var directories = 0;
         var files = new List<(string From, string To)>();
+        var created = new List<string>();
         var pending = new Stack<(string Source, string Destination)>();
         pending.Push((source, destination));
+
+        // The whole source is listed before anything is created: a source that reaches the destination under another name
+        // (a subst drive, a share of the same disk) then shows only what existed when the copy began, instead of every new
+        // level of the copy itself until the path is too long.
         while (pending.TryPop(out var current))
         {
             ct.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(current.Destination);
-            directories++;
+            created.Add(current.Destination);
             foreach (var (name, isDirectory, isLink, length) in Entries(current.Source))
             {
                 if (isLink || name.Equals(GitDirectory, WorkspacePath.Comparison))
@@ -174,6 +177,11 @@ internal static class FileOps
             }
         }
 
+        foreach (var directory in created)
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         // Every directory exists now, so the files are independent of each other.
         if (files.Count >= ParallelCopyThreshold)
         {
@@ -188,7 +196,7 @@ internal static class FileOps
             }
         }
 
-        return new TreeStats(files.Count, directories, bytes, skipped);
+        return new TreeStats(files.Count, created.Count, bytes, skipped);
     }
 
     /// <summary>Deletes a file, a link (the link only) or a directory with everything below it; read-only files are made writable first.</summary>

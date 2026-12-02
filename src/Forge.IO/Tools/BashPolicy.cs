@@ -3,18 +3,17 @@ using Forge.Abstractions;
 namespace Forge.IO.Tools;
 
 /// <summary>
-/// What <c>bash</c> may not do, because a dedicated tool owns it. The rule is the one the tool whitelist already states:
-/// no tool, no capability — <c>bash</c> is never a way around it. So a command that duplicates a built-in tool is refused
-/// whether or not the caller holds that tool (a caller without it simply does not have the capability), and the refusal names
-/// the owner so the model corrects itself in one step instead of retrying.
-/// <para>Files (<c>read</c>/<c>grep</c>/<c>find</c>/<c>ls</c>/<c>edit</c>/<c>write</c>) and web pages (<c>web_fetch</c>) are
-/// refused for everyone. Git depends on the caller: an agent that holds no git tool gets no git through <c>bash</c> at all
-/// (that is every built-in sub-agent), and one that does hold them gets the git commands no tool covers (<c>show</c>,
-/// <c>blame</c>, <c>rev-parse</c>, … for any git tool; <c>add</c>, <c>commit</c>, <c>stash</c>, <c>reset</c>, <c>restore</c>,
-/// <c>cherry-pick</c>, … for one that holds a write tool) but not the ones a tool owns. <c>gh pr</c>, <c>gh run</c>,
-/// <c>gh workflow</c> and <c>gh api</c> follow the same rule with the <c>pr_*</c> tools: refused for a caller that holds none,
-/// free for one that does; the rest of <c>gh</c> is not restricted. A <c>grep</c>/<c>head</c>/<c>tail</c> that only filters a
-/// pipe (<c>dotnet build | grep error</c>) is not a file operation and is allowed.</para>
+/// What <c>bash</c> may not do, and what it should not need to. Reading is open to every caller - files, git, gh - and so is
+/// the network, receiving and sending (forge-app "全局档位与调用边界"). Refused is only a missing write capability - no write tool, no write, so <c>bash</c> is
+/// never a way around the tool whitelist - plus the git changes whose tools carry safety the raw command lacks, and a git
+/// subcommand git does not ship (an alias or add-on could stand for anything). A command that does what a tool the caller
+/// holds does runs, and its result carries a note naming that tool: guidance costs no turn, a refusal costs one (and inside
+/// <c>run_code</c> it ends the whole script).
+/// <para>Writing files through the shell's file writers (<c>tee</c>, <c>Set-Content</c>, <c>sed -i</c>, ...) needs
+/// <c>write</c>/<c>edit</c>; copy/move/delete commands are never refused. Changing the repository needs a git tool, and never
+/// the branch switches and pull/push/rebase/merge the git tools own. Changing pull requests and CI through <c>gh</c> needs a
+/// <c>pr_*</c> tool; a holder gets all of <c>gh</c>.</para>
+/// <para><see cref="IsReadOnly"/> separately tells a line that only reads, which is approved like the read tools.</para>
 /// <para>This is a guard rail on the command text, not a sandbox: what a script or a build tool runs inside is not seen.</para>
 /// </summary>
 internal static class BashPolicy
@@ -73,31 +72,49 @@ internal static class BashPolicy
         "--version", "--info", "--list-sdks", "--list-runtimes", "-h", "--help",
     };
 
-    private static readonly HashSet<string> BranchMutatingFlags = new(StringComparer.Ordinal)
+    /// <summary>
+    /// The only flags a listing <c>git branch</c> may carry; anything else - including an abbreviated long option
+    /// (<c>--unset</c>, <c>--edit</c>) or an attached short value (<c>-uorigin/x</c>) - may change a branch.
+    /// </summary>
+    private static readonly HashSet<string> BranchListingFlags = new(StringComparer.Ordinal)
     {
-        "-d", "-D", "-m", "-M", "-c", "-C", "-u", "-f", "--delete", "--move", "--copy", "--force", "--set-upstream-to",
-        "--unset-upstream", "--edit-description",
+        "--list", "-l", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "-i", "--ignore-case",
+        "--column", "--no-column", "--color", "--no-color", "--abbrev", "--no-abbrev", "--omit-empty", "--contains",
+        "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format",
     };
 
-    private static readonly HashSet<string> BranchListingFlags = new(StringComparer.Ordinal)
+    /// <summary>The listing flags that make a name after them a filter rather than a branch to create.</summary>
+    private static readonly HashSet<string> BranchFilterFlags = new(StringComparer.Ordinal)
     {
         "--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
     };
 
-    /// <summary>A refusal text (an error result for the model), or null when every command in the line may run.</summary>
-    public static string? Check(IReadOnlyList<ShellCommand> commands, IToolRegistry? tools, string? workspace = null)
+    /// <summary>
+    /// A refusal text (an error result for the model), or null when every command in the line may run. A command that does
+    /// what a tool the caller holds does runs anyway; <paramref name="note"/> then says which tool to prefer, for the result.
+    /// </summary>
+    public static string? Check(IReadOnlyList<ShellCommand> commands, IToolRegistry? tools, string? workspace, out string? note)
     {
+        note = null;
         foreach (var command in commands)
         {
-            var refusal = CheckOne(command, tools, workspace);
+            var (refusal, owner) = CheckOne(command, tools, workspace);
             if (refusal is not null)
             {
+                note = null;
                 return refusal;
             }
+
+            note ??= owner is null ? null : Prefer(command.Name, owner);
         }
 
         return null;
     }
+
+    /// <summary>The note a result carries when a command did a held tool's job: guidance, never a refusal.</summary>
+    private static string Prefer(string what, string owner) =>
+        $"'{what}' is the {owner} tool's job; prefer {owner} next time - its output is bounded and its call is what the "
+        + "harness records (a whole-file write needs the file read by read; pr_create counts only git_diff).";
 
     /// <summary>The arguments that hand an interpreter its script on the command line or on stdin.</summary>
     private static readonly HashSet<string> InlineScriptFlags = new(StringComparer.Ordinal)
@@ -214,6 +231,48 @@ internal static class BashPolicy
     private static bool IsRedirection(string word) =>
         word.Length > 0 && (word[0] is '>' or '<' or '&' || (char.IsAsciiDigit(word[0]) && word.Contains('>')));
 
+    /// <summary>
+    /// Programs that only print what they read, as a bare name run directly: none of them writes a file, runs another
+    /// program, loads configuration from where it runs, or reaches the network through its options, except the <c>find</c>
+    /// actions <see cref="ActingOptions"/> rules out. <c>git</c> and <c>dotnet</c> are deliberately absent: a repository's
+    /// config runs programs (<c>core.fsmonitor</c>, diff drivers, filters), <c>status</c> rewrites the index, and the dotnet
+    /// host runs the SDK a <c>global.json</c> picks.
+    /// </summary>
+    private static readonly HashSet<string> Readers = new(StringComparer.Ordinal)
+    {
+        "cat", "head", "tail", "ls", "wc", "stat", "du", "df", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "realpath",
+        "readlink", "basename", "dirname", "grep", "egrep", "fgrep", "find", "findstr", "echo", "pwd", "whoami", "which", "where",
+        "printenv",
+    };
+
+    /// <summary>The <c>find</c> actions that delete, write or run a program.</summary>
+    private static readonly string[] ActingOptions = ["-exec", "-ok", "-delete", "-fprint", "-fls"];
+
+    /// <summary>
+    /// True when the call only reads, judged as strictly as it can be: every <c>|</c>-separated stage of the line is a simple
+    /// command (<see cref="CommandLine.TryParseSimple"/> - no other shell syntax at all: no redirection, substitution, glob,
+    /// <c>~</c>, <c>;</c>/<c>&amp;</c>, braces or leading assignment, so nothing but the programs themselves acts), each program
+    /// is a bare name on <see cref="Readers"/> (no path, no extension: a file named <c>cat.ps1</c> is not <c>cat</c>), no
+    /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\\</c> anywhere in
+    /// the text (inside an option too, and as the shell sees it - a pipeline is not parsed by <see cref="CommandLine"/>) and a
+    /// <paramref name="workdir"/> that is not one. Opening a share is a connection, on Windows an authenticated one. Such a call is
+    /// approved like the read tools (forge-io "<c>bash</c> 的只读行"); anything else is an execution and keeps its boundary
+    /// check, so the judgment can only err towards asking.
+    /// </summary>
+    public static bool IsReadOnly(string commandText, string? workdir = null)
+    {
+        ArgumentNullException.ThrowIfNull(commandText);
+        return !IsShare(workdir) && commandText.Split('|').All(static stage =>
+            !stage.Contains("//", StringComparison.Ordinal) && !stage.Contains("\\\\", StringComparison.Ordinal)
+            && CommandLine.TryParseSimple(stage, out var argv)
+            && argv[0].IndexOfAny(['/', '\\', '.']) < 0
+            && Readers.Contains(argv[0].ToLowerInvariant())
+            && !argv.Skip(1).Any(static argument => ActingOptions.Any(option => argument.StartsWith(option, StringComparison.Ordinal))));
+    }
+
+    private static bool IsShare(string? path) =>
+        path is { Length: > 1 } && path[0] is '/' or '\\' && path[1] is '/' or '\\';
+
     /// <summary>True when every command is on the short list of trivially cheap ones; an empty or unrecognised line is not.</summary>
     public static bool IsCheap(IReadOnlyList<ShellCommand> commands)
     {
@@ -238,7 +297,7 @@ internal static class BashPolicy
             if (command.Name == "git")
             {
                 var subcommand = Subcommand(command.Arguments, out var gitRest);
-                if (ReadOnlyGit.Contains(subcommand) && (subcommand != "branch" || !IsBranchMutation(gitRest)))
+                if (ReadOnlyGit.Contains(subcommand) && ReadsGit(subcommand, gitRest))
                 {
                     continue;
                 }
@@ -250,36 +309,45 @@ internal static class BashPolicy
         return true;
     }
 
-    private static string? CheckOne(ShellCommand command, IToolRegistry? tools, string? workspace)
+    /// <summary>
+    /// One command's verdict: a refusal, or the held tool it duplicates (null when it duplicates none). Reading is open to
+    /// every caller - files, git, the network - so only a missing write capability is refused (a write tool the caller does
+    /// not hold), plus the git commands whose tools carry safety the raw command does not (see <see cref="CheckGit"/>).
+    /// </summary>
+    private static (string? Refusal, string? Owner) CheckOne(ShellCommand command, IToolRegistry? tools, string? workspace)
     {
         if (FileOperationOwners.TryGetValue(command.Name, out var operationOwner))
         {
-            return DuplicatesFileOperationTool(command, operationOwner, tools, workspace) ? Refuse(command.Name, operationOwner) : null;
+            return (null, DuplicatesFileOperationTool(command, operationOwner, tools, workspace) ? operationOwner : null);
         }
 
         if (FileOwners.TryGetValue(command.Name, out var owner))
         {
-            return command.FromPipe && ReadsOnlyStdin(command) ? null : Refuse(command.Name, owner);
+            if (command.FromPipe && ReadsOnlyStdin(command))
+            {
+                return (null, null);
+            }
+
+            return Holds(tools, owner) ? (null, owner) : (WriteOwners.Contains(owner) ? Lacks(command.Name, owner) : null, null);
         }
 
         if (command.Name == "sed" && IsInPlaceSed(command.Arguments))
         {
-            return Refuse("sed -i", "edit");
+            return Holds(tools, "edit") ? (null, "edit") : (Lacks("sed -i", "edit"), null);
         }
 
+        // The network is open to every caller, receiving and sending alike (forge-app "全局档位与调用边界"): a fetch beyond
+        // this machine only earns the note pointing at web_fetch.
         if (WebCommands.Contains(command.Name))
         {
-            return IsLoopbackOnly(command.Arguments)
-                ? null
-                : $"bash does not fetch web pages ('{command.Name}'): that belongs to the web_fetch tool, and an agent without it does not get web access through bash. "
-                    + "A loopback address (localhost, 127.0.0.1) is allowed, for testing a server you started.";
+            return (null, !IsLoopbackOnly(command.Arguments) && Holds(tools, WebFetchName) ? WebFetchName : null);
         }
 
         return command.Name switch
         {
             "git" => CheckGit(command.Arguments, tools),
-            "gh" => CheckGh(command.Arguments, tools),
-            _ => null,
+            "gh" => (CheckGh(command.Arguments, tools), null),
+            _ => (null, null),
         };
     }
 
@@ -296,28 +364,61 @@ internal static class BashPolicy
     private static string? CheckGh(IReadOnlyList<string> arguments, IToolRegistry? tools)
     {
         var words = arguments.Where(argument => !argument.StartsWith('-')).Take(2).ToArray();
-        if (words.Length == 0)
-        {
-            return null;
-        }
-
-        // A holder of any pr_* tool gets all of gh, whatever the subcommand.
-        if (HoldsAnyPrTool(tools))
+        if (words.Length == 0 || HoldsAnyPrTool(tools))
         {
             return null;
         }
 
         var subcommand = words[0];
-        if (GhRepositoryCommands.Contains(subcommand))
+        if (GhRepositoryCommands.Contains(subcommand) && !GhReads(subcommand, words.Length > 1 ? words[1] : string.Empty, arguments))
         {
-            return $"bash does not run 'gh {subcommand}': this agent holds no pr_* tool, and bash is not a way around that. " +
-                "Pull requests and their CI runs belong to the main agent.";
+            return $"bash does not run 'gh {subcommand}' to change anything: this agent holds no pr_* tool, and bash is not a way around that. " +
+                "Reading (gh pr view/list/diff/checks, gh run list/view, gh workflow list/view, a GET through gh api) is open.";
         }
 
         if (subcommand.Equals("repo", StringComparison.OrdinalIgnoreCase) && words.Length > 1
             && words[1].Equals("sync", StringComparison.OrdinalIgnoreCase) && !HoldsAnyGitTool(tools))
         {
             return "bash does not run 'gh repo sync': this agent holds no git tool, and bash is not a way around that.";
+        }
+
+        return null;
+    }
+
+    /// <summary>The reading <c>gh</c> calls: open to every caller, like any other read.</summary>
+    private static bool GhReads(string subcommand, string verb, IReadOnlyList<string> arguments) =>
+        subcommand.ToLowerInvariant() switch
+        {
+            "pr" => verb is "view" or "list" or "diff" or "checks" or "status",
+            "run" => verb is "list" or "view" or "watch",
+            "workflow" => verb is "list" or "view",
+            "api" => !arguments.Any(static argument =>
+                argument is "-f" or "-F" or "--field" or "--raw-field" or "--input"
+                || argument.StartsWith("--field=", StringComparison.Ordinal) || argument.StartsWith("--raw-field=", StringComparison.Ordinal))
+                && Method(arguments, "-X", "--method") is null or "GET" or "HEAD",
+            _ => false,
+        };
+
+    /// <summary>The value of a method option (<c>-X POST</c>, <c>-XPOST</c>, <c>--method=POST</c>), upper-cased; null when absent.</summary>
+    private static string? Method(IReadOnlyList<string> arguments, string shortName, string longName)
+    {
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            var argument = arguments[index];
+            if (argument == shortName || argument == longName)
+            {
+                return index + 1 < arguments.Count ? arguments[index + 1].ToUpperInvariant() : string.Empty;
+            }
+
+            if (argument.StartsWith(longName + "=", StringComparison.Ordinal))
+            {
+                return argument[(longName.Length + 1)..].ToUpperInvariant();
+            }
+
+            if (argument.StartsWith(shortName, StringComparison.Ordinal) && !argument.StartsWith("--", StringComparison.Ordinal))
+            {
+                return argument[shortName.Length..].ToUpperInvariant();
+            }
         }
 
         return null;
@@ -341,45 +442,164 @@ internal static class BashPolicy
         return false;
     }
 
-    private static string Refuse(string what, string owner) =>
-        $"bash does not run '{what}': that is the '{owner}' tool's job. Use the {owner} tool; bash is for what no other tool does " +
-        "(building, testing, running programs, package managers).";
+    private const string WebFetchName = "web_fetch";
 
-    private static string? CheckGit(IReadOnlyList<string> arguments, IToolRegistry? tools)
+    /// <summary>The tools whose shell equivalents write: without the tool, the command is refused (a missing write capability).</summary>
+    private static readonly HashSet<string> WriteOwners = new(["write", "edit"], StringComparer.Ordinal);
+
+    private static bool Holds(IToolRegistry? tools, string name) => tools is not null && tools.TryGet(name, out _);
+
+    private static string Lacks(string what, string owner) =>
+        $"bash does not run '{what}': that is the '{owner}' tool's job, which this agent does not hold, and bash does not replace it.";
+
+    /// <summary>
+    /// Git through bash. A subcommand git does not ship is refused for everyone: it is an alias or an add-on, and what it
+    /// stands for is unknown here - <c>git -c alias.p=push p</c> would otherwise push past <c>git_sync</c> (git never lets an
+    /// alias shadow a built-in, so a known name is the command it says). Reading git is open to every caller, with a note
+    /// naming the git tool that covers it when the caller holds one. Changing the repository needs a git tool; the changes
+    /// a tool covers stay with it, because the tool carries what the raw command does not: the pull strategy the user set,
+    /// the lease every push takes, the branch a delete may not remove.
+    /// </summary>
+    private static (string? Refusal, string? Owner) CheckGit(IReadOnlyList<string> arguments, IToolRegistry? tools)
     {
-        if (!HoldsAnyGitTool(tools))
+        if (UnknownGlobal(arguments, out var configured) is { } global)
         {
-            return "bash does not run git for this agent: it holds no git tool, and bash is not a way around that. " +
-                "Git state (commits, branches, syncing) belongs to the main agent and the host.";
+            return ($"bash does not run git with the global option '{global}': it changes what git runs or which command it " +
+                "takes the next word for, beyond what this policy can judge.", null);
         }
 
         var subcommand = Subcommand(arguments, out var rest);
+        if (!KnownGit.Contains(subcommand))
+        {
+            return ($"bash does not run 'git {subcommand}': it is not a command git ships but an alias or an add-on, and what it " +
+                "stands for is not known here. Run the git command it stands for.", null);
+        }
+
+        // A -c setting can name a program git runs (diff.external, core.fsmonitor, core.sshCommand): not a read.
+        if (!configured && ReadsGit(subcommand, rest))
+        {
+            var owner = subcommand switch
+            {
+                "status" => "git_status",
+                "log" => "git_log",
+                "diff" => "git_diff",
+                "fetch" => "git_fetch",
+                _ => null,
+            };
+            return (null, owner is not null && Holds(tools, owner) ? owner : null);
+        }
+
+        if (!HoldsAnyGitTool(tools))
+        {
+            return ($"bash does not run 'git {subcommand}' for this agent: it holds no git tool, and changing the repository through " +
+                "bash is not a way around that. Reading git (status, log, diff, show, ...) is open.", null);
+        }
+
         switch (subcommand)
         {
-            case "status":
-                return Owned(subcommand, "git_status", tools);
-            case "log":
-                return Owned(subcommand, "git_log", tools);
-            case "diff":
-                return Owned(subcommand, "git_diff", tools);
-            case "fetch":
-                return Owned(subcommand, "git_fetch", tools);
-            case "switch":
-                return Owned(subcommand, "git_branch", tools);
+            case "switch" or "symbolic-ref" or "update-ref" or "branch":
+                return (Owned(subcommand, "git_branch", tools), null);
             case "checkout":
-                return Owned(subcommand, "git_branch", tools, "To restore files from a commit use 'git restore'.");
-            case "branch" when IsBranchMutation(rest):
-                return Owned(subcommand, "git_branch", tools);
-            case "pull" or "push" or "rebase" or "merge":
-                return Owned(subcommand, "git_sync", tools);
+                return (Owned(subcommand, "git_branch", tools, "To restore files from a commit use 'git restore'."), null);
+            case "pull" or "push" or "rebase" or "merge" or "send-pack" or "http-push":
+                return (Owned(subcommand, "git_sync", tools), null);
+            case "lfs" when rest.Contains("push"):
+                return (Owned("lfs push", "git_sync", tools), null);
             default:
-                // What no tool covers: reading commands need any git tool, the rest (add, commit, stash, reset, restore, …) a write tool.
-                return ReadOnlyGit.Contains(subcommand) || HoldsWriteGitTool(tools)
+                // What no tool covers (add, commit, stash, reset, restore, ...) needs a write tool.
+                return (HoldsWriteGitTool(tools)
                     ? null
                     : $"bash does not run 'git {subcommand}': this agent holds only read-only git tools (git_branch or git_sync are what allow changing the repository), " +
-                        "and bash is not a way around that.";
+                        "and bash is not a way around that.", null);
         }
     }
+
+    /// <summary>
+    /// The git commands that only read the repository: a reading subcommand with no option that runs a program or writes a
+    /// file (<c>-O</c>/<c>--open-files-in-pager</c>, <c>--upload-pack</c>, <c>--ext-diff</c>, <c>--output</c>, ...), a listing
+    /// <c>branch</c>, a showing <c>reflog</c>, the one-argument <c>symbolic-ref</c> query, and a <c>fetch</c>/<c>ls-remote</c>
+    /// without a refspec that names a local ref (<c>a:b</c>) or <c>--update-head-ok</c> - plain <c>fetch</c> reads the remote
+    /// and moves only remote-tracking refs.
+    /// </summary>
+    private static bool ReadsGit(string subcommand, IReadOnlyList<string> rest)
+    {
+        if (rest.Any(static argument => GitActingOptions.Any(option => argument.StartsWith(option, StringComparison.Ordinal))))
+        {
+            return false;
+        }
+
+        return subcommand switch
+        {
+            "branch" => BranchLists(rest),
+            "reflog" => rest.Count == 0 || rest[0] == "show",
+            "symbolic-ref" => rest.All(static argument => argument is "--short" or "-q" or "--quiet" || !argument.StartsWith('-'))
+                && rest.Count(static argument => !argument.StartsWith('-')) <= 1,
+            "fetch" or "ls-remote" => !rest.Any(static argument => argument is "-u" or "--update-head-ok"
+                    || argument.StartsWith("--refmap", StringComparison.Ordinal))
+                && rest.Where(static argument => !argument.StartsWith('-')).Skip(1).All(static refspec => !refspec.Contains(':')),
+            _ => ReadingGit.Contains(subcommand),
+        };
+    }
+
+    private static readonly string[] GitActingOptions =
+        ["-O", "--open-files-in-pager", "--upload-pack", "--receive-pack", "--ext-diff", "--output", "--exec"];
+
+    /// <summary>
+    /// The global options git takes before its subcommand that this policy can read past. An unknown one is refused: it could
+    /// take the next word as its value (<c>--attr-source push</c> would make the real command look like a read) or change what
+    /// git runs (<c>--exec-path=dir</c>, <c>--config-env</c>). <paramref name="configured"/> is set by a <c>-c</c> setting.
+    /// </summary>
+    private static string? UnknownGlobal(IReadOnlyList<string> arguments, out bool configured)
+    {
+        configured = false;
+        for (var index = 0; index < arguments.Count && arguments[index].StartsWith('-'); index++)
+        {
+            var argument = arguments[index];
+            if (argument is "-C" or "-c" or "--git-dir" or "--work-tree" or "--namespace")
+            {
+                configured |= argument == "-c";
+                index++;
+                continue;
+            }
+
+            if (argument.StartsWith("--exec-path=", StringComparison.Ordinal) || !KnownGlobals.Contains(argument.Split('=')[0]))
+            {
+                return argument;
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly HashSet<string> KnownGlobals = new(StringComparer.Ordinal)
+    {
+        "--git-dir", "--work-tree", "--namespace", "--no-pager", "-P", "-p", "--paginate", "--bare", "--no-replace-objects",
+        "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+        "--no-advice", "--version", "--help", "-h", "-v", "--exec-path", "--html-path", "--man-path", "--info-path",
+    };
+
+    private static readonly HashSet<string> ReadingGit = new(StringComparer.Ordinal)
+    {
+        string.Empty, "status", "log", "diff", "fetch", "show", "blame", "annotate", "rev-parse", "rev-list", "ls-files", "ls-tree",
+        "ls-remote", "describe", "shortlog", "cat-file", "version", "grep", "show-ref", "show-branch", "for-each-ref",
+        "merge-base", "name-rev", "check-ignore", "check-attr", "check-mailmap", "check-ref-format", "count-objects",
+        "whatchanged", "range-diff", "cherry", "diff-files", "diff-index", "diff-tree", "var", "verify-commit", "verify-tag",
+        "verify-pack",
+    };
+
+    /// <summary>
+    /// The commands git itself ships (porcelain and the plumbing an agent might reach for), plus <c>lfs</c>. Anything else
+    /// after <c>git</c> is an alias or an add-on.
+    /// </summary>
+    private static readonly HashSet<string> KnownGit = new(ReadingGit, StringComparer.Ordinal)
+    {
+        "add", "am", "apply", "archive", "bisect", "branch", "bundle", "checkout", "checkout-index", "cherry-pick", "clean",
+        "clone", "column", "commit", "commit-graph", "commit-tree", "config", "difftool", "format-patch", "fsck", "gc",
+        "hash-object", "init", "interpret-trailers", "maintenance", "merge", "merge-file", "merge-tree", "mergetool", "mktag",
+        "mktree", "mv", "notes", "prune", "pull", "push", "read-tree", "rebase", "reflog", "remote", "repack", "replace",
+        "rerere", "reset", "restore", "revert", "rm", "send-pack", "http-push", "sparse-checkout", "stash", "submodule",
+        "switch", "symbolic-ref", "tag", "update-index", "update-ref", "worktree", "write-tree", "lfs", "help",
+    };
 
     private static string Owned(string subcommand, string tool, IToolRegistry? tools, string? addendum = null)
     {
@@ -451,29 +671,35 @@ internal static class BashPolicy
         return string.Empty;
     }
 
-    /// <summary><c>git branch</c> with a name or a modifying flag changes branches; plain listing does not.</summary>
-    private static bool IsBranchMutation(IReadOnlyList<string> rest)
+    /// <summary>
+    /// <c>git branch</c> that only lists: every flag is a listing flag (<see cref="BranchListingFlags"/>, a value attached with
+    /// <c>=</c>), and a bare word appears only after a filter flag, where it is a pattern or a commit, not a branch to create.
+    /// </summary>
+    private static bool BranchLists(IReadOnlyList<string> rest)
     {
-        var listing = false;
-        var positional = false;
+        var filtered = false;
         foreach (var argument in rest)
         {
-            if (BranchMutatingFlags.Contains(argument) || argument.StartsWith("--set-upstream-to=", StringComparison.Ordinal))
+            if (!argument.StartsWith('-'))
             {
-                return true;
+                if (!filtered)
+                {
+                    return false;
+                }
+
+                continue;
             }
 
-            if (BranchListingFlags.Contains(argument))
+            var name = argument.Split('=')[0];
+            if (!BranchListingFlags.Contains(name))
             {
-                listing = true;
+                return false;
             }
-            else if (!argument.StartsWith('-'))
-            {
-                positional = true;
-            }
+
+            filtered |= BranchFilterFlags.Contains(name);
         }
 
-        return positional && !listing;
+        return true;
     }
 
     private static bool IsInPlaceSed(IReadOnlyList<string> arguments)

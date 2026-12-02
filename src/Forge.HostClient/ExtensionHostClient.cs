@@ -1689,7 +1689,8 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         // The boundary the approval is about is this call's own, resolved from the session's tool instance before the card is
         // built. A read-only call never has its scope consulted (the policy allows it first), so that one is not computed.
         var toolCall = new ToolCall($"hostcall-{Interlocked.Increment(ref nextCallId)}", call.Name, call.ArgumentsJson);
-        var scope = tool.SideEffect == ToolSideEffect.ReadOnly
+        var sideEffect = IToolSideEffectResolver.Of(tool, toolCall);
+        var scope = sideEffect == ToolSideEffect.ReadOnly
             ? ToolCallScope.InsideWorkspace
             : ToolScopes.Of(tool, toolCall, run.Context.WorkingDirectory);
         var approval = ApprovalPathFor(sessionId);
@@ -1740,7 +1741,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                     // offer "allow the rest of this run"; plugin executions pass null and keep asking per call.
                     decision = await approval(
                             new ApprovalRequest(
-                                call.Name, call.ArgumentsJson, tool.SideEffect, run.Context.WorkingDirectory,
+                                call.Name, call.ArgumentsJson, sideEffect, run.Context.WorkingDirectory,
                                 RunKey: run.IsCode ? run.RunId : null,
                                 Scope: scope),
                             token)

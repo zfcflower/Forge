@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Agents;
 using Forge.HostClient;
@@ -7,44 +8,65 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// What an opened <c>run_code</c> row shows: the script as written, the tool's own answer, and the harness's two blocks as
-/// rows. The result text is produced by the real writers (the host client's call ledger, the loop's changed-files block), so
+/// What a <c>run_code</c> row shows: its calls counted on the card, and when opened the calls merged per tool, the changed
+/// files, the script and what it returned. The result text is produced by the real writers (the host client's call ledger, the loop's changed-files block), so
 /// a change to either format that the row would no longer read fails here instead of falling back to raw text unnoticed.
 /// </summary>
 public sealed class ScriptReportTests
 {
     [Fact]
-    public void A_finished_script_row_shows_its_code_its_answer_its_calls_and_the_files_it_changed()
+    public void A_finished_script_row_counts_its_calls_on_the_card_and_lists_them_merged_per_tool_with_files_to_open()
     {
         var ledger = new RunLedger();
         ledger.Add(new InnerToolCall("edit", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "replaced 1 occurrence"));
         ledger.Add(new InnerToolCall("write", """{"path":"secret.txt"}""", InnerCallOutcome.Denied, "The main program denied 'write'.\nmore"));
         ledger.Add(new InnerToolCall("bash", """{"command":"dotnet build"}""", InnerCallOutcome.Failed, "exit 1"));
         ledger.Add(new InnerToolCall("bash", """{"command":"dotnet test\n--no-build"}""", InnerCallOutcome.Ok, "passed"));
+        ledger.Add(new InnerToolCall("read", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "1→x"));
+        ledger.Add(new InnerToolCall("read", """{"path":"src/b.cs"}""", InnerCallOutcome.Ok, "1→y"));
+        ledger.Add(new InnerToolCall("read", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "1→x"));
+        ledger.Add(new InnerToolCall("delete", """{"path":"old.txt"}""", InnerCallOutcome.Ok, "deleted"));
         var result = AgentLoop.WithChangedFiles(new ToolResult(ledger.AppendTo("built with 1 error")), ["src/a.cs", "obj/gen.cs"]);
         var row = new ToolRowViewModel("run_code", """{"code":"await Edit(\"src/a.cs\", \"3\", \"5\");\nreturn 1;"}""");
 
         row.Complete(result);
 
-        Assert.True(row.IsScript);
-        Assert.Equal("await Edit(\"src/a.cs\", \"3\", \"5\");\nreturn 1;", row.ScriptCode);
-        Assert.True(row.HasReport);
-        Assert.False(row.IsPlainResult);
-        Assert.Equal("built with 1 error", row.ReportBody);
+        // The card: every call counted, the two that did not succeed first; two distinct files read, two commands, two changed.
+        Assert.True(row.HasScriptStats);
+        Assert.Equal(SessionStrings.TurnScriptStatFailed("2") + " · ", row.ScriptFailedStat);
+        Assert.Equal(
+            string.Join(" · ", SessionStrings.TurnScriptStatCalls("8"), SessionStrings.TurnScriptStatReads("2"),
+                SessionStrings.TurnScriptStatCommands("2"), SessionStrings.TurnScriptStatChanged("2")),
+            row.CardBody);
+
+        // The panel: the failures on their own rows, the rest merged per tool (most frequent first), files as links except
+        // what a delete removed.
+        Assert.Equal(
+            [new ScriptCallRow("write", "denied", "The main program denied 'write'."), new ScriptCallRow("bash", "failed", "exit 1")],
+            row.ScriptFailedCalls);
         Assert.Equal(
             [
-                new ScriptCallRow("edit", "ok", "src/a.cs"),
-                new ScriptCallRow("write", "denied", "The main program denied 'write'."),
-                new ScriptCallRow("bash", "failed", "exit 1"),
-                new ScriptCallRow("bash", "ok", "dotnet test"),
+                ("read", 3, "a.cs|src/a.cs, b.cs|src/b.cs"),
+                ("edit", 1, "a.cs|src/a.cs"),
+                ("bash", 1, "dotnet test|"),
+                ("delete", 1, "old.txt|"),
             ],
-            row.ReportCalls);
-        Assert.Equal("4 · 2 ok · 1 denied · 1 failed", row.ReportCallsSummary);
-        Assert.Equal(["src/a.cs", "obj/gen.cs"], row.ReportChanged);
+            row.ScriptCallGroups.Select(static group =>
+                (group.Tool, group.Count, string.Join(", ", group.Targets.Select(static target => target.Text + "|" + target.Path)))));
+        Assert.Equal([new ScriptTarget("src/a.cs", "src/a.cs"), new ScriptTarget("obj/gen.cs", "obj/gen.cs")], row.ReportChanged);
+        Assert.False(row.HasUnlistedCalls);
+
+        // The script and what it returned are folded; the source is built only once its fold opens.
+        Assert.Equal("await Edit(\"src/a.cs\", \"3\", \"5\");\nreturn 1;", row.ScriptCode);
+        Assert.Equal("built with 1 error", row.ScriptReturn);
+        Assert.Null(row.ScriptBody);
+        Assert.Null(row.ReturnBody);
+        row.ToggleScriptCommand.Execute(null);
+        Assert.Same(row, row.ScriptBody);
     }
 
     [Fact]
-    public void A_ledger_longer_than_its_listed_lines_counts_the_unlisted_calls_so_the_summary_adds_up()
+    public void A_ledger_longer_than_its_listed_lines_counts_every_call_and_says_how_many_are_not_listed()
     {
         var ledger = new RunLedger();
         for (var index = 0; index < RunLedger.MaxLines; index++)
@@ -61,8 +83,13 @@ public sealed class ScriptReportTests
 
         row.Complete(new ToolResult(ledger.AppendTo("done")));
 
-        Assert.Equal(RunLedger.MaxLines, row.ReportCalls.Count);
-        Assert.Equal($"{RunLedger.MaxLines + 10} · {RunLedger.MaxLines} ok · 10 more", row.ReportCallsSummary);
+        Assert.StartsWith(SessionStrings.TurnScriptStatCalls(TextFormat.Number(RunLedger.MaxLines + 10)), row.CardBody, StringComparison.Ordinal);
+        Assert.Equal(("read", RunLedger.MaxLines), (row.ScriptCallGroups.Single().Tool, row.ScriptCallGroups.Single().Count));
+        Assert.True(row.HasUnlistedCalls);
+        Assert.Equal(SessionStrings.TurnScriptUnlisted("10"), row.UnlistedCallsText);
+
+        // A long result, but the open row of a script offers no "show all": the returned text scrolls in its own fold.
+        Assert.False(row.CanExpandResult);
     }
 
     [Fact]

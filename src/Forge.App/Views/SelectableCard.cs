@@ -188,6 +188,13 @@ internal sealed class SelectableCard : Border
             return;
         }
 
+        // A press on a scroll bar (thumb, track or arrow) is the scroll bar's drag: taking the pointer over past the threshold
+        // would turn it into a text selection and the bar would not move.
+        if (e.Source is Visual source && source.FindAncestorOfType<ScrollBar>(includeSelf: true) is not null)
+        {
+            return;
+        }
+
         // A left press drops the selection, this card's or another's: a plain click deselects, and a drag paints a new range
         // from where it lands. Clearing on the press, not on release, also keeps a click inside the selection predictable.
         if (owner is { } holder)

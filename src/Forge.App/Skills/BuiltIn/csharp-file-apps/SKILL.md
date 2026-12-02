@@ -28,8 +28,8 @@ with `Tools.Json<T>(output)`. Each app run's changes land on disk directly — s
 ## Rules
 
 1. **Write the file with `write`**, not through shell quoting: `.forge/context/_work/scripts/<name>.cs`. That is git-ignored
-   scratch, and the SDK's default globs skip dot directories, so a project above it does not compile it. `bash` refuses temp
-   folders.
+   scratch, and the SDK's default globs skip dot directories, so a project above it does not compile it. `bash` refuses to
+   write or run in temp folders.
 2. **Start every file with these two lines**, then the code:
    ```csharp
    #:property PublishAot=false
