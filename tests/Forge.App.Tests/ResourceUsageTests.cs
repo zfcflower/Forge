@@ -1,6 +1,9 @@
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Services;
+using Forge.Core.Agents;
+using Forge.Core.Prompts;
+using Forge.Core.Tools;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -70,15 +73,10 @@ public sealed class ResourceUsageTests
             new ToolDescriptor("edit", ToolOrigin.BuiltIn, ToolGroups.Files),
             new ToolDescriptor("gh__pr", ToolOrigin.Mcp, "github", "github", CanDisable: false),
         };
-        ITool[] registered =
-        [
-            new FakeTool("read", new string('a', 36), "{}"),
-            new FakeTool("edit", new string('a', 36), "{}"),
-            new FakeTool("gh__pr", new string('b', 90), "{}"),
-        ];
-
         var (groups, servers) = ResourceUsageBuilder.Tools(
-            descriptors, registered, new HashSet<string>(["edit", "gh__pr"], StringComparer.Ordinal));
+            descriptors,
+            [new FakeTool("read", new string('a', 36), "{}")],
+            [new FakeTool("edit", new string('a', 36), "{}"), new FakeTool("gh__pr", new string('b', 90), "{}")]);
 
         var files = Assert.Single(groups, row => row.Group == ToolGroups.Files);
         Assert.Equal(
@@ -102,6 +100,32 @@ public sealed class ResourceUsageTests
             rows.Select(row => row.Kind));
         Assert.Equal("system text".Length, rows[0].Size.Chars);
         Assert.Empty(ResourceUsageBuilder.Prompts(null, null, " ", PromptSourceFiles.Empty));
+    }
+
+    [Fact]
+    public void The_skill_index_and_the_rendering_block_belong_to_the_roots_prompts_only()
+    {
+        // Both are appended to the root agent's role alone (SessionRuntime.WithOrchestration), so a session the user drives must
+        // not be told it pays for them - and its own kind's text, which it does pay for, is a row of its own.
+        var layers = new PromptLayers("system text", null, "workspace rules");
+        var orchestration = new OrchestrationBreakdown(
+            Text: "lead\n- mine — one\ntail\n",
+            Lead: "lead\n",
+            Tail: "tail\n",
+            Skills: [new OrchestrationSkillLine("mine", "/ws/.forge/skills/mine/SKILL.md", SkillScope.Project, "- mine — one\n")]);
+        var role = new PromptUsageRow(PromptUsageKind.Role, UsageSize.Of("scout text"), Label: "Role · Scout");
+
+        var root = ResourceUsageBuilder.Prompts(layers, orchestration, "render", PromptSourceFiles.Empty, root: true, role);
+        Assert.Equal(
+            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role, PromptUsageKind.Skills, PromptUsageKind.Rendering],
+            root.Select(row => row.Kind));
+
+        var agent = ResourceUsageBuilder.Prompts(layers, orchestration, "render", PromptSourceFiles.Empty, root: false, role);
+        Assert.Equal(
+            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role],
+            agent.Select(row => row.Kind));
+        Assert.Equal("scout text".Length, agent[2].Size.Chars);
+        Assert.Equal("Role · Scout", agent[2].Label);
     }
 
     [Fact]
@@ -149,5 +173,98 @@ public sealed class ResourceUsageTests
         // Only the skill the user owns has a file; the product's copy is replaced on upgrade and stays unlinked.
         Assert.Equal(".forge/skills/mine/SKILL.md", skills.Parts[1].File!.DisplayPath);
         Assert.Null(skills.Parts[2].File);
+    }
+
+    [Fact]
+    public void The_tool_rows_describe_one_agents_surface_not_the_hosts()
+    {
+        // Reading AgentHost.AllTools made every tab of one root show the same table, extension authoring group included, because
+        // an agent session runs on its root's host. The rows now come from the selection the next request runs.
+        var host = Host(
+            new FakeTool("read"),
+            new FakeTool("grep"),
+            new FakeTool("edit"),
+            new FakeTool("bash"),
+            new FakeTool(ExtensionToolNames.Create));
+        var descriptors = new[]
+        {
+            new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("grep", ToolOrigin.BuiltIn, ToolGroups.Retrieval),
+            new ToolDescriptor("edit", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("bash", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor(ExtensionToolNames.Create, ToolOrigin.BuiltIn, ToolGroups.Extensions),
+        };
+
+        // The root holds every tool its depth allows; a Scout agent session holds what its kind's allow-list names.
+        Assert.Equal(["bash", "edit", ExtensionToolNames.Create, "grep", "read"], Names(host, AgentUsageScope.Root(null), descriptors));
+        Assert.Equal(["grep", "read"], Names(host, AgentUsageScope.UserSession(BuiltInAgents.Scout), descriptors));
+    }
+
+    [Fact]
+    public void Only_an_agent_that_holds_run_code_reaches_its_tools_inside_scripts()
+    {
+        // The host publishes one script-only set, but whether a tool is reached inside a script is a fact about the agent: one
+        // whose allow-list leaves run_code out calls that same tool directly, so its definition costs context after all.
+        var segments = new ExternalTools([], [new FakeTool("read"), new FakeTool("bash", "probe"), new FakeTool(ToolRegistry.ScriptToolName)], [])
+        {
+            ScriptOnly = new HashSet<string>(["bash"], StringComparer.Ordinal),
+        };
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => throw new InvalidOperationException("no provider is built in this test"),
+            Tools = [],
+            ToolSegments = segments,
+            Layers = new PromptLayers("system", null, null),
+        });
+        var descriptors = new[]
+        {
+            new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("bash", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor(ToolRegistry.ScriptToolName, ToolOrigin.BuiltIn, ToolGroups.Session),
+        };
+
+        var root = Rows(host.SelectTools(null, depth: 0, isUserSession: false), descriptors);
+        var bash = Assert.Single(root, entry => entry.Name == "bash");
+        Assert.True(bash.InScripts);
+        Assert.Equal(0, bash.Size.Chars);
+
+        // Every built-in kind holds run_code; a user-authored kind need not, and then the same tool is called directly.
+        var direct = new AgentDefinition("Direct", "calls its tools directly", string.Empty, new ModelSettings("test-model"), ["bash"]);
+        var child = Rows(host.SelectTools(direct, depth: 1, isUserSession: false), descriptors);
+        var offered = Assert.Single(child, entry => entry.Name == "bash");
+        Assert.False(offered.InScripts);
+        Assert.Equal("bash".Length + "probe".Length + "{}".Length, offered.Size.Chars);
+    }
+
+    [Fact]
+    public void A_tool_definition_is_sized_as_if_its_three_parts_were_one_text()
+    {
+        // The refresh path counts name, description and schema as one text instead of joining them first; if the two ever
+        // disagree, the window's ≈token column silently drifts from the estimate compaction uses.
+        var definition = new ToolDefinition("工具_read", "读取文件并返回内容（第 1 个工具）。aaaaaaaaaa", """{"type":"object"}""");
+
+        Assert.Equal(
+            UsageSize.Of(string.Concat(definition.Name, definition.Description, definition.InputSchemaJson)),
+            UsageSize.OfTool(definition));
+    }
+
+    /// <summary>A host with no provider and no store: enough to ask which tools an agent of it would be sent.</summary>
+    private static AgentHost Host(params ITool[] tools) =>
+        new(new AgentHostOptions
+        {
+            Providers = _ => throw new InvalidOperationException("no provider is built in this test"),
+            Tools = tools,
+            Layers = new PromptLayers("system", null, null),
+        });
+
+    private static string[] Names(AgentHost host, AgentUsageScope scope, IReadOnlyList<ToolDescriptor> descriptors) =>
+        [.. Rows(host.SelectTools(scope.Definition, scope.Depth, scope.IsUserSession), descriptors)
+            .Select(static entry => entry.Name)
+            .Order(StringComparer.Ordinal)];
+
+    private static ToolUsageEntry[] Rows(ToolRegistry selected, IReadOnlyList<ToolDescriptor> descriptors)
+    {
+        var (groups, _) = ResourceUsageBuilder.Tools(descriptors, selected.Tools, selected.Scripted);
+        return [.. groups.SelectMany(static group => group.Entries)];
     }
 }

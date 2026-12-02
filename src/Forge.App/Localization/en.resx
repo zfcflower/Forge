@@ -6707,7 +6707,7 @@ Try again once it is idle.</value>
     <value>Stopping or reconnecting affects every session</value>
   </data>
   <data name="resources.mcp.empty" feature="resourceInspector" xml:space="preserve">
-    <value>No MCP server is configured</value>
+    <value>No MCP tool is available to this session</value>
   </data>
   <data name="resources.mcp.server" feature="resourceInspector" xml:space="preserve">
     <value>Server</value>
@@ -6795,6 +6795,12 @@ Try again once it is idle.</value>
   </data>
   <data name="resources.prompts.rendering" feature="resourceInspector" xml:space="preserve">
     <value>Rendering notes</value>
+  </data>
+  <data name="resources.prompts.role" feature="resourceInspector" xml:space="preserve">
+    <value>Role · {0}</value>
+  </data>
+  <data name="resources.prompts.roleName" feature="resourceInspector" xml:space="preserve">
+    <value>Role</value>
   </data>
   <data name="resources.prompts.skillsTooltip" feature="resourceInspector" xml:space="preserve">
     <value>Expands or folds the skill index</value>

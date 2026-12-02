@@ -671,6 +671,21 @@ public sealed class AgentHost
     public (IReadOnlyList<ITool> BuiltIns, IReadOnlyList<ITool> External) AllTools => (toolSurface.BuiltIns, toolSurface.External);
 
     /// <summary>
+    /// The tool registry one agent of this tree would be sent: its definition's allow-list, the depth it sits at and whether
+    /// the user drives it decide what survives (see <see cref="ToolRegistry.Select"/>). These rules live here only, so a caller
+    /// that has to *describe* an agent's tool surface (the resource window) reads the answer the next request will carry, and
+    /// needs no live instance - a definition and a depth are enough.
+    /// </summary>
+    public ToolRegistry SelectTools(AgentDefinition? definition, int depth, bool isUserSession) =>
+        toolSurface.Tools.Select(
+            definition?.ToolNames,
+            depth < options.MaxSubAgentDepth,
+            SubAgentTools.Names,
+            depth == 0,
+            depth == 0 || isUserSession,
+            isUserSession);
+
+    /// <summary>
     /// <c>prefix_fingerprint</c> of what <paramref name="instance"/>'s next request would send ahead of its messages: its
     /// stable system prompt and the tool definitions it sees right now. Equal fingerprints mean the prompt cache of one
     /// session can serve the other; the loop writes the same value back to the session whenever it changes.
@@ -678,13 +693,7 @@ public sealed class AgentHost
     public string PrefixFingerprint(AgentInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        var registry = toolSurface.Tools.Select(
-            instance.Definition.ToolNames,
-            instance.Depth < options.MaxSubAgentDepth,
-            SubAgentTools.Names,
-            instance.Depth == 0,
-            instance.Depth == 0 || instance.IsUserSession,
-            instance.IsUserSession);
+        var registry = SelectTools(instance.Definition, instance.Depth, instance.IsUserSession);
         return PromptFingerprint.Compute(instance.Prompt.StablePrefix, registry.Definitions);
     }
 

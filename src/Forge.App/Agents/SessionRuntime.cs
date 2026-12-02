@@ -14,6 +14,7 @@ using Forge.IO;
 using Forge.Mcp;
 using Forge.Workspace;
 using Forge.App.Logging;
+using Forge.App.Localization;
 using Forge.App.Providers;
 using ZLogger;
 
@@ -2413,13 +2414,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// What this session's tools, MCP servers and prompt sources cost in context, read from the host that was built (the same
-    /// snapshot the model is sent); empty until the first turn built the host. The size is the definition text, not a call count.
-    /// <para>The catalog those tools are named by is <see cref="ToolCatalog.Describe"/> — the settings page's own list — so the
+    /// What one agent of this runtime would send: the tools its next request carries and what those, its MCP servers and its
+    /// prompt sources cost in context, read from the host that was built (the same snapshot the model is sent); empty until the
+    /// first turn built the host. The size is the definition text, not a call count.
+    /// <para>The tool surface is <see cref="AgentHost.SelectTools"/> - the same selection the next request runs - so a tool the
+    /// agent does not hold (another kind's, a switched-off one, an extension tool below the root) is never counted, and a tool it
+    /// reaches only inside <c>run_code</c> is listed with a zero size. The prompt rows are gated the same way: the skill index and
+    /// the rendering block belong to the root's role alone (<see cref="WithOrchestration"/>).</para>
+    /// <para>The catalog those tools are named by is <see cref="ToolCatalog.Describe"/> - the settings page's own list - so the
     /// window and the page can never disagree about what a tool is or where it belongs. Tools the catalog does not know are
     /// left unsized rather than guessed at.</para>
     /// </summary>
-    internal ResourceUsage DescribeUsage()
+    internal ResourceUsage DescribeUsage(AgentUsageScope scope)
     {
         AgentHost? current;
         lock (gate)
@@ -2432,14 +2438,28 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return ResourceUsage.Empty;
         }
 
-        var (builtIns, external) = current.AllTools;
-        var (groups, servers) = ResourceUsageBuilder.Tools(
-            ToolCatalog.Describe(services), [.. builtIns, .. external], Volatile.Read(ref publishedScriptOnly));
+        var selected = current.SelectTools(scope.Definition, scope.Depth, scope.IsUserSession);
+        var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted);
+        // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
+        var role = scope.Definition is { Prompt.Length: > 0 } definition
+            ? new PromptUsageRow(
+                PromptUsageKind.Role,
+                UsageSize.Of(definition.Prompt),
+                Label: ResourceInspectorStrings.PromptRoleLabel(definition.Name))
+            : null;
+        var root = scope.Depth == 0;
+        // The routing/skill block is skipped for a root whose kind cannot call the skill tool, exactly as WithOrchestration skips
+        // it; the rendering block is the root's in either case.
+        var skills = root && OrchestrationPrompt.CanLoadSkills(scope.Definition)
+            ? Volatile.Read(ref orchestrationBreakdown)
+            : null;
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
             Volatile.Read(ref builtLayers),
-            Volatile.Read(ref orchestrationBreakdown),
+            skills,
             chatRendering,
-            Volatile.Read(ref promptFiles)));
+            Volatile.Read(ref promptFiles),
+            root,
+            role));
     }
 
     // ISessionToolScope: what the router reads. The tool set is the live one (built-ins plus the current external tools).

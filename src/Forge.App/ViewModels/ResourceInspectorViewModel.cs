@@ -216,7 +216,7 @@ internal sealed class ResourcePromptRowViewModel : NotifyingObject
     public ResourcePromptRowViewModel(PromptUsageRow row, bool expanded, Action toggle, Action<string>? open)
     {
         Kind = row.Kind;
-        Name = ResourceInspectorStrings.PromptSource(row.Kind);
+        Name = row.Label ?? ResourceInspectorStrings.PromptSource(row.Kind);
         CharsText = TextFormat.Number(row.Size.Chars);
         TokensText = "≈ " + TextFormat.Number(row.Size.Tokens);
 
@@ -234,9 +234,13 @@ internal sealed class ResourcePromptRowViewModel : NotifyingObject
         parts = [];
         FilePath = row.File?.Path;
         FileText = row.File?.DisplayPath
-            ?? (row.Kind == PromptUsageKind.Rendering ? ResourceInspectorStrings.ResourcesPromptsGenerated : ResourceInspectorStrings.ResourcesPromptsBuiltin);
+            ?? (row.Kind == PromptUsageKind.Rendering
+                ? ResourceInspectorStrings.ResourcesPromptsGenerated
+                : ResourceInspectorStrings.ResourcesPromptsBuiltin);
         FileTooltip = row.File?.Path
-            ?? (row.Kind == PromptUsageKind.System ? ResourceInspectorStrings.ResourcesPromptsBuiltinTooltip : ResourceInspectorStrings.ResourcesPromptsGeneratedTooltip);
+            ?? (row.Kind is PromptUsageKind.System or PromptUsageKind.Role
+                ? ResourceInspectorStrings.ResourcesPromptsBuiltinTooltip
+                : ResourceInspectorStrings.ResourcesPromptsGeneratedTooltip);
         IsLink = row.File is not null && open is not null;
         OpenCommand = IsLink ? new RelayCommand(() => open!(row.File!.Path)) : null;
     }
@@ -727,37 +731,43 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
             return;
         }
 
+        // The rows are the servers whose tools this session's agent actually holds (its own allow-list, depth and the user's
+        // switches already applied), in the manager's order, so a connected server it cannot reach takes no room in the table.
+        // The one exception is a server that is enabled but not ready: it holds tools for nobody, and this table is where the
+        // user reconnects or restarts it. State (and the actions on it) always comes from the manager, which is app-wide:
+        // stopping or reconnecting a server affects every session.
         var states = mcp.States;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var index = 0; index < states.Count; index++)
+        var usageByServer = new Dictionary<string, McpUsageRow>(usage.McpServers.Count, StringComparer.Ordinal);
+        foreach (var server in usage.McpServers)
         {
-            var state = states[index];
-            seen.Add(state.Name);
-            var tools = 0;
-            var size = default(UsageSize);
-            for (var u = 0; u < usage.McpServers.Count; u++)
+            usageByServer[server.Server] = server;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var position = 0;
+        foreach (var state in states)
+        {
+            var used = usageByServer.TryGetValue(state.Name, out var found) ? found : null;
+            if (used is null && (state.Status == McpServerStatus.Ready || !state.Enabled))
             {
-                if (string.Equals(usage.McpServers[u].Server, state.Name, StringComparison.Ordinal))
-                {
-                    tools = usage.McpServers[u].Tools;
-                    size = usage.McpServers[u].Size;
-                    break;
-                }
+                continue;
             }
 
+            seen.Add(state.Name);
             if (!mcpByName.TryGetValue(state.Name, out var row))
             {
                 row = new ResourceMcpRowViewModel(mcp, state, OnMcpError);
                 mcpByName[state.Name] = row;
-                mcpRows.Insert(Math.Min(index, mcpRows.Count), row);
+                mcpRows.Insert(position, row);
             }
-            else if (index < mcpRows.Count && !ReferenceEquals(mcpRows[index], row))
+            else if (mcpRows.IndexOf(row) != position)
             {
                 // The manager's order is the table's order, also after a server was removed and added again.
-                mcpRows.Move(mcpRows.IndexOf(row), index);
+                mcpRows.Move(mcpRows.IndexOf(row), position);
             }
 
-            row.Update(state, tools, size);
+            row.Update(state, used?.Tools ?? 0, used?.Size ?? default);
+            position++;
         }
 
         for (var index = mcpRows.Count - 1; index >= 0; index--)

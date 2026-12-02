@@ -48,8 +48,28 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
         }
     }
 
-    ResourceUsage IResourceInspectorSource.DescribeUsage() =>
-        disposed || runtime is null ? ResourceUsage.Empty : runtime.DescribeUsage();
+    ResourceUsage IResourceInspectorSource.DescribeUsage()
+    {
+        if (disposed || runtime is not { } live || ScopeFor(live) is not { } scope)
+        {
+            return ResourceUsage.Empty;
+        }
+
+        return live.DescribeUsage(scope);
+    }
+
+    /// <summary>
+    /// Which agent of the runtime this tab's window describes: an agent-session tab asks for its own kind's surface (depth 1, a
+    /// user session) rather than the root's, which is what the tab's own turn would send. Null when there is no such agent - a
+    /// tab whose kind file this build no longer has refuses every message (see <see cref="ApplyLaunchKind"/>), so there is no
+    /// "next request" for a table to describe, and a null allow-list would paint the whole surface it can never run.
+    /// </summary>
+    private AgentUsageScope? ScopeFor(SessionRuntime live) =>
+        agentSession is null
+            ? AgentUsageScope.Root(live.RootDefinition)
+            : AgentSessionDefinition() is { } kind
+                ? AgentUsageScope.UserSession(kind)
+                : null;
 
     bool IResourceInspectorSource.PromptsStale => PromptsStale;
 

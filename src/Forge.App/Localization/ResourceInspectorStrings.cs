@@ -15,8 +15,12 @@ internal static partial class ResourceInspectorStrings
         PromptUsageKind.UserAgents => ResourcesPromptsUserAgents,
         PromptUsageKind.WorkspaceAgents => ResourcesPromptsWorkspaceAgents,
         PromptUsageKind.Skills => ResourcesPromptsSkills,
+        PromptUsageKind.Role => ResourcesPromptsRoleName,
         _ => ResourcesPromptsRendering,
     };
+
+    /// <summary>"角色 · Scout": the row that stands for one agent's own definition text.</summary>
+    public static string PromptRoleLabel(string agent) => ResourcesPromptsRole(agent);
 
     /// <summary>"3 个技能": how many skills the index row expands into.</summary>
     public static string SkillsCount(int count) => ResourcesPromptsSkillCount(count);

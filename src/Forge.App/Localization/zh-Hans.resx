@@ -6734,7 +6734,7 @@
     <value>停止与重连影响所有会话</value>
   </data>
   <data name="resources.mcp.empty" feature="resourceInspector" xml:space="preserve">
-    <value>没有配置 MCP 服务器</value>
+    <value>本会话没有可用的 MCP 工具</value>
   </data>
   <data name="resources.mcp.server" feature="resourceInspector" xml:space="preserve">
     <value>服务器</value>
@@ -6822,6 +6822,12 @@
   </data>
   <data name="resources.prompts.rendering" feature="resourceInspector" xml:space="preserve">
     <value>渲染说明</value>
+  </data>
+  <data name="resources.prompts.role" feature="resourceInspector" xml:space="preserve">
+    <value>角色 · {0}</value>
+  </data>
+  <data name="resources.prompts.roleName" feature="resourceInspector" xml:space="preserve">
+    <value>角色</value>
   </data>
   <data name="resources.prompts.skillsTooltip" feature="resourceInspector" xml:space="preserve">
     <value>展开或收起技能明细</value>
