@@ -5,6 +5,7 @@ using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
 using Forge.App.Providers;
+using Forge.App.Settings;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -15,11 +16,17 @@ internal enum OnboardingStep
     /// <summary>The UI language, applied live so the rest of the wizard shows the choice.</summary>
     Language = 0,
 
+    /// <summary>
+    /// The environment check, skipped when everything it looks for is already in place. It comes after the language so its
+    /// sentences — including the ones the probe's rows carry — resolve in the language just chosen.
+    /// </summary>
+    Environment = 1,
+
     /// <summary>Connecting a provider: without one nothing can run a turn.</summary>
-    Provider = 1,
+    Provider = 2,
 
     /// <summary>The OS notification permission, and where it is granted.</summary>
-    Notifications = 2,
+    Notifications = 3,
 }
 
 /// <summary>
@@ -38,6 +45,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     private readonly AppPreferences preferences;
     private readonly ProviderServices providers;
     private readonly INotificationPermissionGuide? guide;
+    private readonly EnvironmentSettingsSectionViewModel? environment;
 
     /// <summary>The thread the wizard was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -66,7 +74,8 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     public OnboardingViewModel(
         AppPreferences preferences,
         ProviderServices providers,
-        INotificationPermissionGuide? guide)
+        INotificationPermissionGuide? guide,
+        EnvironmentSettingsSectionViewModel? environment = null)
     {
         ArgumentNullException.ThrowIfNull(preferences);
         ArgumentNullException.ThrowIfNull(providers);
@@ -74,6 +83,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         this.preferences = preferences;
         this.providers = providers;
         this.guide = guide;
+        this.environment = environment;
         ProviderSetupCommand = new RelayCommand(RaiseProviderSetup);
         OpenNotificationSettingsCommand = new AsyncRelayCommand(OpenNotificationSettingsAsync, onError: ReportFailure);
         NextCommand = new RelayCommand(GoNext);
@@ -102,9 +112,24 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     /// <summary>The step's position, 1-based, for "step 2 of 3".</summary>
     public int StepNumber => (int)step + 1;
 
-    public int StepCount => 3;
+    public int StepCount => 4;
 
     public bool IsLanguageStep => step == OnboardingStep.Language;
+
+    /// <summary>True while the environment step is on screen; the row list itself is the settings section's view model.</summary>
+    public bool IsEnvironmentStep => step == OnboardingStep.Environment;
+
+    /// <summary>
+    /// The environment section's view model (the same instance the settings page shows), or null when the composition has
+    /// no report yet — the step then shows its "nothing read yet" line instead of claiming the machine is clean.
+    /// </summary>
+    public EnvironmentSettingsSectionViewModel? EnvironmentSection => environment;
+
+    /// <summary>
+    /// Whether the environment step can be skipped: only when the probe finished and nothing blocking or recommended is
+    /// missing. An unfinished probe counts as "not ready", so the step shows the rows it has rather than disappearing.
+    /// </summary>
+    public bool EnvironmentIsReady => environment is { IsReady: true };
 
     public bool IsProviderStep => step == OnboardingStep.Provider;
 
@@ -114,6 +139,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     public string StepTitle => step switch
     {
         OnboardingStep.Language => OnboardingStrings.OnboardingLanguageTitle,
+        OnboardingStep.Environment => OnboardingStrings.OnboardingEnvironmentTitle,
         OnboardingStep.Provider => OnboardingStrings.OnboardingProviderTitle,
         _ => OnboardingStrings.OnboardingNotificationsTitle,
     };
@@ -122,6 +148,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     public string StepIntro => step switch
     {
         OnboardingStep.Language => OnboardingStrings.OnboardingLanguageIntro,
+        OnboardingStep.Environment => OnboardingStrings.OnboardingEnvironmentIntro,
         OnboardingStep.Provider => OnboardingStrings.OnboardingProviderIntro,
         _ => OnboardingStrings.OnboardingNotificationsIntro,
     };
@@ -242,7 +269,14 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        step++;
+        // The environment step exists only when it has something to say: skip it while nothing blocking or recommended is
+        // missing, and re-check on every pass (the probe may land after the wizard opened).
+        do
+        {
+            step = (OnboardingStep)((int)step + 1);
+        }
+        while (step == OnboardingStep.Environment && EnvironmentIsReady);
+
         RaiseStep();
         RefreshCurrentStep();
     }
@@ -254,7 +288,12 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        step--;
+        do
+        {
+            step = (OnboardingStep)((int)step - 1);
+        }
+        while (step == OnboardingStep.Environment && EnvironmentIsReady);
+
         RaiseStep();
         RefreshCurrentStep();
     }
@@ -277,6 +316,8 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(Step));
         OnPropertyChanged(nameof(StepNumber));
         OnPropertyChanged(nameof(IsLanguageStep));
+        OnPropertyChanged(nameof(IsEnvironmentStep));
+        OnPropertyChanged(nameof(EnvironmentSection));
         OnPropertyChanged(nameof(IsProviderStep));
         OnPropertyChanged(nameof(IsNotificationsStep));
         OnPropertyChanged(nameof(StepTitle));

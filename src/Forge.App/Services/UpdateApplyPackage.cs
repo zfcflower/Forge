@@ -263,6 +263,9 @@ internal static class UpdatePackages
             relative = relative[2..];
         }
 
+        // A directory entry ends with '/' (GNU tar and bsdtar name `./jit/` that way, zip tools write `jit/`); that is the
+        // entry's kind, not an empty segment.
+        relative = relative.TrimEnd('/');
         if (relative.Length == 0 || relative == ".")
         {
             return null;

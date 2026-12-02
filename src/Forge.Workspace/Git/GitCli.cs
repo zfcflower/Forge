@@ -32,6 +32,13 @@ public sealed partial class GitCli
         "-c", "diff.renames=true",
     ];
 
+    /// <summary>
+    /// Credential helper every git invocation gets through <c>-c</c>, set when the app adopted a git it installed itself (the
+    /// MinGit tree under the data root ships Git Credential Manager but no system-wide helper). Null means the user's own
+    /// configuration decides, which is the case for a git the machine already had.
+    /// </summary>
+    public static string? CredentialHelper { get; set; }
+
     private static readonly TimeSpan InfiniteTimeout = Timeout.InfiniteTimeSpan;
 
     public GitCli(string? executablePath = null)
@@ -1443,8 +1450,14 @@ public sealed partial class GitCli
 
     private static List<string> Args(params string[] arguments)
     {
-        var list = new List<string>(arguments.Length + ConfigPrefix.Length);
+        var list = new List<string>(arguments.Length + ConfigPrefix.Length + 2);
         list.AddRange(ConfigPrefix);
+        if (CredentialHelper is { Length: > 0 } helper)
+        {
+            list.Add("-c");
+            list.Add("credential.helper=" + helper);
+        }
+
         list.AddRange(arguments);
         return list;
     }

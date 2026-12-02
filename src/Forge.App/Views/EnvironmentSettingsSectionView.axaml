@@ -1,0 +1,129 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settings="using:Forge.App.Settings"
+             x:Class="Forge.App.Views.EnvironmentSettingsSectionView"
+             x:DataType="settings:EnvironmentSettingsSectionViewModel">
+  <!-- The environment check: one row per prerequisite, in the probe's order. A row carries the finding, what it costs, the
+       version/path the probe resolved, and the buttons that are actually useful for that row (install into the data root,
+       a download page for things the user installs themselves, the install folder for the components a package carries). -->
+  <StackPanel Spacing="10">
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding Hint}"
+               AutomationProperties.AutomationId="environment-hint" />
+
+    <TextBlock Classes="caption"
+               Text="{Binding EmptyText}"
+               IsVisible="{Binding !HasRows}"
+               AutomationProperties.AutomationId="environment-empty" />
+
+    <TextBlock Text="{Binding ReadyText}"
+               IsVisible="{Binding IsReady}"
+               AutomationProperties.AutomationId="environment-ready" />
+
+    <ItemsControl ItemsSource="{Binding Rows}" AutomationProperties.AutomationId="environment-rows">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="settings:EnvironmentRowViewModel">
+          <StackPanel Spacing="4" Margin="0,0,0,10">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Classes="caption" Text="{Binding LevelText}" VerticalAlignment="Center" />
+                <TextBlock Classes="caption" Text="{Binding Required}" VerticalAlignment="Center" IsVisible="{Binding HasRequired}" />
+              </StackPanel>
+              <TextBlock Grid.Column="1"
+                         Classes="caption"
+                         Text="{Binding StateText}"
+                         VerticalAlignment="Center"
+                         AutomationProperties.AutomationId="environment-state" />
+            </Grid>
+            <TextBlock Classes="caption"
+                       Text="{Binding Impact}"
+                       TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="environment-impact" />
+            <TextBlock Classes="caption"
+                       Text="{Binding Detail}"
+                       TextWrapping="Wrap"
+                       IsVisible="{Binding HasDetail}"
+                       AutomationProperties.AutomationId="environment-detail" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="ghost"
+                      Content="{Binding InstallText}"
+                      Command="{Binding InstallCommand}"
+                      IsVisible="{Binding HasInstall}"
+                      AutomationProperties.AutomationId="environment-install" />
+              <Button Classes="ghost"
+                      Content="{Binding DownloadText}"
+                      Command="{Binding DownloadCommand}"
+                      IsVisible="{Binding HasDownload}"
+                      AutomationProperties.AutomationId="environment-download" />
+              <Button Classes="ghost"
+                      Content="{Binding OpenFolderText}"
+                      Command="{Binding OpenFolderCommand}"
+                      IsVisible="{Binding HasOpenFolder}"
+                      AutomationProperties.AutomationId="environment-open-folder" />
+            </StackPanel>
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <!-- The confirmation card: nothing is downloaded before the address, the target directory and the size are on screen. -->
+    <StackPanel Spacing="4"
+                IsVisible="{Binding HasPendingInstall}"
+                AutomationProperties.AutomationId="environment-install-confirm">
+      <TextBlock FontWeight="SemiBold" Text="{Binding PendingTitle}" />
+      <TextBlock Classes="caption" Text="{Binding PendingUrl}" TextWrapping="Wrap" />
+      <TextBlock Classes="caption" Text="{Binding PendingTarget}" TextWrapping="Wrap" />
+      <TextBlock Classes="caption" Text="{Binding PendingSize}" />
+      <TextBlock Classes="caption"
+                 Text="{Binding InstallStatus}"
+                 TextWrapping="Wrap"
+                 AutomationProperties.AutomationId="environment-install-status" />
+      <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" IsVisible="{Binding IsInstalling}" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Classes="primary"
+                Content="{Binding ConfirmText}"
+                Command="{Binding ConfirmInstallCommand}"
+                IsVisible="{Binding !IsInstalling}"
+                AutomationProperties.AutomationId="environment-install-run" />
+        <Button Classes="ghost"
+                Content="{Binding CancelText}"
+                Command="{Binding CancelInstallCommand}"
+                IsVisible="{Binding IsInstalling}"
+                AutomationProperties.AutomationId="environment-install-cancel" />
+        <Button Classes="ghost"
+                Content="{Binding DismissText}"
+                Command="{Binding DismissInstallCommand}"
+                IsVisible="{Binding !IsInstalling}"
+                AutomationProperties.AutomationId="environment-install-dismiss" />
+      </StackPanel>
+    </StackPanel>
+
+    <Button Classes="ghost"
+            HorizontalAlignment="Left"
+            Content="{Binding RecheckText}"
+            Command="{Binding RecheckCommand}"
+            AutomationProperties.AutomationId="environment-recheck" />
+
+    <!-- What the app installed under the data root, and the one action that frees the space again. -->
+    <TextBlock FontWeight="SemiBold" Margin="0,6,0,0" Text="{Binding CleanupTitle}" />
+    <TextBlock Classes="caption"
+               Text="{Binding CleanupEmptyText}"
+               IsVisible="{Binding !HasDependencies}" />
+    <ItemsControl ItemsSource="{Binding Dependencies}" AutomationProperties.AutomationId="environment-dependencies">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="settings:InstalledDependencyViewModel">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
+            <TextBlock Text="{Binding Caption}" VerticalAlignment="Center" />
+            <TextBlock Classes="caption" Text="{Binding SizeText}" VerticalAlignment="Center" />
+            <Button Classes="ghost"
+                    Content="{Binding RemoveText}"
+                    Command="{Binding RemoveCommand}"
+                    AutomationProperties.AutomationId="environment-cleanup-remove" />
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
+</UserControl>

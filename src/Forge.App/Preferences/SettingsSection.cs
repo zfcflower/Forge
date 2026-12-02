@@ -109,6 +109,9 @@ internal static class SettingsSectionIds
     public const string Extensions = "extensions";
     public const string Paths = "paths";
 
+    /// <summary>The environment check: runtime, git and the extension-side components, each with what it costs and a way out.</summary>
+    public const string Environment = "environment";
+
     /// <summary>The four session-instrument sections: what a session can use and what it has used, read-only.</summary>
     public const string Approvals = "approvals";
 
@@ -173,6 +176,9 @@ internal static class SettingsSectionIds
     public const int NetworkOrder = 580;
     public const int ExtensionsOrder = 600;
     public const int PathsOrder = 900;
+
+    /// <summary>Just before the paths diagnostics: what the machine provides, then where the app keeps its files.</summary>
+    public const int EnvironmentOrder = 880;
 
     /// <summary>The instrument sections sit after the extension host and before the paths diagnostics.</summary>
     public const int ApprovalsOrder = 700;

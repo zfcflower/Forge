@@ -12,8 +12,20 @@ public sealed record HostConnection
     /// already-running host and never starts or stops a process.</summary>
     public string? HostExecutablePath { get; init; }
 
-    /// <summary>Runtime used to launch the host (default "dotnet"); ignored when <see cref="HostExecutablePath"/> is null.</summary>
+    /// <summary>Runtime used to launch the host (default "dotnet"); ignored when <see cref="HostExecutablePath"/> is null.
+    /// The same value is handed to the host as <c>--dotnet</c>, so workers and the script executor it spawns from
+    /// <c>.dll</c> files run on the same runtime instead of whatever <c>dotnet</c> PATH happens to resolve.</summary>
     public string RuntimePath { get; init; } = "dotnet";
+
+    /// <summary>
+    /// Resolved anew for every start, when set: installing a runtime while the app runs must take effect on the next host
+    /// restart rather than on the next app launch. Returning an empty string starts <see cref="HostExecutablePath"/> directly.
+    /// </summary>
+    public Func<string>? ResolveRuntimePath { get; init; }
+
+    /// <summary>Environment variables for the host process (and, through inheritance, for every process it spawns).</summary>
+    public IReadOnlyDictionary<string, string> Environment { get; init; } =
+        new Dictionary<string, string>(0, StringComparer.Ordinal);
 
     /// <summary>Extra arguments for the host executable.</summary>
     public IReadOnlyList<string> HostArguments { get; init; } = [];

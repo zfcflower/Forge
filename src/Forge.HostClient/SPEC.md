@@ -37,6 +37,11 @@ depends-on: [forge-ipc]
 - **超时只结束那一次调用,不动连接。** 预算到期是**调用级**结果,不是连接级故障:客户端只把该请求从 pending 移除、给 Host 发一条 `cancel` 通知,然后抛 `IpcTimeoutException`;peer、连接世代、`Status` 与已登记的工具/贡献快照全部不变,紧接着的下一个请求走同一条连接。只有连接真的关闭(对端 `Closed`、管道 IO 失败)才会把状态改成 `Failed` 并让在途调用拿到 `IpcConnectionClosedException`。所以“超时后连接仍可用”是本模块的契约, 不是调用方的期望:同一 `runId` 的迟到应答在 run 结束后一律作废(`EndRun` 已作废 pending 记录),不会被下一个请求误取。
 - **连接超时要说明 Host 自己的状态。** `StartTimeout` 到期时抛出的 `TimeoutException` 先报“没在 N ms 内接受连接”,再给出自启进程当时的状态:仍在运行(带 pid)的是启动慢,已退出(带退出码)的是启动前就死了, 两种都不需要再靠猜;随后附上同一进程的标准输出/标准错误尾部(有则附)。只连接外部 Host、自身没启动进程时这两段为空:`HostConnection.HostExecutablePath` 为空就没有可报告的进程。一个连接尝试的时长为 `IpcPipeOptions.ConnectTimeout`,因此它决定了客户端发现“自启进程已退出”的最慢延迟。**放弃的尝试必须被取消**:管道层在 `ConnectTimeout` 到期后只停止等待,底层连接仍会继续重试并可能在之后连上 Host;Host 把“连上却不发请求、随即断开”当作主程序已离开并自行退出(退出码 0、无输出),于是重试方再也连不上。因此本客户端在处置该次尝试的 peer/transport 之前,先用同一令牌取消这次尝试,让被放弃的连接停下来。
 
+### 运行时的选择与子进程环境
+
+- **运行时每次启动重新解析。** `HostConnection.RuntimePath` 是固定值,`HostConnection.ResolveRuntimePath` 优先并在每次 `StartAsync` 时调用一次:装上运行时后重启 Host 就生效,不必重启 Forge。解析结果同时作为 `--dotnet` 传给 Host,Worker 与脚本执行器因此跑在同一份运行时上,不再靠"PATH 上的 dotnet"二次解析(一个改名过的 muxer 会让 `HostOptions.DefaultRuntimePath()` 的推断落空)。
+- **子进程环境由连接声明。** `HostConnection.Environment` 的键值写进 `ProcessStartInfo.Environment`,Host 及其派生进程继承。组合根只在这里设 `DOTNET_ROLL_FORWARD=Major`(JIT 组件目标 `net11.0`,接受更高 major;环境变量优先级高于 runtimeconfig,压得住用户全局的 `Disable`),**不**改本进程环境——否则用户终端里的 `dotnet` 会跟着变。
+
 ### 崩溃恢复、关闭与通知
 
 - **崩溃保留快照,同实例重连。** Host 崩溃置 `Failed` 但保留最后已知 `Tools` 与贡献快照;主动 `StopAsync` 清空。 `StartAsync` 在 `Stopped` 与 `Failed` 均合法:从 `Failed` 是重连(新连接,必要时新进程)。重连在建立新连接 **之前**先拆掉上一条连接:不发 `host.stop`、不清快照,只处置旧 peer/transport,并按 `TerminateAsync(..., waitForSelfExit: false)` 杀掉并释放旧的自启进程树(否则旧进程只会在 `StopAsync` 时随最新一代一起被漏掉)。每条连接有一个单调递增的世代号,`tools.register`/`tools.unregister` 与 `contributions.register`/`contributions.unregister` 按收到它的那条连接打标签;成功进入 `Running` 时只丢弃 **更早世代**的登记(确有丢弃才触发一次 `ToolsChanged`/`ContributionsChanged`),因此新 Host 在连接就绪到 `Running` 之间发出的、或与这次切换并发到达的注册不会被误清,而未被新 Host 重新注册的旧条目仍不会残留。世代号同时决定"哪条连接还在说话":拆解前先把当前世代退役(`activeGeneration` 前移)并作废该世代的 pending run,因此旧连接的迟到 `Closed` 回调(以及连接重试期间被丢弃的候选 peer 的关闭)不会改写新连接的状态。崩溃后的自动、有上限的重启策略不属于本模块,由组合根(Forge.App)实现:它观察 `StatusChanged == Failed` 并调用同一实例的 `StartAsync`。

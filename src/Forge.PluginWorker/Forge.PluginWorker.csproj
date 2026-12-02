@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- The JIT side targets net11.0 and also runs on a higher major (see forge-app "环境自检"): Major picks 11 when
+         it is installed and the next major up when it is not; LatestMajor would ignore an installed 11. -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Ipc\Forge.Ipc.csproj" />

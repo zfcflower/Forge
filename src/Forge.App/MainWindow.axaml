@@ -73,6 +73,18 @@
                      Classes.failed="{Binding Status.IsHostFailed}" />
             <TextBlock Classes="caption" Text="{Binding [status.host.name], Source={x:Static loc:Loc.Instance}}" />
           </StackPanel>
+          <!-- The environment chip: only present while the startup check found something blocking or recommended missing,
+          and it opens Settings › Environment. It sits beside the host readout because the two report the same side of the
+          app: the host process and what it needs from the machine. -->
+          <Button Classes="flat"
+                  Margin="10,0,0,0"
+                  Command="{Binding OpenEnvironmentCommand}"
+                  ToolTip.Tip="{Binding Status.EnvironmentTooltip}"
+                  IsVisible="{Binding Status.HasEnvironmentProblem}"
+                  AutomationProperties.AutomationId="environment-chip"
+                  AutomationProperties.Name="{Binding Status.EnvironmentText}">
+            <TextBlock Classes="caption" Text="{Binding Status.EnvironmentText}" />
+          </Button>
           <!-- Automations entry: opens Settings > Automations; the badge counts the running and waiting runs only and
           is hidden at zero. -->
           <Button Classes="flat"

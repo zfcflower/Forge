@@ -65,7 +65,8 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
         JitHostLayout layout,
         AppPaths paths,
         IHostToolCallRouter? toolRouter = null,
-        INotifications? notifications = null)
+        INotifications? notifications = null,
+        Func<string>? resolveRuntime = null)
     {
         var hostArguments = new List<string> { "--worker", layout.WorkerPath, "--executor", layout.ExecutorPath };
         hostArguments.AddRange(PluginRootArguments(AppContext.BaseDirectory));
@@ -75,6 +76,14 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
             PipeName = "forge-app-" + Guid.NewGuid().ToString("N")[..20],
             HostExecutablePath = layout.HostPath,
             RuntimePath = "dotnet",
+            ResolveRuntimePath = resolveRuntime,
+            // The JIT components target net11.0 and are accepted on a higher major too (Prerequisites/RuntimeLocator
+            // mirrors this policy when it decides what counts as installed). Environment over runtimeconfig on purpose:
+            // a user's global DOTNET_ROLL_FORWARD must not decide whether Forge's own host can start.
+            Environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["DOTNET_ROLL_FORWARD"] = "Major",
+            },
             HostArguments = hostArguments,
             StartTimeout = TimeSpan.FromSeconds(60),
         };
@@ -130,6 +139,57 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
             source = new CancellationTokenSource();
             lifetime = source;
             restart = Task.Run(() => StartWithRetriesAsync(source.Token));
+        }
+    }
+
+    /// <summary>
+    /// Stops the host and its retries so the runtime it runs on can be replaced or deleted (Windows will not delete a running
+    /// image); <see cref="Start"/> brings it back. Starting a host that is still running or starting is refused by the client,
+    /// so a restart is always this stop followed by <see cref="Start"/>.
+    /// </summary>
+    public async Task StopAsync()
+    {
+        CancellationTokenSource? source;
+        Task? pending;
+        lock (gate)
+        {
+            if (disposed || stopping)
+            {
+                return;
+            }
+
+            stopping = true;
+            source = lifetime;
+            pending = restart;
+            lifetime = null;
+            restart = null;
+        }
+
+        try
+        {
+            if (source is not null)
+            {
+                await source.CancelAsync().ConfigureAwait(false);
+            }
+
+            if (pending is not null)
+            {
+                await pending.ConfigureAwait(false);
+            }
+
+            await client.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Disposed while stopping: the app is shutting down and the dispose path reaps the process.
+        }
+        finally
+        {
+            source?.Dispose();
+            lock (gate)
+            {
+                stopping = false;
+            }
         }
     }
 

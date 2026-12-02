@@ -8340,4 +8340,178 @@ This folder is not a git repository. Run git init here?</value>
     <value>MM-dd HH:mm</value>
     <comment>Month-day minute pattern; numeric specifiers only.</comment>
   </data>
+  <data name="environment.settings.title" feature="environment" xml:space="preserve">
+    <value>Environment</value>
+  </data>
+  <data name="environment.settings.hint" feature="environment" xml:space="preserve">
+    <value>The check runs in the background at startup and only reads files; it never uses the network. Run it again here at any time; download pages open in the system browser. Terminals that are already open do not pick up a directory the check resolved.</value>
+  </data>
+  <data name="environment.settings.ready" feature="environment" xml:space="preserve">
+    <value>Everything is ready</value>
+  </data>
+  <data name="environment.settings.empty" feature="environment" xml:space="preserve">
+    <value>No check has finished yet.</value>
+  </data>
+  <data name="environment.settings.using" feature="environment" xml:space="preserve">
+    <value>In use: {0}</value>
+  </data>
+  <data name="environment.settings.searched" feature="environment" xml:space="preserve">
+    <value>Searched: {0}</value>
+  </data>
+  <data name="environment.settings.required" feature="environment" xml:space="preserve">
+    <value>Requires {0}</value>
+  </data>
+  <data name="environment.state.ready" feature="environment" xml:space="preserve">
+    <value>Ready</value>
+  </data>
+  <data name="environment.state.notInstalled" feature="environment" xml:space="preserve">
+    <value>Not installed</value>
+  </data>
+  <data name="environment.state.notOnPath" feature="environment" xml:space="preserve">
+    <value>Found, not on PATH</value>
+  </data>
+  <data name="environment.state.tooOld" feature="environment" xml:space="preserve">
+    <value>Too old</value>
+  </data>
+  <data name="environment.state.unusable" feature="environment" xml:space="preserve">
+    <value>Unusable</value>
+  </data>
+  <data name="environment.state.unknown" feature="environment" xml:space="preserve">
+    <value>Not checked</value>
+  </data>
+  <data name="environment.level.blocking" feature="environment" xml:space="preserve">
+    <value>Required</value>
+  </data>
+  <data name="environment.level.recommended" feature="environment" xml:space="preserve">
+    <value>Recommended</value>
+  </data>
+  <data name="environment.level.optional" feature="environment" xml:space="preserve">
+    <value>Optional</value>
+  </data>
+  <data name="environment.item.jit" feature="environment" xml:space="preserve">
+    <value>Extension runtime components</value>
+  </data>
+  <data name="environment.item.runtime" feature="environment" xml:space="preserve">
+    <value>.NET runtime</value>
+  </data>
+  <data name="environment.item.git" feature="environment" xml:space="preserve">
+    <value>Git</value>
+  </data>
+  <data name="environment.item.pwsh" feature="environment" xml:space="preserve">
+    <value>PowerShell 7</value>
+  </data>
+  <data name="environment.item.gh" feature="environment" xml:space="preserve">
+    <value>GitHub CLI</value>
+  </data>
+  <data name="environment.item.fonts" feature="environment" xml:space="preserve">
+    <value>CJK fonts</value>
+  </data>
+  <data name="environment.impact.jit" feature="environment" xml:space="preserve">
+    <value>Without them the terminal, plugins, run_code and workflows are unavailable. The whole install folder has to be kept together; only a complete package restores it.</value>
+  </data>
+  <data name="environment.impact.runtime" feature="environment" xml:space="preserve">
+    <value>Without it the terminal, plugins, run_code and workflows are unavailable. Sessions, file tools and the editor keep working.</value>
+  </data>
+  <data name="environment.impact.git" feature="environment" xml:space="preserve">
+    <value>Without it projects cannot be added, sessions created, changes reviewed or commits made. Plain conversations keep working.</value>
+  </data>
+  <data name="environment.impact.pwsh" feature="environment" xml:space="preserve">
+    <value>Without it shell commands fall back to Windows PowerShell or cmd, where POSIX-style commands the agent writes often fail.</value>
+  </data>
+  <data name="environment.impact.gh" feature="environment" xml:space="preserve">
+    <value>Affects pull requests only; local git is unaffected.</value>
+  </data>
+  <data name="environment.impact.fonts" feature="environment" xml:space="preserve">
+    <value>Without them the Chinese interface shows boxes; pick another system font in the appearance section.</value>
+  </data>
+  <data name="environment.action.download" feature="environment" xml:space="preserve">
+    <value>Open download page</value>
+  </data>
+  <data name="environment.action.openFolder" feature="environment" xml:space="preserve">
+    <value>Open install folder</value>
+  </data>
+  <data name="environment.action.recheck" feature="environment" xml:space="preserve">
+    <value>Check again</value>
+  </data>
+  <data name="environment.status.chip" feature="environment" xml:space="preserve">
+    <value>{0} prerequisites not ready</value>
+  </data>
+  <data name="environment.status.tooltip" feature="environment" xml:space="preserve">
+    <value>The environment check found problems. Open Settings › Environment.</value>
+  </data>
+  <data name="onboarding.environment.title" feature="onboarding" xml:space="preserve">
+    <value>Environment</value>
+  </data>
+  <data name="onboarding.environment.intro" feature="onboarding" xml:space="preserve">
+    <value>These are what the terminal, plugins and project features run on. Missing ones do not block the interface, but the features they carry stay unavailable; this shows what is missing, what it costs, and where to get it.</value>
+  </data>
+  <data name="environment.install.start" feature="environment" xml:space="preserve">
+    <value>Install automatically</value>
+  </data>
+  <data name="environment.install.preparing" feature="environment" xml:space="preserve">
+    <value>Reading the catalog…</value>
+  </data>
+  <data name="environment.install.confirm" feature="environment" xml:space="preserve">
+    <value>Download and install</value>
+  </data>
+  <data name="environment.install.cancel" feature="environment" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="environment.install.cancelDownload" feature="environment" xml:space="preserve">
+    <value>Cancel download</value>
+  </data>
+  <data name="environment.install.target" feature="environment" xml:space="preserve">
+    <value>Installs into: {0}</value>
+  </data>
+  <data name="environment.install.size" feature="environment" xml:space="preserve">
+    <value>{0} MB download</value>
+  </data>
+  <data name="environment.install.downloading" feature="environment" xml:space="preserve">
+    <value>Downloading {0}</value>
+  </data>
+  <data name="environment.install.done" feature="environment" xml:space="preserve">
+    <value>Installed; checking again</value>
+  </data>
+  <data name="environment.install.cancelled" feature="environment" xml:space="preserve">
+    <value>Cancelled</value>
+  </data>
+  <data name="environment.install.noPayload" feature="environment" xml:space="preserve">
+    <value>No automatic install for this machine; use the download page</value>
+  </data>
+  <data name="environment.install.failed" feature="environment" xml:space="preserve">
+    <value>Install failed: {0}</value>
+  </data>
+  <data name="environment.install.http" feature="environment" xml:space="preserve">
+    <value>The download source returned HTTP {0}</value>
+  </data>
+  <data name="environment.install.tooLarge" feature="environment" xml:space="preserve">
+    <value>The payload is larger than the allowed size</value>
+  </data>
+  <data name="environment.install.empty" feature="environment" xml:space="preserve">
+    <value>The payload was empty</value>
+  </data>
+  <data name="environment.install.sizeMismatch" feature="environment" xml:space="preserve">
+    <value>The size does not match the catalog</value>
+  </data>
+  <data name="environment.install.hashMismatch" feature="environment" xml:space="preserve">
+    <value>The checksum does not match</value>
+  </data>
+  <data name="environment.cleanup.title" feature="environment" xml:space="preserve">
+    <value>Downloaded dependencies</value>
+  </data>
+  <data name="environment.cleanup.empty" feature="environment" xml:space="preserve">
+    <value>Nothing downloaded yet</value>
+  </data>
+  <data name="environment.cleanup.remove" feature="environment" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="environment.cleanup.size" feature="environment" xml:space="preserve">
+    <value>{0} MB</value>
+  </data>
+  <data name="environment.cleanup.done" feature="environment" xml:space="preserve">
+    <value>Freed {0} MB</value>
+  </data>
+  <data name="environment.cleanup.failed" feature="environment" xml:space="preserve">
+    <value>Could not delete: {0}</value>
+  </data>
 </root>

@@ -1,6 +1,0 @@
-palette.automation.name
-palette.hint.close
-palette.hint.navigate
-palette.hint.open
-palette.hint.sources
-palette.status.loading

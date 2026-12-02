@@ -84,7 +84,8 @@ internal sealed partial class MainWindowViewModel
         var model = new OnboardingViewModel(
             composition.Preferences,
             composition.Providers,
-            composition.NotificationPermissionGuide);
+            composition.NotificationPermissionGuide,
+            composition.EnvironmentSection);
 
         // The provider step does not re-implement the provider editor: it opens the settings section that owns that flow, so
         // there is one place a provider is added and one validation chain behind it.

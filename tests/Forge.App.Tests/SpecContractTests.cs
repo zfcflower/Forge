@@ -66,6 +66,14 @@ public sealed class SpecContractTests
         @"GitHub|github\.com|\bgh\b|mergeStateStatus|\bHAS_HOOKS\b|\bUNSTABLE\b|\bDIRTY\b|\bCLEAN\b|\brun_id\b|\bjob_id\b",
         RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// forge-app 「环境自检与依赖解析」: writes that would outlive the process or need elevation — a registry value, a user or
+    /// machine environment variable, <c>setx</c>.
+    /// </summary>
+    private static readonly Regex SystemEnvironmentWrites = new(
+        @"EnvironmentVariableTarget\.(User|Machine)|\bSetValue\(|\bCreateSubKey\(|\bsetx\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
     /// <summary>The GitHub adapter: the only files under <c>src/Forge.Workspace/Git</c> that may name the platform.</summary>
     private static readonly string[] PlatformAdapterFiles =
         ["GitHubPlatform.cs", "GhCli.cs", "GhParsers.cs", "GhJson.cs", "GhFailureClassifier.cs"];
@@ -139,6 +147,29 @@ public sealed class SpecContractTests
             for (var i = 0; i < lines.Length; i++)
             {
                 hits.AddRange(PlatformWords.Matches(lines[i]).Select(match => $"{relative}:{i + 1}: {match.Value}"));
+            }
+        }
+
+        Assert.Empty(hits);
+    }
+
+    /// <summary>
+    /// forge-app 「环境自检与依赖解析」: every fix the environment check makes changes this process only — no registry, no
+    /// user or system PATH, no administrator right.
+    /// </summary>
+    [Fact]
+    public void The_environment_check_never_writes_outside_its_own_process()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App/Prerequisites", ["*.cs"]))
+        {
+            var lines = File.ReadAllLines(full);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (SystemEnvironmentWrites.IsMatch(lines[i]))
+                {
+                    hits.Add($"{relative}:{i + 1}: {lines[i].Trim()}");
+                }
             }
         }
 

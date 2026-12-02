@@ -1,6 +1,8 @@
+using Avalonia.Threading;
 using Forge.App.Composition;
 using Forge.App.Providers;
 using Forge.App.Localization;
+using Forge.App.Prerequisites;
 using Forge.App.Services;
 using Forge.HostClient;
 
@@ -16,6 +18,7 @@ namespace Forge.App.ViewModels;
 internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
 {
     private readonly IApprovalCounter? approvals;
+    private readonly PrerequisiteService prerequisites;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private string hostStateKey = ShellStrings.Keys.StatusHostStarting;
     private LocText hostDetail;
@@ -26,9 +29,11 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
     private int? pluginCount;
     private int? toolCount;
     private string aheadBehindText = string.Empty;
+    private int? environmentMissing;
     private bool isHostRunning;
     private bool isHostStarting = true;
     private bool isHostFailed;
+    private bool disposed;
 
     public StatusBarViewModel(AppComposition composition)
     {
@@ -46,6 +51,9 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         }
 
         approvals = composition.ApprovalsCounter;
+        prerequisites = composition.Prerequisites;
+        prerequisites.Changed += OnPrerequisitesChanged;
+        ApplyPrerequisites(prerequisites.Current);
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         _ = RefreshApprovalsAsync();
     }
@@ -220,8 +228,48 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(ApprovalsText));
     }
 
-    /// <summary>Drops the language subscription; the window view model disposes the status bar with itself.</summary>
-    public void Dispose() => Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    /// <summary>
+    /// Whether the environment check found anything the user has to act on: a blocking or recommended row that is not
+    /// ready. Optional rows (GitHub CLI, fonts) never produce the chip.
+    /// </summary>
+    public bool HasEnvironmentProblem => environmentMissing is > 0;
+
+    /// <summary>The title-bar chip's label; empty when nothing is missing.</summary>
+    public string EnvironmentText => environmentMissing is > 0 and var count
+        ? EnvironmentStrings.EnvironmentStatusChip(TextFormat.Number(count))
+        : string.Empty;
+
+    public string EnvironmentTooltip => EnvironmentStrings.EnvironmentStatusTooltip;
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        prerequisites.Changed -= OnPrerequisitesChanged;
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnPrerequisitesChanged(EnvironmentReport report) =>
+        Dispatcher.UIThread.Post(() => ApplyPrerequisites(report));
+
+    private void ApplyPrerequisites(EnvironmentReport report)
+    {
+        // One definition of "missing" for the chip, the settings section and the wizard's skip rule.
+        var missing = report.ProblemCount;
+        if (environmentMissing == missing)
+        {
+            return;
+        }
+
+        environmentMissing = missing;
+        OnPropertyChanged(nameof(HasEnvironmentProblem));
+        OnPropertyChanged(nameof(EnvironmentText));
+        OnPropertyChanged(nameof(EnvironmentTooltip));
+    }
 
     private void SetDetail(LocText detail)
     {
