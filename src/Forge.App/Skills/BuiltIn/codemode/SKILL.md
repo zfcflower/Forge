@@ -42,20 +42,22 @@ each call is approval-checked exactly like a direct one.
 
 Callable inside a script: **only tools your own agent holds *and* that belong to the script surface** — the file and
 shell tools, web, the read-only git tools, MCP and plugin tools. A sub-agent holds less than the root, so the same
-script can see fewer tools there. Never callable, whatever the agent holds: `git_diff`, `pr_create`, the git and
+script can see fewer tools there. Never callable, whatever the agent holds: `read_artifact`, `read_history`, `read_context`, `search_history`,
+`ask_user`, `todo`, `skill`, `spawn_agent` and the spec tools (call those directly), `git_diff`, `pr_create`, the git and
 pull-request write tools, the extension authoring tools. `Tools.List()` is the authority — a name outside it throws.
 Whatever the outcome, the result ends with a `[calls]` ledger: each call the script made and how it ended
 (`ok`/`failed`/`denied`/`refused`), so edits made before a failure are never hidden.
 
-API: one-line built-ins `Read(path, offset?, limit?, pattern?)`, `Edit(path, oldText, newText, replaceAll?)`,
+API: one-line built-ins `Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?)`, `Edit(path, oldText, newText, replaceAll?)`,
 `Write(path, content, append?)`, `Copy`/`Move(from, to, overwrite?)`, `Delete(path, recursive?)`, `Ls(path?, depth?)`,
-`Find(pattern, path?)`, `Grep(pattern, path?, glob?, filesOnly?, regex?, limit?, totalChars?, context?)`,
+`Find(pattern, path?)`, `Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?)` (Read and
+Grep follow their tool's schema: same order, camelCase names),
 `Sh(command, timeoutSeconds?)`, `WebFetch(url)`,
 `WebSearch(query)` — each `await`ed, each returns the tool's text; any other tool through
 `await Tools.Call("name", new { … })`, its arguments from `Tools.Describe("name")`; `Tools.Json<T>(text)`, `Log(value)`.
 Multi-line text goes in a raw string `"""…"""`. Limits: 60 s by default (600 s at most), 8 inner calls in flight,
-20 000 characters per inner result; a long returned result is kept whole as an artifact (head and tail inline,
-`read_artifact` for the rest).
+20 000 characters per inner result; a long result — `Log` output included — is kept whole as an artifact (head and
+tail inline, `read_artifact` for the rest), so there is no reason to split one question into small scripts.
 
 ## Landmines
 
@@ -67,7 +69,8 @@ Multi-line text goes in a raw string `"""…"""`. Limits: 60 s by default (600 s
   the direct tool; prefer `Edit`.
 - A failed or denied call throws `ToolCallException`; catch it when the rest of the script can go on.
 - Shell commands that are not trivially cheap run one at a time per workspace: two `Sh` calls in `Task.WhenAll` queue.
-- A `read` line is `N→text`, so an anchored pattern starts after the arrow, and one file is enough to try it on.
+- A `read` line is `N→text`, so an anchored pattern starts after the arrow, and one file is enough to try it on. The
+  prefixes are not file content: `Read`'s text cannot be fed back to `Write` — change files with `Edit`.
 - `System.IO` is refused except the pure `Path.*` string helpers: `File`, `Directory` and `Path.GetFullPath` do not exist here.
 - One scan computes every metric at once; a second pass over the same files pays the whole read again.
 
@@ -121,3 +124,10 @@ return string.Join("\n---\n", excerpts);
 3. **Keep it short.** A compile or runtime error costs a whole turn, so prefer a straight loop over clever generics and
    split the work instead of nesting it.
 4. **Say what you left out** (`… N more not returned`), the way the file tools do.
+5. **One script per question, not per file.** Gather everything the next decision needs — every file you will read
+   next, every search — in one script (`Task.WhenAll` for independent reads). A script that reads one file is a
+   request per file, and every request re-sends the whole context.
+6. **An experiment is one run.** When only a build or a test run can answer (a runtime probe), write every hypothesis
+   you have as its own check in one probe and run it once: each build-and-run costs minutes and a request. Keep probe
+   code under `.forge/context/_work/` (git-ignored); one that has to sit in the project to compile is deleted as soon
+   as it has answered — never leave a probe behind in a tracked test folder.

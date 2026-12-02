@@ -33,8 +33,6 @@ internal sealed class PromptSourceWatcher : IDisposable
         if (!string.IsNullOrWhiteSpace(workspace))
         {
             AddForgeRoot(Path.Combine(workspace, ".forge"));
-            var skills = Path.Combine(workspace, ".github", "skills");
-            targets.Add(new Target(skills, skills, Recursive: true, LayerOnly: false));
             targets.Add(new Target(workspace, workspace, Recursive: false, LayerOnly: true));
         }
 
@@ -68,12 +66,6 @@ internal sealed class PromptSourceWatcher : IDisposable
 
         var slash = relative.IndexOf('/');
         var first = slash < 0 ? relative : relative[..slash];
-        // The root of a ".github/skills" watch is the skills folder itself, so everything under it is a skill file.
-        if (string.Equals(Path.GetFileName(root), "skills", StringComparison.OrdinalIgnoreCase))
-        {
-            return slash >= 0 || path.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
-        }
-
         foreach (var folder in WatchedFolders)
         {
             if (string.Equals(first, folder, StringComparison.OrdinalIgnoreCase))

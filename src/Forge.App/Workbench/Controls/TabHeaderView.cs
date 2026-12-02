@@ -133,9 +133,16 @@ internal sealed partial class TabHeaderView : TemplatedControl
         ApplyIcon();
         AutomationProperties.SetName(this, tab.Title);
         // The tab is titled by the sub-agent's own id (`Worker-3`) and says nothing about the task, so the tip carries the
-        // task in full, otherwise the tab's own title. Wrapped, because the tooltip has a width cap of its own and a
-        // one-line string is clipped there without any ellipsis to tell the reader something was left out.
-        tipText.Text = tab.Content is SubAgentViewModel agent ? agent.Task : tab.Title;
+        // task in full. An agent session is titled by the child's name alone, so its tip carries the whole "root › child"
+        // - otherwise the root it hangs under would be readable nowhere. Everything else tips with the tab's own title.
+        // Wrapped, because the tooltip has a width cap of its own and a one-line string is clipped there without any
+        // ellipsis to tell the reader something was left out.
+        tipText.Text = tab.Content switch
+        {
+            SubAgentViewModel agent => agent.Task,
+            SessionWorkspaceViewModel { IsAgentSession: true } session => session.AgentFullTitle,
+            _ => tab.Title,
+        };
         ToolTip.SetTip(this, tipText);
     }
 
@@ -468,6 +475,14 @@ internal sealed partial class TabHeaderView : TemplatedControl
 
     private void OnContentChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(SessionWorkspaceViewModel.Title))
+        {
+            // An agent session's label is only the child's name, so a renamed root leaves every tab title alone while the
+            // tip has to follow it.
+            Refresh();
+            return;
+        }
+
         if (e.PropertyName is nameof(SessionWorkspaceViewModel.IsRunning) or nameof(SubAgentViewModel.Status)
             or nameof(SubAgentViewModel.IsReadOnly))
         {

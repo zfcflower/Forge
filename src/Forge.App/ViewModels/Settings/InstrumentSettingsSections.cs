@@ -24,24 +24,19 @@ internal sealed record InstrumentRow(string Title, string Detail, string Trailin
     /// <summary>Whether the row carries a source badge at all.</summary>
     public bool HasScope => Scope != SkillScope.None;
 
-    public bool IsBuiltIn => Scope == SkillScope.BuiltIn;
-
     public bool IsGlobal => Scope == SkillScope.Global;
 
     public bool IsProject => Scope == SkillScope.Project;
 
     /// <summary>
     /// The badge word, read in the current language: the prompts section's own built-in/global/project words, so a skill and
-    /// a template of the same origin read the same (the shared badge convention of the two sections), plus this section's own
-    /// word for the product's built-in skills, which the prompts section has no counterpart for. Empty for a row with no
-    /// badge, which is never drawn.
+    /// a template of the same origin read the same. Empty for a row with no badge, which is never drawn.
     /// </summary>
     public string ScopeText => Scope switch
     {
         SkillScope.BuiltIn => PromptsStrings.PromptsScopeBuiltIn,
         SkillScope.Global => PromptsStrings.PromptsScopeGlobal,
         SkillScope.Project => PromptsStrings.PromptsScopeProject,
-        SkillScope.Product => InstrumentsStrings.SettingsSkillsScopeProduct,
         _ => string.Empty,
     };
 }

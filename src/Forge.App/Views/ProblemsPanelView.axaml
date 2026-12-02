@@ -153,8 +153,9 @@
                   AutomationProperties.AutomationId="problem-row"
                   AutomationProperties.ItemStatus="{Binding PickedStatus}"
                   AutomationProperties.Name="{Binding Description}">
+            <!-- The whole message on hover; the card's ink, wrap and width are ToolTipText's business (SPEC「tip 的字与版式」). -->
             <ToolTip.Tip>
-              <TextBlock Text="{Binding Message}" TextWrapping="Wrap" MaxWidth="420" />
+              <TextBlock Text="{Binding Message}" />
             </ToolTip.Tip>
             <Border Classes="tree-row-content"
                     Classes.picked="{Binding IsPicked}"

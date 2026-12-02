@@ -35,16 +35,58 @@ public sealed class ScriptBuiltInCallsTests
     [Fact]
     public async Task Built_in_calls_reach_the_host_with_the_tools_own_argument_names()
     {
-        var compilation = await new ScriptCodeCompiler().CompileAsync(
+        var host = new RecordingHost();
+        var result = await RunAsync(
             """
             var edited = await Edit("src/a.cs", "maxAttempts: 3", "maxAttempts: 5");
             var all = await Edit("src/b.cs", "x", "y", replaceAll: true);
             var listed = await Sh("dotnet test", timeoutSeconds: 120);
             var found = await Grep("retryPolicy", path: "src", regex: true, totalChars: 4000);
+            var positional = await Grep("Retry", "src", "*.cs", true, false, 2);
+            var around = await Read("src/a.cs", pattern: "maxAttempts", context: 2, maxChars: 4000);
             return edited + "|" + listed;
             """,
-            new CodeExecutionOptions(),
-            CancellationToken.None);
+            host,
+            [Declared("edit"), Declared("bash"), Declared("grep"), Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("edit ok|bash ok", result.Content);
+        Assert.Equal(
+            [
+                ("edit", """{"path":"src/a.cs","old_string":"maxAttempts: 3","new_string":"maxAttempts: 5"}"""),
+                ("edit", """{"path":"src/b.cs","old_string":"x","new_string":"y","replace_all":true}"""),
+                ("bash", """{"command":"dotnet test","timeout_seconds":120}"""),
+                ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"total_chars":4000}"""),
+                // Positions follow the grep schema (pattern, path, glob, regex, case_sensitive, context, ...).
+                ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"case_sensitive":false,"context":2}"""),
+                ("read", """{"path":"src/a.cs","pattern":"maxAttempts","context":2,"max_chars":4000}"""),
+            ],
+            host.Calls);
+    }
+
+    /// <summary>
+    /// A script's log is part of its result and is bounded only by the result's own transport bound: a log cut far below it
+    /// is text the model can never read back, so it re-runs the same search in smaller pieces - one wasted request per cut.
+    /// </summary>
+    [Fact]
+    public async Task A_long_log_reaches_the_result_whole()
+    {
+        var result = await RunAsync(
+            """
+            Log(new string('a', 30_000));
+            Log("tail");
+            return "done";
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("done\n[log]\n" + new string('a', 30_000) + "\ntail", result.Content);
+    }
+
+    private static async Task<CodeExecutionResult> RunAsync(string code, IHostFacade host, IReadOnlyList<ToolDeclaration> tools)
+    {
+        var compilation = await new ScriptCodeCompiler().CompileAsync(code, new CodeExecutionOptions(), CancellationToken.None);
         Assert.True(compilation.Ok, compilation.Error);
 
         var context = new AssemblyLoadContext("script-built-ins", isCollectible: true);
@@ -54,24 +96,8 @@ public sealed class ScriptBuiltInCallsTests
             var entry = assembly.GetType(ScriptArtifact.DefaultEntryPointType)!
                 .GetMethod(ScriptArtifact.DefaultEntryPointMethod, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
                 .CreateDelegate<ScriptEntryPoint>();
-            var host = new RecordingHost();
-
-            var result = await ScriptHarness.RunAsync(
-                entry,
-                host,
-                new ScriptRunSettings([Declared("edit"), Declared("bash"), Declared("grep")], new CodeExecutionOptions(), 30_000),
-                CancellationToken.None);
-
-            Assert.False(result.IsError, result.Content);
-            Assert.Equal("edit ok|bash ok", result.Content);
-            Assert.Equal(
-                [
-                    ("edit", """{"path":"src/a.cs","old_string":"maxAttempts: 3","new_string":"maxAttempts: 5"}"""),
-                    ("edit", """{"path":"src/b.cs","old_string":"x","new_string":"y","replace_all":true}"""),
-                    ("bash", """{"command":"dotnet test","timeout_seconds":120}"""),
-                    ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"total_chars":4000}"""),
-                ],
-                host.Calls);
+            return await ScriptHarness.RunAsync(
+                entry, host, new ScriptRunSettings(tools, new CodeExecutionOptions(), 30_000), CancellationToken.None);
         }
         finally
         {

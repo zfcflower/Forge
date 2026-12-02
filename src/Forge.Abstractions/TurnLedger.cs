@@ -20,7 +20,9 @@ public enum TurnLedgerStatus
     /// <summary>The turn ended on an error (a provider failure, a throw); the reply is what it had said so far.</summary>
     Failed,
 
-    /// <summary>The turn used up its request budget; the reply is what it had said so far.</summary>
+    /// <summary>
+    /// Read from old rows only: the turn used up a request budget turns no longer have. The reply is what it had said so far.
+    /// </summary>
     Limit,
 
     /// <summary>The harness stopped a run that kept asking the same question; the reply carries the stop note.</summary>

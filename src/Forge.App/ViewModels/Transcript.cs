@@ -565,6 +565,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 {
     private readonly DateTimeOffset startedAt;
     private readonly Dictionary<string, ToolRowViewModel> toolRows = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The rows whose call has answered, by call id, so a result the harness amends finds its row - also after the card
+    /// finished, because the amend rides the frame coalescer and can land behind the turn's end. The card holds these rows anyway.
+    /// </summary>
+    private readonly Dictionary<string, ToolRowViewModel> finishedRows = new(StringComparer.Ordinal);
     private readonly ObservableCollection<TurnBlockViewModel> blocks = [];
     private TurnTextViewModel? openText;
     private TurnThinkingViewModel? openThinking;
@@ -945,6 +951,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         if (toolRows.Remove(call.Id, out var row))
         {
             row.Complete(result);
+            finishedRows[call.Id] = row;
             NotifyWorking();
             return;
         }
@@ -953,7 +960,20 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         toolCallsTotal++;
         var late = new ToolRowViewModel(call.Name, call.ArgumentsJson);
         late.Complete(result);
+        finishedRows[call.Id] = late;
         AddBlock(late);
+    }
+
+    /// <summary>
+    /// Shows the result the harness amended after the call answered (the no-progress nudge), on the row that already holds it,
+    /// so the live card reads what the stored one - and the model - does. Nothing is counted again.
+    /// </summary>
+    public void AmendTool(ToolCall call, ToolResult result)
+    {
+        if (finishedRows.TryGetValue(call.Id, out var row))
+        {
+            row.Complete(result);
+        }
     }
 
     /// <summary>The row a call still owns on this card, or null: a call that was waiting on the user is handed the same row.</summary>

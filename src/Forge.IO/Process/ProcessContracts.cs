@@ -10,6 +10,9 @@ public enum ProcessEndReason
 
     /// <summary>The timeout elapsed and the process tree was killed.</summary>
     TimedOut,
+
+    /// <summary>The process never started (a missing executable or working directory, an access denial): nothing ran.</summary>
+    NotStarted,
 }
 
 /// <summary>One process to start. Nothing here is interpreted by a shell: arguments are passed as a vector.</summary>

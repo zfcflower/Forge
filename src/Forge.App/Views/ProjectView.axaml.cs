@@ -55,10 +55,71 @@ public partial class ProjectView : UserControl
         selectedKey = (TreeList.SelectedItem as TreeNodeViewModel)?.Key;
     }
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        if (DataContext is ProjectTreeViewModel previous)
+        {
+            previous.ActiveRowChanged -= OnActiveRowChanged;
+        }
+
+        base.OnDataContextChanged(e);
+
+        if (DataContext is ProjectTreeViewModel tree)
+        {
+            tree.ActiveRowChanged += OnActiveRowChanged;
+            SelectActiveRow(tree.ActiveRowKey);
+        }
+    }
+
     /// <summary>
-    /// A refresh splices rows in and out, and the ListBox drops the selection when the selected item is one of them. The pick
-    /// belongs to the user, not to the refresh, so it is put back once the list has settled (this also covers a tab switch,
-    /// which refreshes the tree behind it).
+    /// The main region moved to another session: the list's selection goes with it. The tree's one background is the session
+    /// on screen (the row's `active-row` class), so leaving the pick on the row the user clicked last would paint a second
+    /// highlight on a session that is no longer shown - the tab switched, the tree did not.
+    /// </summary>
+    private void OnActiveRowChanged(object? sender, EventArgs e) =>
+        SelectActiveRow((sender as ProjectTreeViewModel)?.ActiveRowKey);
+
+    /// <summary>
+    /// Puts the row selection on the session on screen, and keeps the restored key on it. A row inside a collapsed subtree
+    /// has no container yet: the selection clears (nothing may keep a background) and <see cref="RestoreSelection"/> picks
+    /// the row up when the subtree opens.
+    /// </summary>
+    private void SelectActiveRow(string? key)
+    {
+        if (key is null)
+        {
+            ClearSelection();
+            return;
+        }
+
+        foreach (var item in TreeList.Items)
+        {
+            if (item is TreeNodeViewModel node && node.Key == key)
+            {
+                selectedKey = key;
+                TreeList.SelectedItem = node;
+                return;
+            }
+        }
+
+        restoring = true;
+        try
+        {
+            TreeList.SelectedItem = null;
+            TreeList.SelectedItems?.Clear();
+        }
+        finally
+        {
+            restoring = false;
+        }
+
+        selectedKey = key;
+    }
+
+    /// <summary>
+    /// A refresh splices rows in and out, and the ListBox drops the selection when the selected item is one of them. The
+    /// selection is the session on screen (<see cref="SelectActiveRow"/> put it there), so it is restored once the list has
+    /// settled rather than left off the row it belongs to.
     /// </summary>
     private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {

@@ -10,8 +10,8 @@ namespace Forge.IO;
 /// Starts one process and captures both output streams as bytes, with a hard cap per stream, a wall clock bound, and a
 /// killed process tree when the bound is hit. Output above a cap is counted and dropped while still being read, so a child
 /// that writes a gigabyte neither grows this process's heap nor blocks on a full pipe; the bytes are decoded once at the end.
-/// <para>A start failure (a missing executable, a missing working directory, an access denial) is a result with
-/// <see cref="StartFailedExitCode"/> and the reason in <see cref="ProcessResult.Stderr"/>, not an exception: callers of this
+/// <para>A start failure (a missing executable, a missing working directory, an access denial) is a result ending in
+/// <see cref="ProcessEndReason.NotStarted"/> with the reason in <see cref="ProcessResult.Stderr"/>, not an exception: callers of this
 /// class are tool implementations that must answer the model with an error result instead of unwinding the agent loop.
 /// Cancellation is the one exception that escapes, and only after the process tree is gone; a timeout returns
 /// <see cref="ProcessEndReason.TimedOut"/> with whatever output was captured. A run that ends in the same instant its
@@ -21,9 +21,8 @@ namespace Forge.IO;
 /// </summary>
 public sealed class ProcessRunner : IProcessRunner
 {
-    /// <summary>The exit code of a run that never started; <see cref="ProcessResult.EndReason"/> is <see cref="ProcessEndReason.Exited"/>.
-    /// A real process that exits with <c>0xFFFFFFFF</c> looks the same, which the tool layer accepts: a start failure is the
-    /// case the model has to see, and a five-billion-code exit is not something a command line does by accident.</summary>
+    /// <summary>The exit code of a run that never started (<see cref="ProcessEndReason.NotStarted"/>) or whose exit code could
+    /// not be read. Only the end reason tells a start failure apart from a process that really exited with <c>-1</c>.</summary>
     public const int StartFailedExitCode = -1;
 
     private const int ReadChunkBytes = 64 * 1024;
@@ -250,7 +249,7 @@ public sealed class ProcessRunner : IProcessRunner
             Encoding.UTF8.GetByteCount(message),
             StdoutTruncated: false,
             StderrTruncated: false,
-            ProcessEndReason.Exited,
+            ProcessEndReason.NotStarted,
             stopwatch.Elapsed);
     }
 

@@ -8,12 +8,11 @@ namespace Forge.App.Agents;
 /// <see cref="SessionRuntime.CollectExternalTools"/> — which is the only caller — so the rule is readable and testable
 /// without an extension host: the caller hands in the four sources it collected, and this decides.
 /// <para>
-/// Built-in tools: only <b>read-only</b> ones, by the same predicate the approval policy uses. The two web tools are read-only
-/// by declaration and, since the workspace is the boundary rather than the network, they are no longer asked about per call.
-/// The built-in write and execute tools (<c>write</c>, <c>edit</c>, <c>bash</c>, the git and PR
-/// tools, the extension authoring tools) are not in the candidate set: a script cannot name, describe or call them. That is
-/// not an approval bypass (an inner call goes through <c>SessionToolCallRouter.ApproveAsync</c> like any other and would
-/// raise its card); it keeps a fan-out from raising a burst of cards.
+/// Built-in tools: the file and shell tools (reads, <c>write</c>, <c>edit</c>, <c>copy</c>/<c>move</c>/<c>delete</c>,
+/// <c>bash</c>), the web tools and the read-only git tools except <c>git_diff</c>. Every inner call goes through
+/// <c>SessionToolCallRouter.ApproveAsync</c> like a direct one, so the surface is no approval bypass. Not candidates: the git
+/// and PR write tools, the extension authoring tools, and the harness's own tools (retrieval, <c>ask_user</c>, <c>todo</c>,
+/// <c>skill</c>, <c>spawn_agent</c>, the spec tools), which stay direct calls.
 /// </para>
 /// <para>
 /// The plugin tools are taken wholesale, write and execute ones included, which is the behaviour scripts already had: a

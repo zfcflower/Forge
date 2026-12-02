@@ -50,7 +50,6 @@ public static class ScriptHarness
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxScriptChars, 1, nameof(options.MaxScriptChars));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxResultChars, 1, nameof(options.MaxResultChars));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxInnerResultChars, 1, nameof(options.MaxInnerResultChars));
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxLogChars, 1, nameof(options.MaxLogChars));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxDiagnosticChars, 1, nameof(options.MaxDiagnosticChars));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxDiagnosticCount, 1, nameof(options.MaxDiagnosticCount));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.CompilationCacheCapacity, 0, nameof(options.CompilationCacheCapacity));
@@ -104,7 +103,9 @@ public static class ScriptHarness
         var options = settings.Options;
         ct.ThrowIfCancellationRequested();
 
-        var log = new ScriptLog(options.MaxLogChars);
+        // The log is part of the result and shares its transport bound: what reaches the conversation is bounded by the agent
+        // loop's spill (preview + artifact), so a long log is kept whole instead of being cut where nobody can read on.
+        var log = new ScriptLog(options.MaxResultChars);
         var timeout = TimeSpan.FromMilliseconds(settings.TimeoutMilliseconds);
         var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var runToken = runCts.Token;

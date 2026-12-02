@@ -8,14 +8,13 @@ public sealed record AgentOptions
     /// <summary>Model for the root agent when no definition is supplied.</summary>
     public ModelSettings DefaultModel { get; init; } = new("default");
 
-    public int MaxTurns { get; init; } = 100;
-
     /// <summary>
-    /// How many consecutive turns without new evidence end a run, zero to disable it. A turn has no new evidence when every
-    /// call of it was a read-only search (<c>grep</c>, <c>find</c>, <c>ls</c>) and every result matched nothing, or when the
-    /// batch repeats the previous turn's call for call - the shape a degenerate loop takes. Ending on it returns what the run
-    /// produced instead of spending the rest of <see cref="MaxTurns"/> and then throwing it away. Three is the shape two
-    /// production runaway loops showed, not a measured optimum.
+    /// How many consecutive batches without new evidence end a turn, zero to disable it. A batch has no new evidence when every
+    /// call of it was a read-only search (<c>grep</c>, <c>find</c>, <c>ls</c>) and every result matched nothing, or when every
+    /// call repeats one of the last few batches with the same result - the shapes a degenerate loop takes. Reaching the count
+    /// tells the model once; one more such batch ends the turn with what it produced. It is the turn's only automatic stop
+    /// besides the model answering: a turn has no request cap. Three is the shape two production runaway loops showed, not a
+    /// measured optimum.
     /// </summary>
     public int NoEvidenceTurnLimit { get; init; } = 3;
 
@@ -70,16 +69,6 @@ public sealed record AgentOptions
     public int ArtifactThresholdChars { get; init; } = 16_000;
 
     public int ArtifactPreviewChars { get; init; } = 2_000;
-
-    /// <summary>
-    /// How many tokens of tool output (the loop's own estimate: text by script, a flat cost per image) one turn may add to its
-    /// context before the loop starts shrinking each further call, and zero or less for no budget. Tokens, not characters: the
-    /// same 16,000 are four times as many Latin characters and only about 1.6 times as many Chinese ones. It exists because the finished turns are already out of the request (the managed view
-    /// carries one entry per turn, never a raw tool result), so a long single turn is the only place tool output can pile up
-    /// with nothing able to fold it away. A spent budget does not copy anything to an artifact and does not rewrite a result
-    /// that is already in the turn: the next call simply gets less room and keeps saying where to continue.
-    /// </summary>
-    public int TurnToolOutputTokens { get; init; } = 16_000;
 
     /// <summary>
     /// Whether a tool result's images may be sent to the model, asked once per request so the settings switch applies from

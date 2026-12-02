@@ -108,6 +108,15 @@ internal sealed partial class SessionWorkspaceViewModel
 
     private bool agentUnread;
 
+    /// <summary>
+    /// The child session id whose naming window the running turn opened; null when the turn may not name it or no turn is
+    /// running. Written by the run's start event (on the run's thread), read by the turn's end and by the title write.
+    /// </summary>
+    private string? agentNamingSessionId;
+
+    /// <summary>1 when the running turn may open the child's naming window; decided before the run, read by its start event.</summary>
+    private int agentNamingEligible;
+
     /// <summary>The child's own name, the store's <c>Title</c>: the default for its kind and ordinal until the user renames it.</summary>
     private string? agentName;
 
@@ -125,12 +134,6 @@ internal sealed partial class SessionWorkspaceViewModel
 
     /// <summary>The root's title as a rename pushed it here; null until one arrives.</summary>
     private string? agentRootTitle;
-
-    /// <summary>
-    /// The live root title the shell can answer (the root's own tab, when it is open); null for a standalone view, which then has
-    /// only the snapshot <see cref="AgentSessionLaunch.Root"/> carries.
-    /// </summary>
-    private readonly Func<string?>? liveRootTitle;
 
     /// <summary>True for a tab of a user-driven session under another session's root.</summary>
     public bool IsAgentSession => agentSession is not null;
@@ -153,12 +156,11 @@ internal sealed partial class SessionWorkspaceViewModel
     public SessionInfo? AgentSessionRoot => agentSession?.Root;
 
     /// <summary>
-    /// The root's title as it stands now. The shell's live root answers first (its own tab, when it is open), the title a rename
-    /// pushed here second - a root whose own tab is closed has no view left to read - and the snapshot the tab was opened with
-    /// last: a renamed root must not keep its old name as the prefix of a child tab's label.
+    /// The root's title as it hits the tip: the title a rename pushed here, else the snapshot the tab was opened with. The
+    /// label the tab shows is the child's own name (<see cref="Title"/>), so the root is only ever read here (forge-app
+    /// "Agent 会话的界面与接线").
     /// </summary>
-    private string CurrentAgentRootTitle(AgentSessionLaunch launch) =>
-        liveRootTitle?.Invoke() ?? agentRootTitle ?? launch.Root.Title;
+    private string AgentRootTitle(AgentSessionLaunch launch) => agentRootTitle ?? launch.Root.Title;
 
     /// <summary>
     /// The branch's root moved to another session (an archive that promoted a successor, or "promote to main session"): this
@@ -175,9 +177,18 @@ internal sealed partial class SessionWorkspaceViewModel
         }
 
         agentSession = launch with { Root = root };
-        this.runtime = runtime;
+        // The tab runs on the new root's runtime from now on: every hook the constructor installed belongs to the old one, and
+        // leaving them there would cost this tab its naming line, its title writes and the runtime's own notices.
+        if (!ReferenceEquals(this.runtime, runtime))
+        {
+            DetachRuntime(this.runtime);
+            AttachRuntime(runtime);
+            this.runtime = runtime;
+        }
+
         Info = Info with { ParentSessionId = root.Id };
-        agentRootTitle = root.Title;
+        // A name a rename pushed here belonged to the root the tab left: the launch snapshot now carries the new one.
+        agentRootTitle = null;
         OnPropertyChanged(nameof(AgentSessionRoot));
         RaiseAgentTitleChanged();
         // The @ picker's session group is the root's own answer: re-read it, or the tab keeps offering the root it no longer
@@ -185,10 +196,10 @@ internal sealed partial class SessionWorkspaceViewModel
         RefreshSessionMentions();
     }
 
-    /// <summary>The root session was renamed: this tab's "root › child" prefix follows it.</summary>
+    /// <summary>The root session was renamed: the root this tab names in its tip and @ picker follows it.</summary>
     internal void RenameRoot(string title)
     {
-        if (agentSession is null || string.Equals(agentRootTitle, title, StringComparison.Ordinal))
+        if (agentSession is not { } launch || string.Equals(AgentRootTitle(launch), title, StringComparison.Ordinal))
         {
             return;
         }
@@ -339,6 +350,31 @@ internal sealed partial class SessionWorkspaceViewModel
         return await live.ResumeUserChildAsync(agentChildSessionId!, WorkDir, definition, ct).ConfigureAwait(true);
     }
 
+    /// <summary>
+    /// Whether the turn about to run may name this child (forge-app "会话标题": one naming turn per session). A draft's row is
+    /// created by this very turn, so the turn is its first by definition; an existing row is asked what the root is asked - has
+    /// it any message? - and a name a person typed moves it out of reach for good.
+    /// </summary>
+    private async Task<bool> CanNameAgentSessionAsync()
+    {
+        if (!agentNameIsDerived)
+        {
+            return false;
+        }
+
+        // A draft has no row yet: the shell builds its Info from the root's row (`current with { Id = draft-… }`), so the
+        // `title_source` it carries is the root's - reading it would bar every draft under a named root from ever being
+        // named. This turn creates the row, so nothing else can have named the child.
+        if (agentChildSessionId is not { Length: > 0 } childId)
+        {
+            return true;
+        }
+
+        return Info.TitleSource is null or SessionTitleSource.Derived
+            && store is not null
+            && await store.LastSeqAsync(childId, CancellationToken.None).ConfigureAwait(true) == 0;
+    }
+
     /// <summary>One more message of this tab: the first creates the row, every later one is a turn of the same child.</summary>
     private async Task RunAgentSessionTurnAsync(ComposerPrompt prompt)
     {
@@ -366,6 +402,10 @@ internal sealed partial class SessionWorkspaceViewModel
         turnRan = true;
         turnRootFailure = null;
         turnRootQuota = null;
+        // Naming the child is this turn's job only if it is the child's first one: its title is still replaceable, no person typed
+        // a name, and its own row holds no message yet. Read before anything streams; the window itself opens with the run's
+        // start event, which is also where the row's id becomes known.
+        Volatile.Write(ref agentNamingEligible, await CanNameAgentSessionAsync().ConfigureAwait(true) ? 1 : 0);
         TurnStarted?.Invoke(this, automationTurn);
         turnStartedAt = DateTimeOffset.Now;
         Interlocked.Exchange(ref lastActivityTicks, turnStartedAt.UtcTicks);
@@ -508,6 +548,13 @@ internal sealed partial class SessionWorkspaceViewModel
             finally
             {
                 Interlocked.Exchange(ref agentChildCreated, null);
+                Volatile.Write(ref agentNamingEligible, 0);
+                if (Interlocked.Exchange(ref agentNamingSessionId, null) is { } named)
+                {
+                    // The window belonged to this turn: the next one asks the store again.
+                    runtime?.CloseNamingWindow(named);
+                }
+
                 this.turn?.Dispose();
                 this.turn = null;
                 IsRunning = false;
@@ -760,6 +807,15 @@ internal sealed partial class SessionWorkspaceViewModel
             if (!string.IsNullOrEmpty(started.ChildSessionId))
             {
                 Volatile.Read(ref agentChildCreated)?.TrySetResult(started.ChildSessionId);
+                if (Volatile.Read(ref agentNamingEligible) == 1)
+                {
+                    // The window belongs to the row this run just created, and it opens here - on the run's thread, ahead of
+                    // the run's first request - so a set_title of this turn can land. The line that asks for the name reads it
+                    // through DynamicContext.
+                    Interlocked.Exchange(ref agentNamingSessionId, started.ChildSessionId);
+                    Interlocked.Exchange(ref namingRequests, 0);
+                    runtime?.OpenNamingWindow(started.ChildSessionId);
+                }
             }
 
             Forge.App.Approval.UiThreadDispatcher.Instance.Post(() => MaterializeAgentSession(started.ChildSessionId));
@@ -817,6 +873,10 @@ internal sealed partial class SessionWorkspaceViewModel
             ChildDriver = AgentSessionKinds.ChildDriverUser,
             AgentKind = launch.Kind?.Name,
             Title = AgentSessionName,
+            // The row the run just created is the child's own: its title_source is NULL, not the one the draft's Info carried
+            // over from the root's row. Keeping the root's would bar this view's later turns from naming the child even when
+            // the row still holds no message (a first turn stopped before it wrote one).
+            TitleSource = null,
         };
         // The row exists from now on, so it is the id the picker's mentions are granted under and the one the instance the
         // run just created is held by (a receipt that arrives before the next turn has to find it).

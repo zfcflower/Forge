@@ -11,7 +11,7 @@ namespace Forge.App.Agents;
 /// <summary>
 /// The automatic-compaction settings: off/on, the trigger line in percent of each model's usable input budget (its effective
 /// window minus the output reserve), the emergency line for a running turn, and how many of the newest finished turns a fold
-/// always leaves alone. Valid when 50 ≤ trigger ≤ 95, 90 ≤ emergency ≤ 99 with emergency &gt; trigger, and
+/// always leaves alone. Valid when 50 ≤ trigger ≤ 95, trigger ≤ emergency ≤ 99, and
 /// 1 ≤ keepRecentTurns ≤ 10.
 /// </summary>
 internal sealed record CompactionSettings(
@@ -21,10 +21,10 @@ internal sealed record CompactionSettings(
     int EmergencyPercent = CompactionSettings.DefaultEmergencyPercent)
 {
     public const int DefaultTriggerPercent = 85;
-    public const int DefaultEmergencyPercent = 95;
+    public const int DefaultEmergencyPercent = 85;
     public const int MinTriggerPercent = 50;
     public const int MaxTriggerPercent = 95;
-    public const int MinEmergencyPercent = 90;
+    public const int MinEmergencyPercent = MinTriggerPercent;
     public const int MaxEmergencyPercent = 99;
     public const int DefaultKeepRecentTurns = 3;
     public const int MinKeepRecentTurns = 1;
@@ -38,9 +38,9 @@ internal sealed record CompactionSettings(
     public static bool IsValidKeepRecentTurns(int turns) =>
         turns is >= MinKeepRecentTurns and <= MaxKeepRecentTurns;
 
-    /// <summary>The emergency line sits above the trigger, so a running turn compacts only when it must.</summary>
+    /// <summary>The in-turn line sits at or above the trigger: a running turn never shrinks before a new one would fold.</summary>
     public static bool IsValidEmergency(int percent, int trigger) =>
-        percent is >= MinEmergencyPercent and <= MaxEmergencyPercent && percent > trigger;
+        percent is >= MinEmergencyPercent and <= MaxEmergencyPercent && percent >= trigger;
 
     public bool IsValid =>
         IsValidTrigger(TriggerPercent)
@@ -153,7 +153,9 @@ internal sealed class CompactionSettingsStore
         var enabled = ReadBool(section["enabled"]) ?? true;
         var trigger = ReadInt(section["triggerPercent"]) ?? CompactionSettings.DefaultTriggerPercent;
         var keepRecentTurns = ReadInt(section["keepRecentTurns"]) ?? CompactionSettings.DefaultKeepRecentTurns;
-        var emergency = ReadInt(section["emergencyPercent"]) ?? CompactionSettings.DefaultEmergencyPercent;
+        // A file without the in-turn line (written before it existed, or by hand) keeps its trigger: the default line may
+        // not sit below it.
+        var emergency = ReadInt(section["emergencyPercent"]) ?? Math.Max(CompactionSettings.DefaultEmergencyPercent, trigger);
         var parsed = new CompactionSettings(enabled, trigger, keepRecentTurns, emergency);
         return parsed.IsValid ? parsed : CompactionSettings.Default with { Enabled = enabled };
     }

@@ -34,16 +34,16 @@ internal static class SessionHistory
                     result.Add(new AgentMessage(message, 0));
                 }
 
-                // Everything stored after the last settled turn: receipts and interjections that arrived while the session
-                // was idle. They belong to no entry yet, and without them a reopened tab would silently lose them.
+                // Everything stored after the last closed turn, exactly as the live reload carries it: a cut-off turn's raw
+                // exchange (see ManagedContext.ClosedCount), and receipts and interjections that arrived while the session was
+                // idle. They belong to no entry yet, and without them a reopened tab would silently lose them.
+                var tail = new List<AgentMessage>();
                 await foreach (var stored in store.ReadAsync(sessionId, ManagedContext.LastSeq(rows) + 1, null, ct).ConfigureAwait(false))
                 {
-                    if (stored.Message.Role == MessageRole.User)
-                    {
-                        result.Add(new AgentMessage(stored.Message, stored.Seq));
-                    }
+                    tail.Add(new AgentMessage(stored.Message, stored.Seq));
                 }
 
+                result.AddRange(ManagedContext.Paired(tail));
                 return result;
             }
         }

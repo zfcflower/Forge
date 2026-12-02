@@ -207,11 +207,11 @@ internal static class ResourceUsageBuilder
     }
 
     /// <summary>
-    /// A skill's file: the user's own copies (<c>.github/skills</c>, <c>.forge/skills</c>, <c>~/.forge/skills</c>) are
+    /// A skill's file: the user's own copies (<c>.forge/skills</c>, <c>~/.forge/skills</c>) are
     /// editable and get one; the product's materialized copy is replaced on upgrade and does not.
     /// </summary>
     private static PromptFile? SkillFile(OrchestrationSkillLine skill, PromptSourceFiles files) =>
-        skill.Scope == SkillScope.Product ? null : ShowFile(skill.Path, files);
+        skill.Scope == SkillScope.BuiltIn ? null : ShowFile(skill.Path, files);
 
     /// <summary>Workspace-relative inside the workspace, <c>~/…</c> inside the home directory, otherwise the path as it is.</summary>
     private static PromptFile? ShowFile(string? path, PromptSourceFiles files)

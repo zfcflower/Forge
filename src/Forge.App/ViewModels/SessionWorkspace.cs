@@ -327,7 +327,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         AgentSessionLaunch? agentSession = null,
         Func<IReadOnlyList<SessionMentionTarget>>? sessionMentions = null,
         Action<string, string>? sessionReceipt = null,
-        Func<string?>? rootTitle = null,
         SessionComposerStore? sessionComposer = null,
         Action<string>? saveAsInstruction = null)
     {
@@ -337,7 +336,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         agentChildSessionId = agentSession is { IsDraft: false } ? session.Id : null;
         agentName = agentSession is { IsDraft: false } ? session.Title : null;
         agentOrdinal = agentSession?.Ordinal ?? 0;
-        liveRootTitle = rootTitle;
         this.runtime = runtime;
         isReadOnlyView = runtime is null;
         this.checkpoints = checkpoints;
@@ -438,17 +436,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             instrumentSourcesResolved.TurnLedger is { } sessionLedger
                 ? (before, max, ct) => sessionLedger.ListPageAsync(agentChildSessionId ?? SessionId, before, max, ct)
                 : null);
-        if (runtime is not null && agentSession is null)
-        {
-            // The budget line is the model's view of the very gauge this panel shows; the preference can turn it off. The
-            // naming line rides the same per-request suffix, so neither ever enters the cached prefix. Both describe the
-            // session the runtime belongs to, so an agent-session tab - which shares this runtime - never installs them:
-            // otherwise whichever view was built last would decide what the root's own requests say.
-            runtime.DynamicContext = DynamicContext;
-            // The write finishes on a store thread and the model's own call runs on the agent's: the tab, the tree and the @
-            // popup this lands in are all UI-owned collections.
-            runtime.TitleNamed += OnTitleNamed;
-        }
         if (!providers.IsConfigured)
         {
             var missing = SessionStrings.SessionProviderMissingText(providers.StatusText.Resolve());
@@ -461,12 +448,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-        if (runtime is not null)
-        {
-            runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
-            // The host can be built (and its grants written) after this tab was opened: the marks follow the table.
-            runtime.SessionGrantsChanged += OnSessionGrantsChanged;
-        }
+        AttachRuntime(runtime);
 
         // The @ picker's session group (forge-core "session messaging"): what this tab may address, owned by the shell because it is
         // the side that knows every open and stored session of the root.
@@ -516,9 +498,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     public string SessionId => Info.Id;
 
-    public string Title => agentSession is { } launch
-        ? CurrentAgentRootTitle(launch) + AgentSessionLabel.Separator + AgentSessionName
-        : Info.Title;
+    /// <summary>
+    /// The tab's label: the session's own name. An agent-session tab is titled by its child's name alone - the root it hangs
+    /// under is the tree's business, and a composed "root › child" spent the whole 180px label on the root, so the one word
+    /// that told two children of the same root apart was cut away. <see cref="AgentFullTitle"/> carries both for the tip.
+    /// </summary>
+    public string Title => agentSession is not null ? AgentSessionName : Info.Title;
+
+    /// <summary>The whole "root › child" label, for the tab's tooltip: the label itself shows only the child's name.</summary>
+    public string AgentFullTitle => agentSession is { } launch
+        ? AgentRootTitle(launch) + AgentSessionLabel.Separator + AgentSessionName
+        : Title;
 
     /// <summary>
     /// The tab's label. The session tab's marker is not part of it: the tab strip draws that one as a chat bubble icon for
@@ -606,22 +596,39 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public SessionInstrumentsViewModel Instruments { get; }
 
     /// <summary>
-    /// The trailing line one request carries: while this session's naming window is still open, the one line telling the model
-    /// it may name the session. It rides only the session's first turn (<see cref="SessionRuntime.CanName"/>), so a reopened
-    /// session is never asked again, and the cap keeps an ignoring model from being asked on every request of that turn.
+    /// The trailing line one request carries: while the session that request belongs to still has its naming window open, the
+    /// one line telling the model it may name it. Each view answers for its own instance only - the root tab for the root, an
+    /// agent-session tab for its own child - so neither decides what the other's requests say. The cap keeps an ignoring model
+    /// from being asked on every request of that turn.
     /// </summary>
     private string? DynamicContext(string agentId)
     {
-        if (automationTurn
-            || !string.Equals(agentId, "root", StringComparison.Ordinal)
-            || Info.TitleSource is not (null or SessionTitleSource.Derived)
-            || runtime?.CanName != true
+        if (agentSession is null)
+        {
+            if (automationTurn
+                || !string.Equals(agentId, "root", StringComparison.Ordinal)
+                || Info.TitleSource is not (null or SessionTitleSource.Derived)
+                || runtime?.CanName != true
+                || Interlocked.Increment(ref namingRequests) > 2)
+            {
+                return null;
+            }
+
+            return SessionTitles.Nudge(Info.TitleSource is null ? null : Info.Title);
+        }
+
+        // An agent session is named like any other: only in its own first turn, and only for the instance that turn runs.
+        if (!string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal)
+            || Volatile.Read(ref agentNamingSessionId) is not { } childId
+            || runtime?.CanNameSession(childId) != true
             || Interlocked.Increment(ref namingRequests) > 2)
         {
             return null;
         }
 
-        return SessionTitles.Nudge(Info.TitleSource is null ? null : Info.Title);
+        // Its name so far is the default the kind and ordinal give it, not a placeholder describing a message, so there is no
+        // existing title to quote back to the model.
+        return SessionTitles.Nudge(null);
     }
 
     /// <summary>
@@ -691,6 +698,44 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Children of a stored session for the read-only view, which has no runtime to ask; null means none.</summary>
     internal Func<string, CancellationToken, Task<IReadOnlyList<SessionInfo>>>? ChildQuery { get; init; }
 
+    /// <summary>
+    /// Hooks this view to the runtime it runs on: the per-instance trailing suffix (the naming line of this very session), the
+    /// title write, and the runtime's own notices. Called by the constructor and again whenever the tab changes hands
+    /// (<see cref="RehomeTo"/>) - the hooks go with the runtime, never with the tab.
+    /// </summary>
+    private void AttachRuntime(SessionRuntime? runtime)
+    {
+        if (runtime is null)
+        {
+            return;
+        }
+
+        // The suffix is per instance: the root tab answers for the root, an agent-session tab for its own child - the naming
+        // line, which is why a child can name itself. A sub-agent is answered by neither, so its requests never carry another
+        // session's line. It rides one request only and never enters the cached prefix.
+        runtime.SetDynamicContext(this, DynamicContext);
+        // The write finishes on a store thread and the model's own call runs on the agent's: the tab, the tree and the @
+        // popup this lands in are all UI-owned collections.
+        runtime.TitleNamed += OnTitleNamed;
+        runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
+        // The host can be built (and its grants written) after this tab was opened: the marks follow the table.
+        runtime.SessionGrantsChanged += OnSessionGrantsChanged;
+    }
+
+    /// <summary>Withdraws everything <see cref="AttachRuntime"/> installed; a no-op on a runtime this view is not hooked to.</summary>
+    private void DetachRuntime(SessionRuntime? runtime)
+    {
+        if (runtime is null)
+        {
+            return;
+        }
+
+        runtime.ClearDynamicContext(this);
+        runtime.TitleNamed -= OnTitleNamed;
+        runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
+        runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
+    }
+
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>
     public event Action<SessionWorkspaceViewModel>? BecameReadOnly;
 
@@ -708,13 +753,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         Info = current;
         isReadOnlyView = true;
-        if (runtime is not null)
-        {
-            runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
-            runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
-            runtime.TitleNamed -= OnTitleNamed;
-        }
-
+        DetachRuntime(runtime);
         runtime = null;
         OnPropertyChanged(nameof(IsReadOnlyView));
         RefreshCanSend();
@@ -950,11 +989,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>A title the runtime wrote (a derived placeholder or the model's own name), applied on the UI thread.</summary>
-    private void OnTitleNamed(string title, string source) =>
+    private void OnTitleNamed(string sessionId, string title, string source) =>
         Dispatcher.UIThread.Post(
             () =>
             {
-                if (!disposed)
+                // One runtime hosts the root and its user sessions: a view relabels only its own session (its child's id is
+                // known from the run's start event, before the write).
+                if (!disposed
+                    && (string.Equals(sessionId, SessionId, StringComparison.Ordinal)
+                        || string.Equals(sessionId, Volatile.Read(ref agentNamingSessionId), StringComparison.Ordinal)))
                 {
                     Rename(title, source);
                 }
@@ -966,6 +1009,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (agentSession is not null)
         {
             agentName = title;
+            // A name is a name, whoever wrote it: the child no longer carries the derived default, so a later turn's window
+            // stays shut (the naming path checks this).
+            agentNameIsDerived = false;
             OnPropertyChanged(nameof(AgentSessionName));
         }
 
@@ -3111,6 +3157,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 }
 
                 break;
+            case AgentToolResultAmended amended:
+                Card(amended.AgentId)?.AmendTool(amended.Call, amended.Result);
+                break;
             case AgentToolFinished finishedTool:
                 FinishTool(finishedTool.AgentId, finishedTool.Call.Id);
                 Card(finishedTool.AgentId)?.CompleteTool(finishedTool.Call, finishedTool.Result);
@@ -3878,12 +3927,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         disposed = true;
         CancelAutoResume();
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        if (runtime is not null)
-        {
-            runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
-            runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
-            runtime.TitleNamed -= OnTitleNamed;
-        }
+        DetachRuntime(runtime);
 
         ClearLiveTools();
         ReleaseInspectorListeners();

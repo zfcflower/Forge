@@ -172,7 +172,7 @@ public sealed class ResourceInspectorViewModelTests
         PromptPartUsage[] parts =
         [
             new(PromptPartKind.Framework, string.Empty, new UsageSize(10, 3), null),
-            new(PromptPartKind.Skill, "mine", new UsageSize(20, 5), new PromptFile("/ws/.github/skills/mine/SKILL.md", ".github/skills/mine/SKILL.md")),
+            new(PromptPartKind.Skill, "mine", new UsageSize(20, 5), new PromptFile("/ws/.forge/skills/mine/SKILL.md", ".forge/skills/mine/SKILL.md")),
             new(PromptPartKind.Skill, "theirs", new UsageSize(20, 5), null),
         ];
         var source = new FakeSource
@@ -196,7 +196,7 @@ public sealed class ResourceInspectorViewModelTests
         Assert.True(window.Prompts[0].IsExpanded);
 
         window.Prompts[0].Parts[1].OpenCommand!.Execute(null);
-        Assert.Equal(["/ws/.github/skills/mine/SKILL.md"], opened);
+        Assert.Equal(["/ws/.forge/skills/mine/SKILL.md"], opened);
         Assert.False(window.Prompts[0].Parts[2].IsLink);
     }
 

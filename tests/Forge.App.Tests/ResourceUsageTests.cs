@@ -125,8 +125,8 @@ public sealed class ResourceUsageTests
             Tail: "tail\n",
             Skills:
             [
-                new OrchestrationSkillLine("mine", Path.Combine(workspace, ".github", "skills", "mine", "SKILL.md"), SkillScope.BuiltIn, "- mine — one\n"),
-                new OrchestrationSkillLine("theirs", Path.Combine(home, ".forge", "builtin-skills", "v1", "theirs", "SKILL.md"), SkillScope.Product, "- theirs — two\n"),
+                new OrchestrationSkillLine("mine", Path.Combine(workspace, ".forge", "skills", "mine", "SKILL.md"), SkillScope.Project, "- mine — one\n"),
+                new OrchestrationSkillLine("theirs", Path.Combine(home, ".forge", "builtin-skills", "v1", "theirs", "SKILL.md"), SkillScope.BuiltIn, "- theirs — two\n"),
             ]);
 
         var rows = ResourceUsageBuilder.Prompts(layers, orchestration, "render", files);
@@ -147,7 +147,7 @@ public sealed class ResourceUsageTests
         Assert.Equal(PromptPartKind.Framework, skills.Parts[0].Kind);
 
         // Only the skill the user owns has a file; the product's copy is replaced on upgrade and stays unlinked.
-        Assert.Equal(".github/skills/mine/SKILL.md", skills.Parts[1].File!.DisplayPath);
+        Assert.Equal(".forge/skills/mine/SKILL.md", skills.Parts[1].File!.DisplayPath);
         Assert.Null(skills.Parts[2].File);
     }
 }

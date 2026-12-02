@@ -62,11 +62,16 @@ public sealed class AgentSessionRehomeTests : IDisposable
         await view.LoadHistoryAsync(CancellationToken.None);
         var rounds = view.Transcript.Rounds.Count;
 
+        // A root renamed before the move: the title it pushed belongs to the root the tab is about to leave.
+        view.RenameRoot("Renamed Old Root");
         view.RehomeTo(promoted, runtime: null);
 
         Assert.Equal(promoted.Id, view.AgentSessionRoot!.Id);
         Assert.Equal(promoted.Id, view.Info.ParentSessionId);
-        Assert.StartsWith("Promoted \u203a ", view.Title, StringComparison.Ordinal);
+        // The label is the child's own name; the root it hangs under rides the tip, and a move re-reads it there too - the
+        // name the old root pushed before the move must not survive it.
+        Assert.Equal("Worker 2", view.Title);
+        Assert.Equal("Promoted" + AgentSessionLabel.Separator + "Worker 2", view.AgentFullTitle);
         // The transcript the tab already showed is the one it keeps: nothing is replayed by the move.
         Assert.Equal(rounds, view.Transcript.Rounds.Count);
     }

@@ -414,34 +414,17 @@ public sealed class TurnLedgerLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_turn_that_runs_out_of_requests_is_settled_as_limit_with_what_it_last_said()
-    {
-        var read = new ScriptedReadTool();
-        var (host, root, provider, ledger) = Host(
-            index => new ChatMessage(
-                MessageRole.Assistant,
-                [new TextBlock($"Step {index}."), new ToolCallBlock($"c{index}", "read", $"{{\"path\":\"f{index}.md\"}}")]),
-            tools: [read],
-            options: new AgentOptions { MaxTurns = 2 });
-
-        var events = await RunTurnAsync(host, root, provider, "keep going", TestContext.Current.CancellationToken);
-
-        Assert.Single(events.OfType<AgentFailed>());
-        var completion = Assert.Single(ledger.Completions);
-        Assert.Equal(TurnLedgerStatus.Limit, completion.Status);
-        Assert.Equal("Step 2.", completion.ConclusionText);
-    }
-
-    [Fact]
     public async Task A_turn_the_harness_stops_for_asking_the_same_thing_is_settled_as_stalled_with_the_stop_note_once()
     {
-        // The same batch again and again is "no new evidence": the loop ends the turn with a note that already quotes what the
-        // run last said, so the row must hold that note and not the model's words a second time.
+        // The same batch again and again is "no new evidence": past the limit the loop ends the turn with a note that already
+        // quotes what the run last said, so the row must hold that note and not the model's words a second time.
         var read = new ScriptedReadTool();
         var (host, root, provider, ledger) = Host(
-            _ => new ChatMessage(
-                MessageRole.Assistant,
-                [new TextBlock("Looking again."), new ToolCallBlock("c", "read", "{\"path\":\"same.md\"}")]),
+            index => index > 20
+                ? Says("ran away")
+                : new ChatMessage(
+                    MessageRole.Assistant,
+                    [new TextBlock("Looking again."), new ToolCallBlock("c", "read", "{\"path\":\"same.md\"}")]),
             tools: [read],
             options: new AgentOptions { NoEvidenceTurnLimit = 2 });
 
@@ -450,7 +433,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         var completion = Assert.Single(ledger.Completions);
         Assert.Equal(TurnLedgerStatus.Stalled, completion.Status);
         Assert.Equal(
-            "Looking again.\n\n[stopped: 2 consecutive turns returned no new evidence (every search matched nothing). Partial result above.]",
+            "Looking again.\n\n[stopped: 3 consecutive steps brought no new evidence (searches that matched nothing, or calls repeating earlier ones with the same results). Partial result above.]",
             completion.ConclusionText);
     }
 

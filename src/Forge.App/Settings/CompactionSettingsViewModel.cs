@@ -68,7 +68,7 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
     public string EmergencyHint => CompactionStrings.CompactionSettingsEmergencyHint;
 
     /// <summary>The line a running turn compacts at, in percent of the usable input; empty is never valid. A number field: the
-    /// box's range is the domain's, and the one rule a range cannot express - it must sit above the trigger - is checked here.</summary>
+    /// box's range is the domain's, and the one rule a range cannot express - it may not sit below the trigger - is checked here.</summary>
     public decimal? Emergency
     {
         get => emergency;
@@ -228,7 +228,7 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         var against = triggerOk ? triggerPercent : store.Current.TriggerPercent;
         var keepTurnsOk = InDomain(keepRecentTurns, CompactionSettings.IsValidKeepRecentTurns, out keepTurns);
         KeepRecentTurnsError = keepTurnsOk ? null : CompactionStrings.SettingsKeepRecentTurnsInvalid;
-        // The emergency line has to sit above the trigger: the one rule the field's own bounds cannot express.
+        // The in-turn line may not sit below the trigger: the one rule the field's own bounds cannot express.
         var emergencyOk = InDomain(emergency, percent => CompactionSettings.IsValidEmergency(percent, against), out emergencyPercent);
         EmergencyError = emergencyOk ? null : CompactionStrings.CompactionSettingsEmergencyInvalid;
         return triggerOk && keepTurnsOk && emergencyOk;

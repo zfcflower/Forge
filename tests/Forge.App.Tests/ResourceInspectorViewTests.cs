@@ -115,7 +115,7 @@ public sealed class ResourceInspectorViewTests
                                 PromptPartKind.Skill,
                                 "brainstorming",
                                 new UsageSize(60, 15),
-                                new PromptFile("/ws/.github/skills/brainstorming/SKILL.md", ".github/skills/brainstorming/SKILL.md")),
+                                new PromptFile("/ws/.forge/skills/brainstorming/SKILL.md", ".forge/skills/brainstorming/SKILL.md")),
                         ]),
                 ]),
         };

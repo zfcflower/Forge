@@ -1141,14 +1141,15 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     }
 
     /// <summary>
-    /// A session's name changed in the store: its row is relabelled in place. Only a plain session row carries the session's own
-    /// title - an agent session's row shows the name of that agent session, which the root's rename never rewrites.
+    /// A session's name changed in the store: its row is relabelled in place. A root's rename never rewrites an agent session's
+    /// row (that row shows the child's own name, which has its own id), and a child's own rename reaches only its row.
     /// </summary>
     public void RenameSession(string sessionId, string title)
     {
         foreach (var node in Enumerate(Sections))
         {
-            if (node.Kind == TreeNodeKind.Session && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
+            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.Title = title;
             }
@@ -1156,7 +1157,10 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     }
 
     /// <summary>
-    /// Marks the session row of the tab the main region shows; the row's icon turns filled, its background does not change.
+    /// Marks the session row of the tab the main region shows: the row's icon turns filled and its name block takes the tree's
+    /// one background (the view binds <see cref="TreeNodeViewModel.IsActiveSession"/> as `active-row`), and the list's
+    /// selection moves to it through <see cref="ActiveRowChanged"/> - so a tab switch moves the highlight instead of leaving it
+    /// on the row the user clicked last.
     /// <para>A sub-agent mark belongs to the session on screen, so it goes with a session switch: the bottom group keeps the
     /// agent tab it had, but two rows of two different sessions must never both look current.</para>
     /// </summary>
@@ -1164,12 +1168,17 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         activeSessionId = sessionId ?? string.Empty;
         activeAgentId = string.Empty;
+        var key = default(string);
         foreach (var node in Enumerate(Sections))
         {
             if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession)
             {
                 node.IsActiveSession = string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
                 node.RefreshGlyph();
+                if (node.IsActiveSession)
+                {
+                    key = node.Key;
+                }
             }
             else if (node.IsAgent)
             {
@@ -1177,7 +1186,22 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 node.RefreshGlyph();
             }
         }
+
+        if (!string.Equals(key, ActiveRowKey, StringComparison.Ordinal))
+        {
+            ActiveRowKey = key;
+            ActiveRowChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
+
+    /// <summary>The row of the session the main region shows; null while it shows something that is no session of this tree.</summary>
+    public string? ActiveRowKey { get; private set; }
+
+    /// <summary>
+    /// Raised after <see cref="ActiveRowKey"/> changed: the view puts the list's selection on that row, so the highlight and the
+    /// keyboard cursor are the same row and neither can be left behind on a session the user is no longer looking at.
+    /// </summary>
+    public event EventHandler? ActiveRowChanged;
 
     /// <summary>Marks the agent row whose tab the bottom group shows; null clears the mark.</summary>
     public void SetActiveAgent(string? agentId)

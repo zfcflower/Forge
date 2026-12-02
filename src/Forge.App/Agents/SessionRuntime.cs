@@ -446,10 +446,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// The trailing line a request of this session carries, keyed by agent id - the shell's own hook, never the root's answer
-    /// for a sub-agent. Null appends nothing; read when a host is built, so the shell sets it once this session exists.
+    /// The trailing line each request carries, keyed by agent id: the view that answers for an instance installs its own
+    /// provider (the root tab for the root, an agent-session tab for its child), so a sub-agent never gets the root's suffix
+    /// and an agent session is remembered as unnamed just like its root. Null - the list is empty - appends nothing.
     /// </summary>
-    public Func<string, string?>? DynamicContext { get; set; }
+    private readonly List<(object Owner, Func<string, string?> Text)> dynamicContexts = [];
 
     /// <summary>
     /// Who named this session's title, as the store last accepted it: null until the first write, then the derived
@@ -459,16 +460,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private string? titleSource;
 
     /// <summary>
-    /// 1 while the turn now running may still name the session: only the turn that starts its first user message, so a
-    /// session is named once and a reopened one never again.
+    /// The session ids whose turn may still name them: only the turn that starts the session's first user message, so each
+    /// session is named once and a reopened one never again. Keyed by session id because one runtime hosts a root and the
+    /// user-driven sessions under it - the model of a child names that child, never the root.
     /// </summary>
-    private int namingOpen;
+    private readonly HashSet<string> namingWindows = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The name this session is now called, and who wrote it (<c>derived</c> placeholder or <c>agent</c>), raised after the
-    /// store accepted it. The shell relabels its tab and tree row from this; a write the store refused raises nothing.
+    /// The name a session is now called, which session it was, and who wrote it (<c>derived</c> placeholder or <c>agent</c>),
+    /// raised after the store accepted it. The shell relabels its tab and tree row from this; a write the store refused raises
+    /// nothing.
     /// </summary>
-    public event Action<string, string>? TitleNamed;
+    public event Action<string, string, string>? TitleNamed;
 
     public SessionRuntime(AgentRuntimeServices services, SessionInfo session)
     {
@@ -546,7 +549,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return;
         }
 
-        await TryWriteTitleAsync(title, SessionTitleSource.Derived, ct).ConfigureAwait(false);
+        await TryWriteTitleAsync(SessionId, title, SessionTitleSource.Derived, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -555,33 +558,121 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     public void NoteNamed(string source) => Volatile.Write(ref titleSource, source);
 
-    /// <summary>True while the turn now running may still write the model's name (<c>set_title</c>).</summary>
-    internal bool CanName => Volatile.Read(ref namingOpen) == 1;
+    /// <summary>True while the turn now running may still write the model's name for this runtime's own session.</summary>
+    internal bool CanName => CanNameSession(SessionId);
+
+    /// <summary>True while a turn of <paramref name="sessionId"/> may still write the model's name (its window is open).</summary>
+    internal bool CanNameSession(string sessionId)
+    {
+        lock (gate)
+        {
+            return namingWindows.Contains(sessionId);
+        }
+    }
 
     /// <summary>
-    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label and written only while this turn may still
-    /// name the session - its first one. Null when nothing was written.
+    /// Opens one session's naming window for the turn about to run: only that session's first turn may call it (the caller
+    /// has already read the store), and the window closes with the turn whatever became of it.
     /// </summary>
-    private async ValueTask<string?> NameSessionAsync(string title, CancellationToken ct)
+    internal void OpenNamingWindow(string sessionId)
     {
-        if (!CanName || SessionTitles.Name(title) is not { } name)
+        lock (gate)
+        {
+            if (!disposed)
+            {
+                namingWindows.Add(sessionId);
+            }
+        }
+    }
+
+    /// <summary>Closes one session's naming window: the turn it belonged to has ended.</summary>
+    internal void CloseNamingWindow(string sessionId)
+    {
+        lock (gate)
+        {
+            namingWindows.Remove(sessionId);
+        }
+    }
+
+    /// <summary>
+    /// Installs the trailing line one view answers with, replacing its previous one: a view registers once when it starts showing
+    /// something and clears on dispose. The agent id arrives per request, so a provider answers only for the instances it knows
+    /// (the root's answer is not the child's, and a sub-agent's is neither).
+    /// </summary>
+    internal void SetDynamicContext(object owner, Func<string, string?> text)
+    {
+        lock (gate)
+        {
+            dynamicContexts.RemoveAll(entry => ReferenceEquals(entry.Owner, owner));
+            dynamicContexts.Add((owner, text));
+        }
+    }
+
+    /// <summary>Withdraws the line <paramref name="owner"/> installed; a disposed view must not answer a request.</summary>
+    internal void ClearDynamicContext(object owner)
+    {
+        lock (gate)
+        {
+            dynamicContexts.RemoveAll(entry => ReferenceEquals(entry.Owner, owner));
+        }
+    }
+
+    /// <summary>The trailing text one request carries: the first registered provider that answers for that agent id.</summary>
+    internal string? DynamicContext(string agentId)
+    {
+        (object Owner, Func<string, string?> Text)[] snapshot;
+        lock (gate)
+        {
+            snapshot = [.. dynamicContexts];
+        }
+
+        foreach (var entry in snapshot)
+        {
+            if (entry.Text(agentId) is { Length: > 0 } line)
+            {
+                return line;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label and written only for a session whose
+    /// naming window is open - its first turn, and only while nobody else named it (the store decides that). Null when nothing
+    /// was written.
+    /// </summary>
+    private async ValueTask<string?> NameSessionAsync(string sessionId, string title, CancellationToken ct)
+    {
+        if (!CanNameSession(sessionId) || SessionTitles.Name(title) is not { } name)
         {
             return null;
         }
 
-        return await TryWriteTitleAsync(name, SessionTitleSource.Agent, ct).ConfigureAwait(false) ? name : null;
+        return await TryWriteTitleAsync(sessionId, name, SessionTitleSource.Agent, ct).ConfigureAwait(false) ? name : null;
     }
 
     /// <summary>True while the title is still the creation default or the placeholder derived from the first message.</summary>
     private bool IsReplaceableTitle => Volatile.Read(ref titleSource) is null or SessionTitleSource.Derived;
 
-    private async ValueTask<bool> TryWriteTitleAsync(string title, string source, CancellationToken ct)
+    private async ValueTask<bool> TryWriteTitleAsync(string sessionId, string title, string source, CancellationToken ct)
     {
-        var applied = await services.Catalog.TryTitleAsync(SessionId, title, source, ct).ConfigureAwait(false);
+        var applied = await services.Catalog.TryTitleAsync(sessionId, title, source, ct).ConfigureAwait(false);
         if (applied)
         {
-            Volatile.Write(ref titleSource, source);
-            TitleNamed?.Invoke(title, source);
+            // The runtime's own copy tracks the root's title only: a child's name is read back from the store when its tab is
+            // rebuilt, and the placeholder is never derived for a child.
+            if (string.Equals(sessionId, SessionId, StringComparison.Ordinal))
+            {
+                Volatile.Write(ref titleSource, source);
+            }
+
+            // A name that landed settles the window: the remaining requests of the same turn are not asked again (the store
+            // would refuse them anyway, but the nudge would still ride every request up to the cap). A child's approval and
+            // question cards carry the same name, so the runtime's own registry follows it here.
+            CloseNamingWindow(sessionId);
+            RenameUserChild(sessionId, title);
+            TitleNamed?.Invoke(sessionId, title, source);
         }
 
         return applied;
@@ -641,11 +732,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // ever started, asked again every turn so a first turn that never wrote a message (cancelled, or failed before the
         // user turn landed) leaves the window open - and a session reopened after it already holds a message is neither named
         // nor nudged again. An automation turn never opens the window: the automation named the session.
-        Volatile.Write(
-            ref namingOpen,
-            deriveTitle && IsReplaceableTitle && await services.Store.LastSeqAsync(SessionId, ct).ConfigureAwait(false) == 0
-                ? 1
-                : 0);
+        if (deriveTitle
+            && IsReplaceableTitle
+            && await services.Store.LastSeqAsync(SessionId, ct).ConfigureAwait(false) == 0)
+        {
+            OpenNamingWindow(SessionId);
+        }
 
         // What this request is about decides which MCP tools are offered (see RefreshMcpTools); it is read when the tool
         // surface is refreshed at the start of the turn and never stored.
@@ -687,7 +779,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         finally
         {
             // The window belongs to the turn that is ending, whatever became of it: the next turn asks the store again.
-            Volatile.Write(ref namingOpen, 0);
+            CloseNamingWindow(SessionId);
             // Interject and this hand-back share the lock, so a message is either delivered by the loop or handed back.
             lock (gate)
             {
@@ -954,6 +1046,23 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         {
             run.SessionId = started.ChildSessionId;
             RegisterUserChild(started.ChildSessionId, title);
+        }
+    }
+
+    /// <summary>
+    /// A model-written name for a user-driven child session. The tab reads the store, but the approval and question cards read
+    /// <see cref="IAgentSessionScope.ChildSessionTitle"/> - the name this runtime registered when the run started - so the
+    /// registry follows, or the next card of that session still says "root › Worker 1". A session no child entry holds (the
+    /// root, a model-spawned sub-agent) is left alone.
+    /// </summary>
+    private void RenameUserChild(string sessionId, string title)
+    {
+        lock (gate)
+        {
+            if (userChildren.ContainsKey(sessionId))
+            {
+                userChildren[sessionId] = title;
+            }
         }
     }
 
