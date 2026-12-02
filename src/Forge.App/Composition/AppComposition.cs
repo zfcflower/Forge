@@ -17,6 +17,7 @@ using Forge.App.Logging;
 using Forge.App.Network;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
+using Forge.App.Prerequisites;
 using Forge.App.ViewModels;
 using Forge.App.ViewModels.Settings;
 using Forge.App.Views;
@@ -100,6 +101,7 @@ internal sealed class AppComposition : IAsyncDisposable
         WorktreeService worktrees,
         AgentRuntimeManager runtimes,
         GitSettingsSectionViewModel gitSettings,
+        PrerequisiteService prerequisites,
         Task initialization)
     {
         Paths = paths;
@@ -118,6 +120,7 @@ internal sealed class AppComposition : IAsyncDisposable
         EditorProblem = editorProblem;
         Providers = providers;
         Git = git;
+        Prerequisites = prerequisites;
         ApprovalsCounter = new ApprovalDatabaseCounter(approvalsDatabasePath);
         this.sessions = sessions;
         this.projects = projects;
@@ -349,6 +352,18 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public IPrPlatform PullRequests => Gh.Platform;
 
+    /// <summary>
+    /// The startup environment report: runtime, git adoption, the extension-side components. Read by the settings section
+    /// and the first-run step; refreshed there, never on a timer.
+    /// </summary>
+    public PrerequisiteService Prerequisites { get; }
+
+    /// <summary>
+    /// The environment section's view model — the one instance both the settings page and the first-run wizard show, so the
+    /// two never disagree. Null until <see cref="PrerequisitesComposition"/> registers it.
+    /// </summary>
+    public EnvironmentSettingsSectionViewModel? EnvironmentSection { get; internal set; }
+
     /// <summary>The hosting platform adapter as the settings configure it; the pairing dialog's repository creation uses its CLI.</summary>
     internal ConfiguredGh Gh { get; private set; } = null!;
 
@@ -464,9 +479,25 @@ internal sealed class AppComposition : IAsyncDisposable
             // says that it happened, this one says why.
             AppLogs.Shell.ZLogWarning($"extension host unavailable: {locateProblem.Resolve()}");
         }
-        else
+
+        // 2a. The environment report: which runtime the host will run on, whether git has to be adopted onto the process
+        //     PATH, and the rows the settings page shows. Probed in the background — the app must be up before the answer
+        //     is, and a host start waits for it only briefly (PrerequisiteService.ResolveRuntimeMuxer).
+        // The dependency downloads share the one network stack (proxy, certificates, private-address filter) with every other
+        // outbound connection; the data root is where the installed trees live, so updating the install directory never
+        // touches them.
+        var dependencyHttp = new HttpClient(network.CreateHandler(new NetworkHandlerOptions()));
+        var prerequisites = PrerequisiteService.Start(
+            paths.UserDataDirectory,
+            layout is not null,
+            locateProblem,
+            new DependencyInstaller(dependencyHttp, paths.UserDataDirectory),
+            dependencyHttp);
+        if (layout is not null)
         {
-            host = ExtensionHostSupervisor.Create(layout, paths, toolRouter, notifications);
+            host = ExtensionHostSupervisor.Create(layout, paths, toolRouter, notifications, prerequisites.ResolveRuntimeMuxer);
+            // A runtime that just landed takes effect at the next host start, not at the next app launch.
+            prerequisites.AttachHost(host.StopAsync, host.Start);
         }
 
         // 2b. Approvals: the remembered rules, the queue and the host adapter that turns a plugin draft into an approval
@@ -832,6 +863,7 @@ internal sealed class AppComposition : IAsyncDisposable
             worktrees,
             runtimes,
             gitSettings,
+            prerequisites,
             initialization);
         composition.Approvals = approvals;
         composition.Artifacts = artifacts;

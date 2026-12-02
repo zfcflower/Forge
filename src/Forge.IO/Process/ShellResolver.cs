@@ -145,7 +145,7 @@ public static class ShellResolver
     /// Resolves a configured shell: a path (anything with a directory separator or a root) must exist as written, a bare
     /// name is looked up on <c>PATH</c> with <c>PATHEXT</c> on Windows. Returns the full path, or <c>null</c>.
     /// </summary>
-    private static string? FindExecutable(string name)
+    public static string? FindExecutable(string name)
     {
         if (Path.IsPathRooted(name) || name.Contains('/') || name.Contains('\\'))
         {

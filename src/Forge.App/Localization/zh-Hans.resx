@@ -8376,4 +8376,178 @@
     <value>MM-dd HH:mm</value>
     <comment>Month-day minute pattern; numeric specifiers only.</comment>
   </data>
+  <data name="environment.settings.title" feature="environment" xml:space="preserve">
+    <value>环境</value>
+  </data>
+  <data name="environment.settings.hint" feature="environment" xml:space="preserve">
+    <value>自检在启动时后台运行,结论只读文件、不联网。这里可以随时重新检测;下载页会在系统浏览器里打开。已打开的终端不会跟随新解析出的目录。</value>
+  </data>
+  <data name="environment.settings.ready" feature="environment" xml:space="preserve">
+    <value>全部就绪</value>
+  </data>
+  <data name="environment.settings.empty" feature="environment" xml:space="preserve">
+    <value>还没有检测结果。</value>
+  </data>
+  <data name="environment.settings.using" feature="environment" xml:space="preserve">
+    <value>正在使用:{0}</value>
+  </data>
+  <data name="environment.settings.searched" feature="environment" xml:space="preserve">
+    <value>已查位置:{0}</value>
+  </data>
+  <data name="environment.settings.required" feature="environment" xml:space="preserve">
+    <value>需要 {0}</value>
+  </data>
+  <data name="environment.state.ready" feature="environment" xml:space="preserve">
+    <value>就绪</value>
+  </data>
+  <data name="environment.state.notInstalled" feature="environment" xml:space="preserve">
+    <value>未安装</value>
+  </data>
+  <data name="environment.state.notOnPath" feature="environment" xml:space="preserve">
+    <value>已找到,不在 PATH</value>
+  </data>
+  <data name="environment.state.tooOld" feature="environment" xml:space="preserve">
+    <value>版本过低</value>
+  </data>
+  <data name="environment.state.unusable" feature="environment" xml:space="preserve">
+    <value>不可用</value>
+  </data>
+  <data name="environment.state.unknown" feature="environment" xml:space="preserve">
+    <value>未检测</value>
+  </data>
+  <data name="environment.level.blocking" feature="environment" xml:space="preserve">
+    <value>必需</value>
+  </data>
+  <data name="environment.level.recommended" feature="environment" xml:space="preserve">
+    <value>建议</value>
+  </data>
+  <data name="environment.level.optional" feature="environment" xml:space="preserve">
+    <value>可选</value>
+  </data>
+  <data name="environment.item.jit" feature="environment" xml:space="preserve">
+    <value>扩展运行组件</value>
+  </data>
+  <data name="environment.item.runtime" feature="environment" xml:space="preserve">
+    <value>.NET 运行时</value>
+  </data>
+  <data name="environment.item.git" feature="environment" xml:space="preserve">
+    <value>Git</value>
+  </data>
+  <data name="environment.item.pwsh" feature="environment" xml:space="preserve">
+    <value>PowerShell 7</value>
+  </data>
+  <data name="environment.item.gh" feature="environment" xml:space="preserve">
+    <value>GitHub CLI</value>
+  </data>
+  <data name="environment.item.fonts" feature="environment" xml:space="preserve">
+    <value>中日韩字体</value>
+  </data>
+  <data name="environment.impact.jit" feature="environment" xml:space="preserve">
+    <value>缺少它:终端、插件、run_code 与工作流不可用。整个安装目录必须一起保留,只能重新下载完整包。</value>
+  </data>
+  <data name="environment.impact.runtime" feature="environment" xml:space="preserve">
+    <value>缺少它:终端、插件、run_code 与工作流不可用。会话、文件工具与编辑器照常工作。</value>
+  </data>
+  <data name="environment.impact.git" feature="environment" xml:space="preserve">
+    <value>缺少它:无法添加项目、新建会话、查看改动或提交;常规对话照常。</value>
+  </data>
+  <data name="environment.impact.pwsh" feature="environment" xml:space="preserve">
+    <value>缺少它时 shell 命令回落到 Windows PowerShell 或 cmd 的方言,Agent 写的 POSIX 命令容易失败。</value>
+  </data>
+  <data name="environment.impact.gh" feature="environment" xml:space="preserve">
+    <value>只影响 PR 功能;本地 git 操作不受影响。</value>
+  </data>
+  <data name="environment.impact.fonts" feature="environment" xml:space="preserve">
+    <value>缺少它时中文界面会出现方块字;可在设置的外观分区换一组系统字体。</value>
+  </data>
+  <data name="environment.action.download" feature="environment" xml:space="preserve">
+    <value>打开下载页</value>
+  </data>
+  <data name="environment.action.openFolder" feature="environment" xml:space="preserve">
+    <value>打开安装目录</value>
+  </data>
+  <data name="environment.action.recheck" feature="environment" xml:space="preserve">
+    <value>重新检测</value>
+  </data>
+  <data name="environment.status.chip" feature="environment" xml:space="preserve">
+    <value>{0} 项依赖未就绪</value>
+  </data>
+  <data name="environment.status.tooltip" feature="environment" xml:space="preserve">
+    <value>环境自检发现问题,点击查看设置 › 环境</value>
+  </data>
+  <data name="onboarding.environment.title" feature="onboarding" xml:space="preserve">
+    <value>环境自检</value>
+  </data>
+  <data name="onboarding.environment.intro" feature="onboarding" xml:space="preserve">
+    <value>这些是终端、插件与项目功能依赖的东西。缺了不影响进入界面,但对应的功能会不可用;这里写清缺什么、会失去什么,以及去哪里装。</value>
+  </data>
+  <data name="environment.install.start" feature="environment" xml:space="preserve">
+    <value>自动安装</value>
+  </data>
+  <data name="environment.install.preparing" feature="environment" xml:space="preserve">
+    <value>正在读取清单…</value>
+  </data>
+  <data name="environment.install.confirm" feature="environment" xml:space="preserve">
+    <value>下载并安装</value>
+  </data>
+  <data name="environment.install.cancel" feature="environment" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="environment.install.cancelDownload" feature="environment" xml:space="preserve">
+    <value>取消下载</value>
+  </data>
+  <data name="environment.install.target" feature="environment" xml:space="preserve">
+    <value>安装到:{0}</value>
+  </data>
+  <data name="environment.install.size" feature="environment" xml:space="preserve">
+    <value>下载 {0} MB</value>
+  </data>
+  <data name="environment.install.downloading" feature="environment" xml:space="preserve">
+    <value>正在下载 {0}</value>
+  </data>
+  <data name="environment.install.done" feature="environment" xml:space="preserve">
+    <value>已安装,正在重新检测</value>
+  </data>
+  <data name="environment.install.cancelled" feature="environment" xml:space="preserve">
+    <value>已取消</value>
+  </data>
+  <data name="environment.install.noPayload" feature="environment" xml:space="preserve">
+    <value>这台机器没有可自动安装的版本,请打开下载页</value>
+  </data>
+  <data name="environment.install.failed" feature="environment" xml:space="preserve">
+    <value>安装失败:{0}</value>
+  </data>
+  <data name="environment.install.http" feature="environment" xml:space="preserve">
+    <value>下载源返回 HTTP {0}</value>
+  </data>
+  <data name="environment.install.tooLarge" feature="environment" xml:space="preserve">
+    <value>下载内容超过大小上限</value>
+  </data>
+  <data name="environment.install.empty" feature="environment" xml:space="preserve">
+    <value>下载内容为空</value>
+  </data>
+  <data name="environment.install.sizeMismatch" feature="environment" xml:space="preserve">
+    <value>大小与清单不符</value>
+  </data>
+  <data name="environment.install.hashMismatch" feature="environment" xml:space="preserve">
+    <value>校验和不符</value>
+  </data>
+  <data name="environment.cleanup.title" feature="environment" xml:space="preserve">
+    <value>已下载的依赖</value>
+  </data>
+  <data name="environment.cleanup.empty" feature="environment" xml:space="preserve">
+    <value>没有已下载的依赖</value>
+  </data>
+  <data name="environment.cleanup.remove" feature="environment" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="environment.cleanup.size" feature="environment" xml:space="preserve">
+    <value>{0} MB</value>
+  </data>
+  <data name="environment.cleanup.done" feature="environment" xml:space="preserve">
+    <value>已释放 {0} MB</value>
+  </data>
+  <data name="environment.cleanup.failed" feature="environment" xml:space="preserve">
+    <value>删除失败:{0}</value>
+  </data>
 </root>

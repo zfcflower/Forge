@@ -44,6 +44,13 @@
             </ItemsControl>
           </StackPanel>
 
+          <!-- The environment step: the settings section's own body, so the wizard and the settings page can never disagree
+               about what is missing. The wizard skips this step entirely when the probe found nothing to act on. -->
+          <ContentControl Margin="0,10,0,0"
+                          Content="{Binding EnvironmentSection}"
+                          IsVisible="{Binding IsEnvironmentStep}"
+                          AutomationProperties.AutomationId="onboarding-environment" />
+
           <!-- The provider step: the catalogue's own status sentence with a state dot, and the one action that leaves the
                wizard (the shell opens the settings page's provider section — the editor itself is not rebuilt here). -->
           <StackPanel Spacing="8" Margin="0,10,0,0" IsVisible="{Binding IsProviderStep}">

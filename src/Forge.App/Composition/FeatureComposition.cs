@@ -17,6 +17,7 @@ internal static class FeatureComposition
         ProjectsComposition.Register(composition, settings);
         RateLimitComposition.Register(composition, settings);
         UpdatesComposition.Register(composition, settings);
+        PrerequisitesComposition.Register(composition, settings);
         KeymapComposition.Register(composition, settings);
     }
 }

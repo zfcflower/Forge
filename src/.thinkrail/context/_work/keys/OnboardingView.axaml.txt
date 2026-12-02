@@ -1,4 +1,0 @@
-onboarding.back
-onboarding.notifications.open
-onboarding.provider.open
-onboarding.skip

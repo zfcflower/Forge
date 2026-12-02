@@ -23,6 +23,11 @@
     <AdditionalFiles Include="Localization/*.resx" />
     <AdditionalFiles Include="**/*.axaml" />
   </ItemGroup>
+  <!-- The dependency snapshot the installer starts from (Prerequisites/DependencySource): CI replaces this file with the
+       real .NET runtime / MinGit payloads for the release's RIDs; the checked-in copy is deliberately empty. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Prerequisites\deps.snapshot.json" />
+  </ItemGroup>
   <!-- The skills the product ships: embedded, materialized under <UserData>/builtin-skills at startup (see Skills/BuiltInSkills.cs). -->
   <ItemGroup>
     <EmbeddedResource Include="Skills\BuiltIn\**\*.md" />

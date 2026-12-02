@@ -5,7 +5,7 @@
 本地/发布流程调用:
   pwsh scripts/make-update-manifest.ps1 -ArtifactsDir dist -Version 1.2.0 -Channel stable -Output updates.json
 发布时传入 -BaseUrl(真实 release 资产根)、-Notes(发布说明)与 -MergeFrom(上一份 updates.json)。
-契约与 App 侧消费口径以 src/Forge.App/SPEC.md「自动更新」为唯一权威;按 RID 打包与上传的 workflow 尚未接入(见该 SPEC 未决),所以目前只有手工发版会跑这个脚本。
+契约与 App 侧消费口径以 src/Forge.App/SPEC.md「自动更新」为唯一权威;tag 发版由 .github/workflows/release.yml 调用本脚本。
 
 产物命名:Forge-<version>-<rid>.zip(Windows)或 Forge-<version>-<rid>.tar.gz(Linux/macOS)。
 找不到任何匹配产物即失败,不静默产出空 manifest。

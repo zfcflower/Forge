@@ -66,19 +66,35 @@ internal sealed class HostProcess : IAsyncDisposable
             info.KillOnParentExit = true;
         }
 
-        if (string.IsNullOrWhiteSpace(connection.RuntimePath))
+        // Resolved per start rather than once: a runtime installed while the app runs becomes usable on the next host
+        // restart, without restarting Forge (the startup probe hands this delegate over).
+        var runtime = connection.ResolveRuntimePath?.Invoke() ?? connection.RuntimePath;
+        if (string.IsNullOrWhiteSpace(runtime))
         {
             info.FileName = connection.HostExecutablePath;
         }
         else
         {
-            info.FileName = connection.RuntimePath;
+            info.FileName = runtime;
             info.ArgumentList.Add(connection.HostExecutablePath);
+        }
+
+        foreach (var (name, value) in connection.Environment)
+        {
+            info.Environment[name] = value;
         }
 
         foreach (var argument in connection.HostArguments)
         {
             info.ArgumentList.Add(argument);
+        }
+
+        // The host launches the plugin worker and the script executor from .dll files; telling it the runtime explicitly
+        // keeps them on the same one instead of re-resolving "dotnet" through PATH.
+        if (!string.IsNullOrWhiteSpace(runtime))
+        {
+            info.ArgumentList.Add("--dotnet");
+            info.ArgumentList.Add(runtime);
         }
 
         info.ArgumentList.Add("--pipe");
