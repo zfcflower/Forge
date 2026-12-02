@@ -78,6 +78,13 @@ public sealed class ToolRegistry : IToolRegistry
 
     public IReadOnlyList<ITool> Tools { get; }
 
+    /// <summary>
+    /// The tools this registry holds (they resolve by name) but offers only inside <c>run_code</c>, in the order they were
+    /// selected. <see cref="Select"/> fills it for an agent that holds the script tool; the published registry and every agent
+    /// without <c>run_code</c> leave it empty, so "held" and "in context" are told apart per agent.
+    /// </summary>
+    public IReadOnlyList<ITool> Scripted { get; private set; } = [];
+
     public IReadOnlyList<ToolDefinition> Definitions { get; }
 
     public bool TryGet(string name, out ITool tool) => byName.TryGetValue(name, out tool!);
@@ -190,7 +197,7 @@ public sealed class ToolRegistry : IToolRegistry
             }
         }
 
-        return new ToolRegistry(offered, [.. hidden, .. inScripts], preserveOrder: true) { scriptOnly = names };
+        return new ToolRegistry(offered, [.. hidden, .. inScripts], preserveOrder: true) { scriptOnly = names, Scripted = inScripts };
     }
 
     /// <summary>The published registry with the names an agent holding <c>run_code</c> reaches only through scripts.</summary>

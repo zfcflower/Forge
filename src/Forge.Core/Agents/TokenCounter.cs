@@ -106,6 +106,16 @@ public sealed class ApproximateTokenCounter : ITokenCounter
         return Saturate((Units(text) + UnitsPerToken - 1) / UnitsPerToken);
     }
 
+    /// <summary>
+    /// The estimate for three texts taken as one - the answer <see cref="Count(string)"/> gives for their concatenation,
+    /// without building the concatenation. A tool definition is three separately held strings (name, description, schema), and
+    /// the resource window sizes every one of them on each refresh.
+    /// </summary>
+    public int Count(string? first, string? second, string? third) =>
+        Saturate((Part(first) + Part(second) + Part(third) + UnitsPerToken - 1) / UnitsPerToken);
+
+    private static long Part(string? text) => string.IsNullOrEmpty(text) ? 0 : Units(text);
+
     /// <summary>Estimate units of one string: every character costs by its script, wide characters five and the rest two.</summary>
     private static long Units(string text)
     {

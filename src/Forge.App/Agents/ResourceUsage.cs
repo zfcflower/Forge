@@ -13,6 +13,16 @@ internal readonly record struct UsageSize(int Chars, int Tokens)
     /// <summary>The size of one text, counted with the same estimate the compaction budget uses.</summary>
     public static UsageSize Of(string text) => new(text.Length, Counter.Count(text));
 
+    /// <summary>
+    /// The size of one tool definition exactly as the model is sent it (name, description, schema), counted as one text
+    /// without building the concatenation: the window sizes every tool of the session on each refresh, and the joined string
+    /// was the only allocation on that path.
+    /// </summary>
+    public static UsageSize OfTool(in ToolDefinition definition) =>
+        new(
+            definition.Name.Length + definition.Description.Length + definition.InputSchemaJson.Length,
+            Counter.Count(definition.Name, definition.Description, definition.InputSchemaJson));
+
     public static UsageSize operator +(UsageSize left, UsageSize right) => new(left.Chars + right.Chars, left.Tokens + right.Tokens);
 }
 
@@ -48,6 +58,9 @@ internal enum PromptUsageKind
 
     /// <summary>What the chat can draw (diagrams, images, file links).</summary>
     Rendering,
+
+    /// <summary>The agent's own definition text: the one prompt layer the user's choice of agent kind decides.</summary>
+    Role,
 }
 
 /// <summary>A prompt source's file: what the editor opens, and how the window spells it (relative, <c>~/…</c> or absolute).</summary>
@@ -71,7 +84,8 @@ internal sealed record PromptUsageRow(
     PromptUsageKind Kind,
     UsageSize Size,
     PromptFile? File = null,
-    IReadOnlyList<PromptPartUsage>? Parts = null);
+    IReadOnlyList<PromptPartUsage>? Parts = null,
+    string? Label = null);
 
 /// <summary>What a session's tools, MCP servers and prompt sources cost in context, taken from the host's own snapshot.</summary>
 internal sealed record ResourceUsage(
@@ -80,6 +94,22 @@ internal sealed record ResourceUsage(
     IReadOnlyList<PromptUsageRow> Prompts)
 {
     public static ResourceUsage Empty { get; } = new([], [], []);
+}
+
+/// <summary>
+/// Which agent of a runtime a usage snapshot describes: the root (depth 0) or a session the user drives (depth 1). Those three
+/// inputs - definition, depth, user-session - are exactly what <c>AgentHost.SelectTools</c> needs, so the window can describe an
+/// agent whose instance is not alive right now (a tab reopened before its first turn, a host rebuilt since the last turn).
+/// </summary>
+internal readonly record struct AgentUsageScope(AgentDefinition? Definition, int Depth, bool IsUserSession)
+{
+    /// <summary>The root agent of the runtime, as its next turn would run it.</summary>
+    public static AgentUsageScope Root(AgentDefinition? definition) => new(definition, 0, false);
+
+    /// <summary>A session the user drives: its kind's definition, one level down (<see cref="SubAgentScheduler.UserSessionDepth"/>),
+    /// and no extension authoring tools.</summary>
+    public static AgentUsageScope UserSession(AgentDefinition? definition) =>
+        new(definition, SubAgentScheduler.UserSessionDepth, true);
 }
 
 /// <summary>
@@ -101,17 +131,20 @@ internal sealed record PromptSourceFiles(
 internal static class ResourceUsageBuilder
 {
     /// <summary>
-    /// Sizes every tool the host registered. <paramref name="descriptors"/> says where each one belongs (a built-in group, a
-    /// plugin, or an MCP server); a registered tool with no descriptor is not counted, because nothing says what it is.
-    /// MCP tools are returned apart so the server table owns them and the group table never counts them twice.
+    /// Sizes the tools one agent holds: <paramref name="offered"/> is what its next request carries (already filtered by the
+    /// agent's allow-list, depth and the user's switches), <paramref name="scripted"/> the ones it holds but reaches only inside
+    /// <c>run_code</c> (see <c>ToolRegistry.Scripted</c>): those cost no context and are listed with a zero size so the window
+    /// still shows what the agent holds. <paramref name="descriptors"/> says where each one belongs (a built-in group, a
+    /// plugin, or an MCP server); a tool with no descriptor is not counted, because nothing says what it is. MCP tools are
+    /// returned apart so the server table owns them and the group table never counts them twice.
     /// </summary>
     public static (IReadOnlyList<ToolUsageRow> Groups, IReadOnlyList<McpUsageRow> Servers) Tools(
         IReadOnlyList<ToolDescriptor> descriptors,
-        IEnumerable<ITool> registered,
-        IReadOnlySet<string>? scriptOnly = null)
+        IEnumerable<ITool> offered,
+        IEnumerable<ITool>? scripted = null)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
-        ArgumentNullException.ThrowIfNull(registered);
+        ArgumentNullException.ThrowIfNull(offered);
         var byName = new Dictionary<string, ToolDescriptor>(descriptors.Count, StringComparer.Ordinal);
         foreach (var descriptor in descriptors)
         {
@@ -120,58 +153,77 @@ internal static class ResourceUsageBuilder
 
         var groups = new Dictionary<string, List<ToolUsageEntry>>(StringComparer.Ordinal);
         var servers = new Dictionary<string, (int Tools, UsageSize Size)>(StringComparer.Ordinal);
-        foreach (var tool in registered)
+        Add(offered, inScripts: false);
+        if (scripted is not null)
         {
-            var definition = tool.Definition;
-            if (!byName.TryGetValue(definition.Name, out var descriptor))
-            {
-                continue;
-            }
-
-            // A tool reached only through run_code costs no context: its definition is never sent.
-            var inScripts = scriptOnly?.Contains(definition.Name) == true;
-            var size = inScripts
-                ? default
-                : UsageSize.Of(string.Concat(definition.Name, definition.Description, definition.InputSchemaJson));
-            if (descriptor.Origin == ToolOrigin.Mcp)
-            {
-                var server = descriptor.Source ?? descriptor.Group;
-                servers.TryGetValue(server, out var current);
-                servers[server] = (current.Tools + 1, current.Size + size);
-                continue;
-            }
-
-            var group = descriptor.Origin == ToolOrigin.Extension ? ToolGroups.Extensions : descriptor.Group;
-            if (!groups.TryGetValue(group, out var entries))
-            {
-                entries = [];
-                groups[group] = entries;
-            }
-
-            entries.Add(new ToolUsageEntry(definition.Name, size, inScripts));
+            Add(scripted, inScripts: true);
         }
 
         return ([.. groups.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => Group(pair.Key, pair.Value))],
             [.. servers.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new McpUsageRow(pair.Key, pair.Value.Tools, pair.Value.Size))]);
+
+        void Add(IEnumerable<ITool> tools, bool inScripts)
+        {
+            foreach (var tool in tools)
+            {
+                var definition = tool.Definition;
+                if (!byName.TryGetValue(definition.Name, out var descriptor))
+                {
+                    continue;
+                }
+
+                // A tool reached only through run_code costs no context: its definition is never sent.
+                var size = inScripts ? default(UsageSize) : UsageSize.OfTool(definition);
+                if (descriptor.Origin == ToolOrigin.Mcp)
+                {
+                    var server = descriptor.Source ?? descriptor.Group;
+                    servers.TryGetValue(server, out var current);
+                    servers[server] = (current.Tools + 1, current.Size + size);
+                    continue;
+                }
+
+                var group = descriptor.Origin == ToolOrigin.Extension ? ToolGroups.Extensions : descriptor.Group;
+                if (!groups.TryGetValue(group, out var entries))
+                {
+                    entries = [];
+                    groups[group] = entries;
+                }
+
+                entries.Add(new ToolUsageEntry(definition.Name, size, inScripts));
+            }
+        }
     }
 
     /// <summary>
-    /// The prompt sources the host's snapshot holds; empty ones are left out, and the skill index expands into its
+    /// The prompt sources the host's snapshot holds for one agent: <paramref name="root"/> gates the two layers only the root's
+    /// role carries (the skill index and routing, and the rendering block - see <c>SessionRuntime.WithOrchestration</c>), and
+    /// <paramref name="role"/> is that agent's own definition text. Empty ones are left out, and the skill index expands into its
     /// framework text plus one part per skill so the row and its breakdown are one sum.
     /// </summary>
     public static IReadOnlyList<PromptUsageRow> Prompts(
         PromptLayers? layers,
         OrchestrationBreakdown? orchestration,
         string chatRendering,
-        PromptSourceFiles files)
+        PromptSourceFiles files,
+        bool root = true,
+        PromptUsageRow? role = null)
     {
         ArgumentNullException.ThrowIfNull(files);
-        var rows = new List<PromptUsageRow>(5);
+        var rows = new List<PromptUsageRow>(6);
         Add(rows, PromptUsageKind.System, layers?.System, ShowFile(files.System, files));
         Add(rows, PromptUsageKind.UserAgents, layers?.GlobalAgent, ShowFile(files.UserAgents, files));
         Add(rows, PromptUsageKind.WorkspaceAgents, layers?.ProjectAgent, ShowFile(files.WorkspaceAgents, files));
-        AddSkills(rows, orchestration, files);
-        Add(rows, PromptUsageKind.Rendering, chatRendering, null);
+        if (role is not null)
+        {
+            rows.Add(role);
+        }
+
+        if (root)
+        {
+            AddSkills(rows, orchestration, files);
+            Add(rows, PromptUsageKind.Rendering, chatRendering, null);
+        }
+
         return rows;
     }
 

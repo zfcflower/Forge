@@ -65,8 +65,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private const string ParentCancelled = "parent cancelled";
     private const string StoppedBeforeStart = "stopped before it started";
 
-    /// <summary>A user-driven session sits directly under the root session; its own spawns are the only ones below it.</summary>
-    private const int UserSessionDepth = 1;
+    /// <summary>
+    /// A user-driven session sits directly under the root session; its own spawns are the only ones below it. Public because the
+    /// shell has to describe that session's tool surface (the resource window) without holding its instance.
+    /// </summary>
+    public const int UserSessionDepth = 1;
 
     private readonly AgentCatalog catalog;
     private readonly PromptLayers layers;
