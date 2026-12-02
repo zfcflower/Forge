@@ -85,13 +85,22 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 - 脚本白名单与语义检查：固定引用集与命名空间，`AllowUnsafe=false`，`#r`/`#load`/`unsafe`/`typeof`/指针在编译前拒绝，禁用命名空间与受限类型（`Environment`、`AppContext`、`Thread`、`TaskFactory` 等）由语义遍历拒绝；`using` 指令与限定名前缀不拒（命名空间名不授予访问），`System.IO` 仅放行 `Path` 的纯字符串成员，`File`/`Directory`/`Path.GetFullPath` 仍拒；诊断带行列、条数与字符数有界。这不是进程隔离（内存不限，CPU 空转靠杀进程）。
 - 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`）、`ToolsFacade`（`Call`/`Call<T>`/`CallJson`/`CallJson<T>`/`Json`/`Json<T>`/`List()`/`Describe(name)`）、`ToolCallException`；类型仍在 `Forge.Scripting` 命名空间，源码与旧引擎兼容。
 - `Tools.List()`/`Describe(name)` 只读本次运行的元数据、不发 IPC；这是主程序提示里不再逐工具列 schema 的另一半——模型要细节时脚本自己问一句。
+- **内置工具的一行调用**：`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Sh`/`WebFetch`/`WebSearch` 是固定的强类型包装，单点操作在脚本里写成一行（`await Edit(path, old, new)`），不比直接调用的 JSON 更长；MCP 与插件工具用 `Tools.Call`。被移进脚本面的内置工具，它们原来描述里的行为指引写在 `run_code` 的描述里（评测实测：漏掉时重活任务输出 token 翻倍）。
+
+### 执行层：单文件应用
+
+- 脚本本身不能碰文件、网络和进程；批量改文件、Roslyn 语义重构、数据处理这类重活写成一个 C# 文件应用：`Write` 到 `.forge/context/_work/scripts/<name>.cs`（开头两行 `#:property PublishAot=false`、`#:property TreatWarningsAsErrors=false`），再 `await Sh("dotnet run --file <path>")`；输入放 `<name>.in.json`，stdout 只出 JSON、stderr 写日志，脚本用 `Tools.Json<T>` 解析。需 .NET SDK 10+。
+- 写法与配方在内置技能 `csharp-file-apps`（含 Roslyn 语法级重命名配方）；编排层与执行层的分工在技能 `codemode`。
+- 应用按命令行判边界：命令里点名工作区外路径才出卡，应用运行时做什么不在命令行里——后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。它写的文件由上面的工作树快照入账。
 
 ### 执行
 
 - **每次调用一个全新执行器进程**：编译 → spawn `Forge.ScriptExecutor` → `executor.load`（原始 PE 字节 + 描述，单帧 <16 MiB，映像 ≤8 MiB）→ `executor.run`（只拿剩余预算）→ 结果；成功、失败、取消、超时或 `RequiresTermination` 之后，Host **先杀掉并等待整棵进程树**才返回。已执行过的进程绝不复用。
 - 执行器只依赖 Ipc/Protocol/SDK/ScriptRuntime，不引用 Roslyn；发布闭包里没有 `Microsoft.CodeAnalysis*`。
 - 运行回路 `ScriptHarness`：在 `Task.Run` 上跑，预算由 `WaitAsync` 收口；超时/取消先给 1 秒宽限，停下即普通错误结果，否则判为“被放弃、必须终止承载进程”；脚本返回 `Task` 时在同一预算下等待并解包；结果与日志有界后附在结果后。
-- 内层工具调用经 `host.tool_call` 回 Host → 主程序审批、限流、截断；未知工具与 `run_code` 自身永久拒绝（不递归）。
+- 内层工具调用经 `host.tool_call` 回 Host → 主程序审批、限流、截断；未知工具与 `run_code` 自身永久拒绝（不递归）。审批与直接调用同一份策略，副作用按这一次调用取（`bash` 的只读行在脚本里同样不出卡）。
+- **调用账本**：每个内层调用的结局（成功、失败、被拒、被拦）先记入主程序侧的账本再回答脚本；`run_code` 的每一种结局都在结果末尾附 `[calls]`（每行：工具 · 结局 · 对象或原因，超过 50 行只计数），脚本中途失败也知道哪些副作用已经落地。内层的读与改计入回合证据（一个脚本读超过 10 个文件视为扫描，读取不计），内层 `bash` 的实时输出接到 `run_code` 的行上。
+- **命令改动入账**：`bash` 与含 `Sh(` 的脚本前后各取一次工作树快照（git status + 长度/写入时间，实测 p50 34 ms），改到的文件计入回合证据并以 `[changed]` 附在结果末尾——构建产物、单文件应用写的文件，模型当场就知道。
 - 预算与上限（`tools` 分区可改）：内部调用并发上限 1–32（默认 8）、单次内部结果上限 500–400000（默认 20000）、可见工具名单（逗号/分号/空白分隔，末尾 `*` 前缀通配，空白 = 全部候选）；`run_code` 的 `timeout_seconds` 默认 60、上限 600；`--script-workers` 默认 4 是并发槽位，不是池。
 - **脚本面**：插件工具 + 全部文件与 shell 工具 + web + 只读 git（`git_diff` 除外）+ 全部 MCP；git/PR 写工具、`pr_create`、扩展编写工具不进；同名遮蔽：插件工具先注册者生效，并剔除与内置/会话策略/文件/git/PR/web 工具同名的插件工具；用户关掉的工具同样从脚本面去掉。宿主就绪时持有 `run_code` 的 Agent 只经脚本调用这些工作工具（`read` 除外），宿主不在则全部直出（forge-app SPEC「会话运行」）。
 - **脚本内审批折叠**：同（run, tool）的待审调用串行——首个建卡，其余等在卡后（不建卡、不发 toast），卡上显示“本脚本还有 N 个同类调用在等待”，并有“允许本次运行内剩余同类调用”按钮；许可只存在 handler 内存里（以 runId 为键，FIFO ≤64），不落盘。
@@ -136,8 +145,9 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 ## 11.11 codemode 的设置与可见面
 
 - `tools` 分区顶部三个 `run_code` 旋钮（并发、单次内部结果上限、可见工具名单）；脚本返回结果的长度由循环的转存统一管（见 forge-core）；三者经 `AgentRuntimeServices.CodeMode` → `RunCodeProxyOptions.ExecutionProvider` 与 `CodeModeToolRegistry` 在**每次使用**时现读，所以改完对下一回合的描述与之后每个脚本生效，不需要重发布工具集。
-- 可见名单只能**收窄**代码定下的候选集（不能把写入/执行类工具放进来）；名单变化会改 `run_code` 的描述字节，因此该工具定义的提示词缓存失效——与“名单变了但缓存还在”不可兼得。
+- 可见名单只能**收窄**代码定下的候选集（不能加候选之外的工具）；名单外的候选改为直接提供，不丢工具。名单变化会改 `run_code` 的描述字节，因此该工具定义的提示词缓存失效——与“名单变了但缓存还在”不可兼得。
 - `run_code` 是否存在由候选集合是否为空决定：没有装插件也会得到 `run_code`（候选含只读文件/web 工具）；扩展宿主启动期间它以 `IsError` 失败（代理存在、宿主未就绪），不隐藏工具。
 - 描述由主程序代理维护（只列可调用名字，不逐工具列描述与 schema），`Tools.List()`/`Describe(name)` 提供细节；工具声明、变更指纹与 `code.execute` 的 `tools` 声明来自同一份 `RunCodeToolSurface.Snapshot`，三者不会分歧。
+- 转录区：`run_code` 卡片结束后显示调用统计；展开后是按工具合并的调用（文件可点开）、改动文件、脚本（折叠、着色）与脚本的返回（折叠），见 [07-workbench-ui.md](07-workbench-ui.md)。
 
 相关文档：[09-prompts-skills-workflows.md](09-prompts-skills-workflows.md)（L0 工作流与技能）、[10-mcp.md](10-mcp.md)（Host 的另一类扩展来源）、[14-limitations.md](14-limitations.md)（沙箱与平台边界）。

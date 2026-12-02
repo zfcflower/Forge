@@ -180,8 +180,22 @@ public sealed class BashPolicyTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
-        Assert.Contains("\nnote: throwaway scripts are C# here: ", result.Content, StringComparison.Ordinal);
-        Assert.Contains("`dotnet run --file <that path>`", result.Content, StringComparison.Ordinal);
+        Assert.Contains("\nnote: a throwaway program is C# here: ", result.Content, StringComparison.Ordinal);
+        Assert.Contains("(skill csharp-file-apps)", result.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("function Get-Stats($files) {\n  foreach ($f in $files) { $f.Length }\n}\nGet-Stats (Get-ChildItem *.js)", true)]
+    [InlineData("for f in *.js; do\n  wc -l \"$f\"\ndone", true)]
+    [InlineData("dotnet build\ndotnet test --no-build\ngit status", false)]
+    [InlineData("foreach ($f in Get-ChildItem) { $f.Name }", false)]
+    public async Task A_shell_program_of_several_lines_is_pointed_at_the_csharp_form_and_a_command_list_is_not(string command, bool noted)
+    {
+        var (result, runner) = await RunAsync(command, RootTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.Equal(noted, result.Content.Contains("note: a throwaway program is C# here: ", StringComparison.Ordinal));
     }
 
     [Theory]

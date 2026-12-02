@@ -334,13 +334,12 @@ internal static class RunCodeDescription
             .Append("answer, each with its path and line number\n");
         text.Append("  - bulk that should not reach the conversation at all: the script reads everything, you receive what it ")
             .Append("returns\n");
-        text.Append("The script itself cannot touch files, processes or connections: it does all of that through tool calls. Work ")
-            .Append("whose input does not fit one inner result - counting or rewriting across hundreds of files, converting data, ")
-            .Append("a semantic refactoring - is a one-file C# app with the whole .NET library, never python or node: ")
-            .Append("`await Write(\".forge/context/_work/scripts/<name>.cs\", \"\"\"#:property PublishAot=false` (newline) ")
-            .Append("`#:property TreatWarningsAsErrors=false` (newline) `<top-level C#>\"\"\")`, then ")
-            .Append("`return await Sh(\"dotnet run --file .forge/context/_work/scripts/<name>.cs\")` - print only the answer; the ")
-            .Append("files the run changed come back after the result as [changed], read from the working tree.\n\n");
+        text.Append("The script cannot touch files, processes or connections itself; it works through tool calls. To compute over ")
+            .Append("file contents (counts, statistics, comparisons), Read the files here and compute in C#, not in a shell program. ")
+            .Append("Heavier work (rewriting hundreds of files, converting data, a semantic refactoring) is a one-file C# app: ")
+            .Append("Write .forge/context/_work/scripts/<name>.cs whose first lines are `#:property PublishAot=false` and ")
+            .Append("`#:property TreatWarningsAsErrors=false`, then `return await Sh(\"dotnet run --file <path>\")`, printing only ")
+            .Append("the answer (skill csharp-file-apps); the files it changes come back as [changed].\n\n");
         // The rules a built-in tool's own description carries: a tool reached only through scripts is never shown with that
         // description, so what the model must know to call it right is said here (measured: tools/Forge.Eval).
         text.Append("Built-in rules (their own descriptions are not shown when you reach them only here):\n");

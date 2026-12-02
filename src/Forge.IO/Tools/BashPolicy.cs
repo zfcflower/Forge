@@ -123,9 +123,11 @@ internal static class BashPolicy
     };
 
     private const string ScriptingNote =
-        "throwaway scripts are C# here: write <name>.cs under " + WorkspaceLayout.ContextDirectory + "/" + WorkspaceLayout.ScratchFolder
-        + "/scripts/ beginning with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, "
-        + "and run `dotnet run --file <that path>` (SDK 10+).";
+        "a throwaway program is C# here: to compute over files, Read them in run_code and compute in C#; for heavier work "
+        + "write a one-file C# app and run it with `dotnet run --file` (skill csharp-file-apps).";
+
+    /// <summary>Words that make a shell text of several lines a program rather than a list of commands.</summary>
+    private static readonly string[] ProgramWords = ["function ", "foreach", "for ", "for(", "while ", "while(", "param("];
 
     /// <summary>
     /// A note to put in a result when the line ran a throwaway python or node script inline (<c>python -c</c>, <c>node -e</c>,
@@ -133,8 +135,14 @@ internal static class BashPolicy
     /// right to run its own tooling. Only the interpreter's own options are read: a module (<c>-m</c>) or the first script file
     /// is the project's code, and what follows belongs to it (<c>python -m pytest -p no:cache</c>, <c>node build.js -e prod</c>).
     /// </summary>
-    public static string? ScriptingHint(IReadOnlyList<ShellCommand> commands)
+    public static string? ScriptingHint(IReadOnlyList<ShellCommand> commands, string commandText)
     {
+        ArgumentNullException.ThrowIfNull(commandText);
+        if (IsShellProgram(commandText))
+        {
+            return ScriptingNote;
+        }
+
         foreach (var command in commands)
         {
             var name = command.Name;
@@ -175,6 +183,24 @@ internal static class BashPolicy
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// A shell program: three or more lines with a function, loop or parameter block (the PowerShell statistics function a
+    /// model wrote inside <c>Sh</c>). It is the same throwaway program a python one is, only in the shell's language.
+    /// </summary>
+    private static bool IsShellProgram(string text)
+    {
+        var lines = 0;
+        foreach (var line in text.AsSpan().EnumerateLines())
+        {
+            if (!line.IsWhiteSpace())
+            {
+                lines++;
+            }
+        }
+
+        return lines >= 3 && ProgramWords.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

@@ -70,9 +70,8 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             "with a note; switching branches and pull/push/rebase/merge stay with git_branch/git_sync. " +
             "A line of reading commands joined only by | (cat, ls, grep, find, wc, diff, ... with no redirection, glob or ~) is " +
             "approved like read, anywhere; any other line asks only when it names a path outside the workspace. " +
-            "A throwaway program (reshaping data, generating or rewriting many files, scripting other CLIs) is a one-file C# app, not python or node: " +
-            "`write` it as .forge/context/_work/scripts/<name>.cs beginning with the lines `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, " +
-            "then run `dotnet run --file <path>` (SDK 10+; app arguments after `--`; skill csharp-file-apps if you can load skills). " +
+            "A throwaway program is C#, not python, node or a long shell script: a fact over file contents is computed in run_code after " +
+            "Read; heavier work is a one-file C# app run with `dotnet run --file` (skill csharp-file-apps). " +
             "Such an app is not held to this tool's limits (network, paths): say what it reads, writes, deletes and calls before running it. " +
             "Piping a command's output through grep, head or tail is fine. Commands that are not trivially cheap run one at a time per workspace; " +
             "that wait does not count against timeout_seconds.",
@@ -206,7 +205,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"bash: '{request.FileName}' did not start.", IsError: true);
         }
 
-        var note = BashPolicy.ScriptingHint(commands) is { } scripting
+        var note = BashPolicy.ScriptingHint(commands, command) is { } scripting
             ? preferred is null ? scripting : preferred + "\nnote: " + scripting
             : preferred;
         return new ToolResult(Format(command, mode, lease?.QueuedNote, note, result, seconds));

@@ -38,6 +38,7 @@ FORGE 自写 MCP 客户端与服务器管理，不引用 MCP SDK：JSON-RPC 与�
   - >0：固定的（pin，多于上限时取最近固定的）→ 按本回合用户文本打分的前若干名（小写词包含：暴露名 > 工具名/服务器名 > 描述），不够时按目录顺序补足；每个（目录快照, 上限, 请求文本）算一次并缓存，结果按暴露名排序以保证集合不变时定义字节不变。
   - 被隐藏时同时提供 `mcp_tool_search`（只读、不需要审批）：命中即 pin 并**当场重新发布**工具面，所以上限永远不会让某台服务器的工具不可达。
   - 每回合开始由 `ResolveAsync` 比较选中的名字与宿主持有的名字，不一致才 `ReplaceExternalTools`（集合没变就不发布、提示词缓存不破）。
+- **全面 Code Mode 下由 `run_code` 接管**：扩展宿主就绪、`run_code` 没被关掉且可见工具名单为空时，全部 MCP 工具只在脚本里提供（不发顶层定义），选面上限与 `mcp_tool_search` 都不生效——每个工具都可调；脚本里写 `await Tools.Call("<server>__<tool>", new { … })`，参数用 `Tools.Describe("<server>__<tool>")` 查。宿主未就绪、`run_code` 被关或名单非空时回到上面的直出方式（上限与搜索工具照旧）。放置规则见 forge-app SPEC「会话运行」。
 
 ## 10.5 OAuth（仅 streamable HTTP）
 
