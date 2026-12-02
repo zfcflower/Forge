@@ -1,16 +1,16 @@
 ---
 name: csharp-file-apps
 description: >-
-  Use when a task needs a throwaway program of your own, the jobs where you would reach for python or node: reshape or convert
-  data (JSON, CSV, logs), generate or rewrite many files, drive other command-line tools, or parse a file too large or binary
-  for read. Write a one-file C# app and run it with `dotnet run --file`. Not for reading or searching (read, grep), not for a
+  Use when a task needs a throwaway program of your own, the jobs where you would reach for python, node or a long shell
+  script: reshape or convert data (JSON, CSV, logs), generate or rewrite many files, drive other command-line tools, or parse
+  a file too large or binary for read. Write a one-file C# app and run it with `dotnet run --file`. Not for reading or searching (read, grep), not for a
   fact computed from the results of many tool calls (that is `run_code`, skill codemode), and not for the project's own build
   or tests.
 ---
 
 # One-file C# apps for throwaway work
 
-A throwaway program is C#, never python or node. A one-file C# app has the whole .NET library: files, processes, JSON,
+A throwaway program is C#, never python, node or a multi-line shell script. A one-file C# app has the whole .NET library: files, processes, JSON,
 regex, parallelism, Roslyn. It is the execution layer under `run_code`, the orchestration layer: the script makes the tool
 calls and decides, the app does the heavy work on the machine. Use the table:
 
