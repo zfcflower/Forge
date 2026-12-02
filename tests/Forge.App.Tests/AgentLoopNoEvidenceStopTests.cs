@@ -6,8 +6,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The loop's circuit breaker: a run that keeps asking the same question ends with what it produced instead of spending the
-/// whole turn budget and then throwing it away. Each case drives the real loop through a scripted provider, so the assertions
+/// The loop's circuit breaker: a turn has no request cap, so a run that keeps asking the same question is told so once and
+/// then ends with what it produced instead of running on. Each case drives the real loop through a scripted provider, so the assertions
 /// are about turns, tool executions and the text the run hands back — not about the predicate in isolation.
 /// </summary>
 public sealed class AgentLoopNoEvidenceStopTests : IDisposable
@@ -32,12 +32,20 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
         }
     }
 
-    /// <summary>Answers turn <c>n</c> with the message the script builds, the way a provider does: text first, then the end.</summary>
+    /// <summary>
+    /// Answers turn <c>n</c> with the message the script builds, the way a provider does: text first, then the end. Past
+    /// <see cref="MaxRequests"/> it answers instead: a turn has no request cap, so a loop the breaker missed shows up as a
+    /// wrong count rather than a test that never ends.
+    /// </summary>
     private sealed class ScriptedProvider(Func<int, ChatMessage> script) : IChatProvider
     {
+        private const int MaxRequests = 20;
+
         private int calls;
 
         public int Calls => Volatile.Read(ref calls);
+
+        public List<ChatRequest> Requests { get; } = [];
 
         public string Id => "scripted";
 
@@ -46,8 +54,9 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
+            Requests.Add(request);
             var index = Interlocked.Increment(ref calls);
-            var message = script(index);
+            var message = index > MaxRequests ? Says("ran away") : script(index);
             foreach (var block in message.Content)
             {
                 if (block is TextBlock text)
@@ -88,22 +97,32 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
     }
 
     [Fact]
-    public async Task Three_turns_of_the_same_empty_search_end_the_run_with_what_it_produced()
+    public async Task Empty_searches_reaching_the_limit_are_flagged_to_the_model_once_and_one_more_ends_the_run()
     {
         var search = new ProbeTool("grep", "no matches\nscanned 1 file(s)");
-        var provider = new ScriptedProvider(index => index == 1
-            ? CallsTool(new ToolCallBlock("c1", "grep", """{"pattern":"codemodel"}"""))
-            : CallsTool(new ToolCallBlock($"c{index}", "grep", """{"pattern":"codemodel"}""")));
+        var provider = new ScriptedProvider(index =>
+            CallsTool(new ToolCallBlock($"c{index}", "grep", $$"""{"pattern":"codemodel{{index}}"}""")));
 
         var (_, events) = await RunAsync(provider, [search], noEvidenceTurnLimit: 3);
 
-        Assert.Equal(3, provider.Calls);
-        Assert.Equal(3, search.Calls);
+        Assert.Equal(4, provider.Calls);
+        Assert.Equal(4, search.Calls);
+        // The third empty batch carries the note inside its own result - the model reads it on the next request; the earlier
+        // results stay as the tool wrote them.
+        Assert.Equal(
+            "no matches\nscanned 1 file(s)\n[harness: the last 3 steps brought nothing new - searches that matched nothing, or calls "
+            + "repeating earlier ones with the same results. Change the approach, or answer with what you have: one more step like "
+            + "these ends the turn.]",
+            LastToolResult(provider.Requests[3]));
+        Assert.Equal("no matches\nscanned 1 file(s)", LastToolResult(provider.Requests[2]));
         Assert.Single(events.OfType<AgentTurnCompleted>());
         var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
-        Assert.Contains("stopped: 3 consecutive turns returned no new evidence", text, StringComparison.Ordinal);
+        Assert.Contains("stopped: 4 consecutive steps brought no new evidence", text, StringComparison.Ordinal);
         Assert.Empty(events.OfType<AgentFailed>());
     }
+
+    private static string LastToolResult(ChatRequest request) =>
+        Assert.IsType<ToolResultBlock>(Assert.Single(request.Messages.Last(static message => message.Role == MessageRole.Tool).Content)).Content;
 
     /// <summary>A stand-in for <c>run_code</c>: each script reports the inner calls it made, the way the host client does; a
     /// script whose code says "compute" makes none.</summary>
@@ -137,9 +156,9 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
 
         var (_, events) = await RunAsync(provider, [script], noEvidenceTurnLimit: 3);
 
-        Assert.Equal(3, provider.Calls);
+        Assert.Equal(4, provider.Calls);
         var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
-        Assert.Contains("stopped: 3 consecutive turns returned no new evidence", text, StringComparison.Ordinal);
+        Assert.Contains("stopped: 4 consecutive steps brought no new evidence", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -193,11 +212,80 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
 
         var (_, events) = await RunAsync(provider, [shell], noEvidenceTurnLimit: 3);
 
-        Assert.Equal(4, provider.Calls);
-        Assert.Equal(4, shell.Calls);
+        Assert.Equal(5, provider.Calls);
+        Assert.Equal(5, shell.Calls);
         var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
-        Assert.Contains("stopped: 3 consecutive turns returned no new evidence", text, StringComparison.Ordinal);
+        Assert.Contains("stopped: 4 consecutive steps brought no new evidence", text, StringComparison.Ordinal);
         Assert.Contains("No result was produced.", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Two_calls_taking_turns_with_the_same_answers_are_a_loop_too()
+    {
+        // A, B, A, B...: no batch repeats the one right before it, yet nothing new ever comes back.
+        var shell = new ProbeTool("probe", "ok");
+        var provider = new ScriptedProvider(index =>
+            CallsTool(new ToolCallBlock($"c{index}", "probe", index % 2 == 0 ? """{"command":"b"}""" : """{"command":"a"}""")));
+
+        var (_, events) = await RunAsync(provider, [shell], noEvidenceTurnLimit: 3);
+
+        Assert.Equal(6, provider.Calls);
+        var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
+        Assert.Contains("stopped: 4 consecutive steps brought no new evidence", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>Answers the same call differently every time, the way a build after an edit or a poll that moved on does.</summary>
+    private sealed class ChangingTool : ITool
+    {
+        private int calls;
+
+        public ToolDefinition Definition { get; } = new("probe", "probe", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult($"run {++calls}"));
+    }
+
+    /// <summary>Answers every call with a picture of the same size but different content, the way a screenshot of each new page does.</summary>
+    private sealed class ScreenshotTool : ITool
+    {
+        private int calls;
+
+        public ToolDefinition Definition { get; } = new("screenshot", "probe", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult([new ImageBlock("image/png", new string((char)('A' + ++calls), 4_000))]));
+    }
+
+    [Fact]
+    public async Task Pictures_of_the_same_size_with_different_content_are_new_evidence()
+    {
+        // The flattened text of an image is only its type and size, so a repeat check on text would call these the same.
+        var provider = new ScriptedProvider(index => index < 7
+            ? CallsTool(new ToolCallBlock($"c{index}", "screenshot", "{}"))
+            : Says("done"));
+
+        var (_, events) = await RunAsync(provider, [new ScreenshotTool()], noEvidenceTurnLimit: 3);
+
+        Assert.Equal(7, provider.Calls);
+        Assert.Equal("done", string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text)));
+    }
+
+    [Fact]
+    public async Task The_same_call_whose_answer_changed_is_new_evidence()
+    {
+        var provider = new ScriptedProvider(index => index < 7
+            ? CallsTool(new ToolCallBlock($"c{index}", "probe", """{"command":"dotnet build"}"""))
+            : Says("done"));
+
+        var (_, events) = await RunAsync(provider, [new ChangingTool()], noEvidenceTurnLimit: 3);
+
+        Assert.Equal(7, provider.Calls);
+        var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
+        Assert.Equal("done", text);
     }
 
     [Fact]

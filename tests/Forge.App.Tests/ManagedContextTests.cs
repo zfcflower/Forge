@@ -555,27 +555,32 @@ public sealed class ManagedContextTests : IDisposable
         Assert.True(ledger.Folds >= 1, "the fold happened");
     }
 
+    /// <summary>The call of batch <paramref name="index"/>; the first two carry a long input, the way a long script does.</summary>
+    private static ChatMessage DumpCall(int index) => new(
+        MessageRole.Assistant,
+        [new ToolCallBlock(
+            $"call_{index}",
+            SequencedDumpTool.Name,
+            index <= 2 ? $"{{\"n\":{index},\"pad\":\"{new string('y', 4_000)}\"}}" : $"{{\"n\":{index}}}")]);
+
     [Fact]
-    public async Task A_turn_too_big_for_the_window_moves_its_old_results_out_and_keeps_the_newest_ones_and_the_store_whole()
+    public async Task A_turn_over_the_line_moves_its_old_results_and_inputs_out_and_keeps_the_newest_batches_and_the_store_whole()
     {
-        // One turn, six different batches of 20,000 characters each (the same batch again would end it as "no new evidence"), in a window that holds about three: no finished turn exists to fold,
-        // so before this the turn could only run into the provider's refusal. The oldest results become a first line and the
-        // call that reads them back; the newest four are what the model is working from and stay as they were.
-        // The provider reports no prompt size, so the loop measures the history itself - the way it does for a model whose usage it
-        // has not seen yet - instead of trusting the 10 tokens the other fakes in this file report.
+        // One turn, six different batches of 20,000 characters each, in a window whose line sits between four and five of them:
+        // no finished turn exists to fold, so the turn shrinks itself. The oldest results become a first line and the call that
+        // reads them back, the oldest long inputs a JSON note naming the same call; the newest four batches are what the model is
+        // working from and stay as they were. The provider reports no prompt size, so the loop measures the history itself - the
+        // way it does for a model whose usage it has not seen yet - instead of trusting the 10 tokens the other fakes report.
         var store = new NumberedStore();
-        var tool = new SequencedDumpTool();
-        var provider = new ScriptedProvider(index => index <= 6
-            ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"call_{index}", SequencedDumpTool.Name, $"{{\"n\":{index}}}")])
-            : Says(Answered), promptTokens: 0);
+        var provider = new ScriptedProvider(index => index <= 6 ? DumpCall(index) : Says(Answered), promptTokens: 0);
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
-            Tools = [tool],
+            Tools = [new SequencedDumpTool()],
             Layers = new PromptLayers("sys", null, null),
             TurnLedger = new SeededLedger(),
             Store = store,
-            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 20_000 } },
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 36_800 } },
         });
         var root = host.CreateRoot("s1", workspace);
         var events = new List<AgentEvent>();
@@ -585,12 +590,14 @@ public sealed class ManagedContextTests : IDisposable
             events.Add(evt);
         }
 
-        var results = RequestOf(provider, 6).Messages
+        var last = RequestOf(provider, 6).Messages;
+        var results = last
             .Where(static message => message.Role == MessageRole.Tool)
             .Select(static message => Assert.IsType<ToolResultBlock>(Assert.Single(message.Content)).Content)
             .ToArray();
         Assert.Equal(6, results.Length);
         Assert.Contains(events, static evt => evt is AgentCompacted);
+        Assert.DoesNotContain(last, static message => Flat(message).Contains("earlier part of this turn", StringComparison.Ordinal));
         foreach (var index in new[] { 0, 1 })
         {
             Assert.StartsWith($"batch-{index + 1} xxx", results[index], StringComparison.Ordinal);
@@ -602,14 +609,250 @@ public sealed class ManagedContextTests : IDisposable
             Enumerable.Range(3, 4).Select(static number => SequencedDumpTool.Text(number)),
             results.Skip(2));
 
-        // The note's call is a real one: the seq it names reads the original back, byte for byte, from the store.
-        var note = results[0];
-        var from = note.IndexOf("from_seq=", StringComparison.Ordinal) + "from_seq=".Length;
-        var seq = long.Parse(note[from..note.IndexOf(',', from)], System.Globalization.CultureInfo.InvariantCulture);
-        await foreach (var stored in store.ReadAsync("s1", seq, seq, TestContext.Current.CancellationToken))
+        // A moved input is still a call with its id and name - its result answers it - and its arguments are valid JSON.
+        var calls = last.SelectMany(static message => message.Content.OfType<ToolCallBlock>()).ToArray();
+        Assert.Equal(["call_1", "call_2", "call_3", "call_4", "call_5", "call_6"], calls.Select(static call => call.Id));
+        foreach (var call in calls.Take(2))
         {
-            Assert.Equal(SequencedDumpTool.Text(1), Assert.IsType<ToolResultBlock>(Assert.Single(stored.Message.Content)).Content);
+            using var note = System.Text.Json.JsonDocument.Parse(call.ArgumentsJson);
+            Assert.Matches(
+                @"^4,0\d\d characters of input · read_history\(from_seq=\d+, to_seq=\d+\)$",
+                note.RootElement.GetProperty("moved_out_of_context").GetString());
         }
+
+        Assert.Equal("{\"n\":3}", calls[2].ArgumentsJson);
+
+        // The note's call is a real one: the seq it names reads the original back, byte for byte, from the store.
+        var stored = await ReadBackAsync(store, results[0]);
+        Assert.Equal(SequencedDumpTool.Text(1), Assert.IsType<ToolResultBlock>(Assert.Single(Assert.Single(stored).Message.Content)).Content);
+    }
+
+    [Fact]
+    public async Task A_turn_whose_newest_four_batches_are_over_the_line_keeps_two_verbatim_and_moves_its_oldest_steps_out_as_a_range()
+    {
+        // The same six batches in a window where even the newest four do not fit under the line: the oldest steps leave as a
+        // whole - their calls and results become one note naming the seq range that reads them back - and when that is still
+        // not enough, the ladder keeps two batches verbatim instead of four, and stops there because two fit. The task the
+        // user gave stays: it says what the work is for.
+        var store = new NumberedStore();
+        var provider = new ScriptedProvider(index => index <= 6 ? DumpCall(index) : Says(Answered), promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new SequencedDumpTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = store,
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 20_000 } },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot("s1", workspace), "dig through everything");
+
+        var last = RequestOf(provider, 6).Messages;
+        Assert.Single(last, static message => message.Role == MessageRole.User && Flat(message) == "dig through everything");
+        AssertKeptVerbatim(last, movedOut: [3, 4], verbatim: [5, 6]);
+        Assert.Equal(
+            ["call_3", "call_4", "call_5", "call_6"],
+            last.SelectMany(static message => message.Content.OfType<ToolCallBlock>()).Select(static call => call.Id));
+
+        // The turn collapsed twice (once per request past the fifth batch) and still carries one note: it names the whole range,
+        // and reading that range back returns both steps whole.
+        var note = Assert.Single(CollapseNotes(last));
+        Assert.StartsWith("[earlier part of this turn moved out of context · 4 tool-call and result messages · ", note, StringComparison.Ordinal);
+        Assert.Equal(
+            [SequencedDumpTool.Text(1), SequencedDumpTool.Text(2)],
+            (await ReadBackAsync(store, note)).SelectMany(static message => message.Message.Content.OfType<ToolResultBlock>()).Select(static result => result.Content));
+    }
+
+    [Fact]
+    public async Task A_reload_keeps_what_the_turn_already_collapsed_instead_of_collapsing_it_again()
+    {
+        // The same collapsing turn, cut off by a provider failure, so the next turn reloads it from the store as its open tail.
+        // The store holds every step; the reload must not bring the collapsed ones back for the next request to move out again
+        // - that would be one more compaction and one more rewrite of the request prefix for nothing.
+        var provider = new ScriptedProvider(index => index switch
+        {
+            <= 6 => DumpCall(index),
+            7 => throw new InvalidOperationException("provider down"),
+            _ => Says(Answered),
+        }, promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new SequencedDumpTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = new NumberedStore(),
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 20_000 } },
+        });
+        var root = host.CreateRoot("s1", workspace);
+
+        await RunTurnAsync(host, root, "dig through everything");
+        var next = new List<AgentEvent>();
+        await foreach (var evt in host.RunAsync(root, "go on", TestContext.Current.CancellationToken))
+        {
+            next.Add(evt);
+        }
+
+        var cutOff = RequestOf(provider, 6).Messages;
+        var continued = RequestOf(provider, 7).Messages;
+        Assert.DoesNotContain(next, static evt => evt is AgentCompacted);
+        Assert.Equal(CollapseNotes(cutOff), CollapseNotes(continued));
+        Assert.Equal(
+            ["call_3", "call_4", "call_5", "call_6"],
+            continued.SelectMany(static message => message.Content.OfType<ToolCallBlock>()).Select(static call => call.Id));
+    }
+
+    [Fact]
+    public async Task An_overflow_that_states_the_window_shrinks_the_turn_only_until_it_fits_and_holds_the_turn_to_that_window()
+    {
+        // A catalog window far too large, so nothing shrinks on its own, until the provider refuses the seventh request and says
+        // how big the window is and how big it counted the prompt. Scaled into the loop's own estimate, that window fits two of
+        // the six batches: the resend keeps the newest two verbatim - not one, which is all a refusal without numbers leaves -
+        // and every later request of the turn is held to the stated window without being refused again.
+        var provider = new ScriptedProvider(index => index switch
+        {
+            <= 6 => DumpCall(index),
+            7 => throw new ProviderException(
+                "This model's maximum context length is 130000 tokens. However, your messages resulted in 200000 tokens.",
+                retryable: false,
+                statusCode: 400),
+            8 or 9 => DumpCall(index - 1),
+            _ => Says(Answered),
+        }, promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new SequencedDumpTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = new NumberedStore(),
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 10_000_000 } },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot("s1", workspace), "dig through everything");
+
+        Assert.Equal(10, provider.Requests.Count);
+        AssertKeptVerbatim(RequestOf(provider, 6).Messages, movedOut: [], verbatim: [1, 2, 3, 4, 5, 6]);
+        AssertKeptVerbatim(RequestOf(provider, 7).Messages, movedOut: [3, 4], verbatim: [5, 6]);
+        AssertKeptVerbatim(RequestOf(provider, 8).Messages, movedOut: [4, 5], verbatim: [6, 7]);
+    }
+
+    [Fact]
+    public async Task An_overflow_that_states_no_window_leaves_only_the_newest_batch_verbatim()
+    {
+        // The refusal names no numbers, so how far over the request was is unknown and the estimate is exactly what proved wrong:
+        // the one resend goes out with everything the ladder can move moved - six steps, reported to the card as one compaction.
+        var provider = new ScriptedProvider(index => index switch
+        {
+            <= 6 => DumpCall(index),
+            7 => throw new ProviderException("prompt is too long", retryable: false, statusCode: 413),
+            _ => Says(Answered),
+        }, promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new SequencedDumpTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = new NumberedStore(),
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 10_000_000 } },
+        });
+
+        var events = await RunTurnEventsAsync(host, host.CreateRoot("s1", workspace), "dig through everything");
+
+        Assert.Equal(8, provider.Requests.Count);
+        Assert.Single(events.OfType<AgentCompacted>());
+        AssertKeptVerbatim(RequestOf(provider, 7).Messages, movedOut: [], verbatim: [6]);
+        Assert.StartsWith(
+            "[earlier part of this turn moved out of context · 10 tool-call and result messages · ",
+            Assert.Single(CollapseNotes(RequestOf(provider, 7).Messages)),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stated_window_smaller_than_the_output_reserve_leaves_the_catalog_budget_in_force()
+    {
+        // The refusal states a window the request's own output cap does not fit in. No budget can be computed from it, and taking
+        // it anyway would switch automatic folding and the context gauge off for the rest of the instance's life: the catalog's
+        // window stands, and the resend shrinks as far as it goes, the way it does for a refusal without numbers.
+        var provider = new ScriptedProvider(index => index switch
+        {
+            <= 2 => DumpCall(index),
+            3 => throw new ProviderException(
+                "This model's maximum context length is 50000 tokens. However, your messages resulted in 60000 tokens.",
+                retryable: false,
+                statusCode: 400),
+            _ => Says(Answered),
+        }, promptTokens: 0);
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new SequencedDumpTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = new SeededLedger(),
+            Store = new NumberedStore(),
+            Options = new AgentOptions
+            {
+                Compaction = new CompactionPolicy { ContextWindow = _ => 10_000_000, WireMaxOutputTokens = _ => 64_000 },
+            },
+        });
+
+        var events = await RunTurnEventsAsync(host, host.CreateRoot("s1", workspace), "dig through everything");
+
+        Assert.Equal(4, provider.Requests.Count);
+        AssertKeptVerbatim(RequestOf(provider, 3).Messages, movedOut: [], verbatim: [2]);
+        Assert.Equal(10_000_000 - 64_000, events.OfType<AgentContextMeasured>().Last().UsableTokens);
+    }
+
+    private static async Task<List<AgentEvent>> RunTurnEventsAsync(AgentHost host, AgentInstance root, string task)
+    {
+        var events = new List<AgentEvent>();
+        await foreach (var evt in host.RunAsync(root, task, CancellationToken.None))
+        {
+            events.Add(evt);
+        }
+
+        return events;
+    }
+
+    /// <summary>
+    /// The tool results a request still carries, oldest first: <paramref name="movedOut"/> as notes that name their batch and
+    /// how to read it back, then <paramref name="verbatim"/> whole. Batches before both are in the collapse note, not here.
+    /// </summary>
+    private static void AssertKeptVerbatim(IReadOnlyList<ChatMessage> request, int[] movedOut, int[] verbatim)
+    {
+        var results = request
+            .Where(static message => message.Role == MessageRole.Tool)
+            .Select(static message => Assert.IsType<ToolResultBlock>(Assert.Single(message.Content)).Content)
+            .ToArray();
+        Assert.Equal(movedOut.Length + verbatim.Length, results.Length);
+        for (var index = 0; index < movedOut.Length; index++)
+        {
+            Assert.StartsWith($"batch-{movedOut[index]} xxx", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history(from_seq=", results[index], StringComparison.Ordinal);
+        }
+
+        Assert.Equal(verbatim.Select(static number => SequencedDumpTool.Text(number)), results.Skip(movedOut.Length));
+    }
+
+    private static string[] CollapseNotes(IEnumerable<ChatMessage> messages) =>
+        [.. messages.Select(Flat).Where(static text => text.StartsWith("[earlier part of this turn moved out of context · ", StringComparison.Ordinal))];
+
+    /// <summary>The stored messages the first <c>read_history(from_seq=A, to_seq=B)</c> in <paramref name="note"/> names.</summary>
+    private static async Task<List<StoredMessage>> ReadBackAsync(NumberedStore store, string note)
+    {
+        var from = note.IndexOf("from_seq=", StringComparison.Ordinal) + "from_seq=".Length;
+        var to = note.IndexOf("to_seq=", from, StringComparison.Ordinal) + "to_seq=".Length;
+        var fromSeq = long.Parse(note[from..note.IndexOf(',', from)], System.Globalization.CultureInfo.InvariantCulture);
+        var toSeq = long.Parse(note[to..note.IndexOf(')', to)], System.Globalization.CultureInfo.InvariantCulture);
+        var read = new List<StoredMessage>();
+        await foreach (var stored in store.ReadAsync("s1", fromSeq, toSeq, TestContext.Current.CancellationToken))
+        {
+            read.Add(stored);
+        }
+
+        return read;
     }
 
     [Fact]
@@ -702,6 +945,50 @@ public sealed class ManagedContextTests : IDisposable
         var sent = RequestOf(provider, 0).Messages;
         Assert.DoesNotContain(sent, message => message.Content.OfType<ToolCallBlock>().Any(call => call.Id == "orphan"));
         Assert.Contains(sent, message => Flat(message) == "crashed task");
+    }
+
+    /// <summary>
+    /// A turn the harness cut off (here: the provider failed mid-work) is continued, not restarted: the next turn reads
+    /// its tool results, not just the file list its entry would carry - a model that only sees the entry redoes the work. Once a
+    /// later turn ends on its own, the cut-off turn closes into an entry like any other and its raw traffic leaves the request.
+    /// </summary>
+    [Fact]
+    public async Task A_cut_off_turn_is_continued_with_its_tool_results_and_closes_into_an_entry_after_the_next_finished_turn()
+    {
+        var ledger = new SeededLedger();
+        var provider = new ScriptedProvider(index => index switch
+        {
+            <= 2 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{index}", "read", $$"""{"path":"src/F{{index}}.cs"}""")]),
+            3 => throw new InvalidOperationException("provider down"),
+            _ => Says(Answered),
+        });
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = new NumberedStore(),
+        });
+        var root = host.CreateRoot("s1", workspace);
+
+        await RunTurnAsync(host, root, "first turn");
+        await RunTurnAsync(host, root, "continue");
+        await RunTurnAsync(host, root, "third turn");
+
+        Assert.Equal(TurnLedgerStatus.Failed, ledger.Rows[0].Status);
+        var continued = RequestOf(provider, 3).Messages;
+        Assert.Equal(
+            ["c1", "c2"],
+            continued.SelectMany(static message => message.Content.OfType<ToolResultBlock>()).Select(static result => result.CallId));
+        Assert.Single(continued, message => message.Role == MessageRole.User && Flat(message) == "first turn");
+
+        var after = RequestOf(provider, 4).Messages;
+        Assert.All(
+            after.SelectMany(static message => message.Content.OfType<ToolResultBlock>()),
+            result => Assert.StartsWith("ev-", result.CallId, StringComparison.Ordinal));
+        Assert.Single(after, message => message.Role == MessageRole.User && Flat(message) == "first turn");
+        Assert.DoesNotContain(after, message => FlatWithBlocks(message).Contains("tool says hi", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -21,10 +21,14 @@ Decide once per piece of new work, by what the work changes rather than by how t
 | Product behavior: a feature, a behavior change, a bug, an output or UI difference, however small | `brainstorming` |
 | The tests themselves: hardening a critical module's tests, pinning behavior through an important refactor, or hardening test quality in an audit, one-off or on a schedule | `hardening-tests` |
 | Handing finished work to review as a pull request, or tending a pull request that already exists (CI, review comments, a base that moved) | `shipping-a-pr` |
+| Only a proposal for a product change: a plan, a design or the options, for the user to decide before anything is built | `brainstorming`, stopping once the design is accepted |
 | Nothing user-visible changes: a question, an explanation, a read-only investigation, a typo, a prose-only doc edit, a rename that keeps every behavior | no route |
 
 How to read that table:
 
+- A proposal is not a read-only investigation even though it builds nothing: its open choices are the user's, so
+  they are asked before the proposal is written, not listed at its end. An investigation reports what is; a proposal
+  decides what will be.
 - "Small" is not a route. A one-line condition, a default, a user-facing string, a validation rule and a log line
   the user reads are all product behavior.
 - A design or an acceptance criterion the request already states does not move the work out of `brainstorming`;

@@ -99,8 +99,9 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes their calls into the
     /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
     /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back. A session the user drives
-    /// (<paramref name="userSession"/>) also keeps <c>ask_user</c> and <c>todo</c>: the user is there to answer, and the
-    /// checklist is how the work is shown to them.</para>
+    /// (<paramref name="userSession"/>) also keeps <c>ask_user</c>, <c>todo</c> and <c>set_title</c>: the user is there to
+    /// answer, the checklist is how the work is shown to them, and the tab is a conversation of its own that the model may
+    /// name.</para>
     /// </summary>
     public ToolRegistry Select(
         IReadOnlyList<string>? toolNames,
@@ -202,8 +203,11 @@ public sealed class ToolRegistry : IToolRegistry
     /// <summary>The retrieval tools the loop names in its own notes; every allow-list keeps them (read-only, bounded).</summary>
     public static IReadOnlyList<string> HarnessRetrievalTools { get; } = [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name];
 
-    /// <summary>What a session the user drives keeps on top of its kind's allow-list.</summary>
-    private static readonly string[] UserSessionTools = [AskUserTool.Name, TodoTool.Name];
+    /// <summary>
+    /// What a session the user drives keeps on top of its kind's allow-list: a kind's whitelist is about its work in a
+    /// sub-agent row, not about a conversation the user opened, typed into and sees as a tab.
+    /// </summary>
+    private static readonly string[] UserSessionTools = [AskUserTool.Name, TodoTool.Name, SetTitleTool.Name];
 
     private static bool IsExtensionTool(string name) =>
         name is ExtensionToolNames.List or ExtensionToolNames.Create or ExtensionToolNames.Update

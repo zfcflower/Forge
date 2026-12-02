@@ -1794,9 +1794,6 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                     Progress = run.IsCode ? run.Context.Progress : null,
                     InnerCalls = null,
 
-                    // What an inner call returns goes to the script, not to the conversation: the turn's inline budget
-                    // (inherited from the run_code call) must not shrink a read the script is about to filter down.
-                    InlineBudgetChars = run.IsCode ? null : run.Context.InlineBudgetChars,
                     OutOfWorkspaceAllowed = scope == ToolCallScope.OutsideWorkspace,
 
                     // A script's whole-file write is checked like a direct one, against the run's ledger: the agent's reads,

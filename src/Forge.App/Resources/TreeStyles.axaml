@@ -29,17 +29,16 @@
     <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
   </Style>
 
-  <!-- The one background a project-tree row ever wears is the user's pick. The session or agent the shell happens to be
-       showing says so with its filled icon instead of a second background: two highlights in the same brush read as two
-       selections, and the row the user did not pick then looks stuck. (The changed-files tree paints its
-       `active-row` with the rule below instead — there the mark is "the file the editor has open", not a second pick.) -->
+  <!-- A project-tree row's one background is the session the main region shows (`active-row` below): a tab switch has to
+       move that highlight, so the selection alone cannot be it - it would stay on the row the user clicked last. The view
+       moves the list's selection onto the active row (`ProjectTree.ActiveRowChanged`), which is why both rules agree there;
+       an agent row's ListBox selection paints nothing (its mark is the filled icon). -->
   <Style Selector="ListBoxItem:selected Border.tree-row-content">
     <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>
 
-  <!-- The changed-files tree's "this file is the one open in the editor": its rows hide the pointer press inside
-       `Button.tree-row-hit`, so a click never produces a ListBox selection there and this is the background the list
-       normally wears. The project tree does not bind this class. -->
+  <!-- "This is the row the session on screen names": the project tree binds it from `IsActiveSession`, and the changed-files
+       tree from its open file - in both places it is the one background the tree wears. -->
   <Style Selector="Border.tree-row-content.active-row">
     <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>

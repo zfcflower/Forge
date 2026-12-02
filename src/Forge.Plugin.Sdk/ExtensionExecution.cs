@@ -104,8 +104,6 @@ public sealed partial record CodeExecutionOptions
     public int MaxResultChars { get; init; } = 1_000_000;
     [Key(3)]
     public int MaxInnerResultChars { get; init; } = 20_000;
-    [Key(4)]
-    public int MaxLogChars { get; init; } = 4_000;
     [Key(5)]
     public int MaxDiagnosticChars { get; init; } = 4_000;
     [Key(6)]

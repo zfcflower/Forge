@@ -28,6 +28,11 @@
       <Setter Property="MinWidth" Value="22" />
       <Setter Property="MinHeight" Value="22" />
     </Style>
+    <!-- The tree's one background is the session the main region shows (`active-row` above); a sub-agent row's mark is its
+         filled icon, so selecting it must not paint a second, competing background on a row that is not a session. -->
+    <Style Selector="ListBoxItem:selected Border.tree-row-content.agent-row">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
   </UserControl.Styles>
 
   <UserControl.Resources>
@@ -64,6 +69,8 @@
             <Border Grid.Column="1"
                     Classes="tree-row-content"
                     Classes.heading-row="{Binding IsHeadingRow}"
+                    Classes.agent-row="{Binding IsAgent}"
+                    Classes.active-row="{Binding IsActiveSession}"
                     Classes.recycled="{Binding IsRecycled}">
               <!-- No shared ContextMenu: each row's menu is generated when it opens (lifecycle 5.4 rule 1), from the row's
                    snapshot only, by the view's context-request handler. -->

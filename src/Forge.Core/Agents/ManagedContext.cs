@@ -231,8 +231,10 @@ internal static class ManagedContext
     {
         ArgumentNullException.ThrowIfNull(rows);
         long last = 0;
-        foreach (var row in rows)
+        var closed = ClosedCount(rows);
+        for (var index = 0; index < closed; index++)
         {
+            var row = rows[index];
             if (row.Status != TurnLedgerStatus.Pending && row.ToSeq > last)
             {
                 last = row.ToSeq;
@@ -240,6 +242,83 @@ internal static class ManagedContext
         }
 
         return last;
+    }
+
+    /// <summary>
+    /// How many of <paramref name="rows"/> (oldest first) the view renders or folds as entries. The rest is the open tail: the
+    /// turn in flight, and the one turn right before it when the harness cut that one off (cancelled, failed, or an old row's limit) instead
+    /// of it ending on its own. The open tail's raw exchange is carried verbatim, so the turn that continues a cut-off one
+    /// still holds every tool result it produced - an entry keeps only the file list, and a model reading only that redoes
+    /// the work. One cut-off turn at most: a run of them (a task the user keeps stopping and resuming) closes into entries
+    /// behind the newest, so what is carried stays one turn's worth. A stalled turn is closed - the harness ended it as going
+    /// nowhere, and its raw exchange is the searches that found nothing.
+    /// </summary>
+    public static int ClosedCount(IReadOnlyList<TurnLedgerEntry> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var count = rows.Count;
+        if (count > 0 && rows[count - 1].Status == TurnLedgerStatus.Pending)
+        {
+            count--;
+        }
+
+        if (count > 0 && rows[count - 1].Status is TurnLedgerStatus.Cancelled or TurnLedgerStatus.Failed or TurnLedgerStatus.Limit)
+        {
+            count--;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// <paramref name="messages"/> without a tool call that has no result right after it and without a result that follows no
+    /// call - the shapes a turn interrupted between persisting its call and its results leaves in the store, and two shapes no
+    /// provider accepts.
+    /// </summary>
+    public static List<AgentMessage> Paired(IReadOnlyList<AgentMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        var paired = new List<AgentMessage>(messages.Count);
+        for (var index = 0; index < messages.Count; index++)
+        {
+            var message = messages[index].Message;
+            if (message.Role == MessageRole.Tool)
+            {
+                if (paired.Count > 0 && CallsTools(paired[^1].Message))
+                {
+                    paired.Add(messages[index]);
+                }
+
+                continue;
+            }
+
+            if (CallsTools(message) && (index + 1 >= messages.Count || messages[index + 1].Message.Role != MessageRole.Tool))
+            {
+                continue;
+            }
+
+            paired.Add(messages[index]);
+        }
+
+        return paired;
+    }
+
+    private static bool CallsTools(ChatMessage message)
+    {
+        if (message.Role != MessageRole.Assistant)
+        {
+            return false;
+        }
+
+        foreach (var block in message.Content)
+        {
+            if (block is ToolCallBlock)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -277,13 +356,15 @@ internal static class ManagedContext
             return [];
         }
 
-        // A pending row is the turn in flight: it has no answer to render, and its own exchange is what the request
-        // already carries after this view. Rendering it would put the turn into its own history - as an empty entry, on
-        // the stable-boundary breakpoint, with a `seq: n-0` pin - so it is skipped here by construction.
+        // The open tail (see ClosedCount) is not rendered: the turn in flight has no answer yet, and both it and a cut-off turn
+        // before it are carried as their raw exchange after this view. Rendering either would put the same turn into the
+        // request twice. A pending row inside the closed part is a turn a crash left unsettled; it has nothing to render.
         List<TurnLedgerEntry>? folded = null;
-        var messages = new List<ChatMessage>((rows.Count * 2) + 2);
-        foreach (var row in rows)
+        var closed = ClosedCount(rows);
+        var messages = new List<ChatMessage>((closed * 4) + 1);
+        for (var index = 0; index < closed; index++)
         {
+            var row = rows[index];
             if (row.Folded && row.Status != TurnLedgerStatus.Pending)
             {
                 (folded ??= []).Add(row);
@@ -295,8 +376,9 @@ internal static class ManagedContext
             messages.Add(ChatMessage.User(RenderFold(folded)));
         }
 
-        foreach (var row in rows)
+        for (var index = 0; index < closed; index++)
         {
+            var row = rows[index];
             if (!row.Folded && row.Status != TurnLedgerStatus.Pending)
             {
                 messages.Add(ChatMessage.User(RenderTask(row)));

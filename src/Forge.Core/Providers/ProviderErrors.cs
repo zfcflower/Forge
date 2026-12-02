@@ -1,11 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
 using Forge.Abstractions;
 
 namespace Forge.Core.Providers;
 
 /// <summary>Status/retry classification shared by the built-in providers.</summary>
-public static class ProviderErrors
+public static partial class ProviderErrors
 {
     /// <summary>Key under which a provider records the server's Retry-After delay on <see cref="ProviderException.Data"/>.</summary>
     public const string RetryAfterKey = "Forge.RetryAfter";
@@ -86,6 +87,65 @@ public static class ProviderErrors
 
         return false;
     }
+
+    /// <summary>
+    /// The window a context-overflow refusal states, and the size it counted the refused prompt at (0 when it does not say) -
+    /// OpenAI-compatible servers write <c>maximum context length is L tokens ... (P in the messages ...)</c> or <c>resulted in
+    /// P tokens</c>, Anthropic <c>prompt is too long: P tokens &gt; L maximum</c> - with or without thousands separators, which
+    /// read as one number, never as the digits before the first comma. False when the text names no window: the
+    /// phrases <see cref="IsContextOverflow"/> matches do not all carry numbers.
+    /// </summary>
+    internal static bool TryReadContextLimit(Exception? exception, out int limit, out int prompt)
+    {
+        limit = 0;
+        prompt = 0;
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is not ProviderException provider)
+            {
+                continue;
+            }
+
+            var text = MatchText(provider);
+            if (Number(LimitRegex().Match(text)) is not { } stated)
+            {
+                return false;
+            }
+
+            limit = stated;
+            prompt = Number(MessagesRegex().Match(text)) ?? Number(PromptRegex().Match(text)) ?? 0;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int? Number(Match match)
+    {
+        // Group 0 is the whole match; the alternation's one matched number is the group that succeeded.
+        for (var index = 1; index < match.Groups.Count; index++)
+        {
+            var group = match.Groups[index];
+            if (group.Success
+                && int.TryParse(group.ValueSpan, System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out var value)
+                && value > 0)
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex(@"maximum context length is (\d{1,3}(?:,\d{3})+|\d+)|(\d{1,3}(?:,\d{3})+|\d+) maximum", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LimitRegex();
+
+    /// <summary>The prompt's own share when a server splits what was requested into messages and completion.</summary>
+    [GeneratedRegex(@"(\d{1,3}(?:,\d{3})+|\d+) in the messages", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MessagesRegex();
+
+    [GeneratedRegex(@"prompt is too long: (\d{1,3}(?:,\d{3})+|\d+)|resulted in (\d{1,3}(?:,\d{3})+|\d+)|requested (\d{1,3}(?:,\d{3})+|\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PromptRegex();
 
     internal static ProviderException FromStatus(
         string providerId,

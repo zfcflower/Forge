@@ -3,7 +3,7 @@ name: brainstorming
 workflow: true
 description: >-
   Use after choosing-a-workflow routes a product behavior change here: a feature, a behavior change or a bug,
-  however small. It interviews in rounds (product first, then design), records the answers in a temporary task
+  however small, or only the proposal for one. It interviews in rounds (product first, then design), records the answers in a temporary task
   spec, plans with the todo tool, and implements in reviewed steps. Do not use it for a question, a read-only
   look, a typo or a prose-only edit, or for handing finished work to a pull request (shipping-a-pr).
 ---
@@ -23,6 +23,10 @@ the design is agreed before a source file is touched, so it does not have to be 
 6. Move what lasts into the owning spec, delete the task spec, then take the `shipping-a-pr` route.
 
 Steps 1-3 are this skill. Steps 4-5 belong to the `todos` skill. Step 6 closes this one.
+
+When the request is only the proposal (a plan, a design, the options), step 3 is the end: the accepted design,
+written where the user asked for it, is the deliverable, and steps 4-6 wait for a request to build it. The rounds
+still come first - a proposal finished on open choices and listing them at the end is a late question.
 
 ## Phase 1: the product
 

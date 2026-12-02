@@ -7,8 +7,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Two things a command's answer must not do: repeat the same warning a hundred times (MSBuild's locked-file retry does),
-/// or start a build that cannot finish because its own output is open. Both are pinned here end to end through the tool.
+/// What a command's answer must not do: repeat the same warning a hundred times (MSBuild's locked-file retry does), start
+/// a build that cannot finish because its own output is open, fail a line only the shell can start, or run a command twice.
+/// All are pinned here end to end through the tool.
 /// </summary>
 public sealed class BashOutputTests : IDisposable
 {
@@ -16,14 +17,15 @@ public sealed class BashOutputTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(workspace);
 
-    private sealed class RecordingRunner(ProcessResult result) : IProcessRunner
+    /// <summary>Answers the n-th start with the n-th result (the last one repeats).</summary>
+    private sealed class RecordingRunner(ProcessResult[] results) : IProcessRunner
     {
         public List<ProcessRequest> Requests { get; } = [];
 
         public Task<ProcessResult> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.FromResult(result);
+            return Task.FromResult(results[Math.Min(Requests.Count, results.Length) - 1]);
         }
     }
 
@@ -33,9 +35,13 @@ public sealed class BashOutputTests : IDisposable
     private static ProcessResult Result(string stdout) =>
         new(0, stdout, string.Empty, stdout.Length, 0, false, false, ProcessEndReason.Exited, TimeSpan.FromMilliseconds(5));
 
-    private async Task<(ToolResult Result, RecordingRunner Runner)> RunAsync(string command, ProcessResult result)
+    private static ProcessResult NotStarted(string program) =>
+        new(ProcessRunner.StartFailedExitCode, string.Empty, $"Could not start '{program}': not found", 0, 0, false, false,
+            ProcessEndReason.NotStarted, TimeSpan.Zero);
+
+    private async Task<(ToolResult Result, RecordingRunner Runner)> RunAsync(string command, params ProcessResult[] results)
     {
-        var runner = new RecordingRunner(result);
+        var runner = new RecordingRunner(results);
         var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
         var context = new ToolContext("session", workspace);
         return (await bash.InvokeAsync(Call(command), context, CancellationToken.None), runner);
@@ -105,5 +111,34 @@ public sealed class BashOutputTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
+    }
+
+    [Fact]
+    public async Task A_bare_word_the_system_cannot_start_runs_once_more_through_the_shell()
+    {
+        // `true`, `echo` and `dir` are shell builtins on Windows and `npm` is a .cmd shim: direct mode cannot start them.
+        var shell = ShellResolver.Resolve(ToolOptions.Default.ShellPath);
+
+        var (result, runner) = await RunAsync("true", NotStarted("true"), Result("ok\n"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(2, runner.Requests.Count);
+        Assert.Equal("true", runner.Requests[0].FileName);
+        Assert.Equal(shell.FileName, runner.Requests[1].FileName);
+        Assert.Equal(shell.ArgumentsForScript("true"), runner.Requests[1].Arguments);
+        Assert.Contains($"mode: script ({shell.DialectName})\n", result.Content);
+    }
+
+    [Fact]
+    public async Task A_direct_command_that_exited_with_minus_one_is_reported_and_never_run_again()
+    {
+        var exited = new ProcessResult(-1, "half done\n", string.Empty, 10, 0, false, false, ProcessEndReason.Exited, TimeSpan.Zero);
+
+        var (result, runner) = await RunAsync("dotnet tool run migrate", exited);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.Contains("exit: -1", result.Content);
+        Assert.Contains("half done", result.Content);
     }
 }

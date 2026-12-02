@@ -30,6 +30,7 @@ public partial class App : Application
 
     public override void Initialize()
     {
+        Views.ToolTipText.Install();
         Views.TrimmedTextToolTip.Install();
         Views.NumberField.Install();
         Views.ToolTipPlacement.Install();

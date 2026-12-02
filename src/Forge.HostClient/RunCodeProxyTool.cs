@@ -235,7 +235,6 @@ internal static class RunCodeToolSurface
         hash.Add(maxTimeout);
         hash.Add(execution.MaxConcurrentToolCalls);
         hash.Add(execution.MaxInnerResultChars);
-        hash.Add(execution.MaxLogChars);
         return hash.ToHashCode();
     }
 
@@ -307,7 +306,7 @@ internal static class RunCodeDescription
         ("""await Tools.Call("tool_name", new { arg = 1 })""", "tool result text; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("tool_name", new { arg = 1 })""", "result deserialized from JSON into T"),
         ("""await Tools.CallJson("tool_name", "{\"arg\":1}")""", "same as Call, for hand-written JSON"),
-        ("""await Edit(path, oldText, newText)""", "built-in tools as one-line calls, the tool's own text back: Read(path, offset?, limit?, pattern?), Edit(path, oldText, newText, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?), Grep(pattern, path?, glob?, filesOnly?, regex?, limit?, totalChars?, context?), Sh(command, timeoutSeconds?), WebFetch(url), WebSearch(query); each throws unless Tools.List() names its tool"),
+        ("""await Edit(path, oldText, newText)""", "built-in tools as one-line calls, the tool's own text back: Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?), Edit(path, oldText, newText, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?), Sh(command, timeoutSeconds?), WebFetch(url), WebSearch(query); each throws unless Tools.List() names its tool"),
         ("Tools.List()", "names of the tools this script may call"),
         ("""Tools.Describe("tool_name")""", "one tool's side effect, description and argument schema"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -352,7 +351,9 @@ internal static class RunCodeDescription
             .Append("the shell equivalents still run. Reading commands joined only by | (no redirection, glob or ~) ask nothing; ")
             .Append("other commands ask only for a path outside the workspace (the network never asks); non-trivial ")
             .Append("commands run one at a time per workspace.\n");
-        text.Append("  - Tools.Describe takes the tool's name (grep), not the call's (Grep).\n\n");
+        text.Append("  - Read and Grep take their tool's arguments in the schema's order, camelCase (max_chars -> maxChars); ")
+            .Append("Read's paths only through Tools.Call(\"read\", ...).\n");
+        text.Append("  - Tools.Describe takes the tool's name (grep), not the call's (Grep), and returns a string (no await).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {
@@ -371,10 +372,8 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" inner calls in flight; inner results are cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (logs at ")
-            .Append(execution.MaxLogChars.ToString(CultureInfo.InvariantCulture))
-            .Append("); a long returned result is kept whole as an artifact and you see its head and tail (read_artifact ")
-            .Append("for the rest).\n");
+            .Append(" chars; a long result - Log output included - is kept whole as an artifact and you see its head and ")
+            .Append("tail (read_artifact for the rest), so one script can gather everything the next step needs.\n");
         text.Append("Each script runs in its own process with an exclusive slot: a run that exceeds its budget is terminated ")
             .Append("with that process, and the main program never runs script code itself. The script needs no approval of its ")
             .Append("own: it cannot touch files, the network or other processes, so every effect it has goes through the tools it ")
@@ -387,7 +386,7 @@ internal static class RunCodeDescription
             .Append("called back into while it is already on the call chain.\n\n");
 
         text.Append("Callable tools: this description does not list them, because the set changes between requests. Call Tools.List() for the names available in this run, and Tools.Describe(\"name\") for one tool's description and argument schema.\n");
-        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: git_diff, pr_create and the other git and pull-request write tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
+        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: read_artifact, read_history, read_context, search_history, ask_user, todo, skill, spawn_agent and the spec tools (call those directly), git_diff, pr_create and the other git and pull-request write tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
         return text.ToString();
     }
 
@@ -415,7 +414,7 @@ internal static class RunCodeProxyOptionsExtensions
     internal static CodeExecutionOptions Clamped(this CodeExecutionOptions execution)
     {
         if (execution.MaxConcurrentToolCalls > 0 && execution.MaxScriptChars > 0 && execution.MaxResultChars > 0
-            && execution.MaxInnerResultChars > 0 && execution.MaxLogChars > 0 && execution.MaxDiagnosticChars > 0
+            && execution.MaxInnerResultChars > 0 && execution.MaxDiagnosticChars > 0
             && execution.MaxDiagnosticCount > 0 && execution.CompilationCacheCapacity >= 0)
         {
             return execution;
@@ -427,7 +426,6 @@ internal static class RunCodeProxyOptionsExtensions
             MaxScriptChars = Math.Max(1, execution.MaxScriptChars),
             MaxResultChars = Math.Max(1, execution.MaxResultChars),
             MaxInnerResultChars = Math.Max(1, execution.MaxInnerResultChars),
-            MaxLogChars = Math.Max(1, execution.MaxLogChars),
             MaxDiagnosticChars = Math.Max(1, execution.MaxDiagnosticChars),
             MaxDiagnosticCount = Math.Max(1, execution.MaxDiagnosticCount),
             CompilationCacheCapacity = Math.Max(0, execution.CompilationCacheCapacity),
@@ -463,7 +461,6 @@ internal static class RunCodeProxyOptionsExtensions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(execution.MaxScriptChars, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(execution.MaxResultChars, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(execution.MaxInnerResultChars, 0);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(execution.MaxLogChars, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(execution.MaxDiagnosticChars, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(execution.MaxDiagnosticCount, 0);
         ArgumentOutOfRangeException.ThrowIfLessThan(execution.CompilationCacheCapacity, 0);

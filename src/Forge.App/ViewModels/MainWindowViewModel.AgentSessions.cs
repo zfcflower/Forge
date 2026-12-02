@@ -359,10 +359,6 @@ internal sealed partial class MainWindowViewModel
             // An agent session is a session like any other: its chip comes back where the user left it, and a pick made there
             // is remembered even when no turn follows it.
             sessionComposer: composerSelections,
-            // The tab's label carries the root's name as a prefix, and the launch only carries a snapshot of it: a root renamed
-            // after this tab was opened has its own tab (when it has one) answer with the title it holds now. Read the root
-            // off the view, not off this closure: a promotion re-homes the tab under another root (RehomeTo).
-            rootTitle: () => created is { } view ? CurrentRootTitle(view.AgentSessionRoot?.Id ?? root.Id) : null,
             saveAsInstruction: OpenPromptFromMessage)
         {
             // A read-only child has no runtime to ask for its own children: the transcript replays them from the store.
@@ -526,11 +522,6 @@ internal sealed partial class MainWindowViewModel
 
         session.Rename(title);
     }
-
-    /// <summary>The root's title as it stands now: the root's own tab, when it is open. Null when there is none, and the tab then
-    /// keeps the title its launch carried.</summary>
-    private string? CurrentRootTitle(string rootSessionId) =>
-        sessions.TryGetValue(rootSessionId, out var root) ? root.Info.Title : null;
 
     private void ActivateAgentSessionTab(string sessionId)
     {
@@ -745,11 +736,23 @@ internal sealed partial class MainWindowViewModel
 
     private void OnAgentSessionTitleChanged(object? sender, EventArgs e)
     {
-        if (sender is SessionWorkspaceViewModel session
-            && agentViews.TryGetValue(session, out var tab)
+        if (sender is not SessionWorkspaceViewModel session)
+        {
+            return;
+        }
+
+        if (agentViews.TryGetValue(session, out var tab)
             && !string.Equals(tab.Title, session.TabTitle, StringComparison.Ordinal))
         {
             tab.Title = session.TabTitle;
+        }
+
+        if (session.AgentChildSessionId is { Length: > 0 } childId)
+        {
+            // The row carries the child's own name. A name the model wrote goes straight to the store, so the row follows here
+            // instead of waiting for the next full tree read.
+            GeneralChats.RenameSession(childId, session.AgentSessionName);
+            Projects.RenameSession(childId, session.AgentSessionName);
         }
     }
 

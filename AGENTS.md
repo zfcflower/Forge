@@ -153,12 +153,12 @@ dotnet run --project src/Forge.App
 
 ## 7. Skills 使用
 
-- 第三方开发技能统一存放于 `.github/skills/`，仅约束开发实践，不参与构建或产品发布。
+- 第三方开发技能统一存放于 `.github/skills/`，仅约束开发实践，不参与构建或产品发布；FORGE 不把它们发现为技能，按本节点名的路径读取。
 - 实现、测试、构建排错或性能工作前，读取对应 Skill。
 - 测试执行必须遵循 `.github/skills/run-tests/SKILL.md`；新增或修改测试前先按 `.github/skills/test-anti-patterns/SKILL.md` 自审。
-- 涉及 UI 或 Avalonia 控件行为的测试使用 `.github/skills/avalonia-testing/SKILL.md`（headless 宿主）。
+- 涉及 UI 或 Avalonia 控件行为的测试使用 Avalonia.Headless 宿主（`tests/Forge.App.Tests` 的 `SharedUi`）。
 - 涉及性能或内存分配时，同时遵循 `.github/skills/blazing-fast-dotnet/SKILL.md`。
-- Avalonia 开发使用 `.github/skills/avalonia-*` 对应技能；实施前必须确认项目实际使用的 Avalonia 版本，不得自行猜测版本。
+- Avalonia 开发实施前必须确认项目实际使用的 Avalonia 版本，不得自行猜测版本。
 
 ## 8. 最终验收
 

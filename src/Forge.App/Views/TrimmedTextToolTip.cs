@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
 using Avalonia.Media;
 
 namespace Forge.App.Views;
@@ -9,10 +8,10 @@ namespace Forge.App.Views;
 /// Gives every trimmed <see cref="TextBlock"/> a tooltip with its full text: a text that fits shows none, one cut to an
 /// ellipsis by a narrow column shows the whole of it on hover. Only tooltips this helper set are touched, so a text with
 /// a tooltip of its own keeps it.
-/// <para>The tip's content is a <see cref="TextBlock"/> this helper owns (<see cref="ToolTipText"/>), not a plain string:
-/// Avalonia hands a tooltip that hangs on a <see cref="TextBlock"/> its owner's text layout, so the trimmed one-line owner
-/// forced <c>MaxLines=1</c> and an ellipsis onto the tip itself and the reader only ever saw the beginning. The opening
-/// handler puts those two back — a string tip's presenter builds its own text, which nothing here can reach.</para>
+/// <para>The content is a block this helper owns and rewrites (<see cref="ToolTipText.Wrap(string?, out TextBlock)"/>), not
+/// a plain string: <see cref="ToolTipText"/> dresses every tip as it loads, and the block is what this helper keeps current
+/// while the pointer rests on the text. The tip still has to hang on the trimmed text - there is nowhere else to put it -
+/// so the opening handler undoing the owner's one-line layout is what makes the whole text readable.</para>
 /// </summary>
 internal static class TrimmedTextToolTip
 {
@@ -75,7 +74,6 @@ internal static class TrimmedTextToolTip
             {
                 ToolTip.SetTip(text, ToolTipText.Wrap(text.Text, out content));
                 text.SetValue(TipContentProperty, content);
-                text.AddHandler(ToolTip.ToolTipOpeningEvent, OnTipOpening);
             }
 
             text.SetValue(OwnsTipProperty, true);
@@ -85,16 +83,6 @@ internal static class TrimmedTextToolTip
             text.ClearValue(ToolTip.TipProperty);
             text.ClearValue(OwnsTipProperty);
             text.SetValue(TipContentProperty, null);
-        }
-    }
-
-    /// <summary>Undoes the owner's one-line layout that the tooltip service copied onto the tip's own text.</summary>
-    private static void OnTipOpening(object? sender, CancelRoutedEventArgs e)
-    {
-        if (sender is TextBlock text && text.GetValue(TipContentProperty) is { } content)
-        {
-            content.SetValue(TextBlock.MaxLinesProperty, 0);
-            content.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.None);
         }
     }
 }

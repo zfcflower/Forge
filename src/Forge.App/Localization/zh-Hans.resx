@@ -1321,10 +1321,10 @@
     <value>回合内触发线（可用窗口的 %）</value>
   </data>
   <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>一轮还没结束、工具调用仍在进行时，只有上下文超过这个线才中途压缩。默认 95：让当前回合把原文收齐，只在快撞窗口时才动。调高=中途压缩更少、更可能靠一次被拒的请求兜底。</value>
+    <value>一轮还在进行时，上下文超过这个线就收缩本轮：先把旧的长工具结果和长调用参数移出，仍不够再把最早的若干步整体移出（都能用 read_history 取回）。一轮没有请求数上限，长任务靠它留在窗口里。默认 85，与触发线相同。调高=本轮原文保留更多，但更可能撞上被拒的请求。</value>
   </data>
   <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
-    <value>回合内触发线须在 90–99 之间，且高于触发线</value>
+    <value>回合内触发线不得高于 99，且不得低于触发线</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>保存压缩设置失败：{0}</value>
@@ -3661,13 +3661,10 @@
     <value>审批库不可读，无法列出记录</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
-    <value>工作区 .github/skills、.forge/skills、用户目录 skills 与随 FORGE 发布的内置技能（只读）；同名时工作区或用户目录的技能覆盖内置。</value>
+    <value>工作区 .forge/skills、用户目录 skills 与随 FORGE 发布的内置技能（只读）；同名时工作区或用户目录的技能覆盖内置。</value>
   </data>
   <data name="settings.skills.empty" feature="instruments" xml:space="preserve">
     <value>没有发现技能</value>
-  </data>
-  <data name="settings.skills.scope.product" feature="instruments" xml:space="preserve">
-    <value>产品内置</value>
   </data>
   <data name="settings.tools.hint" feature="instruments" xml:space="preserve">
     <value>产品的全部工具。内置工具可逐个关闭，从下一回合起对每个会话的主 Agent 与子 Agent 生效；扩展工具随插件启停，MCP 工具随服务器启停。某个会话实际注册了哪些工具，见资源窗口。</value>

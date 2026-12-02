@@ -1060,6 +1060,36 @@ public sealed class SpecContractTests
     }
 
     /// <summary>
+    /// forge-app (tip 的字与版式): a tip's appearance is Views/ToolTipText's, decided once for every tip in the app. A view
+    /// writes what the tip says and nothing else - an ink, a size or a width written in markup is the second copy of the
+    /// contract that made a tip on a brand button brand teal on a light card, and it is invisible until that one owner tier
+    /// is hovered.
+    /// </summary>
+    [Fact]
+    public void A_view_states_what_a_tip_says_and_never_how_it_looks()
+    {
+        string[] styled = ["Foreground", "FontSize", "MaxWidth", "TextWrapping", "TextTrimming", "MaxLines"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            foreach (var tip in document.Descendants().Where(static element => element.Name.LocalName == "ToolTip.Tip"))
+            {
+                foreach (var attribute in tip.Descendants().SelectMany(static element => element.Attributes()))
+                {
+                    if (attribute.Name.Namespace == XNamespace.None && styled.Contains(attribute.Name.LocalName, StringComparer.Ordinal))
+                    {
+                        hits.Add($"{relative}:{((IXmlLineInfo)attribute).LineNumber}: {attribute.Name.LocalName} on a tip - ToolTipText decides how a tip looks");
+                    }
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
     /// A window whose height follows its content is a dialog, and a dialog takes one of the three widths — the same three
     /// every other prompt uses, so two dialogs opened in a row do not jump from 460 to 470.
     /// </summary>

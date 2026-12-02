@@ -1,0 +1,82 @@
+using System.Runtime.CompilerServices;
+using Forge.Abstractions;
+using Forge.App.ViewModels;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// The loop's no-progress nudge rides the last result of the batch that reached the limit, after that call's card already
+/// showed its answer. Driven through a real session: the live card must show the note the stored result - and the model -
+/// carries, not only a reopened session.
+/// </summary>
+[Collection("forge-app-ui")]
+public sealed class NoProgressNudgeTests
+{
+    [Fact]
+    public Task The_live_card_shows_the_nudge_on_the_result_that_carries_it() => SharedUi.RunAsync(async () =>
+    {
+        using var session = await OverloadSession.StartAsync(new SameReadProvider());
+
+        await session.RunTurnAsync("find it", expectRuns: 1);
+
+        // Limit 3: the first call is new, the next three repeat it - the fourth batch reaches the limit and carries the note,
+        // the fifth ends the turn.
+        var rows = ToolRows(session.Tab);
+        Assert.Equal(5, rows.Count);
+        Assert.EndsWith(
+            "\n[harness: the last 3 steps brought nothing new - searches that matched nothing, or calls repeating earlier ones "
+            + "with the same results. Change the approach, or answer with what you have: one more step like these ends the turn.]",
+            rows[3].Result,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("[harness:", rows[2].Result, StringComparison.Ordinal);
+    });
+
+    private static List<ToolRowViewModel> ToolRows(SessionWorkspaceViewModel session)
+    {
+        var rows = new List<ToolRowViewModel>();
+        foreach (var block in session.Transcript.Rounds.Select(static round => round.Card).OfType<TurnCardViewModel>().SelectMany(static card => card.Blocks))
+        {
+            if (block is TurnToolGroupViewModel group)
+            {
+                rows.AddRange(group.Tools);
+            }
+            else if (block is ToolRowViewModel single)
+            {
+                rows.Add(single);
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>Reads the same stored message back on every request; answers after twenty, so a missed stop is a wrong count, not a hang.</summary>
+    private sealed class SameReadProvider : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "scripted";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            var call = Interlocked.Increment(ref calls);
+            if (call <= 20)
+            {
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{call}", "read_history", """{"from_seq":1,"to_seq":1}""")]),
+                    TokenUsage.Empty,
+                    StopReason.ToolUse);
+                yield break;
+            }
+
+            yield return new TextDelta("done");
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+}

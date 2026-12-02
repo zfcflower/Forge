@@ -701,7 +701,9 @@ public partial class FileDocumentView
                 return;
             }
 
-            var content = new TextBlock { Text = string.Join("\n\n", parts), TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 560 };
+            // One width for every tip in the app (ToolTipText.MaxWidth): the tooltip theme caps itself at 320, so a wider
+            // number here would only read as if the card could grow.
+            var content = ToolTipText.Wrap(string.Join("\n\n", parts));
             // A hover card answers about the word under the cursor, so it follows the pointer instead of hanging off the
             // editor's own bottom-right corner (the app's default tooltip anchor).
             ToolTipPlacement.FollowPointer(Editor);

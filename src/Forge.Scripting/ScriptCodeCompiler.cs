@@ -179,7 +179,6 @@ public sealed class ScriptCodeCompiler
         builder.Add(options.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.MaxResultChars.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxLogChars.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.MaxDiagnosticChars.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.MaxDiagnosticCount.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.CompilationCacheCapacity.ToString(CultureInfo.InvariantCulture));

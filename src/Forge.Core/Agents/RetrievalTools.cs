@@ -28,9 +28,6 @@ public sealed class ReadArtifactTool : ITool
     /// </summary>
     private const int MaxWindowBytes = 32_000;
 
-    /// <summary>The smallest window a caller-supplied room can shrink a read to; the loop itself never offers less than 4,000.</summary>
-    private const int MinWindowBytes = 1_000;
-
     /// <summary>How much of the file one pass of the line scan reads; the scan never materializes the whole artifact.</summary>
     private const int ScanWindowBytes = 1 << 20;
 
@@ -104,9 +101,6 @@ public sealed class ReadArtifactTool : ITool
         }
 
         limit = Math.Clamp(limit, 1, MaxLines);
-        // The way back obeys the same room every other answer does: a spent turn budget shrinks this window too, so reading a
-        // spilled result back never costs more context than the result would have if the budget had let it stay inline.
-        var window = context.InlineBudgetChars is { } room ? Math.Clamp(room, MinWindowBytes, MaxWindowBytes) : MaxWindowBytes;
 
         try
         {
@@ -198,7 +192,7 @@ public sealed class ReadArtifactTool : ITool
             while (lo <= hi)
             {
                 var mid = lo + ((hi - lo) / 2);
-                if (End(mid) - firstByte <= window)
+                if (End(mid) - firstByte <= MaxWindowBytes)
                 {
                     last = mid;
                     lo = mid + 1;
@@ -215,7 +209,7 @@ public sealed class ReadArtifactTool : ITool
                 last = (int)first;
             }
 
-            var span = (int)Math.Min(window, End(last) - firstByte);
+            var span = (int)Math.Min(MaxWindowBytes, End(last) - firstByte);
             var bytes = await artifacts.ReadAsync(id, firstByte, span, ct).ConfigureAwait(false);
             var builder = new StringBuilder(bytes.Length + 160);
             builder.Append("artifact '").Append(id).Append("' · ")

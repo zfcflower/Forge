@@ -221,7 +221,7 @@ internal static class TurnMetricsRowFactory
     /// <summary>
     /// The row status of an outcome Core reported through the delivery seam. <see cref="SessionReplyStatus"/> has exactly the
     /// three endings a delivery has; <see cref="TurnMetricStatus.Limit"/> stays unreachable through this seam for the same
-    /// reason it is unreachable in <see cref="BuildStatus"/> (Core reports a limit as a plain failure). A member added to that
+    /// reason it is unreachable in <see cref="BuildStatus"/> (no stop reason reaches either). A member added to that
     /// enum throws here instead of reading as a completed turn.
     /// </summary>
     public static TurnMetricStatus StatusOf(SessionReplyStatus status) => status switch
@@ -309,10 +309,8 @@ internal static class TurnMetricsRowFactory
     /// The outcome the row records. A stop the user asked for is <see cref="TurnMetricStatus.Stopped"/> whatever else the
     /// turn reported; any other error is a failure, and an agent failure reaches here as its <c>AgentFailed</c> text because
     /// Core reports the exception as an event instead of throwing it at the session.
-    /// <para><see cref="TurnMetricStatus.Limit"/> is never produced: <c>AgentTurnLimitException</c> is caught inside
-    /// <c>AgentHost.RunAsync</c> like every other failure and arrives as an <c>AgentFailed</c> string with nothing that tells
-    /// it apart from any other message. Matching that sentence would bind the App to a Core-internal format string, so a turn
-    /// that hit the limit is recorded as <see cref="TurnMetricStatus.Failed"/> — the honest reading of what the App knows.</para>
+    /// <para><see cref="TurnMetricStatus.Limit"/> is never produced here: the root turn's stop reason does not reach this
+    /// point, so a root reply cut at the model's output limit is recorded as completed.</para>
     /// </summary>
     public static TurnMetricStatus BuildStatus(LocText? error, string? rootFailure)
     {

@@ -11,19 +11,42 @@ namespace Forge.App.Tests;
 public class CompactionBudgetTests
 {
     [Fact]
-    public void The_mid_turn_line_has_to_sit_above_the_trigger()
+    public void The_mid_turn_line_may_not_sit_below_the_trigger()
     {
-        // A mid-turn line at or below the trigger would turn every trigger hit into a mid-turn compaction.
+        // A mid-turn line below the trigger would shrink a running turn before a new one would even fold; at the trigger is
+        // the default.
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.8 }.Validate());
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.85 }.Validate());
 
-        new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.86 }.Validate();
+        new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.85 }.Validate();
+
+        // Unset, the in-turn line is the trigger: a host that only raises the trigger is still valid and moves both.
+        var raised = new CompactionPolicy { TriggerRatio = 0.9 };
+        raised.Validate();
+        Assert.Equal(0.9, raised.EmergencyRatio);
 
         // The emergency line is the same share of the same usable budget.
         var budget = CompactionPolicy.Budget(170_000, null)!.Value;
         Assert.Equal(129_200, budget.EmergencyTokens(0.95));
+    }
+
+    [Fact]
+    public void A_settings_file_without_the_in_turn_line_keeps_its_trigger()
+    {
+        // A file written before the in-turn line existed (or by hand): the missing line follows the trigger instead of failing
+        // the section back to the defaults and silently dropping the user's 90.
+        var directory = TempDirectories.Create("forge-compaction-settings");
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            File.WriteAllText(path, """{"compaction":{"triggerPercent":90}}""");
+
+            Assert.Equal(new Forge.App.Agents.CompactionSettings(TriggerPercent: 90, EmergencyPercent: 90), new Forge.App.Agents.CompactionSettingsStore(path).Current);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
     }
 
     [Fact]

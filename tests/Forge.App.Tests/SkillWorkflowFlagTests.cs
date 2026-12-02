@@ -45,4 +45,17 @@ public sealed class SkillWorkflowFlagTests : IDisposable
         Assert.True(found.Single(e => e.Name == "release").IsWorkflow);
         Assert.False(found.Single(e => e.Name == "notes").IsWorkflow);
     }
+
+    [Fact]
+    public void A_repository_github_skills_folder_is_not_a_source()
+    {
+        var workspace = Path.Combine(root, "ws");
+        Skill(Path.Combine("ws", ".github"), "repo-only", string.Empty);
+        Skill(Path.Combine("ws", ".forge"), "project", string.Empty);
+
+        var found = SkillCatalog.Discover(workspace, userDirectory: null);
+
+        var entry = Assert.Single(found);
+        Assert.Equal(("project", SkillScope.Project), (entry.Name, entry.Scope));
+    }
 }

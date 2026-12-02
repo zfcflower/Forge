@@ -1329,10 +1329,10 @@
     <value>Mid-turn line (% of the usable window)</value>
   </data>
   <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>While a turn is still running and collecting tool results, only this line starts a compaction mid-turn. Default 95: the turn keeps its raw evidence and compaction waits until the window is nearly full. Higher = fewer mid-turn compactions but a likelier rejected request.</value>
+    <value>While a turn is still running, this line shrinks it: first its old long tool results and inputs move out, then, if needed, its oldest steps as a whole (all readable again with read_history). A turn has no request cap, so this is what keeps a long one inside the window. Default 85, the same as the trigger. Higher = the turn keeps more raw evidence but a refused request becomes likelier.</value>
   </data>
   <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
-    <value>The mid-turn line must be between 90 and 99 and above the trigger</value>
+    <value>The mid-turn line must be at most 99 and not below the trigger</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>Could not save the compaction settings: {0}</value>
@@ -3637,13 +3637,10 @@ Try again once it is idle.</value>
     <value>The approvals database cannot be read</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
-    <value>Skills found in the workspace's .github/skills and .forge/skills, in the user directory's skills and in the skills shipped with Forge (read-only); a workspace or user copy of the same name shadows the built-in one.</value>
+    <value>Skills found in the workspace's .forge/skills, in the user directory's skills and in the skills shipped with Forge (built-in, read-only); a workspace or user copy of the same name shadows the built-in one.</value>
   </data>
   <data name="settings.skills.empty" feature="instruments" xml:space="preserve">
     <value>No skills discovered</value>
-  </data>
-  <data name="settings.skills.scope.product" feature="instruments" xml:space="preserve">
-    <value>Shipped with Forge</value>
   </data>
   <data name="settings.tools.hint" feature="instruments" xml:space="preserve">
     <value>Every tool the product registers. A built-in tool can be switched off one by one, and the change applies to every session's main agent and its sub-agents from the next turn; extension tools follow their plugin, MCP tools their server. What a particular session registered is the resource window's reading.</value>

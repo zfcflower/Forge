@@ -17,7 +17,7 @@ public enum TurnMetricStatus
     /// <summary>The turn failed with an error.</summary>
     Failed,
 
-    /// <summary>The turn exceeded the agent's turn limit (<c>AgentTurnLimitException</c>).</summary>
+    /// <summary>The turn went through but its reply was cut at the model's output limit.</summary>
     Limit,
 }
 

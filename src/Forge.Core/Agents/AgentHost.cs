@@ -143,11 +143,13 @@ public sealed record AgentHostOptions
 
     /// <summary>
     /// Writes a name the model asked for through <c>set_title</c> and answers the name the session now shows - the host cuts
-    /// it to one tab label - or null when a person, an earlier call or the session's first turn already settled it. Null - the
-    /// default - does not offer the tool at all, which is what a host without a session store wants: the call would have
-    /// nowhere to land.
+    /// it to one tab label - or null when a person, an earlier call or the session's first turn already settled it. The session
+    /// id is the one the calling instance's <c>ToolContext</c> names - its own session, never the host's root - so a session
+    /// that hangs under another one can still be named, and a model-spawned child (which has no naming window) writes nothing.
+    /// Null - the default - does not offer the tool at all, which is what a host without a session store wants: the call would
+    /// have nowhere to land.
     /// </summary>
-    public Func<string, CancellationToken, ValueTask<string?>>? RenameSession { get; init; }
+    public Func<string, string, CancellationToken, ValueTask<string?>>? RenameSession { get; init; }
 
     /// <summary>
     /// Tool names switched off from the start (built-in or external); <see cref="AgentHost.SetDisabledTools"/> changes the

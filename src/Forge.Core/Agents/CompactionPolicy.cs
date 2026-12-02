@@ -21,8 +21,18 @@ public sealed record CompactionPolicy
     /// <summary>Share of the usable budget at which a fold starts (0 &lt; trigger ≤ 1).</summary>
     public double TriggerRatio { get; init; } = 0.85;
 
-    /// <summary>Share of the usable budget at which a turn that is already running compacts (0 &lt; trigger &lt; urgent ≤ 1).</summary>
-    public double EmergencyRatio { get; init; } = 0.95;
+    private readonly double? emergencyRatio;
+
+    /// <summary>
+    /// Share of the usable budget at which a turn that is already running shrinks (0 &lt; trigger ≤ in-turn ≤ 1). Unset, it is
+    /// the trigger itself - a turn has no request cap, so its own growth is what this line keeps in the window - and a host
+    /// that only moves the trigger moves this line with it.
+    /// </summary>
+    public double EmergencyRatio
+    {
+        get => emergencyRatio ?? TriggerRatio;
+        init => emergencyRatio = value;
+    }
 
     /// <summary>Effective context window of a model in tokens; null (or a null result) means unknown.</summary>
     public Func<ModelSettings, int?>? ContextWindow { get; init; }
@@ -55,11 +65,11 @@ public sealed record CompactionPolicy
                 $"The trigger line must satisfy 0 < trigger ({TriggerRatio}) <= 1.");
         }
 
-        if (!(EmergencyRatio > TriggerRatio && EmergencyRatio <= 1))
+        if (!(EmergencyRatio >= TriggerRatio && EmergencyRatio <= 1))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(EmergencyRatio),
-                $"The emergency line must sit above the trigger ({TriggerRatio}) and at most at 1, not {EmergencyRatio}.");
+                $"The in-turn line must sit at or above the trigger ({TriggerRatio}) and at most at 1, not {EmergencyRatio}.");
         }
 
         if (KeepRecentTurns < 1)
@@ -70,8 +80,11 @@ public sealed record CompactionPolicy
         }
     }
 
-    /// <summary>The budget for one model, or null when its window is unknown.</summary>
-    public CompactionBudget? BudgetFor(ModelSettings model)
+    /// <summary>
+    /// The budget for one model, or null when its window is unknown. <paramref name="refusedWindow"/> is a window the provider
+    /// itself stated when it refused a request: the smaller of it and the catalog's wins, and it stands in for an unknown one.
+    /// </summary>
+    public CompactionBudget? BudgetFor(ModelSettings model, int? refusedWindow = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         int? window;
@@ -86,6 +99,11 @@ public sealed record CompactionPolicy
         catch (Exception)
         {
             return null;
+        }
+
+        if (refusedWindow is { } refused && (window is not { } catalog || refused < catalog))
+        {
+            window = refused;
         }
 
         return Budget(window, maxOutput, wire);

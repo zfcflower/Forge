@@ -27,6 +27,13 @@ public sealed record AgentToolRunning(string AgentId, ToolCall Call) : AgentEven
 public sealed record AgentToolFinished(string AgentId, ToolCall Call, ToolResult Result) : AgentEvent(AgentId);
 
 /// <summary>
+/// The harness appended a note to a result <see cref="AgentToolFinished"/> already reported (the loop's no-progress nudge):
+/// <see cref="Result"/> is the whole result as it is stored and as the model reads it. Not a second completion - nothing that
+/// counts calls or result sizes reads it.
+/// </summary>
+public sealed record AgentToolResultAmended(string AgentId, ToolCall Call, ToolResult Result) : AgentEvent(AgentId);
+
+/// <summary>
 /// A running tool's live output, as the latest bounded tail (a snapshot, not a delta). Emitted between
 /// <see cref="AgentToolStarted"/> and <see cref="AgentToolFinished"/> for the call, at most a few times per second, by tools
 /// that stream (the shell tool). Not persisted: the finished result carries the full output.

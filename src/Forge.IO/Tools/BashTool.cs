@@ -148,21 +148,12 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             return new ToolResult(refusal, IsError: true);
         }
 
+        var direct = CommandLine.TryParseSimple(command, out var argv);
         ProcessRequest request;
         string mode;
-        if (CommandLine.TryParseSimple(command, out var argv))
+        if (direct)
         {
-            request = new ProcessRequest
-            {
-                FileName = argv[0],
-                Arguments = Tail(argv),
-                WorkingDirectory = workingDirectory,
-                Timeout = TimeSpan.FromSeconds(seconds),
-                MaxStdoutBytes = captureBytes,
-                MaxStderrBytes = captureBytes,
-                Environment = ChildEnvironment,
-                OnOutput = context.Progress,
-            };
+            request = Request(argv[0], Tail(argv));
             mode = "direct";
 
             // MSBuild answers a held output file by retrying the copy ten times before failing (77 s in production).
@@ -177,19 +168,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         }
         else
         {
-            var shell = ShellResolver.Resolve(bounds.ShellPath);
-            request = new ProcessRequest
-            {
-                FileName = shell.FileName,
-                Arguments = shell.ArgumentsForScript(command),
-                WorkingDirectory = workingDirectory,
-                Timeout = TimeSpan.FromSeconds(seconds),
-                MaxStdoutBytes = captureBytes,
-                MaxStderrBytes = captureBytes,
-                Environment = ChildEnvironment,
-                OnOutput = context.Progress,
-            };
-            mode = "script (" + shell.DialectName + ")";
+            (request, mode) = Script();
         }
 
         // The workspace lock keeps builds from fighting over obj/ and bin/; a line that only reads takes no part in that.
@@ -200,7 +179,16 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         }
 
         var result = await runner.ExecuteAsync(request, ct).ConfigureAwait(false);
-        if (result.EndReason == ProcessEndReason.Exited && result.ExitCode == ProcessRunner.StartFailedExitCode)
+
+        // A direct line has no shell syntax, so the shell reads it the same way; one the OS cannot start is a shell builtin
+        // (echo, true, dir) or a script shim (npm.cmd) only the shell resolves. Nothing ran, so running it there is safe.
+        if (direct && result.EndReason == ProcessEndReason.NotStarted)
+        {
+            (request, mode) = Script();
+            result = await runner.ExecuteAsync(request, ct).ConfigureAwait(false);
+        }
+
+        if (result.EndReason == ProcessEndReason.NotStarted)
         {
             return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"bash: '{request.FileName}' did not start.", IsError: true);
         }
@@ -209,6 +197,24 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             ? preferred is null ? scripting : preferred + "\nnote: " + scripting
             : preferred;
         return new ToolResult(Format(command, mode, lease?.QueuedNote, note, result, seconds));
+
+        (ProcessRequest Request, string Mode) Script()
+        {
+            var shell = ShellResolver.Resolve(bounds.ShellPath);
+            return (Request(shell.FileName, shell.ArgumentsForScript(command)), "script (" + shell.DialectName + ")");
+        }
+
+        ProcessRequest Request(string fileName, IReadOnlyList<string> processArguments) => new()
+        {
+            FileName = fileName,
+            Arguments = processArguments,
+            WorkingDirectory = workingDirectory,
+            Timeout = TimeSpan.FromSeconds(seconds),
+            MaxStdoutBytes = captureBytes,
+            MaxStderrBytes = captureBytes,
+            Environment = ChildEnvironment,
+            OnOutput = context.Progress,
+        };
     }
 
     /// <summary>

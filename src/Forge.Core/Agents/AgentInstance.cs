@@ -179,22 +179,14 @@ public sealed class AgentInstance
     /// turn's range starts right after it, so what was delivered in between belongs to that turn.</summary>
     internal long SettledSeq { get; set; }
 
+    /// <summary>
+    /// What the in-turn collapse moved out of the open tail so far (see <see cref="TurnResultElision.Collapse"/>), so a reload
+    /// moves it out again under the same note instead of carrying it back; null once the tail it belonged to has closed.
+    /// </summary>
+    internal CollapsedRange? Collapsed { get; set; }
+
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
-
-    /// <summary>
-    /// Estimated tokens of tool output this turn has put into its context so far. The loop resets it when a turn starts, adds what
-    /// each batch actually returned, and reads it to decide how much room the next call gets
-    /// (<see cref="AgentOptions.TurnToolOutputTokens"/>). Loop-owned: the batches that fill it never run concurrently with each
-    /// other, and only the loop's own thread writes it.
-    /// </summary>
-    internal long TurnToolOutputTokens { get; private set; }
-
-    /// <summary>Starts the turn's tool-output account at zero; called once when a turn starts.</summary>
-    internal void ResetTurnToolOutput() => TurnToolOutputTokens = 0;
-
-    /// <summary>Records what one finished batch put into the context, after it returned.</summary>
-    internal void AddTurnToolOutput(long tokens) => TurnToolOutputTokens += tokens;
 
     internal List<AgentMessage> Messages => history;
 
@@ -446,6 +438,12 @@ internal sealed class CompactionState
 
     /// <summary>Estimated tokens of the tool definitions this instance is offered at <see cref="ToolTokensVersion"/>.</summary>
     public int ToolTokens { get; set; }
+
+    /// <summary>
+    /// The window a provider's refusal stated for one model (provider and model id), in the units this instance measures its
+    /// context in; null until a refusal says. It only ever narrows the catalog's window, never widens it.
+    /// </summary>
+    public (string Model, int Tokens)? RefusedWindow { get; set; }
 
     public void ForgetUsage()
     {

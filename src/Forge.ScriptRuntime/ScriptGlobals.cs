@@ -31,9 +31,26 @@ public class ScriptGlobals
     // The built-in tools as one-line calls, so a single edit in a script is no longer than the direct call it replaces:
     // `await Edit("a.cs", "3", "5")`. Fixed text (no per-run generation), so the run_code description and the compile cache
     // never vary with them; each is exactly Tools.CallJson with the tool's own argument names, omitting what was not given.
+    // Read and Grep take every scalar argument of their tool's schema, in the schema's order and under its camelCase name:
+    // a model writes these calls from the schema it knows, and a subset or a reordering was a compile error per turn.
 
-    public Task<string> Read(string path, int? offset = null, int? limit = null, string? pattern = null) =>
-        Call("read", ("path", path), ("offset", offset), ("limit", limit), ("pattern", pattern));
+    public Task<string> Read(
+        string path,
+        int? offset = null,
+        int? limit = null,
+        int? maxBytes = null,
+        string? pattern = null,
+        int? context = null,
+        int? maxChars = null) =>
+        Call(
+            "read",
+            ("path", path),
+            ("offset", offset),
+            ("limit", limit),
+            ("max_bytes", maxBytes),
+            ("pattern", pattern),
+            ("context", context),
+            ("max_chars", maxChars));
 
     public Task<string> Edit(string path, string oldText, string newText, bool replaceAll = false) =>
         Call("edit", ("path", path), ("old_string", oldText), ("new_string", newText), ("replace_all", replaceAll ? true : null));
@@ -60,21 +77,25 @@ public class ScriptGlobals
         string pattern,
         string? path = null,
         string? glob = null,
-        bool filesOnly = false,
         bool regex = false,
+        bool? caseSensitive = null,
+        int? context = null,
         int? limit = null,
-        int? totalChars = null,
-        int? context = null) =>
+        bool filesOnly = false,
+        int? maxPerFile = null,
+        int? totalChars = null) =>
         Call(
             "grep",
             ("pattern", pattern),
             ("path", path),
             ("glob", glob),
-            ("files_only", filesOnly ? true : null),
             ("regex", regex ? true : null),
+            ("case_sensitive", caseSensitive),
+            ("context", context),
             ("limit", limit),
-            ("total_chars", totalChars),
-            ("context", context));
+            ("files_only", filesOnly ? true : null),
+            ("max_per_file", maxPerFile),
+            ("total_chars", totalChars));
 
     public Task<string> Sh(string command, int? timeoutSeconds = null) =>
         Call("bash", ("command", command), ("timeout_seconds", timeoutSeconds));

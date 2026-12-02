@@ -37,12 +37,12 @@ public sealed class SessionTitleNamingTests : IDisposable
         Directory.CreateDirectory(directory);
         var (store, runtime, _) = await Session(new Script("set_title", """{"title":"修复登录跳转"}"""), new Script());
         var named = new List<string>();
-        runtime.TitleNamed += (title, source) => named.Add(source + ":" + title);
+        runtime.TitleNamed += (sessionId, title, source) => named.Add(sessionId + ":" + source + ":" + title);
 
         await RunTurnAsync(runtime);
 
         // Two writes, in this order: the placeholder the host derived, then the model's name over it.
-        Assert.Equal([$"derived:{DerivedTitle}", $"agent:{AgentTitle}"], named);
+        Assert.Equal([$"{runtime.SessionId}:derived:{DerivedTitle}", $"{runtime.SessionId}:agent:{AgentTitle}"], named);
         var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
         Assert.NotNull(row);
         Assert.Equal(AgentTitle, row.Title);
@@ -57,7 +57,7 @@ public sealed class SessionTitleNamingTests : IDisposable
         var renamed = await ((ISessionCatalog)store).RenameAsync(runtime.SessionId, "我的叫法", CancellationToken.None);
         Assert.True(renamed);
         var named = new List<string>();
-        runtime.TitleNamed += (title, source) => named.Add(source + ":" + title);
+        runtime.TitleNamed += (sessionId, title, source) => named.Add(sessionId + ":" + source + ":" + title);
 
         var events = await RunTurnAsync(runtime);
 
@@ -164,7 +164,7 @@ public sealed class SessionTitleNamingTests : IDisposable
             new Script());
         using var http = new HttpClient();
         _ = Tab(store, runtime, http);
-        provider.SuffixOnFirstRequest = runtime.DynamicContext!;
+        provider.SuffixOnFirstRequest = runtime.DynamicContext;
 
         await RunTurnAsync(runtime);
 
@@ -288,23 +288,25 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
-    public async Task A_sub_agent_cannot_name_the_conversation_it_was_spawned_into()
+    public async Task The_title_tool_names_the_callers_own_session_and_lets_the_host_decide_whether_it_may()
     {
-        var calls = 0;
-        var tool = new Forge.Core.Agents.SetTitleTool((_, _) =>
+        var written = new List<(string SessionId, string Title)>();
+        var tool = new Forge.Core.Agents.SetTitleTool((sessionId, title, _) =>
         {
-            calls++;
-            return new ValueTask<string?>("子 Agent 的名字");
+            written.Add((sessionId, title));
+            return ValueTask.FromResult<string?>(null);
         });
 
+        // A sub-agent holds the tool too, and its context names its own session: the seam reads the caller's id, never the
+        // host's root - the host refuses the write itself with "kept" (its naming window is the session's).
         var result = await tool.InvokeAsync(
             new ToolCall("c1", "set_title", """{"title":"子 Agent 的名字"}"""),
             new ToolContext("child-session", "wd", AgentDepth: 1),
             CancellationToken.None);
 
-        Assert.True(result.IsError);
-        Assert.Contains("only the root agent names this conversation", result.Text, StringComparison.Ordinal);
-        Assert.Equal(0, calls);
+        Assert.False(result.IsError);
+        Assert.Equal("Chat title kept: this chat's name is already settled.", result.Text);
+        Assert.Equal([("child-session", "子 Agent 的名字")], written);
     }
 
     /// <summary>A session whose stored row still carries the creation default, the way the "+" button leaves it.</summary>
@@ -442,7 +444,7 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
             store,
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
         var named = new List<string>();
-        runtime.TitleNamed += (title, source) => named.Add(source + ":" + title);
+        runtime.TitleNamed += (sessionId, title, source) => named.Add(sessionId + ":" + source + ":" + title);
 
         var result = await view.RunAutomationTurnAsync(Prompt, LocText.Literal("Nightly triage"), agent: null);
 

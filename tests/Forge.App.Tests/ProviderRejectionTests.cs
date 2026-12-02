@@ -160,4 +160,34 @@ public sealed class ProviderRejectionTests : IDisposable
 
         Assert.Equal("opencode returned 502 BadGateway: <html> <body>bad gateway</body> </html>", failure.Message);
     }
+
+    /// <summary>
+    /// A too-long refusal that states the window is what the agent loop sizes its shrink by, so the window and the prompt count
+    /// have to come out of every shape the servers write. The prompt count is the prompt's own: a server that splits what was
+    /// requested into messages and completion is read by its messages share, not by the total that includes the output cap.
+    /// </summary>
+    [Theory]
+    [InlineData(
+        """{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}""",
+        200_000, 210_000)]
+    [InlineData(
+        """{"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 130532 tokens. Please reduce the length of the messages.","type":"invalid_request_error","param":"messages","code":"context_length_exceeded"}}""",
+        128_000, 130_532)]
+    [InlineData(
+        """{"error":{"message":"This model's maximum context length is 128,000 tokens. However, your messages resulted in 130,532 tokens.","code":"context_length_exceeded"}}""",
+        128_000, 130_532)]
+    [InlineData(
+        """{"object":"error","message":"This model's maximum context length is 32768 tokens. However, you requested 34000 tokens (30000 in the messages, 4000 in the completion). Please reduce the length of the messages or completion.","type":"BadRequestError","param":null,"code":400}""",
+        32_768, 30_000)]
+    [InlineData(
+        """{"error":{"code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}}""",
+        0, 0)]
+    public async Task A_too_long_refusal_yields_the_window_and_prompt_size_it_states(string body, int window, int prompt)
+    {
+        var failure = await Refusal(Provider(new Handler(_ => Refused(HttpStatusCode.BadRequest, body))));
+
+        Assert.True(ProviderErrors.IsContextOverflow(failure));
+        Assert.Equal(window > 0, ProviderErrors.TryReadContextLimit(failure, out var limit, out var counted));
+        Assert.Equal((window, prompt), (limit, counted));
+    }
 }
