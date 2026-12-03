@@ -115,6 +115,10 @@ internal readonly record struct CardSelection(int AnchorBlock, int AnchorChar, i
 /// in the range from then on. The range lives on the card as (block, character) pairs, so a block re-created after the row was
 /// recycled is painted again when the card is re-attached.
 /// </para>
+/// <para>
+/// It keeps its own style key: its looks (<c>user-bubble</c>, <c>thinking-block</c>, <c>assistant-card</c>) are written for
+/// <c>views|SelectableCard</c>, so only the few cards on screen are tested against them rather than every Border.
+/// </para>
 /// </summary>
 internal sealed class SelectableCard : Border
 {
@@ -159,8 +163,6 @@ internal sealed class SelectableCard : Border
         AddHandler(PointerMovedEvent, OnPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnPointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
     }
-
-    protected override Type StyleKeyOverride => typeof(Border);
 
     /// <summary>Whether this card currently holds a selection; the copy command and the clearance rule both read it.</summary>
     internal bool HasSelection => hasSelection;

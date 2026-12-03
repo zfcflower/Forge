@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:wc="using:Forge.App.Workbench.Controls">
+        xmlns:wc="using:Forge.App.Workbench.Controls"
+        xmlns:views="using:Forge.App.Views">
 
   <!-- The one flyout-menu card, row and set of states. Twenty-odd menus open from a chip, a tree row, a tab or the
        right mouse button, and before this sheet each of them carried its own card (four paddings, three corner radii,
@@ -51,17 +52,6 @@
     <Setter Property="Padding" Value="{StaticResource MenuPadding}" />
   </Style>
 
-  <!-- A menu that lives in a native Popup has no presenter to inherit a card from (the appearance page's font picker is
-       the one such menu): the same card, drawn by the content. Never used inside a Flyout - there the presenter is the
-       card, and a second one would double the border. -->
-  <Style Selector="Border.menu-card">
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="{StaticResource MenuBorderThickness}" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="Padding" Value="{StaticResource MenuPadding}" />
-    <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
-  </Style>
 
   <!-- The overlay-hosted pickers (the composer's model and orchestration chips) are a FlyoutPresenter moved into the
        window's overlay layer, where no platform popup draws a shadow for it: the card itself carries one. -->
@@ -89,11 +79,6 @@
     <Setter Property="Margin" Value="{StaticResource MenuSearchMargin}" />
   </Style>
 
-  <Style Selector="Border.menu-divider">
-    <Setter Property="Height" Value="1" />
-    <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="Margin" Value="{StaticResource MenuDividerMargin}" />
-  </Style>
 
   <!-- ============================================================ 行 -->
 
@@ -119,130 +104,156 @@
     <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
   </Style>
 
-  <!-- A hand-built row: a hit-testable decorator (Views/MenuRow.cs) rather than a Button, because a menu realizes every
-       row on every open and a templated control costs about an order of magnitude more per row. Transparent - not
-       unset - is what makes it hit-testable; the fill below outranks it because a style beats another style's default
-       only by order, and a local value would outrank the hover. -->
-  <Style Selector="Border.menu-row">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="MinHeight" Value="{StaticResource MenuRowMinHeight}" />
-    <Setter Property="Padding" Value="{StaticResource MenuRowPadding}" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-  </Style>
-  <Style Selector="Border.menu-row:pointerover">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-  </Style>
-  <Style Selector="Border.menu-row:pressed">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-  <!-- A collapsible group header: the row that opens a block, worn as a band so a list of many groups reads as blocks rather
-       than as one long column. Its band is one step under a hover, and its hover goes past the band - a header that lights up
-       to the colour of a hovering row would read as a row. Declared after the plain row rules, which would otherwise win on an
-       equal selector. The 1 px below is a gap, so two groups never share an edge. -->
-  <Style Selector="Border.menu-row.menu-band">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    <Setter Property="Margin" Value="0,0,0,1" />
-  </Style>
-  <Style Selector="Border.menu-row.menu-band:pointerover">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-  <!-- A row whose host paints the fill. The model picker's row is two hit targets (select, pin) that share one rounded
-       background on the wrapper around them, so neither half may paint a fill of its own - including on hover and press,
-       where the sheet would otherwise draw a second rectangle over the host's. -->
-  <Style Selector="Border.menu-row.menu-plain">
-    <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <Style Selector="Border.menu-row.menu-plain:pointerover">
-    <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <Style Selector="Border.menu-row.menu-plain:pressed">
-    <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <!-- A row that is one icon at the end of another row (a pin, a copy): it keeps the row's hit behaviour but wears the chrome's
-       icon-button box and its two greys, so it reads as one of the window's own icon buttons rather than as a second entry. -->
-  <Style Selector="Border.menu-row.menu-icon-action">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="MinWidth" Value="24" />
-    <Setter Property="MinHeight" Value="24" />
-    <Setter Property="Padding" Value="4" />
-    <Setter Property="HorizontalAlignment" Value="Center" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-  </Style>
-  <Style Selector="Border.menu-row.menu-icon-action:pointerover">
-    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-  </Style>
-  <Style Selector="Border.menu-row.menu-icon-action:pressed">
-    <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
-  </Style>
-  <Style Selector="Border.menu-row.selected">
-    <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-  </Style>
-  <Style Selector="Border.menu-row:focus-visible">
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-  </Style>
-  <!-- Two kinds of "cannot". A row that is merely unavailable carries `IsEnabled=false`: it is not hit-tested at all, so no
-       hover and no click. A row that has to keep explaining itself (the git dock's actions, each with its reason under the
-       label) carries `IsAvailable=false` instead: it stays hit-testable - the pointer lights it, the tooltip shows - but
-       `MenuRow.Activate` refuses, so the click never reaches the command and the row never raises Click. -->
+  <!-- The card, rows, text and glyphs below only ever live inside a menu: a Popup (a Flyout's, a MenuFlyout's, a
+       ContextMenu's, or the one native Popup that draws its own card), the FlyoutPresenter the overlay pickers move into the
+       window's overlay layer, or the branch list, which NewBranchDialog also shows inline. The scope is types only, so every
+       other Border, TextBlock and glyph in the window is ruled out once instead of each carrying an idle instance of every
+       rule here (a class selector is "sometimes" for every element of its type, and each such element pays for the rule).
+       Order inside the group, and the group's place in this last sheet, are unchanged. -->
+  <Style Selector="Popup, FlyoutPresenter, views|BranchPickerView">
+    <!-- A menu that lives in a native Popup has no presenter to inherit a card from (the appearance page's font picker is
+         the one such menu): the same card, drawn by the content. Never used inside a Flyout - there the presenter is the
+         card, and a second one would double the border. -->
+    <Style Selector="^ Border.menu-card">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="{StaticResource MenuBorderThickness}" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+      <Setter Property="Padding" Value="{StaticResource MenuPadding}" />
+      <Setter Property="BoxShadow" Value="{StaticResource ShadowMd}" />
+    </Style>
+
+    <Style Selector="^ Border.menu-divider">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="Margin" Value="{StaticResource MenuDividerMargin}" />
+    </Style>
+
+    <!-- A hand-built row: a hit-testable decorator (Views/MenuRow.cs) rather than a Button, because a menu realizes every
+         row on every open and a templated control costs about an order of magnitude more per row. Transparent - not
+         unset - is what makes it hit-testable; the fill below outranks it because a style beats another style's default
+         only by order, and a local value would outrank the hover. -->
+    <Style Selector="^ Border.menu-row">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="MinHeight" Value="{StaticResource MenuRowMinHeight}" />
+      <Setter Property="Padding" Value="{StaticResource MenuRowPadding}" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="^ Border.menu-row:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    </Style>
+    <Style Selector="^ Border.menu-row:pressed">
+      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    </Style>
+    <!-- A collapsible group header: the row that opens a block, worn as a band so a list of many groups reads as blocks rather
+         than as one long column. Its band is one step under a hover, and its hover goes past the band - a header that lights up
+         to the colour of a hovering row would read as a row. Declared after the plain row rules, which would otherwise win on an
+         equal selector. The 1 px below is a gap, so two groups never share an edge. -->
+    <Style Selector="^ Border.menu-row.menu-band">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="Margin" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="^ Border.menu-row.menu-band:pointerover">
+      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    </Style>
+    <!-- A row whose host paints the fill. The model picker's row is two hit targets (select, pin) that share one rounded
+         background on the wrapper around them, so neither half may paint a fill of its own - including on hover and press,
+         where the sheet would otherwise draw a second rectangle over the host's. -->
+    <Style Selector="^ Border.menu-row.menu-plain">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="^ Border.menu-row.menu-plain:pointerover">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="^ Border.menu-row.menu-plain:pressed">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <!-- A row that is one icon at the end of another row (a pin, a copy): it keeps the row's hit behaviour but wears the chrome's
+         icon-button box and its two greys, so it reads as one of the window's own icon buttons rather than as a second entry. -->
+    <Style Selector="^ Border.menu-row.menu-icon-action">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="MinWidth" Value="24" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    </Style>
+    <Style Selector="^ Border.menu-row.menu-icon-action:pointerover">
+      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    </Style>
+    <Style Selector="^ Border.menu-row.menu-icon-action:pressed">
+      <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+    </Style>
+    <Style Selector="^ Border.menu-row.selected">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+    </Style>
+    <Style Selector="^ Border.menu-row:focus-visible">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    </Style>
+    <!-- Two kinds of "cannot". A row that is merely unavailable carries `IsEnabled=false`: it is not hit-tested at all, so no
+         hover and no click. A row that has to keep explaining itself (the git dock's actions, each with its reason under the
+         label) carries `IsAvailable=false` instead: it stays hit-testable - the pointer lights it, the tooltip shows - but
+         `MenuRow.Activate` refuses, so the click never reaches the command and the row never raises Click. -->
 
 
-  <!-- ============================================================ 文字 -->
+    <!-- ============================================================ 文字 -->
 
-  <!-- A row's own text. Named rather than inherited: a Border is not a templated control, so a row cannot hand a
-       Foreground to its TextBlocks - the class is what makes the disabled colour deterministic. -->
-  <Style Selector="TextBlock.menu-label">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-  </Style>
-  <Style Selector="Border.menu-row:disabled TextBlock.menu-label, Border.menu-row:unavailable TextBlock.menu-label">
-    <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
-  </Style>
+    <!-- A row's own text. Named rather than inherited: a Border is not a templated control, so a row cannot hand a
+         Foreground to its TextBlocks - the class is what makes the disabled colour deterministic. -->
+    <Style Selector="^ TextBlock.menu-label">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="^ Border.menu-row:disabled TextBlock.menu-label, ^ Border.menu-row:unavailable TextBlock.menu-label">
+      <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+    </Style>
 
-  <!-- The second line of a row, and the reading a row ends with (a price, a count, "default"): one size and one colour,
-       because both are the same "quieter than the entry" step. A host may set TextWrapping where its hint is a sentence. -->
-  <Style Selector="TextBlock.menu-hint">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    <Setter Property="TextWrapping" Value="NoWrap" />
-    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-  </Style>
+    <!-- The second line of a row, and the reading a row ends with (a price, a count, "default"): one size and one colour,
+         because both are the same "quieter than the entry" step. A host may set TextWrapping where its hint is a sentence. -->
+    <Style Selector="^ TextBlock.menu-hint">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
 
-  <!-- A section name inside the card. Body size and bold rather than a smaller, quieter caption: at 11 px a CJK heading
-       reads as a caption for the row below it, and the hierarchy inside a menu is headings and entries, not three sizes.
-       Bold, not SemiBold - the CJK faces in the chain have no 600 and resolve it to 700 anyway (see ChromeStyles.h2). -->
-  <Style Selector="TextBlock.menu-group">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-    <Setter Property="FontWeight" Value="Bold" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="Padding" Value="{StaticResource MenuGroupPadding}" />
-    <Setter Property="TextWrapping" Value="NoWrap" />
-    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-  </Style>
+    <!-- A section name inside the card. Body size and bold rather than a smaller, quieter caption: at 11 px a CJK heading
+         reads as a caption for the row below it, and the hierarchy inside a menu is headings and entries, not three sizes.
+         Bold, not SemiBold - the CJK faces in the chain have no 600 and resolve it to 700 anyway (see ChromeStyles.h2). -->
+    <Style Selector="^ TextBlock.menu-group">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Padding" Value="{StaticResource MenuGroupPadding}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
 
-  <!-- The name under a section, where a menu is three levels deep (remote, then the remote's own name, then branches). -->
-  <Style Selector="TextBlock.menu-subgroup">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    <Setter Property="Padding" Value="{StaticResource MenuSubgroupPadding}" />
-    <Setter Property="TextWrapping" Value="NoWrap" />
-    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-  </Style>
+    <!-- The name under a section, where a menu is three levels deep (remote, then the remote's own name, then branches). -->
+    <Style Selector="^ TextBlock.menu-subgroup">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="Padding" Value="{StaticResource MenuSubgroupPadding}" />
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
 
-  <!-- Card-level text that is not a row: a footer hint, an empty state, a failure. -->
-  <Style Selector="TextBlock.menu-note">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    <Setter Property="Padding" Value="{StaticResource MenuNotePadding}" />
-    <Setter Property="TextWrapping" Value="Wrap" />
-  </Style>
+    <!-- Card-level text that is not a row: a footer hint, an empty state, a failure. -->
+    <Style Selector="^ TextBlock.menu-note">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="Padding" Value="{StaticResource MenuNotePadding}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
 
-  <!-- The tick that marks a single-choice menu's current row, and the glyph a row uses for itself (a branch, a bot). -->
-  <Style Selector="wc|FluentIcon.menu-check">
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Width" Value="12" />
-    <Setter Property="Height" Value="12" />
-    <Setter Property="VerticalAlignment" Value="Center" />
+    <!-- The tick that marks a single-choice menu's current row, and the glyph a row uses for itself (a branch, a bot). -->
+    <Style Selector="^ wc|FluentIcon.menu-check">
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
   </Style>
 </Styles>

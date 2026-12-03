@@ -100,14 +100,15 @@ public sealed class ComposerBarStyleTests : IDisposable
         var session = await SessionAsync();
         var view = new SessionView { DataContext = session };
         // A menu row's label and the remark under it: the menu sheet's two steps (Resources/MenuStyles), which is what the
-        // model picker's rows now wear - the picker no longer owns a type scale of its own.
+        // model picker's rows now wear - the picker no longer owns a type scale of its own. They sit in a FlyoutPresenter, the
+        // card the picker's content always lives in.
         var rowLabel = new Avalonia.Controls.TextBlock { Classes = { "menu-label" }, Text = "provider/model" };
         var rowHint = new Avalonia.Controls.TextBlock { Classes = { "menu-hint" }, Text = "$1 / $2" };
         var window = new Window
         {
             Width = 900,
             Height = 640,
-            Content = new Panel { Children = { view, rowLabel, rowHint } },
+            Content = new Panel { Children = { view, new FlyoutPresenter { Content = new StackPanel { Children = { rowLabel, rowHint } } } } },
         };
         window.Show();
         SharedUi.Settle(window);
