@@ -176,7 +176,7 @@ internal sealed class ResourcePromptPartViewModel
     public ResourcePromptPartViewModel(PromptPartUsage part, Action<string>? open)
     {
         IsFramework = part.Kind == PromptPartKind.Framework;
-        Name = IsFramework ? ResourceInspectorStrings.ResourcesPromptsFramework : part.Name;
+        Name = part.Name;
         CharsText = TextFormat.Number(part.Size.Chars);
         TokensText = "≈ " + TextFormat.Number(part.Size.Tokens);
         FileText = part.File?.DisplayPath ?? (IsFramework ? ResourceInspectorStrings.ResourcesPromptsGenerated : ResourceInspectorStrings.ResourcesPromptsBuiltin);
@@ -185,7 +185,8 @@ internal sealed class ResourcePromptPartViewModel
         OpenCommand = IsLink ? new RelayCommand(() => open!(part.File!.Path)) : null;
     }
 
-    /// <summary>The fixed text around the index, shown as a plain label rather than a skill's mono name.</summary>
+    /// <summary>The fixed text around the index (the builder names it: only a root's part carries a routing rule), shown as a
+    /// plain label rather than a skill's mono name.</summary>
     public bool IsFramework { get; }
 
     public string Name { get; }

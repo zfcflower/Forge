@@ -75,16 +75,12 @@ public partial class ComposerToolbar : UserControl
         return new PickerPopup(chip, content);
     }
 
-    private void OnModelPicked(object? sender, RoutedEventArgs e) => model.Close(restoreFocus: true);
-
-    private void OnOrchestrationPicked(object? sender, RoutedEventArgs e) => orchestration.Close(restoreFocus: true);
-
     /// <summary>
-    /// The pointer let go of the reasoning dial. The dial reports a continuous thumb position while it is dragged, so the thumb
-    /// is pulled onto the step it landed on here instead of jumping there mid-drag.
+    /// The orchestration panel is one list of choices, so picking one is the whole errand and the panel closes. The model panel
+    /// deliberately stays open (its rows carry no close click): the reasoning steps live in the same card, right under the list,
+    /// and the steps a model accepts change with the model - closing on the pick would make the user reopen it to set the step.
     /// </summary>
-    private void OnEffortReleased(object? sender, RoutedEventArgs e) =>
-        (DataContext as ComposerViewModel)?.SnapEffort();
+    private void OnOrchestrationPicked(object? sender, RoutedEventArgs e) => orchestration.Close(restoreFocus: true);
 
     /// <summary>
     /// Copies the provider id and the model id as two labelled lines, which is what the tools want separately: the provider goes

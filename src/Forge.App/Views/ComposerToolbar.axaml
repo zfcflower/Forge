@@ -139,7 +139,6 @@
                         <Grid ColumnDefinitions="*,Auto,Auto">
                           <views:MenuRow Classes="menu-plain"
                                          Command="{Binding SelectCommand}"
-                                         Click="OnModelPicked"
                                          AutomationProperties.Name="{Binding Label}">
                             <StackPanel Spacing="1">
                               <TextBlock Classes="menu-label"
@@ -197,63 +196,18 @@
                  which is also where the divider under the list starts. The dial's ticks keep their thumb-radius inset, which is
                  geometry, not text. -->
             <Border Classes="menu-divider" Margin="8,2" />
-            <!-- The effort track: the gradient itself is the scale (light = least, deep = most), so the whole bar stays
-                 visible and only the thumb marks the chosen step. The ticks under it are the steps this model accepts,
-                 one label each, the chosen one inked. -->
+            <!-- The effort block: one capsule segment per accepted step, in the panel's own width (the step count moves with
+                 the model, so a fixed segment width cannot hold). The chosen step is the filled segment - the chip's bars
+                 above already say how many steps the model takes. -->
             <StackPanel Margin="0,0" Spacing="5">
               <TextBlock Classes="label"
                          Text="{Binding [session.composer.effort], Source={x:Static loc:Loc.Instance}}" />
-              <Panel>
-                <Border Classes="effort-track" />
-                <!-- The stops themselves, drawn as notches in the bar: two pixels of the popup surface, so each step reads as a
-                     position on the scale rather than as a number the gradient only hints at. Same panel and inset as the labels
-                     row below, which is what keeps the two lined up. -->
-                <ItemsControl Classes="effort-notches"
-                              ItemsSource="{Binding EffortTicks}"
-                              IsHitTestVisible="False"
-                              AutomationProperties.AutomationId="composer-effort-notches">
-                  <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <views:EffortTickPanel Margin="8,0" />
-                    </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ComposerEffortTickViewModel">
-                      <Border Classes="effort-notch" />
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <Slider Classes="effort"
-                        Minimum="0"
-                        Maximum="{Binding EffortMaximum, Mode=OneWay}"
-                        SmallChange="1"
-                        LargeChange="1"
-                        Value="{Binding EffortValue, Mode=TwoWay}"
-                        PointerReleased="OnEffortReleased"
-                        PointerCaptureLost="OnEffortReleased"
-                        AutomationProperties.AutomationId="composer-effort"
-                        AutomationProperties.Name="{Binding [session.composer.effort], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.HelpText="{Binding EffortName}" />
-              </Panel>
-              <ItemsControl ItemsSource="{Binding EffortTicks}"
-                            AutomationProperties.AutomationId="composer-effort-ticks">
-                <ItemsControl.ItemsPanel>
-                  <ItemsPanelTemplate>
-                    <!-- Inset by the thumb's radius (16 px thumb, see Slider.effort in Views/ComposerStyles): the row's ends are
-                         then the dial's first and last stops, so EffortTickPanel puts each label under its own notch. -->
-                    <views:EffortTickPanel Margin="8,0" />
-                  </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:ComposerEffortTickViewModel">
-                    <Border Classes="effort-tick"
-                            Classes.selected="{Binding IsSelected}"
-                            ToolTip.Tip="{Binding Name}">
-                      <TextBlock Text="{Binding Name}" />
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
+              <views:SegmentPicker Labels="{Binding EffortLabels}"
+                                   SelectedIndex="{Binding EffortIndex, Mode=TwoWay}"
+                                   Stretch="True"
+                                   AutomationProperties.AutomationId="composer-effort"
+                                   AutomationProperties.Name="{Binding [session.composer.effort], Source={x:Static loc:Loc.Instance}}"
+                                   AutomationProperties.HelpText="{Binding EffortName}" />
             </StackPanel>
             <TextBlock Classes="caption"
                        Margin="8,0"

@@ -2,13 +2,14 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Layout;
 
 namespace Forge.App.Views;
 
 /// <summary>
-/// The capsule: one row of mutually exclusive segments on the pale brand tint (the appearance page's theme switch and the
-/// add-project flow's mode choice are this same control). The look travels with the control - its styles are in its own
-/// XAML - so a caller only sets <see cref="Labels"/> and binds <see cref="SelectedIndex"/>.
+/// The capsule: one row of mutually exclusive segments on the pale brand tint (the appearance page's theme switch, the
+/// add-project flow's mode choice and the model picker's reasoning steps are this same control). The look travels with the
+/// control - its styles are in its own XAML - so a caller only sets <see cref="Labels"/> and binds <see cref="SelectedIndex"/>.
 /// <para>A click moves the selection and raises <see cref="SelectionChanged"/>; nothing outside ever has to compare the
 /// labels or keep a flag per segment.</para>
 /// </summary>
@@ -23,12 +24,21 @@ public sealed partial class SegmentPicker : UserControl
     public static readonly StyledProperty<int> SelectedIndexProperty =
         AvaloniaProperty.Register<SegmentPicker, int>(nameof(SelectedIndex), -1, defaultBindingMode: BindingMode.TwoWay);
 
-    private readonly StackPanel row;
+    /// <summary>
+    /// Share the width evenly instead of sizing every segment to its own label: the caller knows its own width and holds a
+    /// number of steps that is not fixed (the reasoning steps are two to seven, depending on the model), so a minimum width per
+    /// segment cannot be honoured there.
+    /// </summary>
+    public static readonly StyledProperty<bool> StretchProperty =
+        AvaloniaProperty.Register<SegmentPicker, bool>(nameof(Stretch));
+
+    private readonly Border capsule;
+    private Panel row = null!;
 
     public SegmentPicker()
     {
         InitializeComponent();
-        row = this.FindControl<StackPanel>("Row")!;
+        capsule = this.FindControl<Border>("Capsule")!;
     }
 
     /// <summary>The user picked a segment: fired after <see cref="SelectedIndex"/> moved, never for a programmatic change.</summary>
@@ -48,12 +58,19 @@ public sealed partial class SegmentPicker : UserControl
         set => SetValue(SelectedIndexProperty, value);
     }
 
+    /// <summary>Whether the segments share the caller's width equally (<c>true</c>) or take the width of their own labels.</summary>
+    public bool Stretch
+    {
+        get => GetValue(StretchProperty);
+        set => SetValue(StretchProperty, value);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         ArgumentNullException.ThrowIfNull(change);
         base.OnPropertyChanged(change);
 
-        if (change.Property == LabelsProperty)
+        if (change.Property == LabelsProperty || change.Property == StretchProperty)
         {
             Rebuild();
         }
@@ -63,11 +80,20 @@ public sealed partial class SegmentPicker : UserControl
         }
     }
 
-    /// <summary>One button per label; the row is rebuilt rather than diffed because a capsule holds two or three segments.</summary>
+    /// <summary>
+    /// One button per label; the row is rebuilt rather than diffed because a capsule holds two to seven segments. The container
+    /// is the only difference between the two layouts: a horizontal panel one pixel apart, or a grid of star columns that shares
+    /// the width (<see cref="Stretch"/>) - the buttons and their classes are the same in both.
+    /// </summary>
     private void Rebuild()
     {
-        row.Children.Clear();
         var labels = Labels;
+        var stretch = Stretch;
+        capsule.Classes.Set("fill", stretch);
+        row = stretch
+            ? new Grid { ColumnSpacing = 1 }
+            : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1 };
+        capsule.Child = row;
         if (labels is null)
         {
             return;
@@ -77,6 +103,13 @@ public sealed partial class SegmentPicker : UserControl
         {
             var chosen = index;
             var segment = new Button { Content = labels[index], Classes = { "capsule-segment" } };
+            if (stretch)
+            {
+                ((Grid)row).ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+                Grid.SetColumn(segment, index);
+                segment.Classes.Add("fill");
+            }
+
             AutomationProperties.SetAutomationId(segment, "capsule-segment-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture));
             segment.Click += (_, _) => Pick(chosen);
             row.Children.Add(segment);

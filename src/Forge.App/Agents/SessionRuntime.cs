@@ -2540,8 +2540,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// first turn built the host. The size is the definition text, not a call count.
     /// <para>The tool surface is <see cref="AgentHost.SelectTools"/> - the same selection the next request runs - so a tool the
     /// agent does not hold (another kind's, a switched-off one, an extension tool below the root) is never counted, and a tool it
-    /// reaches only inside <c>run_code</c> is listed with a zero size. The prompt rows are gated the same way: the skill index and
-    /// the rendering block belong to the root's role alone (<see cref="WithOrchestration"/>).</para>
+    /// reaches only inside <c>run_code</c> is listed with a zero size. The prompt rows follow the same rule: the rendering block
+    /// belongs to the root's role alone (<see cref="WithOrchestration"/>), and each agent gets the skill index its own role carries
+    /// - the root's with its routing tail, a kind's bare index (<see cref="Skills.SkillSnapshot.Decorate"/>) - sized apart from the
+    /// role text it was appended to.</para>
     /// <para>The catalog those tools are named by is <see cref="ToolCatalog.Describe"/> - the settings page's own list - so the
     /// window and the page can never disagree about what a tool is or where it belongs. Tools the catalog does not know are
     /// left unsized rather than guessed at.</para>
@@ -2560,15 +2562,20 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         // A non-root agent runs the decorated definition (its kind's skill index and its `skill` tool), so the window has to
-        // measure that one too; the root's role is decorated at resume time with the root index instead, and is passed in.
+        // measure that one too; the root's role is decorated at resume time with the root index instead. The index row is the
+        // split the decoration already built, and the role row is the agent's own text without it, so the two rows add up to
+        // exactly the prompt that agent runs.
         var snapshot = Volatile.Read(ref skillSnapshot);
-        var definition = scope.Definition is { } original && scope.Depth > 0 && snapshot is not null
-            ? snapshot.Decorate(original)
+        var original = scope.Definition;
+        OrchestrationBreakdown kindIndex = OrchestrationBreakdown.Empty;
+        var definition = original is not null && scope.Depth > 0 && snapshot is not null
+            ? snapshot.Decorate(original, out kindIndex)
             : scope.Definition;
         var selected = current.SelectTools(definition, scope.Depth, scope.IsUserSession);
         var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted);
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
-        var role = definition is { Prompt.Length: > 0 } roleDefinition
+        var own = kindIndex.Text.Length == 0 ? definition : original;
+        var role = own is { Prompt.Length: > 0 } roleDefinition
             ? new PromptUsageRow(
                 PromptUsageKind.Role,
                 UsageSize.Of(roleDefinition.Prompt),
@@ -2576,10 +2583,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             : null;
         var root = scope.Depth == 0;
         // The routing/skill block is skipped for a root whose kind cannot call the skill tool, exactly as WithOrchestration skips
-        // it; the rendering block is the root's in either case.
-        var skillRows = root && OrchestrationPrompt.CanLoadSkills(definition)
-            ? Volatile.Read(ref orchestrationBreakdown)
-            : null;
+        // it; the rendering block is the root's in either case. A kind's own index is the one its role was decorated with.
+        var skillRows = root
+            ? OrchestrationPrompt.CanLoadSkills(definition) ? Volatile.Read(ref orchestrationBreakdown) : null
+            : kindIndex;
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
             Volatile.Read(ref builtLayers),
             skillRows,

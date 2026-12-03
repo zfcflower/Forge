@@ -125,9 +125,9 @@ internal static class ComposerPopupScenarios
             });
 
     /// <summary>
-    /// One notch on the reasoning dial while the picker sits open: from the value change to the next presented frame. This is
-    /// what a drag feels like — one notch per pointer move — and it is the row that catches per-notch work added to the view
-    /// model (bars, tick classes, automation properties) that only shows up once the popup is on screen.
+    /// One reasoning step while the picker sits open: from the value change to the next presented frame. This is what clicking
+    /// a segment of the capsule feels like, and it is the row that catches per-step work added to the view model (the chip's bars,
+    /// automation properties) that only shows up once the popup is on screen.
     /// </summary>
     private static BenchScenario EffortStep(Fixtures fixtures) =>
         new(
@@ -143,11 +143,11 @@ internal static class ComposerPopupScenarios
                     Iterations = 60,
                     ProcessWideAllocation = true,
                     BaselineName = "idle window, one frame",
-                    Note = $"{rig.EffortSteps} steps; one notch, to the next presented frame",
+                    Note = $"{rig.EffortSteps} steps; one segment, to the next presented frame",
                     Run = async _ =>
                     {
                         var ms = await rig.StepEffortAsync().ConfigureAwait(false);
-                        return new OpResult(Items: 1, Observation: $"notch={ms:F1} ms");
+                        return new OpResult(Items: 1, Observation: $"step={ms:F1} ms");
                     },
                     Baseline = async _ =>
                     {
@@ -156,7 +156,7 @@ internal static class ComposerPopupScenarios
                     },
                     Check = comparison => comparison.Baseline is { } baseline
                         ? new Verdict(
-                            "one effort notch costs less than one frame over an idle wait (p95)",
+                            "one reasoning step costs less than one frame over an idle wait (p95)",
                             $"{comparison.Implementation.P95Ms.ToString("F1", CultureInfo.InvariantCulture)} ms vs idle "
                             + $"{baseline.P50Ms.ToString("F1", CultureInfo.InvariantCulture)} ms",
                             comparison.Implementation.P95Ms <= baseline.P50Ms + FrameBudgetMs)
@@ -165,8 +165,8 @@ internal static class ComposerPopupScenarios
             });
 
     /// <summary>
-    /// A fast drag: a pointer move that crosses every notch before the next frame. One frame's worth of dial work, so a
-    /// per-notch cost that is invisible at 60 Hz (a notch per frame) shows up here multiplied by the step count.
+    /// Every step in one frame: what selecting each segment of the capsule costs before it is drawn. One frame's worth of block
+    /// work, so a per-step cost that is invisible at 60 Hz (one step per frame) shows up here multiplied by the step count.
     /// </summary>
     private static BenchScenario EffortSweep(Fixtures fixtures) =>
         new(
@@ -182,7 +182,7 @@ internal static class ComposerPopupScenarios
                     Iterations = 60,
                     ProcessWideAllocation = true,
                     BaselineName = "idle window, one frame",
-                    Note = $"{rig.EffortSteps} steps; every notch in one frame",
+                    Note = $"{rig.EffortSteps} steps; every segment in one frame",
                     Run = async _ =>
                     {
                         var ms = await rig.SweepEffortAsync().ConfigureAwait(false);
@@ -197,7 +197,7 @@ internal static class ComposerPopupScenarios
             });
 
     /// <summary>
-    /// The same notch with no frame presented and the picker closed: the view model and binding cost alone. Run it beside
+    /// The same step with no frame presented and the picker closed: the view model and binding cost alone. Run it beside
     /// <c>composer.effort.step</c> — when the two agree, the wait is the screen, not the code.
     /// </summary>
     private static BenchScenario EffortModel(Fixtures fixtures) =>
@@ -214,11 +214,11 @@ internal static class ComposerPopupScenarios
                     Warmup = 5,
                     Iterations = 60,
                     ProcessWideAllocation = true,
-                    Note = $"{rig.EffortSteps} steps; one notch, picker closed, no frame",
+                    Note = $"{rig.EffortSteps} steps; one step, picker closed, no frame",
                     Run = async _ =>
                     {
                         var ms = await rig.StepEffortOnlyAsync().ConfigureAwait(false);
-                        return new OpResult(Items: 1, Observation: $"notch={ms:F2} ms");
+                        return new OpResult(Items: 1, Observation: $"step={ms:F2} ms");
                     },
                 };
             });
@@ -349,7 +349,7 @@ internal static class ComposerPopupScenarios
                 return shown;
             });
 
-        /// <summary>One notch on the reasoning dial with the picker open; returns the time to the next presented frame.</summary>
+        /// <summary>One reasoning step with the picker open; returns the time to the next presented frame.</summary>
         public Task<double> StepEffortAsync() =>
             Dispatcher.UIThread.InvokeAsync(async () =>
             {
@@ -367,7 +367,7 @@ internal static class ComposerPopupScenarios
                 return watch.Elapsed.TotalMilliseconds;
             });
 
-        /// <summary>One notch with no frame presented and the picker already closed: the view model's own cost.</summary>
+        /// <summary>One step with no frame presented and the picker already closed: the view model's own cost.</summary>
         public async Task<double> StepEffortOnlyAsync()
         {
             var elapsed = 0.0;
@@ -381,7 +381,7 @@ internal static class ComposerPopupScenarios
             return elapsed;
         }
 
-        /// <summary>Every notch in one frame: what a pointer move that crosses the whole dial costs before it is drawn.</summary>
+        /// <summary>Every step in one frame: what clicking through the capsule costs before it is drawn.</summary>
         public Task<double> SweepEffortAsync() =>
             Dispatcher.UIThread.InvokeAsync(async () =>
             {
@@ -393,12 +393,11 @@ internal static class ComposerPopupScenarios
                     await NextFrameAsync().ConfigureAwait(true);
                 }
 
-                var maximum = composer.EffortMaximum;
                 var watch = Stopwatch.StartNew();
-                // Half steps: the dial reports continuous positions while dragging, so this walks the same mapping a pointer does.
-                for (var position = 0.0; position <= maximum; position += 0.5)
+                // One click per segment, all before the frame: the same sequence a user would produce by tapping each in turn.
+                for (var index = 0; index < composer.EffortSteps.Count; index++)
                 {
-                    composer.EffortValue = position;
+                    composer.EffortIndex = index;
                 }
 
                 await NextFrameAsync().ConfigureAwait(true);
@@ -415,8 +414,11 @@ internal static class ComposerPopupScenarios
 
         private void StepEffort()
         {
-            var maximum = composer.EffortMaximum;
-            composer.EffortValue = composer.EffortValue >= maximum ? 0 : composer.EffortValue + 1;
+            var count = composer.EffortSteps.Count;
+            if (count > 0)
+            {
+                composer.EffortIndex = (composer.EffortIndex + 1) % count;
+            }
         }
 
         public Task<int> FilterAsync(string search) =>

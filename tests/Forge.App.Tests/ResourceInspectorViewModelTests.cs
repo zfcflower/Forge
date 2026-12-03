@@ -171,7 +171,7 @@ public sealed class ResourceInspectorViewModelTests
         var opened = new List<string>();
         PromptPartUsage[] parts =
         [
-            new(PromptPartKind.Framework, string.Empty, new UsageSize(10, 3), null),
+            new(PromptPartKind.Framework, ResourceInspectorStrings.ResourcesPromptsIndexFrame, new UsageSize(10, 3), null),
             new(PromptPartKind.Skill, "mine", new UsageSize(20, 5), new PromptFile("/ws/.forge/skills/mine/SKILL.md", ".forge/skills/mine/SKILL.md")),
             new(PromptPartKind.Skill, "theirs", new UsageSize(20, 5), null),
         ];
@@ -186,7 +186,7 @@ public sealed class ResourceInspectorViewModelTests
         Assert.True(row.HasParts);
         Assert.Equal(ResourceInspectorStrings.SkillsCount(2), row.FileText);
         Assert.False(row.IsExpanded);
-        Assert.Equal(ResourceInspectorStrings.ResourcesPromptsFramework, row.Parts[0].Name);
+        Assert.Equal(ResourceInspectorStrings.ResourcesPromptsIndexFrame, row.Parts[0].Name);
 
         row.ToggleCommand!.Execute(null);
         Assert.True(row.IsExpanded);

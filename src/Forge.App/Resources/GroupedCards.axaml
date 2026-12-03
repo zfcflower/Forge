@@ -5,7 +5,7 @@
 
        结构（三件套，缺一不可）：
          TextBlock.group-title   组标题，在卡片**外面**的左上角，与卡片左边缘对齐
-         Border.group-card       一组一张卡：GroupCardBrush 底色（比窗口浅一档）、描边、圆角，Padding=0（内边距由行承担），子项为若干行
+         Border.group-card       一组一张卡：GroupCardBrush 底色（＝侧栏那层表面 SidebarBackgroundBrush）、描边、圆角，Padding=0（内边距由行承担），子项为若干行
          Border.group-row        卡内一行：左右 12、上下 10 的内边距；行与行之间由 ItemTemplate 里的一根 group-divider 分隔
          Border.group-divider    行底部的 1px 分隔线，最后一个行不画
 

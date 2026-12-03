@@ -1630,16 +1630,16 @@
     <value>确认删除扩展</value>
   </data>
   <data name="extensions.tool.deleteNote" feature="extensions" xml:space="preserve">
-    <value>删除扩展无法记住；每次删除都会单独确认。</value>
+    <value>删除扩展是自己的确认动作，不会被任何允许规则覆盖。</value>
   </data>
   <data name="extensions.tool.commandTitle" feature="extensions" xml:space="preserve">
     <value>插件命令审批</value>
   </data>
   <data name="extensions.tool.commandNote" feature="extensions" xml:space="preserve">
-    <value>插件命令每次都会单独确认，无法记住。</value>
+    <value>插件命令由插件本身的批准授权。</value>
   </data>
   <data name="extensions.tool.fileAppNote" feature="extensions" xml:space="preserve">
-    <value>这条命令运行一个 C# 应用：同意后它不受限制（任意路径、进程、联网），每次运行都会问，无法记住。</value>
+    <value>这条命令运行一个 C# 应用：同意后它不受限制（任意路径、进程、联网），所以每次运行都会重新询问。</value>
   </data>
   <data name="extensions.tool.script" feature="extensions" xml:space="preserve">
     <value>脚本</value>
@@ -8558,6 +8558,9 @@
   </data>
   <data name="skills.reveal" feature="skills" xml:space="preserve">
     <value>在文件管理器中显示</value>
+  </data>
+  <data name="skills.open" feature="skills" xml:space="preserve">
+    <value>在编辑器中打开</value>
   </data>
   <data name="skills.row.enabledHint" feature="skills" xml:space="preserve">
     <value>关闭后不再进索引，/ 不再列出，skill 工具也读不到。</value>

@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.App.Localization;
 using Forge.App.Services;
 using Forge.Core.Agents;
 using Forge.IO;
@@ -69,7 +70,8 @@ internal sealed record PromptFile(string Path, string DisplayPath);
 /// <summary>Which part of a prompt source a <see cref="PromptPartUsage"/> is.</summary>
 internal enum PromptPartKind
 {
-    /// <summary>The fixed framework and routing text around the skill index; it has no file of its own.</summary>
+    /// <summary>The fixed text around the index - the <c>&lt;skills&gt;</c> header, the closing tag and, for a root, the routing
+    /// rule. Its <see cref="PromptPartUsage.Name"/> is the label the row shows, because only one of the two carries routing.</summary>
     Framework,
 
     /// <summary>One skill's index line, and its <c>SKILL.md</c> unless the skill ships with the app.</summary>
@@ -195,10 +197,12 @@ internal static class ResourceUsageBuilder
     }
 
     /// <summary>
-    /// The prompt sources the host's snapshot holds for one agent: <paramref name="root"/> gates the two layers only the root's
-    /// role carries (the skill index and routing, and the rendering block - see <c>SessionRuntime.WithOrchestration</c>), and
-    /// <paramref name="role"/> is that agent's own definition text. Empty ones are left out, and the skill index expands into its
-    /// framework text plus one part per skill so the row and its breakdown are one sum.
+    /// The prompt sources the host's snapshot holds for one agent: <paramref name="orchestration"/> is the skill index that
+    /// agent's own role carries (the root's, with its routing tail, or a kind's bare index), <paramref name="root"/> gates the
+    /// rendering block only - that one belongs to the root's role alone (see <c>SessionRuntime.WithOrchestration</c>) - and
+    /// <paramref name="role"/> is that agent's own definition text without the index the row above already accounts for. Empty
+    /// ones are left out, and a skill index expands into its framework text plus one part per skill so the row and its
+    /// breakdown are one sum.
     /// </summary>
     public static IReadOnlyList<PromptUsageRow> Prompts(
         PromptLayers? layers,
@@ -218,9 +222,9 @@ internal static class ResourceUsageBuilder
             rows.Add(role);
         }
 
+        AddSkills(rows, orchestration, files);
         if (root)
         {
-            AddSkills(rows, orchestration, files);
             Add(rows, PromptUsageKind.Rendering, chatRendering, null);
         }
 
@@ -243,9 +247,14 @@ internal static class ResourceUsageBuilder
         }
 
         var framework = UsageSize.Of(orchestration.Lead + orchestration.Tail);
+        // A kind's index is the bare <skills> block; only a root's tail is a routing rule, so the row labels its framework
+        // part for what it really holds.
+        var frameworkName = orchestration.Routed
+            ? ResourceInspectorStrings.ResourcesPromptsFramework
+            : ResourceInspectorStrings.ResourcesPromptsIndexFrame;
         var parts = new List<PromptPartUsage>(orchestration.Skills.Count + 1)
         {
-            new(PromptPartKind.Framework, string.Empty, framework, null),
+            new(PromptPartKind.Framework, frameworkName, framework, null),
         };
         var total = framework;
         foreach (var skill in orchestration.Skills)

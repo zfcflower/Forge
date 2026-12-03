@@ -124,95 +124,11 @@
         <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
         <Setter Property="Opacity" Value="1" />
       </Style>
-      <Style Selector="^ Border.effort-track">
-        <!-- The gradient is the scale, not a progress read: it always spans the whole track, so the low end stays light and
-             the high end stays deep wherever the thumb sits. -->
-        <Setter Property="Height" Value="6" />
-        <Setter Property="CornerRadius" Value="3" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Background">
-          <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
-            <GradientStop Offset="0" Color="{DynamicResource SystemAccentColorLight3}" />
-            <GradientStop Offset="1" Color="{DynamicResource SystemAccentColorDark2}" />
-          </LinearGradientBrush>
-        </Setter>
-      </Style>
       <!-- The picker's two block titles (the pinned caption, the effort block) are plain `label`s, like the orchestration
-           panel's - one heading vocabulary, and the effort block's own left edge is the track's. -->
-      <!-- The step labels under the track: one per accepted step, placed by EffortTickPanel on the thumb's own stops (the row is
-           inset by the thumb's radius in Views/ComposerToolbar). The chosen step is inked as a chip - the thumb alone is too small
-           to read the value off. -->
-      <Style Selector="^ Border.effort-tick">
-        <Setter Property="Padding" Value="3,1" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      </Style>
-      <Style Selector="^ Border.effort-tick > TextBlock">
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-        <!-- One line each, and never shortened: the panel pushes a label that would collide instead of trimming it, so at a full
-             seven-step dial the row may reach a few pixels into the popup's padding at the ends. -->
-        <Setter Property="TextWrapping" Value="NoWrap" />
-        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      </Style>
-      <!-- The stop mark on the track: a slice of the surface colour, so a pixel row of the bar reads as a position without
-           needing a second colour slot. The thumb, which carries the same surface tint, covers the chosen stop's notch. -->
-      <Style Selector="^ Border.effort-notch">
-        <Setter Property="Width" Value="2" />
-        <Setter Property="Height" Value="6" />
-        <Setter Property="CornerRadius" Value="1" />
-        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-        <Setter Property="Opacity" Value="0.55" />
-      </Style>
-      <Style Selector="^ Border.effort-tick.selected">
-        <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-      </Style>
-      <Style Selector="^ Border.effort-tick.selected > TextBlock">
-        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-      </Style>
+           panel's - one heading vocabulary, and the effort block's own left edge is the panel's content edge. -->
     </Style>
-    <!-- Fluent's own slider keeps the behaviour; only its geometry and the colours that would draw a second, straight track
-         over the gradient are redirected. The thumb is a circle wearing the same brand tint and outline as the picker's
-         footer buttons, so the dial reads as one family with the actions under it. -->
-    <Style Selector="Slider.effort">
-      <Style.Resources>
-        <SolidColorBrush x:Key="SliderTrackFill" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderTrackFillPressed" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderTrackValueFill" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-        <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-        <x:Double x:Key="SliderHorizontalHeight">22</x:Double>
-        <!-- The two margins and the 22 above must add up to the 16 px thumb below: the thumb then sits centred on the 6 px
-             track, where a bare 22 left the leftover 6 px under it and the circle rode 2 px high. -->
-        <GridLength x:Key="SliderPreContentMargin">3</GridLength>
-        <GridLength x:Key="SliderPostContentMargin">3</GridLength>
-        <CornerRadius x:Key="SliderThumbCornerRadius">8</CornerRadius>
-      </Style.Resources>
-    </Style>
-    <!-- The thumb is named `thumb` by Fluent's horizontal slider template (the vertical one is `SliderThumb`); a theme update
-         that renames it leaves the defaults in place rather than failing loudly, so this selector is the thing to re-check
-         after an Avalonia upgrade. -->
-    <Style Selector="Slider.effort /template/ Thumb#thumb">
-      <Setter Property="Width" Value="16" />
-      <Setter Property="Height" Value="16" />
-      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style Selector="Slider.effort:pointerover /template/ Thumb#thumb">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-    <Style Selector="Slider.effort:pressed /template/ Thumb#thumb">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-    <Style Selector="Slider.effort:disabled /template/ Thumb#thumb">
-      <Setter Property="Opacity" Value="0.5" />
-    </Style>
+    <!-- The effort block's steps are the capsule itself (Views/SegmentPicker: brand tint track, filled chosen segment), so this
+         sheet paints nothing of them: the gradient track, its notches, the thumb slider and the label row under it are gone. -->
     <!-- The Chat History flyout's rows. -->
     <Style Selector="FlyoutPresenter">
       <!-- The Chat History flyout: one block per round - the user's message, then the answer it got. The row itself is the

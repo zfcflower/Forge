@@ -110,6 +110,28 @@ public sealed class SkillSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void The_index_a_decoration_appends_is_the_breakdown_the_window_lists()
+    {
+        // The resource window heads a row with this breakdown and sizes its parts; if it were assembled a second time the
+        // window could describe an index the agent does not carry.
+        Skill("codemode");
+        var snapshot = Snapshot([SkillSettings.Entry("Worker", ["codemode"])]);
+
+        var decorated = snapshot.Decorate(BuiltInAgents.Worker, out var index);
+
+        Assert.Equal(BuiltInAgents.Worker.Prompt + "\n\n" + index.Text, decorated.Prompt);
+        Assert.Equal(index.Text, OrchestrationPrompt.SkillIndex(snapshot.OfKind("Worker")));
+        Assert.Equal("codemode", Assert.Single(index.Skills).Name);
+        Assert.StartsWith("<skills>", index.Text, StringComparison.Ordinal);
+        Assert.EndsWith("</skills>", index.Text, StringComparison.Ordinal);
+
+        // Empty set: no index row, and the definition is the one it always was.
+        var none = Snapshot([SkillSettings.Entry("Worker", [])]);
+        Assert.Same(BuiltInAgents.Worker, none.Decorate(BuiltInAgents.Worker, out var empty));
+        Assert.Same(OrchestrationBreakdown.Empty, empty);
+    }
+
+    [Fact]
     public void A_name_holding_a_table_separator_round_trips_and_can_be_reset()
     {
         // A skill or kind name is free text: the two characters the table uses must not split it, and the writers that drop a

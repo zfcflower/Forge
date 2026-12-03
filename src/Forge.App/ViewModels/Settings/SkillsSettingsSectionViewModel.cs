@@ -124,6 +124,8 @@ internal sealed class SkillRowViewModel : NotifyingObject
         CanReveal = isEffective && path.Length > 0;
         CanRemove = importEntry.Length > 0;
         RevealCommand = new RelayCommand(() => SkillsSettingsSectionViewModel.Reveal(path));
+        // The path is a link: it opens the file itself, in the editor's reused preview tab (the page never owns an editor).
+        OpenCommand = new RelayCommand(() => owner.OpenFile(path), () => path.Length > 0);
         RemoveCommand = new RelayCommand(() => owner.Remove(importEntry));
     }
 
@@ -169,6 +171,12 @@ internal sealed class SkillRowViewModel : NotifyingObject
     public bool CanToggle { get; }
 
     public bool CanReveal { get; }
+
+    /// <summary>The path as a link: opens the <c>SKILL.md</c> itself in the editor's preview tab.</summary>
+    public RelayCommand OpenCommand { get; }
+
+    /// <summary>The link's accessible name and tooltip: what clicking the path does.</summary>
+    public string OpenText => SkillsStrings.SkillsOpen;
 
     public bool CanRemove { get; }
 
@@ -316,6 +324,23 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
     /// <summary>Raised when the view should open a folder picker; the view answers with <see cref="ScanAsync"/>.</summary>
     public event EventHandler? BrowseRequested;
 
+    /// <summary>
+    /// Raised when a row's path was clicked: the view opens the file in the main window's editor (the reused preview tab) and
+    /// closes the settings window. The page cannot do either itself - it knows neither the editor nor the window it sits in.
+    /// </summary>
+    public event Action<string>? OpenFileRequested;
+
+    /// <summary>Asks the view to open a skill's file in the editor; see <see cref="OpenFileRequested"/>.</summary>
+    public void OpenFile(string path)
+    {
+        if (path.Length == 0 || disposed)
+        {
+            return;
+        }
+
+        OpenFileRequested?.Invoke(path);
+    }
+
     public void RequestAdd() => BrowseRequested?.Invoke(this, EventArgs.Empty);
 
     /// <summary>Re-reads the discovered skills and the agent kinds; called when the section is shown and after any edit.</summary>
@@ -334,6 +359,7 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
         disposed = true;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         BrowseRequested = null;
+        OpenFileRequested = null;
     }
 
     /// <summary>

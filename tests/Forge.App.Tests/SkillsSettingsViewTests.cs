@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml.Styling;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -11,6 +12,7 @@ using Forge.App.Services;
 using Forge.App.Skills;
 using Forge.App.ViewModels.Settings;
 using Forge.App.Views;
+using Forge.App.Workbench.Controls;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -61,6 +63,13 @@ public sealed class SkillsSettingsViewTests : IDisposable
 
     private static IReadOnlyList<Border> Cards(Visual view) =>
         [.. GroupList(view).GetVisualDescendants().OfType<Border>().Where(card => card.Classes.Contains("group-card"))];
+
+
+    /// <summary>A theme resource as the row's own controls resolve it.</summary>
+    private static object Resource(Control context, string key) =>
+        context.TryFindResource(key, context.ActualThemeVariant, out var value) && value is not null
+            ? value
+            : throw new InvalidOperationException("no resource " + key);
 
     [Fact]
     public Task Every_source_is_one_card_with_its_title_outside_and_a_switch_per_skill() => SharedUi.RunAsync(async () =>
@@ -234,5 +243,86 @@ public sealed class SkillsSettingsViewTests : IDisposable
 
         window.Close();
         return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// A skill's path is a link, and the folder action beside it sits on the same line: the two boxes are the same height, so
+    /// the glyph lands on the path text's own centre. Before the path was a button the text was a bare TextBlock and the 28 px
+    /// icon box pushed the glyph a few pixels below the line it belongs to.
+    /// </summary>
+    [Fact]
+    public Task The_path_is_a_link_and_the_folder_action_sits_on_its_line() => SharedUi.RunAsync(async () =>
+    {
+        var preferences = new AppPreferences();
+        using var model = new SkillsSettingsSectionViewModel(preferences, () => workspace);
+        await model.ReloadAsync();
+        var view = new SkillsSettingsSectionView { DataContext = model };
+        var window = Pane(view);
+
+        var link = view.GetVisualDescendants().OfType<Button>()
+            .First(button => AutomationProperties.GetAutomationId(button) == "skills-row-open" && button.IsVisible);
+        var reveal = view.GetVisualDescendants().OfType<Button>()
+            .First(button => AutomationProperties.GetAutomationId(button) == "skills-row-reveal" && button.IsVisible);
+        var path = link.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("group-row-path"));
+        var glyph = reveal.GetVisualDescendants().OfType<FluentIcon>().Single();
+
+        // One link per row that has a path, the brand ink every link in this app wears, and the full path in its tooltip.
+        var expected = model.Groups.Sum(group => group.Rows.Count(row => row.HasPath));
+        Assert.Equal(expected, view.GetVisualDescendants().OfType<Button>()
+            .Count(button => AutomationProperties.GetAutomationId(button) == "skills-row-open"));
+        Assert.Equal(2, expected);
+        Assert.Equal(
+            Assert.IsAssignableFrom<ISolidColorBrush>(Resource(path, "BrandActionBrush")).Color,
+            Assert.IsAssignableFrom<ISolidColorBrush>(path.Foreground).Color);
+
+        // One optical line: a bare TextBlock under a 28 px icon box sat ~6 px above the glyph it belongs to.
+        double MidY(Visual visual) => visual.TranslatePoint(new Point(0, visual.Bounds.Height / 2), window)!.Value.Y;
+        Assert.True(Math.Abs(MidY(path) - MidY(glyph)) < 1, $"the glyph is at {MidY(glyph)}, the path text at {MidY(path)}");
+        Assert.True(Math.Abs(MidY(link) - MidY(reveal)) < 1, $"the link is at {MidY(link)}, the folder box at {MidY(reveal)}");
+
+        window.Close();
+    });
+
+    /// <summary>
+    /// Clicking the path opens that file in the main window's editor - the app's one file opener, which reuses the preview tab -
+    /// and closes the settings window so the file is what the user is looking at. A host without an editor opens nothing and
+    /// must not close the window onto nothing.
+    /// </summary>
+    [Fact]
+    public Task Clicking_a_path_opens_its_file_and_closes_the_settings_window() => SharedUi.RunAsync(async () =>
+    {
+        var opened = new List<string>();
+        var previous = EditorFileOpener.Handler;
+        var preferences = new AppPreferences();
+        using var model = new SkillsSettingsSectionViewModel(preferences, () => workspace);
+        await model.ReloadAsync();
+        var view = new SkillsSettingsSectionView { DataContext = model };
+        var window = Pane(view);
+        var link = view.GetVisualDescendants().OfType<Button>()
+            .First(button => AutomationProperties.GetAutomationId(button) == "skills-row-open" && button.IsVisible);
+        var path = ((SkillRowViewModel)link.DataContext!).Path;
+        try
+        {
+            // No editor host: the click is a no-op and the window stays, rather than closing onto nothing.
+            EditorFileOpener.Handler = null;
+            link.Command!.Execute(null);
+            SharedUi.Settle(window);
+            Assert.Empty(opened);
+            Assert.True(window.IsVisible);
+
+            EditorFileOpener.Handler = opened.Add;
+            link.Command!.Execute(null);
+            SharedUi.Settle(window);
+            Assert.Equal([path], opened);
+            Assert.False(window.IsVisible);
+        }
+        finally
+        {
+            EditorFileOpener.Handler = previous;
+            if (window.IsVisible)
+            {
+                window.Close();
+            }
+        }
     });
 }

@@ -18,6 +18,20 @@
       <Setter Property="Padding" Value="8,2" />
       <Setter Property="MinHeight" Value="24" />
     </Style>
+    <!-- A skill's path is a link (the `link` tier supplies the Fluent-proof states and the brand ink), narrowed to the row's own
+         line: no side padding, so the path starts on the row's text column like the title above it, and the same 28 px box the
+         icon beside it wears - that is what puts the folder glyph on the text's optical centre instead of above it. -->
+    <Style Selector="Button.path-link">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.path-link TextBlock.group-row-path">
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    </Style>
+    <Style Selector="Button.path-link:pointerover TextBlock.group-row-path">
+      <Setter Property="Foreground" Value="{DynamicResource BrandInteractiveBrush}" />
+    </Style>
     <Style Selector="Button.row-remove">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
       <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
@@ -82,12 +96,21 @@
                                          IsVisible="{Binding HasProblem}"
                                          AutomationProperties.AutomationId="skills-row-problem" />
                               <WrapPanel Orientation="Horizontal" ItemSpacing="2" LineSpacing="2">
-                                <TextBlock Classes="group-row-path"
-                                           Text="{Binding Path}"
-                                           IsVisible="{Binding HasPath}"
-                                           MaxWidth="520"
-                                           ToolTip.Tip="{Binding Path}" />
+                                <!-- The path is the link: clicking it opens the SKILL.md in the editor's preview tab and closes
+                                     this window. All three boxes share the 28 px line, so the glyph sits on the text's centre. -->
+                                <Button Classes="link path-link"
+                                        Command="{Binding OpenCommand}"
+                                        IsVisible="{Binding HasPath}"
+                                        ToolTip.Tip="{Binding Path}"
+                                        AutomationProperties.Name="{Binding OpenText}"
+                                        AutomationProperties.AutomationId="skills-row-open">
+                                  <TextBlock Classes="group-row-path"
+                                             Text="{Binding Path}"
+                                             MaxWidth="520"
+                                             TextTrimming="CharacterEllipsis" />
+                                </Button>
                                 <Button Classes="icon"
+                                        VerticalAlignment="Center"
                                         Command="{Binding RevealCommand}"
                                         IsVisible="{Binding CanReveal}"
                                         IsEnabled="{Binding IsEnabled}"
@@ -97,6 +120,7 @@
                                   <wc:FluentIcon Data="{StaticResource IconFolder}" Width="14" Height="14" />
                                 </Button>
                                 <Button Classes="flat row-remove"
+                                        VerticalAlignment="Center"
                                         Content="{Binding RemoveText}"
                                         Command="{Binding RemoveCommand}"
                                         IsVisible="{Binding CanRemove}"
