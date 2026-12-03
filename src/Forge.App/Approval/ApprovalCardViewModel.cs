@@ -24,15 +24,11 @@ internal enum ApprovalCardDecision
 }
 
 /// <summary>
-/// The result of one card: allow or deny, plus the scope whose "remember" button was used (<see langword="null"/> when the
-/// user just allowed once), plus - for a script run's batched card - whether the user allowed the rest of that run's calls
-/// of the same tool, plus whether the user allowed the outside directories the card listed for the rest of the session.
-/// Extension cards use only the decision.
+/// The result of one card: allow or deny, plus whether the user allowed the outside directories the card listed for the rest
+/// of the session. Extension cards use only the decision.
 /// </summary>
 internal readonly record struct ApprovalCardOutcome(
     ApprovalCardDecision Decision,
-    ApprovalScope? Remember = null,
-    bool AllowRestOfRun = false,
     bool AllowDirectories = false)
 {
     public static ApprovalCardOutcome Allow { get; } = new(ApprovalCardDecision.Allow);

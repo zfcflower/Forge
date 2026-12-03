@@ -66,7 +66,6 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     private readonly IExtensionContributionClient contributions;
     private readonly Func<string, IReadOnlyList<string>> pluginToolNames;
     private readonly ApprovalQueue queue;
-    private readonly ApprovalRules rules;
     private readonly ApprovalSessionDirectory sessions;
     private readonly Lock gate = new();
     private readonly HashSet<string> inFlight = new(StringComparer.Ordinal);
@@ -76,7 +75,6 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         IExtensionContributionClient contributions,
         Func<string, IReadOnlyList<string>> pluginToolNames,
         ApprovalQueue queue,
-        ApprovalRules rules,
         ApprovalSessionDirectory sessions,
         INotifications? notifications = null)
     {
@@ -84,7 +82,6 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         this.contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
         this.pluginToolNames = pluginToolNames ?? throw new ArgumentNullException(nameof(pluginToolNames));
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
-        this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
         this.sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         this.notifications = notifications;
     }
@@ -505,40 +502,9 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         return true;
     }
 
-    /// <summary>Commits exactly the hashes the card showed and clears every remembered rule of the plugin's tool names.</summary>
+    /// <summary>Commits exactly the hashes the card showed; the approval is for this content, not for the plugin's name.</summary>
     private async Task<ExtensionSubmitResult> CommitAsync(StagedExtension staged)
     {
-        IReadOnlyList<string> previousTools = [];
-        try
-        {
-            previousTools = pluginToolNames(staged.PluginId);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Approval.ZLogWarning($"the previous tool names could not be read: {exception.Message}");
-        }
-
-        // The approval is for this content; trust in the old code must not carry over to the new one. Rules for the old and
-        // the declared new tool names are dropped BEFORE the commit: a commit that then fails (or whose result is lost)
-        // leaves the rules cleared, never a live new version still covered by an old "always allow".
-        var before = new HashSet<string>(previousTools, StringComparer.Ordinal);
-        if (staged.Tool is { } declared && !string.IsNullOrWhiteSpace(declared.Name))
-        {
-            before.Add(declared.Name);
-        }
-
-        try
-        {
-            // Persisted rules merge in when the file read ends; clearing before that would let them come back.
-            await rules.LoadAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Approval.ZLogWarning($"the remembered rules could not be loaded before the commit: {exception.Message}");
-        }
-
-        var cleared = before.Count == 0 ? 0 : rules.RemoveByToolNames(before);
-
         ExtensionCommitResult committed;
         try
         {
@@ -553,21 +519,12 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             return Invalid("the user approved, but the extension could not be committed: " + Describe(exception));
         }
 
-        // Clear again with the names the host actually registered (a plugin's tool names are only known now).
-        var names = new HashSet<string>(committed.ToolNames, StringComparer.Ordinal);
-        foreach (var name in before)
-        {
-            names.Add(name);
-        }
-
-        cleared += rules.RemoveByToolNames(names);
         var tools = committed.ToolNames.Count == 0
             ? "it registered no tools"
             : "registered tools: " + string.Join(", ", committed.ToolNames);
-        var note = cleared > 0 ? $"; {cleared} remembered rule(s) for its tools were cleared" : string.Empty;
         return new ExtensionSubmitResult(
             ExtensionSubmitOutcome.Approved,
-            $"approved '{staged.PluginId}' {staged.Version} and it is live now; {tools}{note}.",
+            $"approved '{staged.PluginId}' {staged.Version} and it is live now; {tools}.",
             committed.ToolNames);
     }
 

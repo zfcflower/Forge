@@ -647,19 +647,13 @@ public enum ToolPermissionMode
 /// whose reach is known to be the app's own state (a plugin command, say) says <see cref="ToolCallScope.InsideWorkspace"/> out
 /// loud, next to the reason. The policy allows a call inside the workspace and asks about one outside, and only an allowed
 /// outside call carries <see cref="ToolContext.OutOfWorkspaceAllowed"/> into the tool.
-/// <para><paramref name="RunKey"/> is the run a <c>run_code</c> script's inner tool call belongs to, or null
-/// for every other caller (the agent loop, plugin commands, plugin executions): a non-null key lets the session's approval
-/// handler serialize the calls of one run for one tool and offer "allow the rest of this run". It is opaque to the
-/// contract and unique per run, so a stale grant can never match a later one, and it never crosses IPC - the request is
-/// built in the main program after the wire message was matched against the trusted run record.</para>
 /// </summary>
 public sealed record ApprovalRequest(
     string ToolName,
     string ArgumentsJson,
     ToolSideEffect SideEffect,
     string WorkingDirectory,
-    ToolCallScope Scope,
-    string? RunKey = null);
+    ToolCallScope Scope);
 
 /// <summary>Pure policy evaluation; configurable per tool/directory in settings.</summary>
 public interface IApprovalPolicy

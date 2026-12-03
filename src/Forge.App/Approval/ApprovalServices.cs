@@ -28,8 +28,8 @@ internal interface IExtensionHostState
 }
 
 /// <summary>
-/// The shell's approval wiring: the remembered rules, the queue, the per-session handlers, the agent-facing extension
-/// authoring service and the extensions settings section. The composition root creates exactly one instance (before the
+/// The shell's approval wiring: the queue, the per-session handlers (which hold the session's allowed outside
+/// directories), the agent-facing extension authoring service and the extensions settings section. The composition root creates exactly one instance (before the
 /// window, so the queue overlay can resolve it from its own constructor) and tears it down last.
 /// <para>Threading: construction happens on the UI thread; the queue marshals its own work; the host's status events arrive
 /// on whatever thread produced them and only start background work here. A restored pending draft is re-queued when the
@@ -47,7 +47,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
         AppPreferences? preferences = null, HttpClient? repositoryHttp = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        Rules = new ApprovalRules(Path.Combine(paths.UserDataDirectory, ApprovalRules.FileName));
         Queue = new ApprovalQueue();
         Sessions = new ApprovalSessionDirectory();
         Notifications = notifications;
@@ -61,7 +60,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
                 host.Client,
                 ToolNamesOf,
                 Queue,
-                Rules,
                 Sessions,
                 notifications);
             host.StatusChanged += OnHostStatusChanged;
@@ -71,14 +69,11 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
         SettingsSection = new ExtensionsSettingsSectionViewModel(
             Extensions,
             this,
-            Rules,
             OpenPendingCardAsync,
             Queue.Dispatcher,
             preferences,
             repositoryHttp);
 
-        // The rules are read once in the background at startup; a handler that needs them awaits the same task.
-        _ = Rules.LoadAsync(CancellationToken.None);
         if (host is not null && host.Status == HostStatus.Running)
         {
             RestorePendingOnce();
@@ -96,8 +91,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
 
     /// <summary>The shell's notification entry: a card that starts waiting is announced even when the panel is out of sight.</summary>
     public INotifications? Notifications { get; }
-
-    public ApprovalRules Rules { get; }
 
     public ApprovalQueue Queue { get; }
 
@@ -145,7 +138,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
     {
         ArgumentNullException.ThrowIfNull(session);
         Sessions.Register(session.Id, session.Title);
-        return new SessionApprovalHandler(Queue, Rules, session, Notifications, McpToolInfo, childSessions);
+        return new SessionApprovalHandler(Queue, session, Notifications, McpToolInfo, childSessions);
     }
 
     /// <summary>The <c>ask_user</c> handler of one session; its cards share the approval queue and its notifications.</summary>
@@ -238,7 +231,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
             Queue.Dispatcher.Post(() => _ = Queue.WithdrawAllAsync());
         }
 
-        await Rules.DisposeAsync().ConfigureAwait(false);
     }
 
     private void OnHostStatusChanged(HostStatus status, LocText? detail)

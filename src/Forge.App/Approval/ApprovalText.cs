@@ -18,15 +18,6 @@ internal static class ApprovalText
             _ => ExtensionsStrings.Keys.ExtensionsSideEffectExecute,
         }];
 
-    /// <summary>The scope group of the settings section and the remembered-rules list.</summary>
-    public static string Scope(ApprovalScope scope) =>
-        Loc.Instance[scope switch
-        {
-            ApprovalScope.Session => ExtensionsStrings.Keys.ExtensionsSettingsScopeSession,
-            ApprovalScope.Project => ExtensionsStrings.Keys.ExtensionsSettingsScopeProject,
-            _ => ExtensionsStrings.Keys.ExtensionsSettingsScopeGlobal,
-        }];
-
     /// <summary>A <c>plugins.status</c> value as localized text; an unknown status stays visible instead of being hidden.</summary>
     public static string Status(string status) =>
         Loc.Instance[status switch

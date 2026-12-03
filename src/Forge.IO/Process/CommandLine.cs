@@ -19,12 +19,17 @@ public static class CommandLine
     /// </summary>
     /// <param name="command">The command line as the model wrote it.</param>
     /// <param name="arguments">The program and its arguments, when the answer is <c>true</c>; otherwise empty.</param>
+    /// <param name="allowGlobs">
+    /// Accept a glob word (<c>*.axaml</c>, <c>a?.cs</c>, <c>[ab].txt</c>) as a literal argument. Direct mode never does - a glob
+    /// has to reach a shell to be expanded - so only a caller that reads the words without running them (the read-only line
+    /// judgment) turns this on, where a pattern is how a reader names its files.
+    /// </param>
     /// <returns>
     /// <c>true</c> when the vector is safe to run without a shell. <c>false</c> for an empty or blank command, an
     /// unclosed quote, a dangling backslash, a leading <c>NAME=value</c> assignment, or any character a shell treats as
     /// syntax — including one inside quotes, where a shell would keep it literal but the check here stays conservative.
     /// </returns>
-    public static bool TryParseSimple(string command, out IReadOnlyList<string> arguments)
+    public static bool TryParseSimple(string command, out IReadOnlyList<string> arguments, bool allowGlobs = false)
     {
         arguments = Array.Empty<string>();
         if (string.IsNullOrWhiteSpace(command))
@@ -41,7 +46,7 @@ public static class CommandLine
         for (var index = 0; index < command.Length; index++)
         {
             var character = command[index];
-            if (IsShellSensitive(character))
+            if (IsShellSensitive(character, allowGlobs))
             {
                 return false;
             }
@@ -149,10 +154,10 @@ public static class CommandLine
         }
     }
 
-    private static bool IsShellSensitive(char character) => character switch
+    private static bool IsShellSensitive(char character, bool allowGlobs) => character switch
     {
-        '|' or '&' or ';' or '<' or '>' or '(' or ')' or '$' or '`' or '*' or '?' or '[' or ']' or '{' or '}'
-            or '~' or '#' or '!' or '\n' or '\r' => true,
+        '|' or '&' or ';' or '<' or '>' or '(' or ')' or '$' or '`' or '{' or '}' or '~' or '#' or '!' or '\n' or '\r' => true,
+        '*' or '?' or '[' or ']' => !allowGlobs,
         _ => false,
     };
 

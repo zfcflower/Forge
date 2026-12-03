@@ -15,24 +15,20 @@ namespace Forge.App.Approval;
 internal sealed record ToolApprovalCardRequest(
     string SessionId,
     string SessionTitle,
-    string? ProjectId,
     string ToolName,
     ToolSideEffect SideEffect,
     string WorkingDirectory,
     string ArgumentsJson,
     McpApprovalServer? McpServer = null,
-    string? RunKey = null,
     bool OutsideWorkspace = false,
     IReadOnlyList<string>? OutsideDirectories = null);
 
 /// <summary>
 /// One tool call waiting for the user: session, tool name, side effect, working directory and the arguments as indented
 /// JSON (formatted on a pool thread, collapsed when long), plus - when the tool belongs to an MCP server - the server's
-/// name, transport, command line, working directory, URL and env/header key names, and a revoke button for every
-/// remembered rule that names this tool. The buttons allow once, deny, or allow and remember the decision for this
-/// session / this project / always; <c>extension_delete</c> has no "remember" buttons (it is the deletion confirmation), and
-/// neither has a call that leaves the workspace (a rule names the tool, not a target, so remembering it would hand out that
-/// permission everywhere) - nor does such a card offer "allow the rest of this run".
+/// name, transport, command line, working directory, URL and env/header key names. The buttons allow once or deny; an
+/// outside card that can name the places it touches also offers to allow those directories for the rest of the session
+/// (a rule that named only the tool would hand it out everywhere, so there is no "remember" button).
 /// </summary>
 internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 {
@@ -54,7 +50,6 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     private readonly ToolApprovalCardRequest request;
     private readonly IApprovalDispatcher dispatcher;
-    private readonly ApprovalRules? rules;
     private readonly McpApprovalServer? mcpServer;
     private readonly string? fileAppPath;
     private string argumentsText = string.Empty;
@@ -63,32 +58,21 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     private bool isArgumentsLong;
     private bool isArgumentsExpanded;
 
-    public ToolApprovalCardViewModel(ToolApprovalCardRequest request, IApprovalDispatcher dispatcher, ApprovalRules? rules = null)
+    public ToolApprovalCardViewModel(ToolApprovalCardRequest request, IApprovalDispatcher dispatcher)
         : base("tool:" + Guid.NewGuid().ToString("N"), request.SessionId, request.SessionTitle, DateTimeOffset.UtcNow)
     {
         ArgumentNullException.ThrowIfNull(request);
         this.request = request;
         this.dispatcher = dispatcher ?? UiThreadDispatcher.Instance;
-        this.rules = rules;
         mcpServer = request.McpServer;
-        fileAppPath = request.ToolName == "bash" ? FileApps.PathOf(CommandOf(request.ArgumentsJson)) : null;
+        fileAppPath = request.ToolName == "bash" ? FileApps.PathOf(BashReach.CommandOf(request.ArgumentsJson)) : null;
 
-        AllowCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Allow, remember: null), () => !IsDecided);
-        DenyCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Deny, remember: null), () => !IsDecided);
-        RememberSessionCommand = new RelayCommand(
-            () => Decide(ApprovalCardDecision.Allow, ApprovalScope.Session), () => CanRemember && !IsDecided);
-        RememberProjectCommand = new RelayCommand(
-            () => Decide(ApprovalCardDecision.Allow, ApprovalScope.Project), () => CanRememberProject && !IsDecided);
-        RememberGlobalCommand = new RelayCommand(
-            () => Decide(ApprovalCardDecision.Allow, ApprovalScope.Global), () => CanRemember && !IsDecided);
+        AllowCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Allow), () => !IsDecided);
+        DenyCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Deny), () => !IsDecided);
         AllowDirectoriesCommand = new RelayCommand(
             () => TryComplete(new ApprovalCardOutcome(ApprovalCardDecision.Allow, AllowDirectories: true)),
             () => CanAllowDirectories && !IsDecided);
-        AllowRunCommand = new RelayCommand(
-            () => Decide(ApprovalCardDecision.Allow, remember: null, allowRestOfRun: true), () => HasRunScope && !IsDecided);
         ToggleArgumentsCommand = new RelayCommand(ToggleArguments);
-        McpRevokeCommand = new RelayCommand(RevokeMcp, () => CanRevokeRemembered && !IsDecided);
-
         AttachLanguageChanged(OnLanguageChanged);
         _ = FormatArgumentsAsync();
         if (mcpServer is not null)
@@ -133,27 +117,15 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     /// <summary>Always true: the card shows only key names, so the hint row under them is always there.</summary>
     public bool McpHidesValues => true;
 
-    /// <summary>True while at least one remembered rule names this card's tool; a null rule store means never.</summary>
-    public bool CanRevokeRemembered => RememberedRuleCount() > 0;
-
-    /// <summary>The revoke button text with the count of remembered rules, in the current language.</summary>
-    public string RememberedRulesText
-    {
-        get
-        {
-            var count = RememberedRuleCount();
-            return count == 0 ? string.Empty : ExtensionsStrings.ExtensionsToolMcpRevokeRemembered(count);
-        }
-    }
-
     /// <summary>Side effect of the call in the current language.</summary>
     public string SideEffectText => ApprovalText.SideEffect(request.SideEffect);
 
     /// <summary>True for the extension deletion confirmation, which replaces the generic tool-call heading.</summary>
     public bool IsDelete => string.Equals(request.ToolName, ExtensionToolNames.Delete, StringComparison.Ordinal);
 
-    /// <summary>True for a plugin command approval (<c>plugin-command:&lt;plugin&gt;:&lt;command&gt;</c>), which cannot be remembered.</summary>
-    public bool IsPluginCommand => ApprovalRules.IsPluginCommand(request.ToolName);
+    /// <summary>True for a plugin command approval (<c>plugin-command:&lt;plugin&gt;:&lt;command&gt;</c>), a bare command confirmation.</summary>
+    public bool IsPluginCommand => request.ToolName.StartsWith(
+        Forge.HostClient.ExtensionHostClient.PluginCommandApprovalPrefix, StringComparison.Ordinal);
 
     public string Title => Loc.Instance[
         IsDelete ? ExtensionsStrings.Keys.ExtensionsToolDeleteTitle : IsPluginCommand ? ExtensionsStrings.Keys.ExtensionsToolCommandTitle : ExtensionsStrings.Keys.ExtensionsToolTitle];
@@ -200,48 +172,6 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 IsArgumentsExpanded ? ExtensionsStrings.ExtensionsToolArgumentsCollapse : ExtensionsStrings.ExtensionsToolArgumentsExpand;
 
     /// <summary>
-    /// Remembered decisions are impossible for the deletion confirmation, and for a call that leaves the workspace: a rule
-    /// names the tool and its side effect only, so remembering one of those would turn a single approval into permission to
-    /// write anywhere.
-    /// </summary>
-    public bool CanRemember => ApprovalRules.IsRememberable(request.ToolName) && !request.OutsideWorkspace;
-
-    /// <summary>A project rule needs a project id; when the session has none the button is disabled instead of guessing.</summary>
-    public bool CanRememberProject => CanRemember && request.ProjectId is { Length: > 0 };
-
-    /// <summary>Explains the disabled project button.</summary>
-    public string RememberProjectHint => CanRememberProject ? string.Empty : ExtensionsStrings.ExtensionsToolNoProject;
-
-    /// <summary>
-    /// True when the card carries a script run's key: the call is one of a script's inner tool calls, so the "allow the rest
-    /// of this run" action and the waiting count line appear. An outside call never offers that action: its card is always
-    /// asked on its own (a run grant would otherwise hand out permission for every later call of the tool, inside or not).
-    /// </summary>
-    public bool HasRunScope => request.RunKey is not null && !request.OutsideWorkspace;
-
-    /// <summary>How many further calls of this tool the same script run has waiting behind this card; kept current by the
-    /// session's approval handler while they arrive and leave. Not part of the decision - context for it.</summary>
-    public int PendingCount
-    {
-        get => pendingCount;
-        internal set
-        {
-            if (SetAndNotify(ref pendingCount, value, nameof(RunPendingText)))
-            {
-                OnPropertyChanged(nameof(HasPendingCalls));
-            }
-        }
-    }
-
-    private int pendingCount;
-
-    /// <summary>Whether the waiting-count line has anything to show.</summary>
-    public bool HasPendingCalls => pendingCount > 0;
-
-    /// <summary>The waiting-count line in the current language.</summary>
-    public string RunPendingText => ExtensionsStrings.ExtensionsToolRunPending(pendingCount);
-
-    /// <summary>
     /// An outside call whose places could all be named offers "allow these directories for this session": a grant of the
     /// directories themselves, not of the tool, so it cannot widen into writing anywhere.
     /// </summary>
@@ -256,18 +186,7 @@ IsArgumentsExpanded ? ExtensionsStrings.ExtensionsToolArgumentsCollapse : Extens
 
     public RelayCommand DenyCommand { get; }
 
-    public RelayCommand RememberSessionCommand { get; }
-
-    public RelayCommand RememberProjectCommand { get; }
-
-    public RelayCommand RememberGlobalCommand { get; }
-
-    public RelayCommand AllowRunCommand { get; }
-
     public RelayCommand ToggleArgumentsCommand { get; }
-
-    /// <summary>Revokes every remembered rule that names this card's tool; the card's own decision is untouched.</summary>
-    public RelayCommand McpRevokeCommand { get; }
 
     /// <summary>
     /// Indents a JSON argument so a tool call is readable on the card. A value that is not JSON is shown as it arrived;
@@ -361,47 +280,6 @@ IsArgumentsExpanded ? ExtensionsStrings.ExtensionsToolArgumentsCollapse : Extens
         }
     }
 
-    /// <summary>How many remembered rules name this card's tool, across all scopes.</summary>
-    private int RememberedRuleCount()
-    {
-        if (rules is null)
-        {
-            return 0;
-        }
-
-        var count = 0;
-        foreach (var rule in rules.Rules)
-        {
-            if (string.Equals(rule.Key.ToolName, request.ToolName, StringComparison.Ordinal))
-            {
-                count++;
-            }
-        }
-
-        return count;
-    }
-
-    private void RevokeMcp()
-    {
-        if (rules is null || IsDecided)
-        {
-            return;
-        }
-
-        // The snapshot is taken once: revoking a rule inside the loop never invalidates it.
-        foreach (var rule in rules.Rules)
-        {
-            if (string.Equals(rule.Key.ToolName, request.ToolName, StringComparison.Ordinal))
-            {
-                rules.Revoke(rule.Key);
-            }
-        }
-
-        OnPropertyChanged(nameof(CanRevokeRemembered));
-        OnPropertyChanged(nameof(RememberedRulesText));
-        McpRevokeCommand.NotifyCanExecuteChanged();
-    }
-
     private async Task FormatArgumentsAsync()
     {
         var (formatted, script) = await Task.Run(() => (FormatArguments(request.ArgumentsJson), ReadScriptHead(fileAppPath, request.WorkingDirectory)))
@@ -430,24 +308,6 @@ IsArgumentsExpanded ? ExtensionsStrings.ExtensionsToolArgumentsCollapse : Extens
         {
             // The dispatcher went away while the card was being formatted (application shutdown): nothing to show.
             AppLogs.Approval.ZLogWarning($"the arguments could not be shown: {exception.Message}");
-        }
-    }
-
-    /// <summary>The <c>command</c> string of a <c>bash</c> call's arguments, empty when the JSON has none.</summary>
-    private static string CommandOf(string argumentsJson)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                   && document.RootElement.TryGetProperty("command", out var command)
-                   && command.ValueKind == JsonValueKind.String
-                ? command.GetString() ?? string.Empty
-                : string.Empty;
-        }
-        catch (JsonException)
-        {
-            return string.Empty;
         }
     }
 
@@ -496,34 +356,22 @@ IsArgumentsExpanded ? ExtensionsStrings.ExtensionsToolArgumentsCollapse : Extens
 
     private void ToggleArguments() => IsArgumentsExpanded = !IsArgumentsExpanded;
 
-    private void Decide(ApprovalCardDecision decision, ApprovalScope? remember, bool allowRestOfRun = false)
+    private void Decide(ApprovalCardDecision decision)
     {
         if (IsDecided)
         {
             return;
         }
 
-        if (remember is { } scope && !CanRememberScope(scope))
-        {
-            return;
-        }
-
-        TryComplete(new ApprovalCardOutcome(decision, remember, allowRestOfRun));
+        TryComplete(new ApprovalCardOutcome(decision));
     }
-
-    private bool CanRememberScope(ApprovalScope scope) =>
-        CanRemember && (scope != ApprovalScope.Project || CanRememberProject);
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         OnPropertyChanged(nameof(SideEffectText));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Note));
-        OnPropertyChanged(nameof(RememberProjectHint));
         OnPropertyChanged(nameof(ArgumentsToggleText));
         OnPropertyChanged(nameof(McpTransportText));
-        OnPropertyChanged(nameof(RememberedRulesText));
-        OnPropertyChanged(nameof(CanRevokeRemembered));
-        OnPropertyChanged(nameof(RunPendingText));
     }
 }

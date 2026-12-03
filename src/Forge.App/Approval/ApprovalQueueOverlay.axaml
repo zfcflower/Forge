@@ -78,12 +78,6 @@
             <TextBlock Classes="caption"
                        IsVisible="{Binding McpHidesValues}"
                        Text="{Binding [extensions.tool.mcpKeysOnly], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    HorizontalAlignment="Left"
-                    IsVisible="{Binding CanRevokeRemembered}"
-                    Command="{Binding McpRevokeCommand}"
-                    Content="{Binding RememberedRulesText}"
-                    AutomationProperties.AutomationId="approval-mcp-revoke" />
           </StackPanel>
 
           <Border Classes="notice" IsVisible="{Binding HasNote}" Margin="0,4,0,0">
@@ -125,11 +119,6 @@
                   AutomationProperties.AutomationId="approval-arguments-toggle"
                   AutomationProperties.Name="{Binding [extensions.tool.arguments], Source={x:Static loc:Loc.Instance}}" />
 
-          <TextBlock IsVisible="{Binding HasPendingCalls}"
-                     Classes="muted"
-                     Margin="0,6,0,0"
-                     Text="{Binding RunPendingText}"
-                     AutomationProperties.AutomationId="approval-run-pending" />
           <SelectableTextBlock Classes="mono caption"
                                Margin="0,6,0,0"
                                IsVisible="{Binding CanAllowDirectories}"
@@ -137,37 +126,7 @@
                                TextWrapping="Wrap"
                                AutomationProperties.AutomationId="approval-directories" />
           <!-- Every action of this card wears the small tier (see the module SPEC, 「控件形态」): it is an inline card in the
-               transcript, not a dialog, so the allow/deny row and the two remember rows above it share one geometry. -->
-          <WrapPanel IsVisible="{Binding HasRunScope}" Margin="0,0,0,6">
-            <Button Classes="outline"
-                    Margin="0,0,6,6"
-                    Command="{Binding AllowRunCommand}"
-                    Content="{Binding [extensions.tool.runScopeAllow], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="approval-allow-run"
-                    AutomationProperties.Name="{Binding [extensions.tool.runScopeAllow], Source={x:Static loc:Loc.Instance}}" />
-          </WrapPanel>
-          <WrapPanel IsVisible="{Binding CanRemember}">
-            <Button Classes="outline"
-                    Margin="0,0,6,6"
-                    Command="{Binding RememberSessionCommand}"
-                    Content="{Binding [extensions.tool.rememberSession], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="approval-remember-session"
-                    AutomationProperties.Name="{Binding [extensions.tool.rememberSession], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="outline"
-                    Margin="0,0,6,6"
-                    Command="{Binding RememberProjectCommand}"
-                    IsEnabled="{Binding CanRememberProject}"
-                    ToolTip.Tip="{Binding RememberProjectHint}"
-                    Content="{Binding [extensions.tool.rememberProject], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="approval-remember-project"
-                    AutomationProperties.Name="{Binding [extensions.tool.rememberProject], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="outline"
-                    Margin="0,0,6,6"
-                    Command="{Binding RememberGlobalCommand}"
-                    Content="{Binding [extensions.tool.rememberGlobal], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="approval-remember-global"
-                    AutomationProperties.Name="{Binding [extensions.tool.rememberGlobal], Source={x:Static loc:Loc.Instance}}" />
-          </WrapPanel>
+               transcript, not a dialog, so the allow/deny row and the directory row above it share one geometry. -->
           <WrapPanel Margin="0,6,0,0">
             <Button Classes="tinted"
                     Margin="0,0,6,6"

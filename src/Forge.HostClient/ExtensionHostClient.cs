@@ -649,7 +649,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             try
             {
                 response = await SendAsync(
-                        active, Sdk.ExtensionProtocol.CodeExecute, request, timeout, run.Token)
+                        active, Sdk.ExtensionProtocol.CodeExecute, request, run.AttachBudget(timeout), run.Token)
                     .ConfigureAwait(false);
             }
             catch (IpcRemoteException ex)
@@ -1735,15 +1735,16 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
 
                 ApprovalDecision decision;
+                // The script is not running while a card waits, so its budget pauses here: a card nobody clicks costs the
+                // user a decision, not the whole script. The wait is capped (see RunBudget) so the run still ends.
+                var budget = run.Budget;
+                budget?.Pause();
+                run.Context.Progress?.Invoke($"waiting for approval: {call.Name}");
                 try
                 {
-                    // A script run's inner calls carry the run key so the approval handler can serialize them per tool and
-                    // offer "allow the rest of this run"; plugin executions pass null and keep asking per call.
                     decision = await approval(
                             new ApprovalRequest(
-                                call.Name, call.ArgumentsJson, sideEffect, run.Context.WorkingDirectory,
-                                RunKey: run.IsCode ? run.RunId : null,
-                                Scope: scope),
+                                call.Name, call.ArgumentsJson, sideEffect, run.Context.WorkingDirectory, scope),
                             token)
                         .ConfigureAwait(false);
                 }
@@ -1758,6 +1759,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                             InnerCallOutcome.Refused)
                         .ConfigureAwait(false);
                     return;
+                }
+                finally
+                {
+                    budget?.Resume();
+                    run.Context.Progress?.Invoke(string.Empty);
                 }
 
                 if (decision != ApprovalDecision.Allow)
@@ -2130,6 +2136,21 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         catch (OperationCanceledException oce) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
             throw new IpcTimeoutException(operation, timeout, oce);
+        }
+    }
+
+    /// <summary>Sends a request under a script's own budget: an approval wait pauses the clock instead of eating the
+    /// script's whole allowance (see <see cref="RunBudget"/>).</summary>
+    private static async Task<IpcMessage> SendAsync<TArgs>(
+        IpcPeer active, string operation, TArgs args, RunBudget budget, CancellationToken ct)
+    {
+        try
+        {
+            return await active.RequestAsync(operation, args, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException oce) when (!ct.IsCancellationRequested && budget.IsExpired)
+        {
+            throw new IpcTimeoutException(operation, budget.Duration, oce);
         }
     }
 

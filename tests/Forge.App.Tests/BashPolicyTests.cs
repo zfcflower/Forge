@@ -344,7 +344,27 @@ public sealed class BashPolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Get-ChildItem -Recurse -Include *.axaml -File | Select-Object -ExpandProperty Name | Sort-Object")]
+    [InlineData("Get-ChildItem -Path ../outside -Recurse -Filter *.md")]
+    [InlineData("Select-String -Path ../outside/notes.md -Pattern todo -SimpleMatch")]
+    [InlineData("Get-Content ../outside/notes.md | Measure-Object -Line")]
+    [InlineData("Get-Content ../outside/notes.md | Select-Object -First 20 | Out-String")]
+    [InlineData("Test-Path ../outside/notes.md")]
+    [InlineData("Resolve-Path ../outside")]
+    [InlineData("Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize | Out-String")]
+    public void A_power_shell_reading_line_is_approved_like_the_read_tools(string command)
+    {
+        var bash = new BashTool(new RecordingRunner());
+
+        Assert.Equal(ToolSideEffect.ReadOnly, IToolSideEffectResolver.Of(bash, Call(command)));
+    }
+
+    [Theory]
     [InlineData("dotnet build")]
+    [InlineData("Get-ChildItem ../outside | ForEach-Object { $_.Name }")]
+    [InlineData("Get-Content ../outside/notes.md | Where-Object { $_ }")]
+    [InlineData("Get-ChildItem ../outside | Remove-Item")]
+    [InlineData("Get-ChildItem ../outside > ../outside/list.txt")]
     [InlineData("cat a.txt > ../b.txt")]
     [InlineData("cat payload >&/home/u/.ssh/authorized_keys")]
     [InlineData("git status 2>&1")]
