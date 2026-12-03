@@ -12,10 +12,10 @@ depends-on: [forge-plugin-sdk]
 
 ## Rules
 
-- **R1** 只依赖 SDK、BCL 与 MessagePack:不含 Roslyn、Ipc 与 P/Invoke,执行器部署闭包因此不带编译器。(人工验收)
-- **R2** 每次运行重建 facade、log、globals 与令牌,工具名集合只来自本次 `ScriptRunSettings.Tools`。(人工验收)
-- **R3** 预算结束只结束等待:宽限窗口内自行收尾按普通错误返回,窗口外仍在跑按放弃返回并置 `RequiresTermination`,文案明确“未停止、已被放弃”。(人工验收)
-- **R4** 产物校验逐项拒绝后不装载:长度、SHA-256、globals MVID、运行时 major.minor、契约版本(逐字相等)与入口名形状任一不符即抛 `ScriptArtifactException`。(人工验收)
+- **R1** 只依赖 SDK、BCL 与 MessagePack:不含 Roslyn、Ipc 与 P/Invoke,执行器部署闭包因此不带编译器。(manual)
+- **R2** 每次运行重建 facade、log、globals 与令牌,工具名集合只来自本次 `ScriptRunSettings.Tools`。(manual)
+- **R3** 预算结束只结束等待:宽限窗口内自行收尾按普通错误返回,窗口外仍在跑按放弃返回并置 `RequiresTermination`,文案明确“未停止、已被放弃”。(manual)
+- **R4** 产物校验逐项拒绝后不装载:长度、SHA-256、globals MVID、运行时 major.minor、契约版本(逐字相等)与入口名形状任一不符即抛 `ScriptArtifactException`。(manual)
 - **R5** 结果与日志共用同一 `MaxResultChars` 传输上界,不另设更小的日志上限——进入对话的长度只由 agent loop 的转存决定。
 - **R6** 内置工具的一行调用只是以该工具自己的参数名转发,未给的可选参数不发送;能否调用仍只由本次声明决定。
 

@@ -12,12 +12,12 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 
 ## Rules
 
-- **R1** 编译与执行分离:本模块只编译,脚本只在一次性执行器里装载运行,执行器不引用本模块。(人工验收)
-- **R2** `SourceHash` 始终由编译器从归一化源码算出;`ExpectedSourceHash` 只做校验,不符即以 `FORGE0004` 失败,结果里的 `SourceHash` 仍是计算值。(人工验收)
-- **R3** `CacheKey` 含源码、期望哈希、程序集名、契约版本、编译设置与引用集(按条数与长度分帧);同一键的并发编译单飞,最后一个等待者取消才取消,取消的编译不入缓存。(人工验收)
-- **R4** 脚本表面 = 白名单 + 语义检查:`#r`/`#load`/`unsafe`/`typeof`/指针在编译前由语法扫描拒绝。(人工验收)
-- **R5** 已验证镜像模式只从内存装载托管依赖,不探测插件目录、不读 `.deps.json`;本地库在该模式下根本不装载。(人工验收)
-- **R6** 编译产出可装载 PE(`Embedded PDB`、deterministic),入口 `ForgeScriptEntry`,诊断行列与 `script.csx` 一致。(人工验收)
+- **R1** 编译与执行分离:本模块只编译,脚本只在一次性执行器里装载运行,执行器不引用本模块。(manual)
+- **R2** `SourceHash` 始终由编译器从归一化源码算出;`ExpectedSourceHash` 只做校验,不符即以 `FORGE0004` 失败,结果里的 `SourceHash` 仍是计算值。(manual)
+- **R3** `CacheKey` 含源码、期望哈希、程序集名、契约版本、编译设置与引用集(按条数与长度分帧);同一键的并发编译单飞,最后一个等待者取消才取消,取消的编译不入缓存。(manual)
+- **R4** 脚本表面 = 白名单 + 语义检查:`#r`/`#load`/`unsafe`/`typeof`/指针在编译前由语法扫描拒绝。(manual)
+- **R5** 已验证镜像模式只从内存装载托管依赖,不探测插件目录、不读 `.deps.json`;本地库在该模式下根本不装载。(manual)
+- **R6** 编译产出可装载 PE(`Embedded PDB`、deterministic),入口 `ForgeScriptEntry`,诊断行列与 `script.csx` 一致。(manual)
 - **R7** 禁用命名空间与受限类型由语义遍历拒绝,违规带 `line N, column M`。
 
 ## 边界

@@ -12,13 +12,13 @@ depends-on: [forge-ipc, forge-scripting, forge-script-runtime, forge-script-exec
 
 ## Rules
 
-- **R1** 常驻 JIT 代理:不加载插件代码、不运行脚本,插件一律交 `PluginWorker`、脚本一律交一次性执行器。(人工验收)
-- **R2** 审批以磁盘字节为准:每次执行重读并重算哈希,内容变更需 `plugins.refresh` 并重新审批,不匹配即 `plugin_not_approved`。(人工验收)
-- **R3** 审批变更与执行按插件闸门串行:revoke 在闸门内作废批准、注销工具、杀 Worker 进程树,并有界等待在途归零(超时如实返回,不无限挂起)。(人工验收)
-- **R4** 闸门按根令牌归属:嵌套调用只在闸门空闲或同一根持有时进入,否则 `plugin_busy`;同根兄弟排队,跨根即拒。(人工验收)
-- **R5** 失败预算:4 次异常事件后拒绝一切执行,只由 `plugins.refresh` 或一次真正成功的调用清零。(人工验收)
-- **R6** 进程归属 fail-closed:Job 创建/分配或 POSIX 组归属失败一律 `worker_start_failed`,绝不在归属之外运行插件代码;清理结果必须可验证。(人工验收)
-- **R7** 关闭栅栏:升起后新请求一律 `host_stopping`,关闭单飞,`DisposeAsync` 返回后没有可验证的残留 Worker。(人工验收)
+- **R1** 常驻 JIT 代理:不加载插件代码、不运行脚本,插件一律交 `PluginWorker`、脚本一律交一次性执行器。(manual)
+- **R2** 审批以磁盘字节为准:每次执行重读并重算哈希,内容变更需 `plugins.refresh` 并重新审批,不匹配即 `plugin_not_approved`。(manual)
+- **R3** 审批变更与执行按插件闸门串行:revoke 在闸门内作废批准、注销工具、杀 Worker 进程树,并有界等待在途归零(超时如实返回,不无限挂起)。(manual)
+- **R4** 闸门按根令牌归属:嵌套调用只在闸门空闲或同一根持有时进入,否则 `plugin_busy`;同根兄弟排队,跨根即拒。(manual)
+- **R5** 失败预算:4 次异常事件后拒绝一切执行,只由 `plugins.refresh` 或一次真正成功的调用清零。(manual)
+- **R6** 进程归属 fail-closed:Job 创建/分配或 POSIX 组归属失败一律 `worker_start_failed`,绝不在归属之外运行插件代码;清理结果必须可验证。(manual)
+- **R7** 关闭栅栏:升起后新请求一律 `host_stopping`,关闭单飞,`DisposeAsync` 返回后没有可验证的残留 Worker。(manual)
 
 ## 边界
 

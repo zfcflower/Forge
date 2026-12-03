@@ -12,12 +12,12 @@ depends-on: [forge-ipc, forge-scripting]
 
 ## Rules
 
-- **R1** 一个进程一个插件,不做权限检查:所有宿主工具调用经 `host.tool_call` 由 Host 转主程序审批。(人工验收)
-- **R2** `host.tool_call` 只发 `{runId,name,args}`;session、工作目录与深度由 Host 的绑定表决定,Worker 既不发送也不可信。(人工验收)
-- **R3** 加载前校验:入口程序集只读一次,先按同一份字节比对 `assemblySha256`,再创建加载上下文;`files` 里每个文件必须存在且哈希一致,目录中未被声明的文件、越界的相对名、缺 `assemblySha256`/`files` 一律 `load_failed`。(人工验收)
-- **R4** 已验证进程内不装载本地库:按文件头识别 ELF/Mach-O/无 CLI 头的 PE,`LoadUnmanagedDll` 抛异常而不回退到磁盘或系统探测,扩展名不构成放行依据。(人工验收)
-- **R5** 注册期 `RequirePermission` 必须是 manifest 的子集,否则 `load_failed`;任何注册项不合法都指名失败、不静默丢弃。(人工验收)
-- **R6** 超时只结束该次调用并注明由 Host 杀进程树收尾;本模块不含 P/Invoke,也不自管进程组。(人工验收)
+- **R1** 一个进程一个插件,不做权限检查:所有宿主工具调用经 `host.tool_call` 由 Host 转主程序审批。(manual)
+- **R2** `host.tool_call` 只发 `{runId,name,args}`;session、工作目录与深度由 Host 的绑定表决定,Worker 既不发送也不可信。(manual)
+- **R3** 加载前校验:入口程序集只读一次,先按同一份字节比对 `assemblySha256`,再创建加载上下文;`files` 里每个文件必须存在且哈希一致,目录中未被声明的文件、越界的相对名、缺 `assemblySha256`/`files` 一律 `load_failed`。(manual)
+- **R4** 已验证进程内不装载本地库:按文件头识别 ELF/Mach-O/无 CLI 头的 PE,`LoadUnmanagedDll` 抛异常而不回退到磁盘或系统探测,扩展名不构成放行依据。(manual)
+- **R5** 注册期 `RequirePermission` 必须是 manifest 的子集,否则 `load_failed`;任何注册项不合法都指名失败、不静默丢弃。(manual)
+- **R6** 超时只结束该次调用并注明由 Host 杀进程树收尾;本模块不含 P/Invoke,也不自管进程组。(manual)
 
 ## 边界
 

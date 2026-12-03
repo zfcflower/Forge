@@ -13,13 +13,13 @@ tags: [workflow, declarative, l0]
 
 ## Rules
 
-- **R1** 先后关系只由 `after` 表达,无关系的步骤并行;`after` 省略 = 依赖紧邻上一步,`after: []` = 无依赖。(人工验收)
-- **R2** 绑定只能指向自己的传递依赖;指令只有 `$ref` 与 `$literal`,路径字段只有 `content`/`isError`/`status`/`error`/`json`。(人工验收)
-- **R3** 失败只传播到依赖方:失败步骤不递减后继计数,传递后继停在 `Skipped`,无关分支跑完,运行状态 `Failed`。(人工验收)
-- **R4** 取消与超时只停调度、不强行终止在飞步骤:等 `CancellationDrainTimeout` 仍未结束的标 `Cancelled` 并立即返回。(人工验收)
-- **R5** JSON 走源生成、零反射;`steps` 是否出现由对同一份 UTF-8 字节的一次扫描判定,不依赖反序列化的缺失属性默认值。(人工验收)
-- **R6** 校验不抛异常,返回确定顺序的诊断;环按最小下标各报一次并给出路径。(人工验收)
-- **R7** 工作流在 Host 内执行、每步直接调底层工具;插件、工作流与脚本回调里一律禁止嵌套 `run_code`。(人工验收)
+- **R1** 先后关系只由 `after` 表达,无关系的步骤并行;`after` 省略 = 依赖紧邻上一步,`after: []` = 无依赖。(manual)
+- **R2** 绑定只能指向自己的传递依赖;指令只有 `$ref` 与 `$literal`,路径字段只有 `content`/`isError`/`status`/`error`/`json`。(manual)
+- **R3** 失败只传播到依赖方:失败步骤不递减后继计数,传递后继停在 `Skipped`,无关分支跑完,运行状态 `Failed`。(manual)
+- **R4** 取消与超时只停调度、不强行终止在飞步骤:等 `CancellationDrainTimeout` 仍未结束的标 `Cancelled` 并立即返回。(manual)
+- **R5** JSON 走源生成、零反射;`steps` 是否出现由对同一份 UTF-8 字节的一次扫描判定,不依赖反序列化的缺失属性默认值。(manual)
+- **R6** 校验不抛异常,返回确定顺序的诊断;环按最小下标各报一次并给出路径。(manual)
+- **R7** 工作流在 Host 内执行、每步直接调底层工具;插件、工作流与脚本回调里一律禁止嵌套 `run_code`。(manual)
 
 ## 边界
 
