@@ -2219,13 +2219,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         // Armed before the sources are read: an edit made while this build runs marks the snapshot stale instead of getting lost.
         StartPromptWatch();
-        var handler = services.Approvals?.CreateHandler(Session, this, () => UnattendedTurn?.Invoke() == true);
+        var handler = services.Approvals?.CreateHandler(Session, this, () => IsUnattendedTurn);
 
         // A retried build (the first resume failed) replaces the handler; the old one must not keep a dead wait alive.
         approvalHandler?.Dispose();
         approvalHandler = handler;
         questionHandler?.Dispose();
-        questionHandler = services.Approvals?.CreateQuestionHandler(Session, this, () => UnattendedTurn?.Invoke() == true);
+        questionHandler = services.Approvals?.CreateQuestionHandler(Session, this, () => IsUnattendedTurn);
 
         // One snapshot per build: the system slot, the agent kinds and the compaction prompt stay fixed for this host.
         var templates = services.PromptTemplates?.Resolve(Session.WorkspacePath)
@@ -3110,11 +3110,19 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private IApprovalPolicy? policy;
 
     /// <summary>
-    /// Set by the tab while a turn it started for an automation runs (see <c>SessionWorkspace.RunAutomationTurnAsync</c>):
-    /// such a turn has nobody in front of the window, so an approval card would wait for a person who is not there and the
-    /// handler refuses instead (see <see cref="Approval.SessionApprovalHandler"/>).
+    /// Non-zero while a turn started by an automation runs here (set and cleared by the turn itself, see
+    /// <c>SessionWorkspace.RunAutomationTurnAsync</c>): such a turn has nobody in front of the window, so an approval card or
+    /// a question would wait for a person who is not there, and both handlers refuse instead. It belongs to the runtime
+    /// rather than to a tab, because one runtime is shared by the root's tab and every agent tab of it, and because a turn
+    /// outlives the tab its tab closed on.
     /// </summary>
-    internal Func<bool>? UnattendedTurn { get; set; }
+    private int unattendedTurn;
+
+    /// <summary>Whether the turn running now was started by an automation (see <see cref="unattendedTurn"/>).</summary>
+    internal bool IsUnattendedTurn => Volatile.Read(ref unattendedTurn) != 0;
+
+    /// <summary>Marks the turn now running as an automation's (or back); the automation turn's own <c>finally</c> closes it.</summary>
+    internal void SetUnattendedTurn(bool unattended) => Volatile.Write(ref unattendedTurn, unattended ? 1 : 0);
 
 
     private IApprovalPolicy Policy => policy ??= CreatePolicy(services.ToolPermissionMode);

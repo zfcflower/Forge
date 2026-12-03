@@ -293,7 +293,7 @@ internal static class BashPolicy
     /// <c>~</c>, <c>;</c>/<c>&amp;</c>, braces or leading assignment; a glob word is allowed, because a pattern is how a reader
     /// names its files and expanding one only picks names, except on a <see cref="GlobRiskyReaders"/> program), each program
     /// is a bare name on <see cref="Readers"/> (no path, no extension: a file named <c>cat.ps1</c> is not <c>cat</c>), no
-    /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\</c> anywhere in
+    /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\\</c> anywhere in
     /// the text (inside an option too, and as the shell sees it - a pipeline is not parsed by <see cref="CommandLine"/>) and a
     /// <paramref name="workdir"/> that is not one. Opening a share is a connection, on Windows an authenticated one. Such a call is
     /// approved like the read tools (forge-io "<c>bash</c> 的只读行"); anything else is an execution and keeps its boundary

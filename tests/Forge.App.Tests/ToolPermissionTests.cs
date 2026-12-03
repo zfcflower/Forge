@@ -395,6 +395,7 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("xargs -a list.txt rm", false)]
     [InlineData("sudo rm b.txt", false)]
     [InlineData("timeout 30 rm b.txt", false)]
+    [InlineData(@"copy %SRC% ..\outside\b", false)]
     [InlineData("mkdir build; cp a.txt build/", true)]
     [InlineData("'/usr/bin/cp' a.txt b.txt", false)]
     public void Only_a_line_made_of_file_operations_is_bounded_by_the_places_it_names(string command, bool bounded)

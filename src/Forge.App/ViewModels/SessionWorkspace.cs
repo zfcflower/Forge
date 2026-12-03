@@ -727,8 +727,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
         // The host can be built (and its grants written) after this tab was opened: the marks follow the table.
         runtime.SessionGrantsChanged += OnSessionGrantsChanged;
-        // An automation turn runs on this tab with nobody watching: the approval handler refuses cards instead of waiting.
-        runtime.UnattendedTurn = () => automationTurn;
     }
 
     /// <summary>Withdraws everything <see cref="AttachRuntime"/> installed; a no-op on a runtime this view is not hooked to.</summary>
@@ -743,8 +741,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.TitleNamed -= OnTitleNamed;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
         runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
-        // UnattendedTurn is deliberately left in place: a turn outlives the tab that closed on it, and the rest of that
-        // automation turn must keep refusing cards. The next tab to attach replaces the delegate with its own.
     }
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>
@@ -2061,6 +2057,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         automationTurn = true;
+        // The handlers read the runtime, not this tab: one runtime serves the root's tab and every agent tab of it, and the
+        // turn has to stay unattended even if the tab that started it closes.
+        runtime?.SetUnattendedTurn(true);
         automationRejected = false;
         rootFailure = null;
         lastTurnError = null;
@@ -2081,6 +2080,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         finally
         {
             automationTurn = false;
+            runtime?.SetUnattendedTurn(false);
             automationModel = null;
             if (agent is not null && !disposed)
             {

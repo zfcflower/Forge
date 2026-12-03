@@ -59,10 +59,6 @@ public sealed class RunBudgetTests
         Assert.True(budget.IsExpired);
     }
 
-    /// <summary>
-    /// A clock no time passes on unless the test moves it, and timers that fire when it does — the budget's whole
-    /// contract is about elapsed time, and a real clock would make these cases measure the machine instead.
-    /// </summary>
     [Fact]
     public void A_wait_in_progress_counts_toward_the_report()
     {
@@ -85,6 +81,10 @@ public sealed class RunBudgetTests
         Assert.Equal(TimeSpan.FromMinutes(3), budget.Waited);
     }
 
+    /// <summary>
+    /// A clock no time passes on unless the test moves it, and timers that fire when it does — the budget's whole
+    /// contract is about elapsed time, and a real clock would make these cases measure the machine instead.
+    /// </summary>
     private sealed class Scheduler : TimeProvider
     {
         private readonly List<ArmedTimer> timers = [];
