@@ -44,6 +44,10 @@ internal static partial class TranscriptScenarios
             yield return Scroll(turns, "pinned");
         }
 
+        // One agentic turn is one round of hundreds of rows: what the list realizes when such a round is on screen.
+        yield return Open(LongTurns, "pinned", "long");
+        yield return Scroll(LongTurns, "pinned", "long");
+
         yield return PanelFields();
 
         foreach (var scenario in AnchorScenarios().Concat(FrameScenarios()))
@@ -83,11 +87,17 @@ internal static partial class TranscriptScenarios
                 };
             });
 
-    private static string Name(string what, int turns, string stack) => $"transcript.{stack}.{turns}.{what}";
+    /// <summary>Turns in the long shape, each a round of <see cref="LongSteps"/> steps of three rows.</summary>
+    private const int LongTurns = 3;
 
-    private static BenchScenario Open(int turns, string stack) =>
+    private const int LongSteps = 100;
+
+    private static string Name(string what, int turns, string stack, string shape) =>
+        shape == "long" ? $"transcript.{stack}.long.{what}" : $"transcript.{stack}.{turns}.{what}";
+
+    private static BenchScenario Open(int turns, string stack, string shape = "short") =>
         new(
-            Name("open", turns, stack),
+            Name("open", turns, stack, shape),
             "transcript",
             Heavy: false,
             PrepareAsync: async cancellationToken =>
@@ -99,34 +109,34 @@ internal static partial class TranscriptScenarios
                     Iterations = turns >= 400 ? 5 : 10,
                     ProcessWideAllocation = true,
                     WatchMemory = true,
-                    Note = $"{turns} turns, {stack}; items handed over to the second presented frame",
+                    Note = $"{turns} {shape} turns, {stack}; items handed over to the second presented frame",
                     Run = async _ =>
                     {
-                        var (milliseconds, visuals, modelMb, viewMb) = await rig.OpenAsync(turns, stack).ConfigureAwait(false);
+                        var (milliseconds, visuals, modelMb, viewMb) = await rig.OpenAsync(turns, stack, shape).ConfigureAwait(false);
                         return new OpResult(Items: turns, Observation: $"first-layout {milliseconds.ToString("F0", CultureInfo.InvariantCulture)} ms, {visuals} visuals, heap: view models {modelMb.ToString("F1", CultureInfo.InvariantCulture)} MB + views {viewMb.ToString("F1", CultureInfo.InvariantCulture)} MB");
                     },
                 };
             });
 
-    private static BenchScenario Scroll(int turns, string stack) =>
+    private static BenchScenario Scroll(int turns, string stack, string shape = "short") =>
         new(
-            Name("scroll", turns, stack),
+            Name("scroll", turns, stack, shape),
             "transcript",
             Heavy: false,
             PrepareAsync: async cancellationToken =>
             {
                 var rig = await Rig.GetAsync(cancellationToken).ConfigureAwait(false);
-                await rig.PrepareScrollAsync(turns, stack).ConfigureAwait(false);
+                await rig.PrepareScrollAsync(turns, stack, shape).ConfigureAwait(false);
                 return new BenchCase
                 {
                     Warmup = 1,
                     Iterations = 8,
                     ProcessWideAllocation = true,
-                    Note = $"{turns} turns, {stack}; eight jumps across the extent, a presented frame after each",
+                    Note = $"{turns} {shape} turns, {stack}; eight jumps across the extent, a presented frame after each",
                     Run = async _ =>
                     {
-                        var drift = await rig.ScrollAsync().ConfigureAwait(false);
-                        return new OpResult(Items: 8, Observation: $"thumb/content drift {drift.ToString("F0", CultureInfo.InvariantCulture)} px (max over jumps)");
+                        var (drift, visuals) = await rig.ScrollAsync().ConfigureAwait(false);
+                        return new OpResult(Items: 8, Observation: $"thumb/content drift {drift.ToString("F0", CultureInfo.InvariantCulture)} px (max over jumps), at most {visuals} visuals after a jump");
                     },
                 };
             });
@@ -212,6 +222,37 @@ internal static partial class TranscriptScenarios
             return transcript;
         }
 
+        /// <summary>
+        /// Agentic turns: each a user message and one card of <see cref="LongSteps"/> steps of thinking, a short reply and two
+        /// tool calls, so every turn is one round of about 300 rows.
+        /// </summary>
+        private static TranscriptViewModel BuildLong(int turns)
+        {
+            var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+            var output = string.Join('\n', Enumerable.Range(0, 20).Select(line => $"line {line}: some tool output that is long enough to look like a real result"));
+            var at = DateTimeOffset.UtcNow;
+            for (var turn = 0; turn < turns; turn++)
+            {
+                transcript.AddUserMessage($"Turn {turn}: please work through the files and fix what you find.", at);
+                var card = transcript.BeginTurn(at, closePrevious: true);
+                for (var step = 0; step < LongSteps; step++)
+                {
+                    card.AppendThinking($"step {step}: weighing the next file against what the last one said");
+                    card.AppendText($"Step {step}: looking at `src/File{step}.cs` next, it is referenced from the last result.");
+                    for (var tool = 0; tool < 2; tool++)
+                    {
+                        var call = new ToolCall($"t{turn}-{step}-{tool}", tool == 0 ? "read_file" : "bash", $"{{\"path\":\"src/File{step}.cs\",\"command\":\"dir src\"}}");
+                        card.AddTool(call);
+                        card.CompleteTool(call, new ToolResult(output));
+                    }
+                }
+
+                card.Finish(TimeSpan.FromSeconds(3), null);
+            }
+
+            return transcript;
+        }
+
         /// <summary>Bench switch: the stock ListBox, whose rows build their template every time (the cases ending in "-unpooled").</summary>
         private static bool Unpooled
         {
@@ -232,7 +273,7 @@ internal static partial class TranscriptScenarios
             box.Padding = new Thickness(8);
             box.SelectionMode = SelectionMode.Single;
             box.AutoScrollToSelectedItem = false;
-            box.ItemsSource = transcript.Rounds;
+            box.ItemsSource = transcript.Segments;
             ScrollViewer.SetHorizontalScrollBarVisibility(box, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
             if (stack == "stack")
             {
@@ -257,11 +298,11 @@ internal static partial class TranscriptScenarios
             return count;
         }
 
-        public Task<(double Milliseconds, int Visuals, double ModelMb, double ViewMb)> OpenAsync(int turns, string stack) =>
+        public Task<(double Milliseconds, int Visuals, double ModelMb, double ViewMb)> OpenAsync(int turns, string stack, string shape) =>
             Dispatcher.UIThread.InvokeAsync(async () =>
             {
                 var baseline = GC.GetTotalMemory(true);
-                var transcript = Build(turns);
+                var transcript = shape == "long" ? BuildLong(turns) : Build(turns);
                 var withModel = GC.GetTotalMemory(true);
                 var box = NewList(transcript, stack);
                 var watch = Stopwatch.StartNew();
@@ -277,10 +318,10 @@ internal static partial class TranscriptScenarios
                 return (elapsed, visuals, (withModel - baseline) / 1048576d, (withView - withModel) / 1048576d);
             });
 
-        public Task PrepareScrollAsync(int turns, string stack) =>
+        public Task PrepareScrollAsync(int turns, string stack, string shape) =>
             Dispatcher.UIThread.InvokeAsync(async () =>
             {
-                list = NewList(Build(turns), stack == "anchored" ? "pinned" : stack);
+                list = NewList(shape == "long" ? BuildLong(turns) : Build(turns), stack == "anchored" ? "pinned" : stack);
                 if (stack == "anchored")
                 {
                     var host = new Grid();
@@ -299,20 +340,22 @@ internal static partial class TranscriptScenarios
             });
 
         /// <summary>Jumps to eight fractions of the extent; the drift is how far the offset ended from where it was put after the frame.</summary>
-        public Task<double> ScrollAsync() =>
+        public Task<(double Drift, int Visuals)> ScrollAsync() =>
             Dispatcher.UIThread.InvokeAsync(async () =>
             {
                 var scroller = list!.GetVisualDescendants().OfType<ScrollViewer>().First();
                 var worst = 0d;
+                var visuals = 0;
                 for (var step = 0; step < 8; step++)
                 {
                     var target = (scroller.Extent.Height - scroller.Viewport.Height) * (step % 2 == 0 ? step / 7d : 1 - step / 7d);
                     scroller.Offset = new Vector(0, target);
                     await NextFrameAsync().ConfigureAwait(true);
                     worst = Math.Max(worst, Math.Abs(scroller.Offset.Y - target));
+                    visuals = Math.Max(visuals, CountVisuals(list!));
                 }
 
-                return worst;
+                return (worst, visuals);
             });
     }
 }

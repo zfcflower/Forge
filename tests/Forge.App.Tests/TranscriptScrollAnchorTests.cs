@@ -33,7 +33,7 @@ public sealed class TranscriptScrollAnchorTests
         {
             // The round crossing the top edge is the anchor; the thinking block that opens on its own is two rounds further
             // down, so what it grows must move the rows after it and nothing above.
-            var anchored = transcript.Rounds[3];
+            var anchored = transcript.Segments[transcript.Segments.IndexOfRound(3)];
             var thinking = transcript.Rounds[5].Rows.OfType<TurnThinkingViewModel>().Single();
             Place(list, scroller, anchored, -20, window);
             var before = Y(list, scroller, anchored);
@@ -141,14 +141,15 @@ public sealed class TranscriptScrollAnchorTests
     }
 
     /// <summary>The call of a round, opened and scrolled onto the screen (its body starts just above the top edge).</summary>
-    private static (TranscriptRoundViewModel Round, ToolRowViewModel Tool) OpenCall(
+    private static (TranscriptSegmentViewModel Segment, ToolRowViewModel Tool) OpenCall(
         TranscriptViewModel transcript, Window window, TranscriptListBox list, ScrollViewer scroller, int index)
     {
-        var round = transcript.Rounds[index];
-        var tool = round.Rows.OfType<TurnToolGroupViewModel>().Single().Tools[0];
+        var group = transcript.Rounds[index].Rows.OfType<TurnToolGroupViewModel>().Single();
+        var segment = transcript.Segments.First(segment => segment.Rows.Contains(group));
+        var tool = group.Tools[0];
         tool.IsExpanded = true;
-        Place(list, scroller, round, -120, window);
-        return (round, tool);
+        Place(list, scroller, segment, -120, window);
+        return (segment, tool);
     }
 
     private static (Window Window, TranscriptListBox List, ScrollViewer Scroller, TranscriptFollower Follower) Mount(TranscriptViewModel transcript)
@@ -158,7 +159,7 @@ public sealed class TranscriptScrollAnchorTests
             Padding = new Thickness(12),
             SelectionMode = SelectionMode.Single,
             AutoScrollToSelectedItem = false,
-            ItemsSource = transcript.Rounds,
+            ItemsSource = transcript.Segments,
             ItemsPanel = new ItemsPanelTemplate
             {
                 Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),

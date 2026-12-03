@@ -22,4 +22,15 @@ internal sealed class TranscriptListBox : ListBox
         base.ClearContainerForItemOverride(container);
         RowControlPool.Return(RowScope.Row, child, data);
     }
+
+    /// <summary>
+    /// The list is leaving the window: the waiting controls may still point into its composition tree, so the cache lets them
+    /// go (see <see cref="RowControlPool.Reset"/>), and the row hosts below it, which detach after this, do not hand theirs
+    /// back (see <see cref="PooledItemsControl"/>).
+    /// </summary>
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        RowControlPool.Reset();
+        base.OnDetachedFromVisualTree(e);
+    }
 }

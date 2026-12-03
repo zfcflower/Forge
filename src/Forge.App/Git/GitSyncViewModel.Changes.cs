@@ -45,6 +45,9 @@ internal sealed partial class GitSyncViewModel
 
     /// <summary>Bumped by every write and every applied full read; a status read that started before the bump is stale.</summary>
     private int changesGeneration;
+
+    /// <summary>When <see cref="changesGeneration"/> last moved: a status read that began earlier may describe the tree before it.</summary>
+    private long changesSince;
     private DockMode dockMode;
     private string commitMessage = string.Empty;
 
@@ -381,13 +384,23 @@ internal sealed partial class GitSyncViewModel
     // ---------------------------------------------------------------- reading the tree
 
     /// <summary>
-    /// Called when files under the worktree changed: re-reads only the status (one cheap git call, no pull-request read) and
-    /// applies it when it differs. Skipped while a write or a full read runs; those end with a full read of their own.
+    /// Called when files under the worktree changed: applies the new status when it differs, with no pull-request read.
+    /// Skipped while a write or a full read runs; those end with a full read of their own.
     /// </summary>
-    public void NotifyWorkingTreeChanged()
+    /// <param name="read">
+    /// The status the file panel just read for the same change, taken as is; null, a read of another directory, or one that
+    /// began before this dock's last write or full read began (it may predate what that wrote) reads it here.
+    /// </param>
+    public void NotifyWorkingTreeChanged(WorkingTreeStatus? read = null)
     {
         if (disposed || busy || !HasContext || !snapshot.HasRepository)
         {
+            return;
+        }
+
+        if (read is not null && read.Describes(context.WorkingDirectory) && read.Started > changesSince)
+        {
+            ApplyChanges(read.Entries);
             return;
         }
 

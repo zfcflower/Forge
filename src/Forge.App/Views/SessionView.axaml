@@ -82,7 +82,7 @@
               AutomationProperties.Name="{Binding [session.loadOlderFailed], Source={x:Static loc:Loc.Instance}}" />
       <Panel Grid.Row="1">
       <views:TranscriptListBox x:Name="Transcript"
-               ItemsSource="{Binding Transcript.Rounds}"
+               ItemsSource="{Binding Transcript.Segments}"
                Padding="{DynamicResource ChatTranscriptPadding}"
                SelectionMode="Single"
                AutoScrollToSelectedItem="False"

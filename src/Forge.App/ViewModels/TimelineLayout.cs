@@ -7,18 +7,18 @@ namespace Forge.App.ViewModels;
 internal readonly record struct TimelineRowLayout(bool ShowNode, bool ShowTopLine, bool ShowBottomLine);
 
 /// <summary>
-/// The pure geometry of the timeline, in one place and independent of the visual tree. Since the transcript is one
-/// container per round, a row only has to know its place inside its own round: the axis therefore starts at the round's
-/// first node, runs unbroken through every row, and ends on the round's closing node. No other round can move it, and no row
-/// has to guess whether a node exists above or below it.
+/// The pure geometry of the timeline, in one place and independent of the visual tree. A row only has to know its place
+/// inside its own round: the axis therefore starts at the round's first node, runs unbroken through every row, and ends on the
+/// round's closing node. No other round can move it, and no row has to guess whether a node exists above or below it. The list
+/// hosts a long round as several segments, so a row's place is its index in its segment plus whether the round goes on above
+/// or below that segment.
 /// </summary>
 internal static class TimelineLayout
 {
     /// <summary>
-    /// One row of a round, at <paramref name="index"/> of that round's <paramref name="count"/> rows.
-    /// <paramref name="hasNode"/> is false only for the sub-agent turn header, which is metadata rather than an event: the
-    /// axis then passes through it, so the first block below still lines up with the round above.
+    /// One row of a round, at <paramref name="index"/> of its segment's <paramref name="count"/> rows; the round goes on
+    /// above the segment when <paramref name="continuesAbove"/> and below it when <paramref name="continuesBelow"/>.
     /// </summary>
-    public static TimelineRowLayout Row(int index, int count) =>
-        new(true, index > 0, index < count - 1);
+    public static TimelineRowLayout Row(int index, int count, bool continuesAbove, bool continuesBelow) =>
+        new(true, index > 0 || continuesAbove, index < count - 1 || continuesBelow);
 }

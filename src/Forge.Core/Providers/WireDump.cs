@@ -33,7 +33,7 @@ internal sealed class WireDump : IDisposable
     /// <summary>Starts one request's file, or returns null when this build is not capturing.</summary>
     public static WireDump? Start(
         HttpRequestMessage message,
-        byte[] body,
+        ChunkedBuffer body,
         string providerId,
         int attempt,
         bool downgraded)
@@ -67,7 +67,7 @@ internal sealed class WireDump : IDisposable
             }
 
             Write(stream, "\n");
-            stream.Write(body);
+            body.CopyTo(stream);
             stream.Flush();
             return new WireDump(stream);
         }

@@ -67,6 +67,9 @@ internal sealed partial class TimelineGutter : Control
     private ItemsControl? owner;
     private Control? container;
     private INotifyCollectionChanged? ownerItems;
+
+    /// <summary>The segment of the round this row is shown in, when it is a transcript row: whether the round goes on around it.</summary>
+    private TranscriptSegmentViewModel? segment;
     private TurnCardViewModel? turn;
     private bool attached;
     private bool hooked;
@@ -209,6 +212,11 @@ internal sealed partial class TimelineGutter : Control
             ownerItems.CollectionChanged += OnCollectionChanged;
         }
 
+        if (segment is not null)
+        {
+            segment.PropertyChanged += OnSegmentChanged;
+        }
+
         if (turn is not null)
         {
             turn.PropertyChanged += OnTurnChanged;
@@ -225,6 +233,11 @@ internal sealed partial class TimelineGutter : Control
         {
             ownerItems.CollectionChanged -= OnCollectionChanged;
             ownerItems = null;
+        }
+
+        if (segment is not null)
+        {
+            segment.PropertyChanged -= OnSegmentChanged;
         }
 
         if (turn is not null)
@@ -247,6 +260,7 @@ internal sealed partial class TimelineGutter : Control
         placementRetries = 0;
         UnsubscribeCollections();
         turn = null;
+        segment = null;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         owner = null;
         container = null;
@@ -259,6 +273,7 @@ internal sealed partial class TimelineGutter : Control
     {
         owner = this.GetVisualAncestors().OfType<ItemsControl>().FirstOrDefault();
         container = owner is null || DataContext is null ? null : owner.ContainerFromItem(DataContext);
+        segment = owner?.DataContext as TranscriptSegmentViewModel;
         turn = Role switch
         {
             TimelineRowRole.Footnote => (DataContext as TurnFootnoteViewModel)?.Card,
@@ -338,6 +353,14 @@ internal sealed partial class TimelineGutter : Control
     /// <summary>How often one attach waits for its container before giving up; the fallback is only a last resort.</summary>
     private const int MaxPlacementRetries = 3;
 
+    private void OnSegmentChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TranscriptSegmentViewModel.ContinuesAbove) or nameof(TranscriptSegmentViewModel.ContinuesBelow))
+        {
+            Recompute();
+        }
+    }
+
     private void OnTurnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(TurnCardViewModel.IsExpanded) or nameof(TurnCardViewModel.HasFootnote))
@@ -409,10 +432,11 @@ internal sealed partial class TimelineGutter : Control
             return new TimelineRowLayout(true, false, false);
         }
 
-        // The owning ItemsControl is the round this row belongs to, so the index and the count are the row's place inside
-        // its own round and the axis is continuous there by construction.
+        // The owning ItemsControl is the segment of the round this row belongs to: the index and the count are the row's place
+        // inside the segment, and the segment says whether the round goes on above or below it, so the axis is continuous
+        // across the round by construction.
         var index = owner.IndexFromContainer(container);
-        return TimelineLayout.Row(index, owner.ItemCount);
+        return TimelineLayout.Row(index, owner.ItemCount, segment?.ContinuesAbove ?? false, segment?.ContinuesBelow ?? false);
     }
 
     private (TimelineNodeKind Kind, TimelineNodeState State) Effective()

@@ -3,7 +3,6 @@ using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
 using Forge.App.Views;
-using Forge.App.Workbench.Controls;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -27,18 +26,15 @@ public sealed class ToolStatusTests
 
         var window = Show(group);
         var busy = Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>());
-        var check = CardMark(window, "ok");
-        var cross = CardMark(window, "fail");
+        var face = Face(window);
         Assert.True(busy.IsVisible, "a call that has not returned shows the turning glyph");
-        Assert.False(check.IsVisible);
-        Assert.False(cross.IsVisible);
+        Assert.Equal(ToolCardMark.Running, face.PaintedMark);
 
         call.Complete(new ToolResult("Build succeeded."));
         SharedUi.Settle(window);
 
         Assert.False(busy.IsVisible, "the glyph stops when the call returns");
-        Assert.True(check.IsVisible, "and the check takes its place without waiting for a rebind");
-        Assert.False(cross.IsVisible);
+        Assert.Equal(ToolCardMark.Succeeded, face.PaintedMark);
         return Task.CompletedTask;
     });
 
@@ -54,8 +50,7 @@ public sealed class ToolStatusTests
         SharedUi.Settle(window);
 
         Assert.False(Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>()).IsVisible);
-        Assert.True(CardMark(window, "fail").IsVisible);
-        Assert.False(CardMark(window, "ok").IsVisible);
+        Assert.Equal(ToolCardMark.Failed, Face(window).PaintedMark);
         return Task.CompletedTask;
     });
 
@@ -110,9 +105,6 @@ public sealed class ToolStatusTests
         return window;
     }
 
-    /// <summary>The card's status mark for one state: the check or the cross the template keeps for a returned call.</summary>
-    private static FluentIcon CardMark(Window window, string state) =>
-        window.GetVisualDescendants()
-            .OfType<FluentIcon>()
-            .Single(icon => icon.Classes.Contains("tool-status") && icon.Classes.Contains(state));
+    /// <summary>The card's face: what its status slot last painted is the mark a reader sees.</summary>
+    private static ToolCardFace Face(Window window) => Assert.Single(window.GetVisualDescendants().OfType<ToolCardFace>());
 }

@@ -126,6 +126,13 @@ internal sealed class SelectableCard : Border
 
     private readonly List<ISelectableBlock> range = [];
 
+    /// <summary>
+    /// The window this card hooked its key and press handlers on. The detach has to unhook from this very object: by the time
+    /// <see cref="OnDetachedFromVisualTree"/> runs the card has no root any more, and a handler left on the window roots the
+    /// card, its whole visual chain and the transcript behind it for as long as the window lives.
+    /// </summary>
+    private TopLevel? hookedTop;
+
     /// <summary>Per-block applied selection, so a move inside one block does not repaint its neighbours.</summary>
     private readonly List<int> appliedStart = [];
     private readonly List<int> appliedEnd = [];
@@ -419,6 +426,7 @@ internal sealed class SelectableCard : Border
         base.OnAttachedToVisualTree(e);
         if (TopLevel.GetTopLevel(this) is { } top)
         {
+            hookedTop = top;
             top.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
             // One selection in the window: a press that is not inside the holder drops it, whatever it lands on.
             top.AddHandler(PointerPressedEvent, OnRootPointerPressed, RoutingStrategies.Tunnel);
@@ -434,8 +442,9 @@ internal sealed class SelectableCard : Border
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        if (TopLevel.GetTopLevel(this) is { } top)
+        if (hookedTop is { } top)
         {
+            hookedTop = null;
             top.RemoveHandler(KeyDownEvent, OnKeyDown);
             top.RemoveHandler(PointerPressedEvent, OnRootPointerPressed);
         }
