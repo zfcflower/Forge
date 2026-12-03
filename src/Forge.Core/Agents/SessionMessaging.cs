@@ -1242,6 +1242,33 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
     /// </summary>
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
 
+    /// <summary>
+    /// The same target and the same words are one delivery, however the model spelled the JSON: the argument text can change
+    /// (key order, whitespace, escapes) while the intent does not, so the loop keys the repeat on this instead of the raw text.
+    /// </summary>
+    public string RepeatKey(ToolCall call)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(call.ArgumentsJson);
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                var target = String(document.RootElement, "target");
+                var message = String(document.RootElement, "message");
+                if (target is not null && message is not null)
+                {
+                    return string.Concat(target, "\u0000", message);
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Unreadable arguments are not a delivery either: the raw text keeps them apart and the tool answers with an error.
+        }
+
+        return call.ArgumentsJson;
+    }
+
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(call);

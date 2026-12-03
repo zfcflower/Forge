@@ -197,14 +197,19 @@ public interface IBoundedOutputTool : ITool
 }
 
 /// <summary>
-/// A tool whose call is a no-op the second time it is made in the same turn with byte-identical arguments. A turn's request
-/// carries the same instruction every time it is sent, so a model that has already answered it can send the same call again on
-/// the next request; for a tool that starts work elsewhere (a delivery) that repeat is a second execution, not a retry. The
-/// loop answers such a call from the first one's result and does not run it again; a different argument still runs, and the
-/// next turn starts clean.
+/// A tool whose call is a no-op the second time it is made in the same turn with the same meaning. A turn's request carries
+/// the same instruction every time it is sent, so a model that has already answered it can send the same call again on the next
+/// request; for a tool that starts work elsewhere (a delivery) that repeat is a second execution, not a retry. The loop answers
+/// such a call from the first one's result and does not run it again; a different argument still runs, and the next turn starts
+/// clean.
+/// <para><see cref="RepeatKey"/> is what "the same" means: the default is the argument JSON byte for byte, and a tool whose
+/// arguments can be spelled in more than one way (key order, whitespace, escapes) overrides it with the meaning it actually acts
+/// on - otherwise a model that re-emits the same intent reformatted delivers the same message twice.</para>
 /// </summary>
 public interface ITurnRepeatableTool : ITool
 {
+    /// <summary>One key per meaning: two calls of this turn with equal keys are one call. Must be stable for equal meaning.</summary>
+    string RepeatKey(ToolCall call) => call.ArgumentsJson;
 }
 
 public interface IToolRegistry
