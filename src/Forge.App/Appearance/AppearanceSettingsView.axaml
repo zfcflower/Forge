@@ -23,7 +23,7 @@
 
       <StackPanel Spacing="2">
         <TextBlock Classes="label" Text="{Binding Ui.FamilyLabel}" />
-        <appearance:FamilyTagField DataContext="{Binding Ui}" AutomationProperties.AutomationId="appearance-ui-family" />
+        <views:TagField DataContext="{Binding Ui}" AutomationProperties.AutomationId="appearance-ui-family" />
         <TextBlock Classes="caption"
                    TextWrapping="Wrap"
                    Text="{Binding Ui.EffectiveText}"
@@ -64,7 +64,7 @@
 
       <StackPanel Spacing="2">
         <TextBlock Classes="label" Text="{Binding Code.FamilyLabel}" />
-        <appearance:FamilyTagField DataContext="{Binding Code}" AutomationProperties.AutomationId="appearance-code-family" />
+        <views:TagField DataContext="{Binding Code}" AutomationProperties.AutomationId="appearance-code-family" />
         <TextBlock Classes="caption"
                    TextWrapping="Wrap"
                    Text="{Binding Code.EffectiveText}"

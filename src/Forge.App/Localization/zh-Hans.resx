@@ -166,6 +166,10 @@
     <comment>Footer of the picker once the chain holds its six families.</comment>
     <value>一条链最多 6 个字体，先删一个再加</value>
   </data>
+  <data name="appearance.family.truncated" feature="appearance" xml:space="preserve">
+    <comment>{0} = 已显示行数，{1} = 匹配的族数；下拉只渲染有限行。</comment>
+    <value>显示前 {0} 个，共 {1} 个匹配的字体；输入以筛选</value>
+  </data>
   <data name="appearance.family.effective.none" feature="appearance" xml:space="preserve">
     <comment>Under an empty font field: no family picked means the system default draws the text.</comment>
     <value>没选字体时使用系统默认字体</value>
@@ -1071,7 +1075,16 @@
     <value>Mermaid 图类型</value>
   </data>
   <data name="chat.settings.mermaidTypesHint" feature="chat" xml:space="preserve">
-    <value>逗号分隔；未列出的类型按普通代码块显示，改下一次渲染生效。</value>
+    <value>未勾选的类型按普通代码块显示；改动从下一次渲染生效。</value>
+  </data>
+  <data name="chat.settings.mermaidTypesEmpty" feature="chat" xml:space="preserve">
+    <value>未选择任何类型：mermaid 块按普通代码块显示。</value>
+  </data>
+  <data name="chat.settings.mermaidTypesSearch" feature="chat" xml:space="preserve">
+    <value>筛选类型</value>
+  </data>
+  <data name="chat.settings.mermaidTypesPicker" feature="chat" xml:space="preserve">
+    <value>点一行选中或取消；未选中的类型按普通代码块显示。</value>
   </data>
   <data name="chat.settings.mermaidTimeout" feature="chat" xml:space="preserve">
     <value>Mermaid 渲染超时（毫秒）</value>
@@ -6750,9 +6763,6 @@
   </data>
   <data name="resources.prompts.skills" feature="resourceInspector" xml:space="preserve">
     <value>技能索引</value>
-  </data>
-  <data name="resources.prompts.rendering" feature="resourceInspector" xml:space="preserve">
-    <value>渲染说明</value>
   </data>
   <data name="resources.prompts.role" feature="resourceInspector" xml:space="preserve">
     <value>角色 · {0}</value>

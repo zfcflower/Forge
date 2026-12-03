@@ -234,10 +234,7 @@ internal sealed class ResourcePromptRowViewModel : NotifyingObject
 
         parts = [];
         FilePath = row.File?.Path;
-        FileText = row.File?.DisplayPath
-            ?? (row.Kind == PromptUsageKind.Rendering
-                ? ResourceInspectorStrings.ResourcesPromptsGenerated
-                : ResourceInspectorStrings.ResourcesPromptsBuiltin);
+        FileText = row.File?.DisplayPath ?? ResourceInspectorStrings.ResourcesPromptsBuiltin;
         FileTooltip = row.File?.Path
             ?? (row.Kind is PromptUsageKind.System or PromptUsageKind.Role
                 ? ResourceInspectorStrings.ResourcesPromptsBuiltinTooltip

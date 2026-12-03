@@ -44,15 +44,15 @@ internal static class ChatRenderingPrompt
         </chat-rendering>
         """;
 
-    /// <summary>The block to append to the root agent's role.</summary>
+    /// <summary>The block to append to the session host's system prompt.</summary>
     public static string Build()
     {
         var enabled = MermaidSettings.EnabledTypes();
         var builder = new StringBuilder(1400).Append(Intro).Append('\n');
         var any = false;
-        foreach (var token in MermaidDiagramTypes.Tokens)
+        foreach (var diagram in MermaidDiagramTypes.All)
         {
-            if ((MermaidDiagramTypes.Parse(token) & enabled) == 0)
+            if ((diagram.Kind & enabled) == 0)
             {
                 continue;
             }
@@ -66,7 +66,7 @@ internal static class ChatRenderingPrompt
                 builder.Append(", ");
             }
 
-            builder.Append(Keyword(token));
+            builder.Append(Keyword(diagram.Token));
             any = true;
         }
 
@@ -74,7 +74,8 @@ internal static class ChatRenderingPrompt
         return (any ? builder.Append(DiagramTail).Append('\n') : builder).Append(Rest).ToString();
     }
 
-    /// <summary>The header a model writes for a whitelist token; the common ones differ from their token.</summary>
+    /// <summary>The header a model writes for an allowlist token; most differ from their token, and three only exist with the
+    /// <c>-beta</c> suffix (Mermaider's detector accepts no bare form for them).</summary>
     private static string Keyword(string token) => token switch
     {
         "sequence" => "sequenceDiagram",
@@ -82,6 +83,9 @@ internal static class ChatRenderingPrompt
         "class" => "classDiagram",
         "er" => "erDiagram",
         "gitgraph" => "gitGraph",
+        "radar" => "radar-beta",
+        "treemap" => "treemap-beta",
+        "venn" => "venn-beta",
         "treeview" => "treeView-beta",
         _ => token,
     };

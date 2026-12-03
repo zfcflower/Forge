@@ -3,25 +3,31 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 
-namespace Forge.App.Appearance;
+namespace Forge.App.Views;
 
 /// <summary>
-/// Body of the appearance section's font field: a tag per chosen family plus the picker that adds one.
-/// <para>Editing is click work only - picking a row appends the family, ✕ drops it, and neither is a key the control binds.
-/// The handlers are code-behind forwards on purpose: no reflection binding, so the view stays Native AOT safe.</para>
+/// Body of a settings field that holds a set of chosen values: a tag per value plus the picker that adds or drops one.
+/// <para>Editing is click work only — picking a row hands the name to <see cref="ITagField.Pick"/>, ✕ hands the tag back to
+/// <see cref="ITagField.Remove"/>, and neither is a key the control binds. The handlers are code-behind forwards on purpose: no
+/// reflection binding, so the view stays Native AOT safe.</para>
 /// </summary>
-public partial class FamilyTagField : UserControl
+public partial class TagField : UserControl
 {
-    public FamilyTagField()
+    public TagField()
     {
         InitializeComponent();
 
         // Typed rather than an ElementName binding: the popup wants a Control, and the field is right here.
         Picker.PlacementTarget = Field;
+
+        // Built here rather than in XAML because the template must be a recycling one: the picker's list is a catalogue that
+        // scrolls, and a row the generator can hand back is the difference between a bounded list and one that keeps every row
+        // it has ever shown.
+        OptionsList.ItemTemplate = new TagOptionTemplate(OnPick);
     }
 
-    /// <summary>The group this field edits; the parent view sets it as the data context.</summary>
-    private FontGroupViewModel? Group => DataContext as FontGroupViewModel;
+    /// <summary>The state this field edits; the parent view sets it as the data context.</summary>
+    private ITagField? Source => DataContext as ITagField;
 
     private void OnFieldPressed(object? sender, PointerPressedEventArgs e) => Open();
 
@@ -39,7 +45,7 @@ public partial class FamilyTagField : UserControl
 
     private void Open()
     {
-        if (Group is not null && !Picker.IsOpen)
+        if (Source is not null && !Picker.IsOpen)
         {
             Picker.IsOpen = true;
         }
@@ -74,28 +80,37 @@ public partial class FamilyTagField : UserControl
                 e.Handled = true;
                 break;
 
-            // Enter takes the first match, so "type, Enter" is one gesture; the picker stays open for the next family.
-            case Key.Enter when Group is { Options.Count: > 0 } group:
-                group.Add(group.Options[0].Name);
+            // Enter takes the first match, so "type, Enter" is one gesture; the picker stays open for the next value.
+            case Key.Enter when Source is { Options.Count: > 0 } field:
+                field.Pick(field.Options[0].Name);
                 Search.Text = string.Empty;
                 e.Handled = true;
                 break;
         }
     }
 
-    private void OnPickFamily(object? sender, RoutedEventArgs e)
+    private void OnPick(object? sender, RoutedEventArgs e)
     {
-        if (Group is { } group && sender is Control { DataContext: FontFamilyItem item })
+        if (Source is { } field && sender is Control { DataContext: ITagItem item })
         {
-            group.Add(item.Name);
+            // One rule for every tag field: a row that is already a tag is the way to take it back, so the same gesture adds and
+            // removes. What "add" then means (append, cap, order) stays the field's own business.
+            if (item.IsSelected)
+            {
+                field.Remove(item);
+            }
+            else
+            {
+                field.Pick(item.Name);
+            }
         }
     }
 
     private void OnRemoveTag(object? sender, RoutedEventArgs e)
     {
-        if (Group is { } group && sender is Control { DataContext: FontFamilyItem item })
+        if (Source is { } field && sender is Control { DataContext: ITagItem item })
         {
-            group.Remove(item);
+            field.Remove(item);
         }
     }
 }

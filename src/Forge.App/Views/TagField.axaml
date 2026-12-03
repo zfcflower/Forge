@@ -1,11 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:appearance="using:Forge.App.Appearance"
              xmlns:loc="using:Forge.App.Localization"
-             xmlns:wc="using:Forge.App.Workbench.Controls"
              xmlns:views="using:Forge.App.Views"
-             x:Class="Forge.App.Appearance.FamilyTagField"
-             x:DataType="appearance:FontGroupViewModel">
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             x:Class="Forge.App.Views.TagField"
+             x:DataType="views:ITagField">
   <UserControl.Styles>
     <!-- The field reuses the appearance section's form geometry (hairline frame plus its own bottom edge) instead of inventing
          a second look for "a control holding tags". The class `open` is the focused state: the picker is the field's popup,
@@ -34,7 +33,7 @@
       <Setter Property="Height" Value="20" />
       <Setter Property="Padding" Value="6,0,1,0" />
     </Style>
-    <!-- A family this system does not have: the colour steps back to the muted ink and the frame goes away, so the dashed
+    <!-- A value this machine does not have: the colour steps back to the muted ink and the frame goes away, so the dashed
          outline next to it is the whole shape. It stays in the chain (it may exist on the machine the chain came from). -->
     <Style Selector="Border.font-tag.missing">
       <Setter Property="Background" Value="Transparent" />
@@ -127,8 +126,8 @@
             Focusable="True"
             PointerPressed="OnFieldPressed"
             KeyDown="OnFieldKeyDown"
-            AutomationProperties.AutomationId="appearance-family-field"
-            AutomationProperties.Name="{Binding FamilyLabel}">
+            AutomationProperties.AutomationId="tag-field"
+            AutomationProperties.Name="{Binding Label}">
       <Grid ColumnDefinitions="*,Auto">
         <ItemsControl Grid.Column="0"
                       ItemsSource="{Binding Tags}"
@@ -139,23 +138,23 @@
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="appearance:FontFamilyItem">
-              <Grid>
-                <Border Classes="font-tag" Classes.missing="{Binding !Installed}">
-                  <StackPanel Orientation="Horizontal" Spacing="4">
-                    <TextBlock Text="{Binding Name}" FontFamily="{Binding Font}" />
-                    <Button Classes="tag-remove"
-                            Click="OnRemoveTag"
-                            AutomationProperties.AutomationId="appearance-family-tag-remove"
-                            AutomationProperties.Name="{Binding Name}">
-                      <wc:FluentIcon Data="{StaticResource IconClose}" Width="8" Height="8" />
-                    </Button>
-                  </StackPanel>
-                </Border>
-                <Rectangle Classes="font-tag-missing" IsVisible="{Binding !Installed}" />
-              </Grid>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="views:ITagItem">
+          <Grid>
+            <Border Classes="font-tag" Classes.missing="{Binding IsMissing}">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="{Binding Name}" />
+                <Button Classes="tag-remove"
+                        Click="OnRemoveTag"
+                        AutomationProperties.AutomationId="tag-field-tag-remove"
+                        AutomationProperties.Name="{Binding Name}">
+                  <wc:FluentIcon Data="{StaticResource IconClose}" Width="8" Height="8" />
+                </Button>
+              </StackPanel>
+            </Border>
+            <Rectangle Classes="font-tag-missing" IsVisible="{Binding IsMissing}" />
+          </Grid>
+        </DataTemplate>
+        </ItemsControl.ItemTemplate>
         </ItemsControl>
 
         <TextBlock Grid.Column="0"
@@ -187,7 +186,7 @@
                    PlaceholderText="{Binding SearchHint}"
                    Text="{Binding Filter, Mode=TwoWay}"
                    KeyDown="OnSearchKeyDown"
-                   AutomationProperties.AutomationId="appearance-family-search"
+                   AutomationProperties.AutomationId="tag-field-search"
                    AutomationProperties.Name="{Binding SearchHint}" />
 
           <TextBlock DockPanel.Dock="Bottom"
@@ -202,29 +201,25 @@
                      IsVisible="{Binding ShowsNoMatch}"
                      Text="{Binding [appearance.family.noMatch], Source={x:Static loc:Loc.Instance}}" />
 
-          <ScrollViewer Classes="menu-body">
-            <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding CanAdd}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="appearance:FontFamilyItem">
-                  <views:MenuRow Click="OnPickFamily"
-                          AutomationProperties.AutomationId="appearance-family-option"
-                          AutomationProperties.Name="{Binding Name}">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Grid.Column="0"
-                                 Classes="menu-label"
-                                 Text="{Binding Name}"
-                                 FontFamily="{Binding Font}"
-                                 VerticalAlignment="Center"
-                                 TextTrimming="CharacterEllipsis" />
-                      <Border Grid.Column="1" Classes="font-order" IsVisible="{Binding IsSelected}">
-                        <TextBlock Text="{Binding Order}" />
-                      </Border>
-                    </Grid>
-                  </views:MenuRow>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
+          <!-- Virtualized and recycled, the way the model picker's catalogue is: a font list is ~400 rows, only the ~10
+               that fit are built, and a row that scrolls out is handed back for the next one instead of a second control
+               tree (the row type and its recycling template are built in code-behind - see Views/TagOptionRow.cs).
+               Measured before either: 400 rows realized on open ≈ 280 MB allocated / 60 MB live, and a scrolled list kept
+               every container it had ever shown. -->
+          <views:TagOptionsList x:Name="OptionsList" ItemsSource="{Binding Options}">
+            <views:TagOptionsList.Template>
+              <ControlTemplate>
+                <ScrollViewer Classes="menu-body">
+                  <ItemsPresenter x:Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </ScrollViewer>
+              </ControlTemplate>
+            </views:TagOptionsList.Template>
+            <views:TagOptionsList.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </views:TagOptionsList.ItemsPanel>
+          </views:TagOptionsList>
         </DockPanel>
       </Border>
     </Popup>

@@ -36,15 +36,13 @@ internal sealed class ChatSettingsSectionViewModel : ObservableObject
 
     public static decimal MaxMermaidTimeoutDecimal => MaxMermaidTimeout;
 
-    /// <summary>The tokens the Mermaid whitelist accepts, for the caption under the field; constant, so it binds statically.</summary>
-    public static string KnownMermaidTypes => string.Join(", ", MermaidDiagramTypes.Tokens);
-
     private readonly AppPreferences preferences;
 
     public ChatSettingsSectionViewModel(AppPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
         this.preferences = preferences;
+        MermaidTypes = new MermaidTypesFieldViewModel(preferences);
     }
 
     /// <summary>
@@ -78,18 +76,10 @@ internal sealed class ChatSettingsSectionViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The comma-separated Mermaid whitelist. The preference trims it; unknown tokens are ignored by the parser and simply leave
-    /// those diagram types as code blocks, so a typo narrows the set instead of breaking a render.
+    /// The Mermaid allowlist as a multi-select field: the chosen diagram types become tags and the preference is rewritten on
+    /// every edit. A type left unchosen stays an ordinary code block; an empty field means nothing is drawn.
     /// </summary>
-    public string MermaidTypes
-    {
-        get => preferences.ChatMermaidDiagramTypes;
-        set
-        {
-            preferences.ChatMermaidDiagramTypes = value;
-            OnPropertyChanged();
-        }
-    }
+    public MermaidTypesFieldViewModel MermaidTypes { get; }
 
     /// <summary>Longest one Mermaid diagram may take before it is reported as timed out, in milliseconds.</summary>
     public int MermaidTimeoutMilliseconds

@@ -66,8 +66,8 @@ public sealed class AgentSessionSkillsTests : IDisposable
                 ["codemode", "csharp-file-apps"],
                 skills.Parts!.Where(part => part.Kind == PromptPartKind.Skill).Select(part => part.Name));
 
-            // The rendering block is the root's alone, and the index that is listed is the bare kind one.
-            Assert.DoesNotContain(usage.Prompts, row => row.Kind == PromptUsageKind.Rendering);
+            // The index that is listed is the bare kind one; what the chat can draw rides the shared system layer, not a row
+            // of its own.
             Assert.Equal(PromptPartKind.Framework, skills.Parts![0].Kind);
             Assert.DoesNotContain("workflow-routing", skills.Parts![0].Name, StringComparison.Ordinal);
         }

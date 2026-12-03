@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using Forge.App.Localization;
 using Forge.App.Preferences;
 using Forge.App.ViewModels;
+using Forge.App.Views;
 using Forge.App.Logging;
 using ZLogger;
 
@@ -221,11 +222,15 @@ internal enum FontGroupKind
 /// tags joined with <see cref="FontFamilyChain.Separator"/>. Order is the fallback priority and is never rearranged by the
 /// editor - dropping and re-picking a tag is how a family moves.</para>
 /// </summary>
-internal sealed class FontGroupViewModel : ObservableObject
+internal sealed class FontGroupViewModel : ObservableObject, ITagField
 {
     public const int MinSize = (int)AppPreferences.MinFontSize;
     public const int MaxSize = (int)AppPreferences.MaxFontSize;
     public const int SizeStep = 1;
+
+    /// <summary>How many matching rows the picker renders at once: a machine has a few hundred families and a list that
+    /// scrolls through all of them holds a container for each, so the tail is reached through the search box instead.</summary>
+    public const int MaxOptions = 100;
 
     /// <summary>
     /// The most families one chain may hold. Two cover a script pair (a Latin face and the CJK one behind it); six leaves room
@@ -257,10 +262,16 @@ internal sealed class FontGroupViewModel : ObservableObject
     /// <summary>Backing store of <see cref="Options"/>; a new list per filter edit, so the items control hears one change.</summary>
     private List<FontFamilyItem> options = [];
 
+    /// <summary>True when the filter matches more families than <see cref="MaxOptions"/>, so the picker lists only a prefix.</summary>
+    private bool truncated;
+
     private decimal? size;
     private FontFamily previewFamily;
     private string previewFamilyName;
     private string filter = string.Empty;
+
+    /// <summary>How many families match the filter; <see cref="Options"/> is capped at <see cref="MaxOptions"/> of them.</summary>
+    private int matching;
 
     internal FontGroupViewModel(AppPreferences preferences, FontGroupKind kind)
     {
@@ -287,10 +298,10 @@ internal sealed class FontGroupViewModel : ObservableObject
 
     public string SearchHint => AppearanceStrings.AppearanceFamilySearch;
 
-    /// <summary>Footer of the picker: what the order means, or that the chain already holds its six families.</summary>
-    public string PickerHint => CanAdd
-        ? AppearanceStrings.AppearanceFamilyOrder
-        : AppearanceStrings.AppearanceFamilyFull;
+    /// <summary>Footer of the picker: how much of the catalogue is listed, what the order means, or that the chain is full.</summary>
+    public string PickerHint => truncated
+        ? AppearanceStrings.AppearanceFamilyTruncated(Options.Count, matching)
+        : CanAdd ? AppearanceStrings.AppearanceFamilyOrder : AppearanceStrings.AppearanceFamilyFull;
 
     /// <summary>Sample sentence rendered with <see cref="PreviewFamily"/>/<see cref="PreviewSize"/>.</summary>
     public string PreviewText => kind == FontGroupKind.Ui ? AppearanceStrings.AppearanceUiPreview : AppearanceStrings.AppearanceCodePreview;
@@ -421,6 +432,23 @@ internal sealed class FontGroupViewModel : ObservableObject
         WriteFamily(names);
     }
 
+    // ITagField: the shared tag field edits this chain through the same members the Mermaid type list offers.
+    IReadOnlyList<ITagItem> ITagField.Tags => Tags;
+
+    IReadOnlyList<ITagItem> ITagField.Options => Options;
+
+    string ITagField.Label => FamilyLabel;
+
+    void ITagField.Pick(string name) => Add(name);
+
+    void ITagField.Remove(ITagItem item)
+    {
+        if (item is FontFamilyItem family)
+        {
+            Remove(family);
+        }
+    }
+
     /// <summary>
     /// Publishes the installed families: the picker's rows, plus the install state of every tag already in the chain (a name
     /// the user carried over from another machine is drawn dashed rather than dropped).
@@ -546,18 +574,27 @@ internal sealed class FontGroupViewModel : ObservableObject
     /// </summary>
     private void Refilter()
     {
-        var matching = new List<FontFamilyItem>(catalog.Count);
+        var listed = new List<FontFamilyItem>(Math.Min(catalog.Count, MaxOptions));
+        matching = 0;
         foreach (var item in catalog)
         {
-            if (filter.Length == 0 || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            if (filter.Length > 0 && !item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
             {
-                matching.Add(item);
+                continue;
+            }
+
+            matching++;
+            if (listed.Count < MaxOptions)
+            {
+                listed.Add(item);
             }
         }
 
-        options = matching;
+        options = listed;
+        truncated = matching > listed.Count;
         OnPropertyChanged(nameof(Options));
         OnPropertyChanged(nameof(ShowsNoMatch));
+        OnPropertyChanged(nameof(PickerHint));
     }
 
     /// <summary>Writes the chain, then re-reads it: the setter may store the same text (a no-op raise), so nothing is assumed.</summary>
@@ -599,24 +636,20 @@ internal sealed class FontGroupViewModel : ObservableObject
 /// One font family as both a tag in the field and a row of the picker, so the two always agree on whether the chain holds it
 /// and where. Only <see cref="Order"/> and <see cref="Installed"/> change after construction.
 /// </summary>
-internal sealed class FontFamilyItem : ObservableObject
+internal sealed class FontFamilyItem : ObservableObject, ITagItem
 {
     private bool installed = true;
     private int order;
 
-    public FontFamilyItem(string name)
-    {
-        Name = name;
-        Font = CreateFont(name);
-    }
+    public FontFamilyItem(string name) => Name = name;
 
     public string Name { get; }
 
-    /// <summary>The name set in its own face, so the picker previews the family it offers.</summary>
-    public FontFamily Font { get; }
-
     /// <summary>False for a family the chain carries but this system does not have; its tag is drawn dashed and skipped.</summary>
     public bool Installed => installed;
+
+    /// <summary>The same fact for the shared tag field, which draws any unavailable value dashed.</summary>
+    public bool IsMissing => !installed;
 
     /// <summary>1-based place in the fallback chain; 0 when the family is not in it.</summary>
     public int Order => order;
@@ -644,18 +677,5 @@ internal sealed class FontFamilyItem : ObservableObject
         order = value;
         OnPropertyChanged(nameof(Order));
         OnPropertyChanged(nameof(IsSelected));
-    }
-
-    private static FontFamily CreateFont(string name)
-    {
-        try
-        {
-            return new FontFamily(name);
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
-        {
-            AppLogs.Appearance.ZLogWarning($"unusable font family name: {name} ({exception.Message})");
-            return FontFamily.Default;
-        }
     }
 }

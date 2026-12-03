@@ -57,9 +57,6 @@ internal enum PromptUsageKind
     /// <summary>The routing rule and the skill index the root agent is given.</summary>
     Skills,
 
-    /// <summary>What the chat can draw (diagrams, images, file links).</summary>
-    Rendering,
-
     /// <summary>The agent's own definition text: the one prompt layer the user's choice of agent kind decides.</summary>
     Role,
 }
@@ -207,9 +204,7 @@ internal static class ResourceUsageBuilder
     public static IReadOnlyList<PromptUsageRow> Prompts(
         PromptLayers? layers,
         OrchestrationBreakdown? orchestration,
-        string chatRendering,
         PromptSourceFiles files,
-        bool root = true,
         PromptUsageRow? role = null)
     {
         ArgumentNullException.ThrowIfNull(files);
@@ -223,10 +218,6 @@ internal static class ResourceUsageBuilder
         }
 
         AddSkills(rows, orchestration, files);
-        if (root)
-        {
-            Add(rows, PromptUsageKind.Rendering, chatRendering, null);
-        }
 
         return rows;
     }

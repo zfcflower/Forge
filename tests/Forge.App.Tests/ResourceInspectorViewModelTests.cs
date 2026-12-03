@@ -114,7 +114,7 @@ public sealed class ResourceInspectorViewModelTests
             [],
             [
                 new PromptUsageRow(PromptUsageKind.System, new UsageSize(100, 25)),
-                new PromptUsageRow(PromptUsageKind.Rendering, new UsageSize(20, 5)),
+                new PromptUsageRow(PromptUsageKind.UserAgents, new UsageSize(20, 5)),
             ]);
         source.Raise();
 

@@ -104,7 +104,7 @@ public sealed class AppearancePageTests
         // The reduce-motion switch went with the preference behind it; nothing on the page toggles it any more.
         Assert.Empty(view.GetVisualDescendants().OfType<CheckBox>());
 
-        var field = view.GetVisualDescendants().OfType<FamilyTagField>().First();
+        var field = view.GetVisualDescendants().OfType<TagField>().First();
         var frame = field.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("font-field"));
         Assert.Equal(30, frame.Bounds.Height);
 
@@ -130,7 +130,7 @@ public sealed class AppearancePageTests
     });
 
     [Fact]
-    public Task The_field_opens_its_picker_and_a_row_click_appends_to_the_chain() => SharedUi.RunAsync(() =>
+    public Task The_field_opens_its_picker_and_a_row_click_adds_or_drops_a_family() => SharedUi.RunAsync(() =>
     {
         var preferences = new AppPreferences { UiFontFamily = string.Empty, CodeFontFamily = string.Empty };
         using var section = Section(preferences);
@@ -141,7 +141,7 @@ public sealed class AppearancePageTests
         section.Ui.SetFamilies(["Consolas", "Segoe UI"]);
         SharedUi.Settle(window);
 
-        var field = view.GetVisualDescendants().OfType<FamilyTagField>().First();
+        var field = view.GetVisualDescendants().OfType<TagField>().First();
         var frame = field.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("font-field"));
         var popup = field.GetLogicalDescendants().OfType<Popup>().Single();
 
@@ -165,6 +165,17 @@ public sealed class AppearancePageTests
         Assert.Equal("Consolas", preferences.UiFontFamily);
         Assert.Equal(new[] { "Consolas" }, section.Ui.Tags.Select(tag => tag.Name).ToArray());
 
+        // The same row is the way back: a tag field's picker toggles (Views/TagField), so a chosen family is dropped by the
+        // gesture that added it instead of only by the tag's ✕.
+        SharedUi.Settle(window);
+        var chosen = ((Control)popup.Child!).GetVisualDescendants().OfType<MenuRow>()
+            .Single(row => ((FontFamilyItem)row.DataContext!).Name == "Consolas");
+        Assert.Contains("selected", chosen.Classes);
+        chosen.RaiseEvent(new RoutedEventArgs(MenuRow.ClickEvent));
+        SharedUi.Settle(window);
+        Assert.Equal(string.Empty, preferences.UiFontFamily);
+        Assert.Empty(section.Ui.Tags);
+
         // The search box filters the rows without touching the chain.
         section.Ui.Filter = "sego";
         SharedUi.Settle(window);
@@ -177,6 +188,36 @@ public sealed class AppearancePageTests
         Assert.DoesNotContain("open", frame.Classes);
         Assert.Equal(string.Empty, section.Ui.Filter);
 
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_picker_builds_only_the_rows_a_long_catalogue_shows() => SharedUi.RunAsync(() =>
+    {
+        var preferences = new AppPreferences { UiFontFamily = string.Empty, CodeFontFamily = string.Empty };
+        using var section = Section(preferences);
+        var view = new AppearanceSettingsView { DataContext = section };
+        var window = Pane(view);
+
+        // A catalogue the size of a real machine's: before the list was virtualized, opening the picker materialized all of
+        // it (400 rows ≈ 280 MB allocated, ~60 MB live) instead of the screenful the popup shows.
+        section.Ui.SetFamilies([.. Enumerable.Range(0, 400).Select(index => $"Family {index:000}")]);
+        SharedUi.Settle(window);
+
+        var field = view.GetVisualDescendants().OfType<TagField>().First();
+        var frame = field.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("font-field"));
+        var popup = field.GetLogicalDescendants().OfType<Popup>().Single();
+        Click(window, frame);
+        SharedUi.Settle(window);
+
+        // The list is capped as well: a scrolled catalogue holds a container per row it has shown, so the tail is reached
+        // through the search box (and the footer says so).
+        Assert.Equal(FontGroupViewModel.MaxOptions, section.Ui.Options.Count);
+        var rows = ((Control)popup.Child!).GetVisualDescendants().OfType<MenuRow>().Count();
+        Assert.InRange(rows, 1, 20);
+
+        popup.IsOpen = false;
         window.Close();
         return Task.CompletedTask;
     });
