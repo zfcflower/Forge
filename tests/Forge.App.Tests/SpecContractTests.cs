@@ -201,7 +201,6 @@ public sealed class SpecContractTests
     /// <summary>The rules no test protects yet, by spec id and rule number.</summary>
     private static readonly Dictionary<string, int[]> UncoveredRules = new(StringComparer.Ordinal)
     {
-        ["forge-workspace"] = [1, 2, 3, 5, 9, 10, 12],
     };
 
     /// <summary>The specs written past the line limit, with the ceiling each may not grow past.</summary>
