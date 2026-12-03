@@ -7258,6 +7258,9 @@ Try again once it is idle.</value>
   <data name="session.mentions.row" feature="session" xml:space="preserve">
     <value>Delivered to "{0}" #{1} · {2}</value>
   </data>
+  <data name="session.reply.caption" feature="session" xml:space="preserve">
+    <value>{0} · reply #{1} · {2}</value>
+  </data>
   <data name="turn.user.round" feature="session" xml:space="preserve">
     <value>Turn {0}</value>
   </data>

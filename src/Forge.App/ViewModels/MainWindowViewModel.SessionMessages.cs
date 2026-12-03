@@ -446,22 +446,19 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // No tab of that session is open here: the receipt still has to reach the model, so it goes into the store and a
             // later reopen replays it as the card it is.
             NoteReceiptArrived(initiatorSessionId);
-            await AppendReceiptAsync(null, initiatorSessionId, text).ConfigureAwait(true);
+
             return;
         }
 
-        if (session.TryInterjectSessionMessage(text))
-        {
-            // The running turn takes it at its next tool-batch boundary (same round, visible there): the user is looking at
-            // that card already, so nothing is raised for it here.
-            return;
-        }
-
+        // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
+        // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work.
         NoteReceiptArrived(initiatorSessionId);
-        await AppendReceiptAsync(session, initiatorSessionId, text).ConfigureAwait(true);
-        var unseen = !ReferenceEquals(session, activeSession);
-        session.ShowSessionReply(text, unseen);
-        if (unseen)
+        if (!session.TryQueueMessage(text))
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(session, activeSession))
         {
             RefreshTreeAgents();
         }
@@ -531,38 +528,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     /// the live instance, so the next turn reads it exactly like a message the user typed; without one the store row is the
     /// whole write (the next resume loads it).
     /// </summary>
-    private async Task AppendReceiptAsync(SessionWorkspaceViewModel? session, string sessionId, string text)
-    {
-        // Through the root's runtime, not around it: that is the side holding the live instance the next turn sends, and
-        // it hands the message to a turn that is still running instead of writing behind that turn's back.
-        SessionRuntime? runtime;
-        try
-        {
-            runtime = session?.Runtime ?? await RuntimeOfAsync(sessionId).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Session.ZLogWarning($"session receipt: runtime of '{sessionId}' not read: {exception.Message}");
-            runtime = null;
-        }
-
-        if (runtime is null)
-        {
-            await AppendReceiptRowAsync(sessionId, text).ConfigureAwait(true);
-            return;
-        }
-
-        try
-        {
-            await runtime.AppendSessionMessageAsync(sessionId, text, CancellationToken.None).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // A receipt that cannot be stored is lost to the model, but it must not take the window down: the log says so.
-            AppLogs.Session.ZLogWarning($"session receipt for '{sessionId}' not stored: {exception.Message}");
-        }
-    }
-
     /// <summary>
     /// The store row of one receipt, without its runtime: the only route left when no live instance can take it (no tab, or a
     /// window already closing). The next resume loads it like any other user message, so the receipt card is replayed there.

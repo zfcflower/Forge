@@ -105,6 +105,14 @@ public static class SessionReplies
     /// without a way to read it back. With an id the pointer is always appended, whether or not the cut lost anything.
     /// </summary>
     /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="artifactId"/> is null.</exception>
+    /// <summary>The receipt header's separators, one definition for the producer and every reader of the wire text.</summary>
+    public const string FromMark = " · 来自 ";
+
+    public const string StatusMark = " · 状态:";
+
+    /// <summary>What the receipt calls the message it answers; the app's bubble lifts that field out as a quote.</summary>
+    public const string AboutMark = " · 回你投递的:";
+
     public static string Build(
         string dispatchId,
         string fromSession,
@@ -119,9 +127,9 @@ public static class SessionReplies
     {
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
         text.Append(Marker).Append(" #").Append(Label(dispatchId, 24))
-            .Append(" · 来自 ").Append(Label(fromSession))
-            .Append(" · 状态:").Append(StatusText(status, reason))
-            .Append(" · 回你投递的:").Append(Label(taskLabel, 40))
+            .Append(FromMark).Append(Label(fromSession))
+            .Append(StatusMark).Append(StatusText(status, reason))
+            .Append(AboutMark).Append(Label(taskLabel, 40))
             .Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);

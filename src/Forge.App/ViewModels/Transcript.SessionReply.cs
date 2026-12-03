@@ -105,9 +105,9 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
     /// </summary>
     private static (string? From, string? Dispatch, string? Quote, string Caption) Split(string header)
     {
-        const string FromMark = " · 来自 ";
-        const string QuoteMark = " · 回你投递的:";
-        const string StatusMark = " · 状态:";
+        const string FromMark = SessionReplies.FromMark;
+        const string QuoteMark = SessionReplies.AboutMark;
+        const string StatusMark = SessionReplies.StatusMark;
         var from = header.IndexOf(FromMark, StringComparison.Ordinal);
         var quote = header.LastIndexOf(QuoteMark, StringComparison.Ordinal);
         var status = header.IndexOf(StatusMark, StringComparison.Ordinal);
@@ -126,7 +126,7 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
             return (null, null, null, header.TrimStart('[').TrimEnd(']'));
         }
 
-        return (sender, number, quoted, $"{sender} · 回复 #{number} · {state}");
+        return (sender, number, quoted, SessionStrings.ReplyCaption(sender, number, state));
     }
 
     /// <summary>The change line: files touched and added/removed lines, read from that turn's checkpoint.</summary>
