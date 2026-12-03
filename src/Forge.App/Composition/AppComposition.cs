@@ -70,6 +70,11 @@ internal sealed class AppComposition : IAsyncDisposable
     private readonly SettingsSections settings;
     private readonly AppearanceFeature appearance;
     private Forge.App.Web.WebServices? webServices;
+    private ModelCatalogRefreshService? modelCatalogRefresh;
+    /// <summary>The review store of the purge flow's file deletion — the same instance as <see cref="Workspace"/>'s when
+    /// the workspace exists, a fallback the composition owns alone when it does not. Disposal is idempotent, so the two
+    /// owners may both call it on the one instance.</summary>
+    private ReviewStore? purgeReviews;
     private bool disposed;
 
     private AppComposition(
@@ -891,6 +896,8 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.Fork = new ForkFlow(sessions, new ForkGit(git, stepCommitter, worktrees));
         composition.Merge = new MergeFlow(new MergeGit(git));
         var purgeReviews = reviews ?? new ReviewStore(paths.ReviewsDirectory);
+        composition.purgeReviews = purgeReviews;
+        composition.modelCatalogRefresh = modelCatalogRefresh;
         var purgeComposer = new SessionComposerStore(uiState);
         composition.PurgeCleanup = new PurgeCleanup(
             new PurgeCleanupJournal(Path.Combine(paths.UserDataDirectory, "purge-pending.txt")),
@@ -1176,6 +1183,10 @@ internal sealed class AppComposition : IAsyncDisposable
         await projects.DisposeAsync().ConfigureAwait(false);
         await sessions.DisposeAsync().ConfigureAwait(false);
 
+        // The purge journal's gate: its callers (the removal flow, the startup retry) are gone with the window's view
+        // model, and an in-flight write finishes on its own because Dispose never closes a gate an operation is inside.
+        PurgeCleanup?.Dispose();
+
         if (editor is not null)
         {
             await editor.DisposeAsync().ConfigureAwait(false);
@@ -1187,14 +1198,19 @@ internal sealed class AppComposition : IAsyncDisposable
         }
 
         workspace?.Dispose();
+        purgeReviews?.Dispose();
 
         if (host is not null)
         {
             await host.DisposeAsync().ConfigureAwait(false);
         }
 
+        // The prerequisite service's real teardown: unhooking it from the process-wide Loc (it would otherwise stay
+        // rooted with the graph gone) and closing the installer's gate. Nothing after this can start a host start.
+        Prerequisites.Dispose();
+
+        modelCatalogRefresh?.Dispose();
         httpClient.Dispose();
-        webServices?.Dispose();
         Updates?.Dispose();
         Network?.Dispose();
 

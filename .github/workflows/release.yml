@@ -1,9 +1,10 @@
 name: Release
 
 # Tag-driven on purpose: `git tag v1.2.0 && git push --tags` is the one act that publishes. The archive is the distribution
-# unit (see scripts/pack-release.ps1); installers are added by a later wave. Nothing here signs yet, so the release notes say
-# every artifact is unsigned — the file names may not carry it, because the RID in `Forge-<version>-<rid>.zip` is what
-# `scripts/make-update-manifest.ps1` parses.
+# unit (see scripts/pack-release.ps1); installers are added by a later wave. Each RID also publishes
+# `Forge-<version>-<rid>.symbols.zip` — the pdbs stripped from the package — as a separate release asset, never in it.
+# Nothing here signs yet, so the release notes say every artifact is unsigned — the file names may not carry it, because
+# the RID in `Forge-<version>-<rid>.zip` is what `scripts/make-update-manifest.ps1` parses.
 on:
   push:
     tags: ["v*"]
@@ -83,6 +84,8 @@ jobs:
           if ($null -eq $publish) { throw "no publish directory for ${{ matrix.rid }}" }
           ./scripts/pack-release.ps1 -PublishDirectory $publish.FullName -Rid ${{ matrix.rid }} `
             -Version ${{ steps.version.outputs.value }} -DistDirectory dist
+      # dist holds both assets of this matrix entry: the install archive and `Forge-<version>-<rid>.symbols.zip` (the pdbs
+      # pack-release.ps1 stripped from the tree, published as a separate asset so the install archive stays ~100 MiB).
       - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.rid }}
@@ -119,6 +122,7 @@ jobs:
           the first launch (xattr -dr com.apple.quarantine Forge.app) until signing and notarization are wired."
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || gh release create "${GITHUB_REF_NAME}" \
             --title "Forge ${version}" --notes "$notes"
+          # dist/* also carries each RID's *.symbols.zip; `--clobber` makes a re-run of this job replace, not duplicate.
           gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
       # Both manifests live on one rolling tag: `latest` would drift to beta builds, a fixed tag never does.
       - name: Update the manifests
@@ -135,7 +139,10 @@ jobs:
           # macOS ships a `.app` bundle, but the updater still swaps the bare install directory (the `.app`-root contract is
           # deferred, see forge-app 环境自检): until that lands a macOS entry would offer an update that cannot install.
           New-Item -ItemType Directory -Force -Path updatable | Out-Null
-          Get-ChildItem dist -File | Where-Object { $_.Name -notlike "*-osx-*" } | Copy-Item -Destination updatable
+          # Only install archives feed the manifest: *.symbols.zip is a symbols asset, not a package (make-update-manifest.ps1
+          # would otherwise register `win-x64.symbols` as a RID and offer the updater a symbols zip to install).
+          Get-ChildItem dist -File | Where-Object { $_.Name -notlike "*-osx-*" -and $_.Name -notlike "*.symbols.zip" } |
+            Copy-Item -Destination updatable
           gh release download manifest --pattern updates.json --dir previous 2>$null
           $arguments = @{ ArtifactsDir = "updatable"; Version = $version; Channel = $channel; Output = "updates.json" }
           if (Test-Path previous/updates.json) { $arguments.MergeFrom = "previous/updates.json" }

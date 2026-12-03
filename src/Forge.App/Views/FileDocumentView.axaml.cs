@@ -18,7 +18,7 @@ using ZLogger;
 namespace Forge.App.Views;
 
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "Avalonia never disposes a UserControl: it calls Detach, not Dispose, and this view already unhooks in OnDetachedFromVisualTree. The bridge and the renderers live exactly as long as the control and hold no resource a caller could release earlier.")]
+    Justification = "Avalonia never disposes a UserControl: it calls Detach, not Dispose, and the app never disposes a DataTemplate-born control either, so no caller for a Dispose exists at all. This view already unhooks in OnDetachedFromVisualTree; the bridge is disposed on every detach (Disconnect) and the review overlay — created once in the constructor, bound and unbound with the data context — lives exactly as long as the control and dies with it.")]
 public partial class FileDocumentView : UserControl
 {
     /// <summary>

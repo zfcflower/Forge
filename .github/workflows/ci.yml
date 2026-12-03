@@ -7,10 +7,17 @@ name: CI
 # either cancel the first run or make the second wait for it.
 #
 # The gates the specs name for cross-platform confidence:
-#   * three-OS JIT build + full test matrix (ubuntu / windows / macos) - this is the only place the
-#     POSIX process-ownership, PTY and shell paths, and the macOS-only branches, are ever executed.
+#   * the three-stage pipeline AGENTS.md §3 calls for:
+#       1. build-cache    - one locked restore + build per OS (the build IS the analyze pass: AnalysisMode=Recommended
+#                           with TreatWarningsAsErrors is on in Directory.Build.props, so one analyzer warning fails it;
+#                           there is deliberately no second analyzer invocation), then the bin/obj tree is cached.
+#       2. test           - the cached build is NOT rebuilt: 4 class-hash shards run `dotnet test --no-build` per OS,
+#                           each wrapped in dotnet-coverage to collect cobertura line data.
+#       3. coverage       - merges every shard's cobertura and fails below the stated line-coverage floor.
 #   * a three-OS Native AOT publish smoke check (windows / ubuntu / macos): the AOT analyzer warnings are errors and
 #     each platform's own artifact must exist. macOS/Linux publish runs nowhere else.
+# The POSIX process-ownership, PTY and shell paths, and the macOS-only branches, are only ever executed by the
+# test/aot legs of this workflow, which is why stages 1-3 keep the three-OS matrix.
 
 on:
   workflow_dispatch:
@@ -28,10 +35,13 @@ env:
   AVALONIA_TELEMETRY_OPTOUT: 1
 
 jobs:
-  test:
-    name: test (${{ matrix.os }})
-    # Fail-open on purpose: a dispatch that sends no input (a bare `gh workflow run`, an API call) runs both jobs;
-    # `-f jobs=aot` is the only way to skip this one.
+  # Stage 1: build once per OS, cache what stage 2 needs. The tests never build again, so the 12 shard legs of stage 2
+  # all run against the bits this job proved, and a changed project/dependency set forces a fresh build instead of
+  # letting the shards test stale binaries.
+  build-cache:
+    name: build + analyze + cache (${{ matrix.os }})
+    # Fail-open on purpose: a dispatch that sends no input (a bare `gh workflow run`, an API call) runs the whole
+    # pipeline; `-f jobs=aot` is the only way to skip it.
     if: inputs.jobs != 'aot'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -40,26 +50,217 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      # checkout v7 / setup-dotnet v6 are the node24-native majors: the node20 ones (v4) still run, but every job logs a
-      # "Node.js 20 is deprecated" annotation because GitHub forces them onto node24. Bumping down again brings it back.
+      # checkout v7 / setup-dotnet v6 / cache v5 / upload- v6 / download- v7 are the node24-native majors: the node20
+      # ones still run, but every job logs a "Node.js 20 is deprecated" annotation because GitHub forces them onto
+      # node24. Bumping down again brings it back.
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
       - name: Report SDK
         run: dotnet --info
+      # Warm NuGet cache keyed by the committed lock files: packages are OS-independent, so the three matrix legs share
+      # one entry, and a fresh restore downloads Avalonia + Roslyn once per lock-file change instead of once per run.
+      - name: NuGet package cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('**/packages.lock.json') }}
+          restore-keys: nuget-
       # Restore first, in locked mode: package versions float (Microsoft.* 11.*, Roslyn 5.*), so the committed
       # packages.lock.json is what makes two machines restore the same bits. A lock that no longer matches the
       # projects fails here instead of quietly re-resolving.
       - name: Restore (locked)
         run: dotnet restore Forge.slnx --locked-mode
-      # Build then test without rebuilding: TreatWarningsAsErrors is on, so a single warning fails here.
-      - name: Build
+      # Build - and that single build is also the analyze pass: Directory.Build.props sets AnalysisMode=Recommended
+      # and TreatWarningsAsErrors, so every .NET analyzer rule the repo holds itself to fires as an error right here.
+      # There is no second analyzer invocation: one build, one analysis, no doubled CI time.
+      - name: Build (this IS the analyze pass)
         run: dotnet build Forge.slnx --no-restore -v m
-      - name: Test
-        # --long-running names the test that is still running instead of leaving a hung suite to the job timeout: the macOS
-        # runner's headless session has hung twice with the log ending mid-suite and no summary line to say on what.
-        run: dotnet test Forge.slnx --no-build --output normal -- --long-running 300
+      # Hand bin/ + obj/ to the shard legs: obj/ carries project.assets.json + generated sources (the apphost and the
+      # obj-generated .g.cs are OS-specific, hence the per-OS key), bin/ carries the built test host that `--no-build`
+      # executes. The restore-keys fallback carries the commit sha; there is deliberately NO bare `build-<os>-` prefix
+      # fallback: when the project/dependency hash changes, a stale-tree restore would make the shards test old bits,
+      # so the shards are allowed to fail fast on the miss (stage 2 guards for exactly that).
+      - name: Cache the build for the test shards
+        uses: actions/cache@v5
+        with:
+          path: |
+            **/bin/**
+            **/obj/**
+          key: build-${{ matrix.os }}-${{ hashFiles('**/*.csproj', '**/packages.lock.json', 'Directory.Build.props', 'global.json') }}
+          restore-keys: build-${{ matrix.os }}-${{ github.sha }}
+
+  # Stage 2: the suite fanned out over 4 shards x 3 OSes, all against the cached build. The runner is xunit.v3 4.0.3 on
+  # Microsoft.Testing.Platform 2.5 (global.json "test" section), reached through `dotnet test`; everything after `--`
+  # is forwarded to the runner, which is why the filters use the runner's own `--filter-class` spelling (xunit.v3's
+  # mtp-v2 registration), not the VSTest/`FullyQualifiedName~` syntax.
+  test:
+    name: test (shard ${{ matrix.shard }}, ${{ matrix.os }})
+    if: inputs.jobs != 'aot'
+    needs: build-cache
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      # The exact same key as stage 1; the entry stage 1 saved is visible to this job inside the same run.
+      - name: Restore the cached build
+        uses: actions/cache@v5
+        with:
+          path: |
+            **/bin/**
+            **/obj/**
+          key: build-${{ matrix.os }}-${{ hashFiles('**/*.csproj', '**/packages.lock.json', 'Directory.Build.props', 'global.json') }}
+          restore-keys: build-${{ matrix.os }}-${{ github.sha }}
+      # Stage separation, enforced: without the cached bits `--no-build` has nothing to run, and rebuilding here would
+      # silently turn stage 2 into stage 1 again. Fail with the reason instead.
+      - name: Fail fast on a cache miss
+        shell: bash
+        run: |
+          test -f tests/Forge.App.Tests/bin/Debug/net11.0/Forge.App.Tests.dll || {
+            echo "build cache miss: stage 1 must have saved bin/obj for this OS (evicted, or the key inputs changed)"
+            exit 1
+          }
+      # NuGet cache again, same key as stage 1: `--no-build --no-restore` needs no packages, this is cheap insurance
+      # for anything in the test host that resolves through the package folder.
+      - name: NuGet package cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('**/packages.lock.json') }}
+          restore-keys: nuget-
+      # Coverage: the runner has no coverlet and no Microsoft.Testing.Extensions.CodeCoverage package (MTP's `--coverage`
+      # refuses to run without it), so the dotnet-coverage TOOL wraps the test run instead - a profiler-based collector
+      # that needs no repo package reference and emits cobertura directly. Major pinned: 18.x is what the pipeline was
+      # wired and locally verified against.
+      - name: Install dotnet-coverage
+        run: dotnet tool install --global dotnet-coverage --version 18.*
+      # Shard selection: list the test classes from the cached host, hash each class name and keep this shard's share.
+      # Hashing (not ranges) keeps new test classes self-assigning, and every class lands in exactly one shard per OS,
+      # so the union of the four shards is the whole suite with no overlap and no leftovers.
+      - name: Select shard ${{ matrix.shard }}'s test classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHARDS=4
+          filters=""
+          count=0
+          while IFS= read -r cls; do
+            case "$cls" in Forge.*) ;; *) continue ;; esac
+            h=$(printf '%s' "$cls" | cksum | cut -d' ' -f1)
+            if [ $((h % SHARDS)) -eq ${{ matrix.shard }} ]; then
+              filters="$filters --filter-class $cls"
+              count=$((count + 1))
+            fi
+          done < <(dotnet tests/Forge.App.Tests/bin/Debug/net11.0/Forge.App.Tests.dll -list classes -noLogo)
+          if [ "$count" -eq 0 ]; then
+            echo "shard ${{ matrix.shard }} selected no test classes; bump SHARDS down or rebalance"
+            exit 1
+          fi
+          echo "shard ${{ matrix.shard }}: $count classes"
+          echo "FILTERS=$filters" >> "$GITHUB_ENV"
+      # --no-build keeps stage 2 honest about running the cached stage-1 bits; --no-restore skips the lock dance stage
+      # 1 already proved. --long-running names the test that is still running instead of leaving a hung suite to the
+      # job timeout: the macOS runner's headless session has hung twice with the log ending mid-suite. $FILTERS is
+      # unquoted on purpose: word splitting rebuilds the --filter-class argument list the runner expects (class names
+      # carry no spaces).
+      - name: Test shard with coverage
+        shell: bash
+        run: |
+          dotnet-coverage collect \
+            -o coverage-${{ matrix.os }}-shard${{ matrix.shard }}.cobertura -f cobertura -- \
+            dotnet test Forge.slnx --no-build --no-restore --output normal -- --long-running 300 $FILTERS
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-${{ matrix.os }}-shard${{ matrix.shard }}
+          path: coverage-${{ matrix.os }}-shard${{ matrix.shard }}.cobertura
+
+  # Stage 3: the coverage check. Counting rule (must stay in sync with the step below): take every cobertura file the
+  # shard legs uploaded; consider only packages named Forge.* except Forge.App.Tests (the suite itself), and within
+  # them only source files outside obj/ (XAML/.g.cs and other generated code excluded); a line counts as covered when
+  # ANY shard on ANY OS reported hits > 0 for it, and the rate is covered / all lines so reported. Local baseline for
+  # the full suite on Windows: 38.6% - the floor sits below it with margin. The merge also fails if any shard produced
+  # no Forge line data at all, so a silently broken collector cannot pass as 100% of nothing.
+  coverage:
+    name: coverage check
+    if: inputs.jobs != 'aot'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download all shard coverage
+        uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Merge shard coverage and enforce the floor (35.0%)
+        run: |
+          python3 - <<'PYEOF'
+          import glob, sys
+          import xml.etree.ElementTree as ET
+
+          THRESHOLD = 35.0
+
+          # Cobertura filenames are absolute, OS-specific paths; normalize to the repo-relative src/tests/tools segment
+          # so the same source line from different OSes merges to one key.
+          def norm(path):
+              p = path.replace("\\", "/")
+              for marker in ("/src/", "/tests/", "/tools/"):
+                  i = p.rfind(marker)
+                  if i != -1:
+                      return p[i:]
+              return p
+
+          files = sorted(glob.glob("coverage-*.cobertura"))
+          if not files:
+              print("no cobertura files found"); sys.exit(1)
+
+          universe = {}   # (file, line) -> covered by any shard?
+          per_module = {} # package -> [covered, total]
+          for f in files:
+              root = ET.parse(f).getroot()
+              shard_covered = 0
+              for pkg in root.iter("package"):
+                  name = pkg.get("name", "")
+                  if not name.startswith("Forge.") or name == "Forge.App.Tests":
+                      continue
+                  mod = per_module.setdefault(name, [0, 0])
+                  for cl in pkg.iter("class"):
+                      fn = norm(cl.get("filename", ""))
+                      if "/obj/" in fn:
+                          continue
+                      for ln in cl.iter("line"):
+                          key = (fn, ln.get("number"))
+                          if key not in universe:
+                              universe[key] = False
+                              mod[1] += 1
+                          if ln.get("hits") != "0":
+                              shard_covered += 1
+                              if not universe[key]:
+                                  universe[key] = True
+                                  mod[0] += 1
+              if shard_covered == 0:
+                  print(f"{f}: no Forge.* coverage data - the collector silently failed"); sys.exit(1)
+
+          covered = sum(1 for v in universe.values() if v)
+          total = len(universe)
+          rate = 100.0 * covered / total if total else 0.0
+          for name, (c, t) in sorted(per_module.items()):
+              print(f"  {name:30s} {c:6d}/{t:6d} = {100.0 * c / t if t else 0:5.1f}%")
+          print(f"merged line coverage (Forge.* excl. Forge.App.Tests, excl. obj/ generated): "
+                f"{covered}/{total} = {rate:.1f}% over {len(files)} shard files")
+          print(f"floor: {THRESHOLD}%")
+          sys.exit(0 if rate >= THRESHOLD else 1)
+          PYEOF
 
   publish-aot:
     name: aot publish (${{ matrix.os }})
@@ -75,6 +276,15 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
+      # Same warm-cache scheme as stage 1, keyed by the committed lock files: the publish restore then downloads
+      # nothing. The bin/obj build cache is deliberately NOT restored here: publish must actually compile, and a
+      # restored publish tree would let a stale artifact pass the smoke check below.
+      - name: NuGet package cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('**/packages.lock.json') }}
+          restore-keys: nuget-
       # No -r: PublishAot implies SelfContained, so the publish takes its RID from the runner it runs on. An explicit
       # RID per matrix entry would be one more thing to keep in step with whatever architecture a -latest image ships.
       # Locked restore too: the AOT job must ship the same package bits the test job proved.

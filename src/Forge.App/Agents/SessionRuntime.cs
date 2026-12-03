@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.App.Approval;
 using Forge.App.Git;
 using Forge.Core.Agents;
@@ -715,6 +716,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         string? turnNote = null,
         bool receiptTurn = false)
     {
+        // Everything this turn logs — on the UI thread, across awaits, from the Core loop and every tool it runs — carries
+        // the session it belongs to as a column of its own (see ForgeLog.Scope); one scope instead of per-line session ids.
+        using var turnScope = ForgeLog.Scope(SessionId);
         ArgumentNullException.ThrowIfNull(userText);
         ArgumentNullException.ThrowIfNull(attachments);
         if (attachments.Count == 0)
@@ -845,6 +849,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     public async Task<ChildAgentResult> SpawnChildAsync(string kind, string task, Action<AgentEvent> sink, CancellationToken ct)
     {
+        // A background child runs under this session's root, so its lines name the session the user is looking at.
+        using var childScope = ForgeLog.Scope(SessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentException.ThrowIfNullOrWhiteSpace(task);
         ArgumentNullException.ThrowIfNull(sink);
@@ -961,6 +967,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         string? turnNote = null,
         bool receiptTurn = false)
     {
+        // The run's session id is known before the run starts, so its whole flow — Core loop, tools, failures — logs under it.
+        using var turnScope = ForgeLog.Scope(child.SessionId);
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(sink);
         var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
