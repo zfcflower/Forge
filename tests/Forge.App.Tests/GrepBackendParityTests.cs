@@ -33,7 +33,7 @@ public sealed class GrepBackendParityTests : IDisposable
         var request = new GrepRequest
         {
             Root = dir,
-            StartPath = ".",
+            StartPath = dir,
             Pattern = "needle",
             Limit = 100,
             MaxFileBytes = 1024 * 1024,
