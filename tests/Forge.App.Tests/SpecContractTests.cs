@@ -202,7 +202,6 @@ public sealed class SpecContractTests
     private static readonly Dictionary<string, int[]> UncoveredRules = new(StringComparer.Ordinal)
     {
         ["forge-app"] = [2, 5, 11, 12],
-        ["forge-approval"] = [1, 2, 3, 4, 5, 6, 7],
         ["forge-core"] = [1, 3, 5, 6, 10, 11, 13],
         ["forge-io"] = [1, 2, 8, 10],
         ["forge-workspace"] = [1, 2, 3, 5, 9, 10, 12],
