@@ -12,7 +12,7 @@ namespace Forge.Workspace;
 /// queries read a consistent view without blocking on a scan.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "Most call sites build a SpecGraph per query and drop it without a disposal point (SpecTreeViewModel's BuildAsync per panel refresh, SessionRuntime's workspace probe, SpecTools' factory, the tests); the one window-held instance sits in WorkspaceServices, whose Dispose is documented as a no-op teardown, so no caller can call a Dispose that would do anything. The semaphore is only waited on through WaitAsync, which never allocates the kernel handle its Dispose would release.")]
+    Justification = "Most call sites build a SpecGraph per query and drop it without a disposal point (SpecTreeViewModel's BuildAsync per panel refresh, SessionRuntime's workspace probe, SpecTools' factory, the tests); the one window-held instance sits in WorkspaceServices, whose Dispose releases the review store and never touches a SpecGraph, so no caller can call a Dispose that would do anything. The semaphore is only waited on through WaitAsync, which never allocates the kernel handle its Dispose would release.")]
 public sealed class SpecGraph
 {
     private const int MaxGraphDepth = 10;
