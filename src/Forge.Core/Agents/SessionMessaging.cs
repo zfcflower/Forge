@@ -89,7 +89,7 @@ public readonly record struct SessionTurnChanges(int Files, long Added, long Rem
 /// The mailbox of one root session's tree (forge-core "会话间投递"): the per-target dispatch queues and
 /// the reply receipts. <c>message_session</c> is pure async - <see cref="SendAsync"/> only enqueues and returns the dispatch
 /// number - and a delivery's receipt is written back to the initiator when the target's turn ended, whatever its outcome.
-/// <para>The tool, the authorization table and the receipt producer live here; running the target's turn is
+/// <para>The tool and the receipt producer live here; running the target's turn is
 /// <see cref="ISessionMessageEndpoint"/>'s for a root (the app starts those) and <see cref="AgentHost.RunUserChildTurnAsync"/>'s
 /// for a user-driven session (Core runs those on the same host, with the app's checkpoint numbering).</para>
 /// </summary>
@@ -237,8 +237,8 @@ public sealed class SessionMessenger : IDisposable
     }
 
     /// <summary>
-    /// <c>message_session</c>'s body: resolve the target by name within this root, check the user's grant, make sure the target
-    /// is still there, then enqueue. Never waits for the target: the answer says "已投递" (it starts now) or "已排队" (it waits
+    /// <c>message_session</c>'s body: resolve the target by name within this root, make sure the target is still there, then
+    /// enqueue. Never waits for the target: the answer says "已投递" (it starts now) or "已排队" (it waits
     /// behind work the target already has), and in both cases that there is no result yet.
     /// <para>An active user session takes the message whether or not this process has run a turn for it: the app opens the
     /// session's own tab and runs it there (<see cref="ISessionMessageEndpoint.RunSessionTurnAsync"/>), and only a host without
@@ -436,7 +436,7 @@ public sealed class SessionMessenger : IDisposable
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // A store that cannot answer is treated like a session that is not there: the caller says so and revokes the grant.
+            // A store that cannot answer is treated like a session that is not there: the caller says so and refuses the delivery.
             return null;
         }
     }
@@ -887,7 +887,7 @@ public sealed class SessionMessenger : IDisposable
     }
 
     /// <summary>The receipt's reason for a session that is closed - the wire text of "已关", one definition for both directions.</summary>
-    private static string ClosedReason(bool isRoot) =>
+    internal static string ClosedReason(bool isRoot) =>
         isRoot ? "会话已归档或不存在（根会话）" : "会话已归档或不存在（目标会话）";
 
     /// <summary>

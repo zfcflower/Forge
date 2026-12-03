@@ -436,7 +436,11 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
             // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work. The flag
             // marks the turn as the receipt's own: it answers, and cannot deliver back.
-            if (sessions.TryGetValue(initiatorSessionId, out var session) && session.TryQueueMessage(text, receipt: true))
+            if (sessions.TryGetValue(initiatorSessionId, out var session)
+                && session.TryQueueMessage(
+                    text,
+                    receipt: true,
+                    discarded: () => KeepQueuedReceipt(initiatorSessionId, text)))
             {
                 if (!ReferenceEquals(session, activeSession))
                 {
@@ -513,6 +517,25 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             NotificationsStrings.NotificationsTitleArtifactMissingText(),
             LocText.Literal(artifactId),
             "receipt-report:" + artifactId);
+
+    /// <summary>
+    /// A queued receipt whose tab went away before running it: the row a later reopen replays. The seam answered "kept" when
+    /// it queued the message, so this is the half that keeps that answer true.
+    /// </summary>
+    private void KeepQueuedReceipt(string sessionId, string text) => _ = KeepQueuedReceiptAsync(sessionId, text);
+
+    private async Task KeepQueuedReceiptAsync(string sessionId, string text)
+    {
+        try
+        {
+            await composition.Sessions.AppendAsync(sessionId, ChatMessage.User(text), null, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogError($"session receipt for '{sessionId}' not stored after its tab went away: {exception.Message}");
+        }
+    }
 
     /// <summary>
     /// The runtime that owns <paramref name="sessionId"/> - its own for a root, its root's for an agent session - loading it

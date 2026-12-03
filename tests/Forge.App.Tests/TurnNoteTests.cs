@@ -69,6 +69,12 @@ public sealed class TurnNoteTests
         Assert.Equal(expected, TextOf(noted[^1]));
         Assert.DoesNotContain(noted, message => message.Role == MessageRole.System);
 
+        // A carrier sits in front of it: providers merge consecutive same-role messages, so without it the note would be folded
+        // into the task message's block - and a note cleared mid-turn would then rewrite a block the prefix had already cached.
+        Assert.Equal(MessageRole.Assistant, noted[^2].Role);
+        Assert.Equal(AgentLoop.ContextCarrier, TextOf(noted[^2]));
+        Assert.Equal(MessageRole.User, noted[^3].Role);
+
         // The second turn carries neither the note nor its markers.
         var plain = provider.Requests[1].Messages;
         Assert.Equal(MessageRole.User, plain[^1].Role);

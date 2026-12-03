@@ -137,6 +137,21 @@ public sealed class ReceiptTurnTests : IDisposable
         Assert.Contains(SessionReplies.ToolName, provider.Requests[1].Tools.Select(static tool => tool.Name));
     }
 
+    [Fact]
+    public void A_receipt_queued_behind_a_running_turn_keeps_its_flag_through_the_queue()
+    {
+        // The receipt is marked where it arrives (the seam) and the mark has to survive the queue: it is what tells the turn it
+        // starts that it answers, and no longer read off the text (a sub-agent report and a user message can start the same way).
+        var chip = new QueuedMessageViewModel(
+            new ComposerPrompt("receipt text", []) { Receipt = true },
+            isInterjection: false,
+            static _ => { });
+
+        Assert.True(chip.Receipt);
+        Assert.True(chip.Prompt.Receipt);
+        Assert.Equal("receipt text", chip.Prompt.Text);
+    }
+
     /// <summary>The transcript draws a receipt task as the receipt it is, not as a bubble the user wrote.</summary>
     [Fact]
     public void A_receipt_task_is_drawn_as_a_receipt_and_a_normal_task_as_a_bubble()
