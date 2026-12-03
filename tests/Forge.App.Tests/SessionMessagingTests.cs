@@ -646,6 +646,41 @@ public sealed class SessionMessagingTests
     }
 
     [Fact]
+    public async Task A_delivery_in_flight_when_the_messenger_is_disposed_keeps_its_token_and_the_mailbox_keeps_working()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var child = await harness.AddUserSessionAsync();
+        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
+        // No app view of this session, so the delivery's turn is Core's own - the only place a delivery can be held in
+        // flight inside a turn that really runs.
+        harness.Endpoint.ViewSessionId = harness.Root.SessionId;
+        var inFlight = harness.Provider.BlockNextTurn();
+        var first = NextReceiptOf(harness, "#1");
+
+        Assert.Equal(
+            "已投递 #1（未完成，你现在没有结果）",
+            (await SendAsync(harness, RootContext(harness), "Worker", "first message")).Text);
+        await inFlight.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+
+        // The runtime is torn down while the delivery's turn is inside the provider: the gate the delivery holds is
+        // retired, not cancelled, so the turn keeps its token and has to finish exactly as before. If the disposal
+        // touched the token source under the worker, this receipt would end in a fault instead of a completion.
+        harness.Host.SessionMessaging.Dispose();
+        harness.Provider.ReleaseBlockedTurn();
+
+        var answered = await first.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:first message]", Header(answered));
+        Assert.Contains("报告: model turn completed", answered);
+
+        // The disposal owns the messenger, not the sessions: a delivery that starts afterwards runs on the fresh
+        // gate and reports it, exactly like the deliveries after a stop.
+        var second = NextReceiptOf(harness, "#2");
+        Assert.False((await SendAsync(harness, RootContext(harness), "Worker", "second message")).IsError);
+        var secondReceipt = await second.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal("[会话回复 #2 · 来自 Worker · 状态:完成 · 回你投递的:second message]", Header(secondReceipt));
+    }
+
+    [Fact]
     public async Task A_delivery_queued_behind_a_running_turn_is_refused_before_it_starts_when_its_target_left_active()
     {
         await using var harness = await Harness.CreateAsync();

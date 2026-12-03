@@ -712,7 +712,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         CancellationToken ct,
         bool deriveTitle = true,
         long? turnSequence = null,
-        string? turnNote = null)
+        string? turnNote = null,
+        bool receiptTurn = false)
     {
         ArgumentNullException.ThrowIfNull(userText);
         ArgumentNullException.ThrowIfNull(attachments);
@@ -777,6 +778,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // not inherit the previous turn's number (it would settle on that turn's ledger row).
         agent.TurnSequence = turnSequence;
         agent.TurnNote = turnNote;
+        agent.ReceiptTurn = receiptTurn;
         lock (gate)
         {
             activeRoot = agent;
@@ -956,13 +958,15 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         IReadOnlyList<ContentBlock> attachments,
         Action<AgentEvent> sink,
         CancellationToken ct,
-        string? turnNote = null)
+        string? turnNote = null,
+        bool receiptTurn = false)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(sink);
         var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
         var message = UserMessage(text, attachments);
         child.TurnNote = turnNote;
+        child.ReceiptTurn = receiptTurn;
 
         // A later turn of a session this runtime already holds: the id is known before the run starts.
         var run = new UserChildRun { SessionId = child.SessionId };
@@ -2356,9 +2360,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         // A reload rebuilds the host for the same session: the kinds and the prompt layers are new, but the sub-agents that
         // are still alive belong to the conversation, not to the host that spawned them (forge-core "子 Agent 复用").
+        // A reload never happens while a run of the old host is still alive (HotReloadPrompts refuses then), so the host
+        // being replaced is released here, after the take-over - its approval gate and its stop gate stop outliving the
+        // session's runtime instead of waiting for the GC.
         if (host is not null)
         {
-            built.SubAgents.TakeOverFrom(host.SubAgents);
+            var replaced = host;
+            built.SubAgents.TakeOverFrom(replaced.SubAgents);
+            replaced.Dispose();
         }
 
         // From here on a plugin or workflow run of this session can call tools through this session's tool set and handler.
@@ -3052,6 +3061,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         ExtensionHostClient? client;
         SessionQuestionHandler? questionDisposable;
         string[] aliases;
+        AgentHost? hostToRelease;
+        AgentHost? builtToRelease;
         // A spawned child outlives the turn that started it, so dropping the host is not enough to end it: it is asked to
         // stop here, before the store and the tool router this runtime shares are released under it.
         if (CloseBackgroundChildren("the session is closing") > 0)
@@ -3065,7 +3076,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             RepositoryRemotes.Added -= OnRemoteAdded;
             aliases = [.. childSessions.Values];
             childSessions.Clear();
+            builtToRelease = builtHost;
             builtHost = null;
+            hostToRelease = host;
             host = null;
             root = null;
             promptWatcher?.Dispose();
@@ -3098,6 +3111,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // Releasing the runtime withdraws this session's approval cards; every waiting loop then sees a denial.
         handler?.Dispose();
         questionDisposable?.Dispose();
+
+        // The hosts this runtime built are dropped with it: their approval gate and their stop gate are released here,
+        // after the handler withdrew its cards, so an approval still unwinding ends in the same denial it already sees
+        // and only then hands its gate over. Both fields usually name the same host; disposing it twice is a no-op.
+        hostToRelease?.Dispose();
+        builtToRelease?.Dispose();
     }
 
     /// <summary>

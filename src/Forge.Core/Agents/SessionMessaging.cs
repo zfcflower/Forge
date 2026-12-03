@@ -233,9 +233,7 @@ public readonly record struct SessionTurnChanges(int Files, long Added, long Rem
 /// <see cref="ISessionMessageEndpoint"/>'s for a root (the app starts those) and <see cref="AgentHost.RunUserChildTurnAsync"/>'s
 /// for a user-driven session (Core runs those on the same host, with the app's checkpoint numbering).</para>
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "SessionMessenger lives exactly as long as its AgentHost, which has no disposal lifetime to hand it to; stopGate is a token source without a timer (its previous instance is cancelled, not disposed, on replacement in CancelPending), so no kernel resource is held. A Dispose method would have no caller and would suggest a shutdown path that does not exist.")]
-public sealed class SessionMessenger
+public sealed class SessionMessenger : IDisposable
 {
     private const int TaskLabelLimit = 80;
 
@@ -265,10 +263,15 @@ public sealed class SessionMessenger
     private long dispatchSequence;
 
     /// <summary>
-    /// Cancelled by <see cref="CancelPending"/> and replaced with a fresh one, so a delivery already handed to a worker learns
-    /// about the root's stop while one queued behind it does not. Guarded by <see cref="gate"/>.
+    /// The stop gate the deliveries being dispatched right now share. <see cref="CancelPending"/> and <see cref="Dispose"/>
+    /// swap a retired generation in for a fresh one; a retired generation is cancelled (a stop) or simply handed over (the
+    /// disposal) and then disposed by whichever of its holders leaves last, so a delivery worker never touches a disposed
+    /// token source. Guarded by <see cref="gate"/>.
     /// </summary>
-    private CancellationTokenSource stopGate = new();
+    private StopGate stopGate = new();
+
+    /// <summary>Whether <see cref="Dispose"/> already ran; guarded by <see cref="gate"/>.</summary>
+    private bool disposed;
 
     internal SessionMessenger(
         Func<SessionAnchor?> anchor,
@@ -338,11 +341,12 @@ public sealed class SessionMessenger
     {
         var text = string.IsNullOrWhiteSpace(reason) ? StoppedReason : reason.Trim();
         List<PendingDelivery> stopped = [];
-        CancellationTokenSource previous;
+        StopGate previous;
         lock (gate)
         {
             previous = stopGate;
-            stopGate = new CancellationTokenSource();
+            previous.Retired = true;
+            stopGate = new StopGate();
             foreach (var box in mailboxes.Values)
             {
                 while (box.Queue.Count > 0)
@@ -361,7 +365,10 @@ public sealed class SessionMessenger
             }
         }
 
-        previous.Cancel();
+        previous.Source.Cancel();
+        // Retired only after the cancel returned: a worker that leaves while the cancel is still signalling would otherwise
+        // hand the source to disposal while this stop is still about to touch it.
+        MarkCancelled(previous);
         foreach (var delivery in stopped)
         {
             // Not awaited: this runs on the UI thread (the stop button), and the answer's own bookkeeping - handing it to the
@@ -370,6 +377,35 @@ public sealed class SessionMessenger
         }
 
         return stopped.Count;
+    }
+
+    /// <summary>
+    /// Releases the messenger's one owned primitive: the stop gate of the deliveries running now. The gate is swapped
+    /// out - deliberately not cancelled, so a delivery that is still unwinding keeps its token and finishes exactly as
+    /// before - and disposed once its last worker leaves, so nobody ever touches a disposed token source. Deliveries
+    /// that start afterwards run on the fresh gate, like the deliveries after a stop. Idempotent; the host calls it
+    /// when its own owner is being torn down, after the stop paths have run.
+    /// </summary>
+    public void Dispose()
+    {
+        StopGate retired;
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            retired = stopGate;
+            // No cancel here, unlike CancelPending: the disposal owns the messenger, not the turns, and a receipt a
+            // stop has not asked for would drop a finished turn's answer.
+            retired.Retired = true;
+            retired.Cancelled = true;
+            stopGate = new StopGate();
+        }
+
+        Retire(retired);
     }
 
     /// <summary>
@@ -598,6 +634,33 @@ public sealed class SessionMessenger
     private Mailbox mailboxFor(string targetSessionId) =>
         mailboxes.TryGetValue(targetSessionId, out var box) ? box : mailboxes[targetSessionId] = new Mailbox();
 
+    /// <summary>
+    /// One generation of the stop gate: the token source the deliveries dispatched together share, and how many workers
+    /// still hold its token. A gate retired by a stop (cancelled) or by the disposal (handed over untouched) is disposed
+    /// only once its last holder leaves - a worker inside a delivery registers cancellation callbacks on that very token,
+    /// and a token whose source is disposed refuses them.
+    /// </summary>
+    private sealed class StopGate
+    {
+        /// <summary>The stop token handed to every delivery of this generation.</summary>
+        public CancellationTokenSource Source { get; } = new();
+
+        /// <summary>Workers holding <see cref="Source"/>'s token right now; guarded by the messenger's gate.</summary>
+        public int Users;
+
+        /// <summary>Whether this generation was swapped out by a stop or by the disposal; guarded by the messenger's gate.</summary>
+        public bool Retired;
+
+        /// <summary>
+        /// Whether the party that retired this gate is done with it: a stop sets this once its cancel returned, the
+        /// disposal sets it up front because it cancels nothing. Guarded by the messenger's gate.
+        /// </summary>
+        public bool Cancelled;
+
+        /// <summary>Whether <see cref="Source"/> was disposed; guarded by the messenger's gate.</summary>
+        public bool Disposed;
+    }
+
     /// <summary>One target's queue: deliveries run one at a time, in arrival order, so a target never runs two of them at once.</summary>
     private sealed class Mailbox
     {
@@ -653,6 +716,50 @@ public sealed class SessionMessenger
         }
     }
 
+    /// <summary>
+    /// Records that the stop which retired <paramref name="retired"/> has finished cancelling it, and hands it to disposal
+    /// when no worker holds its token any more. Called only after <see cref="CancelPending"/>'s cancel returned, so the
+    /// source is never disposed while a stop is still about to signal it.
+    /// </summary>
+    private void MarkCancelled(StopGate retired)
+    {
+        CancellationTokenSource? source = null;
+        lock (gate)
+        {
+            retired.Cancelled = true;
+            if (!retired.Disposed && retired.Users == 0)
+            {
+                retired.Disposed = true;
+                source = retired.Source;
+            }
+        }
+
+        // Outside the lock: nothing can reach the source any more (no worker, no pending cancel), and the lock stays cheap.
+        source?.Dispose();
+    }
+
+    /// <summary>
+    /// Hands a retired gate to disposal once - and only once - its last worker has left and the party that retired it is
+    /// done with it (a stop has finished cancelling, or the disposal never cancels at all). Called by every worker that
+    /// leaves a delivery and by the party that retires; whoever sees the gate idle disposes it, the flag makes it exactly one.
+    /// </summary>
+    private void Retire(StopGate retired)
+    {
+        CancellationTokenSource? source = null;
+        lock (gate)
+        {
+            if (!retired.Retired || retired.Disposed || !retired.Cancelled || retired.Users > 0)
+            {
+                return;
+            }
+
+            retired.Disposed = true;
+            source = retired.Source;
+        }
+
+        source?.Dispose();
+    }
+
     /// <summary>Whether a user-driven session is inside a turn right now - its gate taken - or held by this host at all. False when
     /// this host does not hold it.</summary>
     private bool IsUserSessionRunning(string sessionId) =>
@@ -667,6 +774,7 @@ public sealed class SessionMessenger
         {
             PendingDelivery delivery;
             CancellationToken stop;
+            StopGate held;
             lock (gate)
             {
                 if (box.Queue.Count == 0)
@@ -683,7 +791,9 @@ public sealed class SessionMessenger
 
                 delivery = box.Queue.Dequeue();
                 box.Current = delivery;
-                stop = stopGate.Token;
+                held = stopGate;
+                held.Users++;
+                stop = held.Source.Token;
             }
 
             try
@@ -707,7 +817,13 @@ public sealed class SessionMessenger
                     {
                         box.Current = null;
                     }
+
+                    // The delivery is done with the token, so this worker no longer counts against its generation: a
+                    // retired gate can now be handed to disposal, by this worker or by the party that retired it.
+                    held.Users--;
                 }
+
+                Retire(held);
             }
         }
     }

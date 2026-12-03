@@ -61,9 +61,7 @@ public sealed record FirstRequestCacheReport(
 /// as skipped and the instruction becomes the next user message; pending follow-ups keep a run alive
 /// where it would otherwise finish.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "AgentLoop's lifetime is its AgentHost's, and a host is built per session and dropped with it — it has no disposal point to hand a disposed loop to (see every AgentHost construction site). approvalGate is waited on asynchronously only, so it never allocates a kernel handle; a Dispose would ripple a lifecycle through the whole host tree and release nothing.")]
-public sealed class AgentLoop(AgentLoopServices services)
+public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 {
     private const string SkippedResult = "skipped: the agent was redirected";
 
@@ -76,7 +74,37 @@ public sealed class AgentLoop(AgentLoopServices services)
     /// <summary>What a call that the user stopped on its own returns to the model: an error result, and the turn goes on.</summary>
     internal const string CancelledByUserResult = "Cancelled by the user: this tool call was stopped before it finished.";
 
+    /// <summary>Approvals pass through one at a time, so two cards of one tree are never in front of the user at once.</summary>
     private readonly SemaphoreSlim approvalGate = new(1, 1);
+
+    /// <summary>
+    /// Guards <see cref="approvalUsers"/> and <see cref="approvalState"/>: an ask enters and leaves the gate under this
+    /// lock, so <see cref="Dispose"/> can hand the semaphore over only once nobody is inside it — releasing or waiting on
+    /// a disposed <see cref="SemaphoreSlim"/> throws, and this is the one place that must never happen to a turn that is
+    /// still unwinding while its host is being disposed.
+    /// </summary>
+    private readonly Lock approvalLock = new();
+
+    /// <summary>Asks currently between entering the gate and releasing it; guarded by <see cref="approvalLock"/>.</summary>
+    private int approvalUsers;
+
+    /// <summary>
+    /// The approval gate's lifecycle: <see cref="ApprovalLive"/> while the loop is in use, <see cref="ApprovalClosing"/>
+    /// once <see cref="Dispose"/> asked for the gate (new asks are denied from then on, exactly what a released
+    /// session's approval handler already answers with), <see cref="ApprovalClosed"/> once the semaphore is disposed.
+    /// Guarded by <see cref="approvalLock"/>.
+    /// </summary>
+    private int approvalState;
+
+    /// <summary>The loop is live: asks take the approval gate normally.</summary>
+    private const int ApprovalLive = 0;
+
+    /// <summary><see cref="Dispose"/> asked for the gate; the last ask out disposes the semaphore.</summary>
+    private const int ApprovalClosing = 1;
+
+    /// <summary>The semaphore is disposed (or a dispose call owns the handover); no ask touches it again.</summary>
+    private const int ApprovalClosed = 2;
+
     private readonly AgentSlotPool slots = new(services.Options.MaxParallelSubAgents);
     private readonly ToolCallCancellations toolCalls = new();
 
@@ -146,7 +174,7 @@ public sealed class AgentLoop(AgentLoopServices services)
             services.SubAgentToolNames,
             instance.Depth == 0,
             // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does.
-            instance.Depth == 0 || instance.IsUserSession,
+            (instance.Depth == 0 || instance.IsUserSession) && !instance.ReceiptTurn,
             instance.IsUserSession);
         var provider = services.Providers(instance.Definition.Model);
 
@@ -405,8 +433,9 @@ public sealed class AgentLoop(AgentLoopServices services)
         }
         finally
         {
-            // The turn's instruction is turn-scoped: whatever way the turn ended, the next one starts without it.
+            // The turn's own marks are turn-scoped: whatever way the turn ended, the next one starts clean.
             instance.TurnNote = null;
+            instance.ReceiptTurn = false;
 
             // The belt under every path above, the one that makes a pending row impossible: whatever way out the turn
             // found - including paths that rethrow - the row it opened is settled exactly once. The text is the run's
@@ -2089,15 +2118,79 @@ public sealed class AgentLoop(AgentLoopServices services)
             return false;
         }
 
-        await approvalGate.WaitAsync(ct).ConfigureAwait(false);
+        // The host is being disposed: nobody will answer a card any more, so the call is denied - the same denial a
+        // released session's approval handler gives, which is what a turn still unwinding there already sees.
+        lock (approvalLock)
+        {
+            if (approvalState != ApprovalLive)
+            {
+                return false;
+            }
+
+            approvalUsers++;
+        }
+
+        var acquired = false;
         try
         {
+            await approvalGate.WaitAsync(ct).ConfigureAwait(false);
+            acquired = true;
             return await handler.RequestAsync(request, ct).ConfigureAwait(false) == ApprovalDecision.Allow;
         }
         finally
         {
-            approvalGate.Release();
+            // Released outside the lock: completing a waiter can run its continuation on this thread, and the lock must not
+            // be held for that. The user count drops only afterwards - the release is the semaphore's last touch, and the
+            // gate cannot be handed to Dispose while this ask still counts as inside it.
+            if (acquired)
+            {
+                approvalGate.Release();
+            }
+
+            SemaphoreSlim? handed = null;
+            lock (approvalLock)
+            {
+                approvalUsers--;
+                if (approvalUsers == 0 && approvalState == ApprovalClosing)
+                {
+                    // This ask was the last one inside, so it hands the gate over; a Dispose call racing here finds the
+                    // state already closed and does nothing.
+                    approvalState = ApprovalClosed;
+                    handed = approvalGate;
+                }
+            }
+
+            handed?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Releases the loop's one owned primitive: the approval gate. Safe against turns that are still unwinding - an ask
+    /// already inside the gate finishes (its card was already answered, or denied by a released handler) and the last one
+    /// out disposes the semaphore, so nobody ever touches a disposed <see cref="SemaphoreSlim"/>. New asks from here on
+    /// are denied, which is what a turn unwinding on a released runtime already receives from the disposed approval
+    /// handler. Idempotent, and it stops nothing: ending runs is the host's and the app's stop paths.
+    /// </summary>
+    public void Dispose()
+    {
+        SemaphoreSlim? handed = null;
+        lock (approvalLock)
+        {
+            if (approvalState == ApprovalClosed)
+            {
+                return;
+            }
+
+            approvalState = ApprovalClosing;
+            if (approvalUsers == 0)
+            {
+                // Nobody is inside, so this call owns the handover; disposed outside the lock to keep it cheap.
+                approvalState = ApprovalClosed;
+                handed = approvalGate;
+            }
+        }
+
+        handed?.Dispose();
     }
 
     private async Task<ToolResult> SpillAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
