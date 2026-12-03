@@ -16,7 +16,7 @@ internal static partial class ResourceInspectorStrings
         PromptUsageKind.WorkspaceAgents => ResourcesPromptsWorkspaceAgents,
         PromptUsageKind.Skills => ResourcesPromptsSkills,
         PromptUsageKind.Role => ResourcesPromptsRoleName,
-        _ => ResourcesPromptsRendering,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "A prompt source added to the enum must be mapped here explicitly."),
     };
 
     /// <summary>"角色 · Scout": the row that stands for one agent's own definition text.</summary>

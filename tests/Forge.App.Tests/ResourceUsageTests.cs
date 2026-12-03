@@ -94,29 +94,24 @@ public sealed class ResourceUsageTests
     {
         var layers = new PromptLayers("system text", null, "workspace rules");
 
-        var rows = ResourceUsageBuilder.Prompts(layers, null, "render", PromptSourceFiles.Empty);
+        var rows = ResourceUsageBuilder.Prompts(layers, null, PromptSourceFiles.Empty);
 
         Assert.Equal(
-            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Rendering],
+            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents],
             rows.Select(row => row.Kind));
         Assert.Equal("system text".Length, rows[0].Size.Chars);
-        Assert.Empty(ResourceUsageBuilder.Prompts(null, null, " ", PromptSourceFiles.Empty));
+        Assert.Empty(ResourceUsageBuilder.Prompts(null, null, PromptSourceFiles.Empty));
     }
 
     [Fact]
-    public void The_rendering_block_belongs_to_the_roots_prompts_only()
+    public void Prompts_put_the_agents_own_role_after_the_shared_layers()
     {
-        // It is appended to the root agent's role alone (SessionRuntime.WithOrchestration), so a session the user drives must
-        // not be told it pays for it.
+        // The role row is the one layer the user's choice of agent kind decides, so it comes after the layers every agent
+        // shares; what the chat can draw is not a row at all - it is part of the system layer (SessionRuntime.Build).
         var layers = new PromptLayers("system text", null, "workspace rules");
         var role = new PromptUsageRow(PromptUsageKind.Role, UsageSize.Of("scout text"), Label: "Role · Scout");
 
-        var root = ResourceUsageBuilder.Prompts(layers, null, "render", PromptSourceFiles.Empty, root: true);
-        Assert.Equal(
-            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Rendering],
-            root.Select(row => row.Kind));
-
-        var agent = ResourceUsageBuilder.Prompts(layers, null, "render", PromptSourceFiles.Empty, root: false, role: role);
+        var agent = ResourceUsageBuilder.Prompts(layers, null, PromptSourceFiles.Empty, role);
         Assert.Equal(
             [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role],
             agent.Select(row => row.Kind));
@@ -136,7 +131,7 @@ public sealed class ResourceUsageTests
             Skills: [new OrchestrationSkillLine("mine", "/ws/.forge/skills/mine/SKILL.md", SkillScope.Project, "- mine — one\n")]);
         var role = new PromptUsageRow(PromptUsageKind.Role, UsageSize.Of("scout text"), Label: "Role · Scout");
 
-        var agent = ResourceUsageBuilder.Prompts(layers, index, "render", PromptSourceFiles.Empty, root: false, role: role);
+        var agent = ResourceUsageBuilder.Prompts(layers, index, PromptSourceFiles.Empty, role);
 
         Assert.Equal(
             [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role, PromptUsageKind.Skills],
@@ -177,7 +172,7 @@ public sealed class ResourceUsageTests
             ],
             Routed: true);
 
-        var rows = ResourceUsageBuilder.Prompts(layers, orchestration, "render", files);
+        var rows = ResourceUsageBuilder.Prompts(layers, orchestration, files);
 
         Assert.Equal(PromptUsageKind.System, rows[0].Kind);
         Assert.Null(rows[0].File);

@@ -16,7 +16,7 @@ namespace Forge.App.Views;
 /// order of magnitude more per row than a decorator does. The bench's <c>composer.model.open</c> row is the number that decides
 /// whether that still matters.
 /// </summary>
-internal sealed partial class MenuRow : Border
+internal partial class MenuRow : Border
 {
 
     public static readonly RoutedEvent<RoutedEventArgs> ClickEvent =

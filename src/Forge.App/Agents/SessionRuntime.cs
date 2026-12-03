@@ -372,9 +372,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>Set by <see cref="RepositoryRemotes.Added"/> for this session's repository; consumed at the next turn boundary.</summary>
     private bool remoteAdded;
 
-    /// <summary>What the chat can draw (diagrams, images, file links), told to the root; a snapshot per host like <see cref="orchestration"/>.</summary>
-    private string chatRendering = string.Empty;
-
     /// <summary>The prompt layers of the host being built, kept so the resource window can size them.</summary>
     private PromptLayers? builtLayers;
 
@@ -1387,24 +1384,23 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// handed one scoped task by its parent and must not route or interview. The decoration is applied on the way into
     /// the host, never stored in <see cref="rootDefinition"/>, so <see cref="SameDefinition"/> keeps comparing what the
     /// user chose and a decorated root does not look changed on every turn.
+    /// <para>Nothing about what the chat can draw belongs here: that text is a constant of the host and rides
+    /// <see cref="PromptLayers.System"/>, which every agent of the tree reads.</para>
     /// </summary>
     private AgentDefinition? WithOrchestration(AgentDefinition? definition)
     {
-        // The orchestration block points at the skill tool, so it needs an agent that can call it; the rendering block does not.
-        var extra = orchestration.Length > 0 && OrchestrationPrompt.CanLoadSkills(definition)
-            ? chatRendering.Length > 0 ? orchestration + "\n\n" + chatRendering : orchestration
-            : chatRendering;
-        if (extra.Length == 0)
+        // The orchestration block points at the skill tool, so it needs an agent that can call it.
+        if (orchestration.Length == 0 || !OrchestrationPrompt.CanLoadSkills(definition))
         {
             return definition;
         }
 
-        // The same agent AgentHost.CreateRoot would build by default, with the blocks as its role text.
+        // The same agent AgentHost.CreateRoot would build by default, with the block as its role text.
         return definition is null
-            ? new AgentDefinition("Root", "Main coding agent.", extra, rootModel)
+            ? new AgentDefinition("Root", "Main coding agent.", orchestration, rootModel)
             : definition with
             {
-                Prompt = definition.Prompt.Length == 0 ? extra : definition.Prompt + "\n\n" + extra,
+                Prompt = definition.Prompt.Length == 0 ? orchestration : definition.Prompt + "\n\n" + orchestration,
             };
     }
 
@@ -2244,8 +2240,17 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var subAgents = CurrentSubAgentLimits();
         var userDirectory = AgentRuntimeServices.UserDirectory();
         // One read gives both the text and the file it came from, so a layer's row can never link another layer's path.
+        // What the chat can draw (diagrams, images, file links) rides the system slot rather than a per-agent role: every agent
+        // of every session kind reads the same bytes, so a sub-agent needs no plumbing of its own. Like every other layer it is a
+        // snapshot per host, so a preference reaches the next build and never mutates a running turn's prefix.
         var resolved = LayerSources.ResolveWithFiles(systemSlot, userDirectory, Session.WorkspacePath);
-        var layers = resolved.Layers;
+        var rendering = ChatRenderingPrompt.Build();
+        var layers = rendering.Length == 0
+            ? resolved.Layers
+            : resolved.Layers with
+            {
+                System = string.IsNullOrWhiteSpace(resolved.Layers.System) ? rendering : resolved.Layers.System + "\n\n" + rendering,
+            };
         Volatile.Write(ref builtLayers, layers);
         Volatile.Write(ref promptFiles, new PromptSourceFiles(
             systemFile,
@@ -2275,7 +2280,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             ? string.Empty
             : breakdown.Text;
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
-        chatRendering = ChatRenderingPrompt.Build();
         specToolsOn = orchestration.Length > 0 || WorkspaceHasSpecs(Session.WorkspacePath);
         gitToolsOn = !IsGeneralSession();
         // Cleared before the probe: a pairing that finishes while it runs sets the flag again and is re-decided at the next boundary.
@@ -2590,9 +2594,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
             Volatile.Read(ref builtLayers),
             skillRows,
-            chatRendering,
             Volatile.Read(ref promptFiles),
-            root,
             role));
     }
 

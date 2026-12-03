@@ -286,15 +286,6 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         var enabled = MermaidSettings.EnabledTypes();
         requestTimeout = MermaidSettings.Timeout();
         var request = new MermaidRenderRequest(source, MermaidPalette.FromTheme(this), enabled, requestTimeout);
-        if (MermaidDiagramTypes.Detect(source) is { } kind && (kind & enabled) == 0)
-        {
-            CancelPending();
-            outcome = null;
-            state = State.Disabled;
-            ApplyState();
-            return;
-        }
-
         paletteKey = request.Palette.CacheKey;
         outcome = null;
         if (!keepDiagram)
