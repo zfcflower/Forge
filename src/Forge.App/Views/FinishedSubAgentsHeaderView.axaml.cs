@@ -18,7 +18,8 @@ public partial class FinishedSubAgentsHeaderView : UserControl
 
     private void OnAgentClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: SubAgentViewModel agent }
+        // The row is a MenuRow, not a Button: the shared decorator is what makes a menu row a full-width hit target.
+        if (sender is MenuRow { DataContext: SubAgentViewModel agent }
             && DataContext is FinishedSubAgentsViewModel menu)
         {
             menu.Open(agent);
