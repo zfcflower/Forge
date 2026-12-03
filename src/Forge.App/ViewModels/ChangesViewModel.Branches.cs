@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
+using Forge.App.Git;
 using Forge.App.Localization;
 
 namespace Forge.App.ViewModels;
@@ -187,7 +188,8 @@ internal sealed partial class ChangesViewModel
     private void OnPickerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
         OnPropertyChanged(e.PropertyName);
 
-    public async Task RefreshFromFileSystemChangeAsync(CancellationToken ct)
+    /// <param name="read">The status the file panel just read for the same change; null (or a read of another directory) reads it here.</param>
+    public async Task RefreshFromFileSystemChangeAsync(WorkingTreeStatus? read, CancellationToken ct)
     {
         if (!IsUncommitted || !context.HasSession)
         {
@@ -195,31 +197,40 @@ internal sealed partial class ChangesViewModel
         }
 
         var currentGeneration = Volatile.Read(ref generation);
-        var fingerprint = await ReadUncommittedFingerprintAsync(context.WorkingDirectory, ct).ConfigureAwait(true);
+        var uncommitted = await ReadUncommittedAsync(context.WorkingDirectory, read, ct).ConfigureAwait(true);
         if (currentGeneration != Volatile.Read(ref generation)
-            || string.Equals(fingerprint, Volatile.Read(ref uncommittedFingerprint), StringComparison.Ordinal))
+            || string.Equals(uncommitted?.Fingerprint, Volatile.Read(ref uncommittedFingerprint), StringComparison.Ordinal))
         {
             return;
         }
 
-        await LoadAsync(ct, reloadChoices: false, precomputedFingerprint: fingerprint).ConfigureAwait(true);
+        await LoadAsync(ct, reloadChoices: false, uncommitted).ConfigureAwait(true);
     }
 
-    private async Task<string?> ReadUncommittedFingerprintAsync(string workingDirectory, CancellationToken ct) =>
+    /// <summary>
+    /// What the uncommitted scope was read against: the repository root and HEAD (the diff that follows reuses both) and a
+    /// fingerprint of the status that changes whenever a changed file is written again.
+    /// </summary>
+    private sealed record UncommittedRead(string Root, string? Head, string Fingerprint);
+
+    /// <summary>The uncommitted read of <paramref name="workingDirectory"/>, or null when it is not inside a repository.</summary>
+    private async Task<UncommittedRead?> ReadUncommittedAsync(string workingDirectory, WorkingTreeStatus? known, CancellationToken ct) =>
         await Task.Run(
                 async () =>
                 {
-                    if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
+                    var read = known is not null && known.Describes(workingDirectory)
+                        ? known
+                        : await WorkingTreeStatus.ReadAsync(git, workingDirectory, ct).ConfigureAwait(false);
+                    if (read is null)
                     {
                         return null;
                     }
 
-                    var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
-                    var entries = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
+                    var root = read.Root;
                     var head = await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false);
                     var builder = new StringBuilder(workingDirectory);
                     builder.Append('\n').Append(head ?? "<unborn>");
-                    foreach (var entry in entries)
+                    foreach (var entry in read.Entries)
                     {
                         ct.ThrowIfCancellationRequested();
                         builder.Append('\n').Append(entry.Path)
@@ -243,7 +254,7 @@ internal sealed partial class ChangesViewModel
                         }
                     }
 
-                    return builder.ToString();
+                    return new UncommittedRead(root, head, builder.ToString());
                 },
                 ct)
             .ConfigureAwait(true);

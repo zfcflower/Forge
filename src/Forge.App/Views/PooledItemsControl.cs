@@ -43,6 +43,14 @@ internal sealed class PooledItemsControl : ItemsControl
     /// </summary>
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        // A host that leaves with its whole list keeps its controls to itself: they still point into the closed list's
+        // composition tree, and the cache would keep that list alive through them (see RowControlPool.Reset).
+        if (this.FindAncestorOfType<TranscriptListBox>() is { } list && !list.IsAttachedToVisualTree())
+        {
+            base.OnDetachedFromVisualTree(e);
+            return;
+        }
+
         if (Items is { } items)
         {
             for (var index = 0; index < items.Count; index++)

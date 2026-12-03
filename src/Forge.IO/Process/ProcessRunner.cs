@@ -106,6 +106,10 @@ public sealed class ProcessRunner : IProcessRunner
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             CloseInput(process);
+            // Process.Dispose leaves a redirected stream the caller has read open, and on Windows its overlapped pipe handle
+            // roots itself once read, so it is never finalized either: the run disposes both.
+            using var stdoutPipe = process.StandardOutput;
+            using var stderrPipe = process.StandardError;
 
             if (request.Timeout != Timeout.InfiniteTimeSpan)
             {

@@ -54,9 +54,13 @@ internal static class RowControlPool
 
 
     /// <summary>
-    /// Empties the cache. A test that measures what a freshly built control looks like starts from an empty pool - without
-    /// this, whichever test ran first decides whether the next one rents a control built from another template, which is a
-    /// real failure that has nothing to do with the code under test. The bench never calls it: a populated pool is its subject.
+    /// Empties the cache: when a transcript list leaves the window (see <see cref="TranscriptListBox"/>), and before a test that
+    /// measures what a freshly built control looks like.
+    /// <para>A list that leaves has to take the waiting controls with it. A detached <c>Border</c> keeps the composition visual it
+    /// last drew into (Avalonia never clears <c>Border._borderVisual</c>), and that visual still links to the composition tree of
+    /// the list it came from, whose visuals point back at their controls: one waiting row would keep the closed list, every
+    /// row it realized and the transcript behind it alive until the row is rented again. A rented control draws into a fresh
+    /// composition visual, so rows kept while their list is still shown are harmless.</para>
     /// </summary>
     internal static void Reset()
     {

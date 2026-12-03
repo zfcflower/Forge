@@ -318,42 +318,6 @@
     <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
-  <Style Selector="TextBlock.tool-card-name">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-  </Style>
-
-  <Style Selector="TextBlock.tool-card-body">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-  </Style>
-
-  <!-- A finished script's counts may take a second line; every other card body stays one line. -->
-  <Style Selector="TextBlock.tool-card-body.stats">
-    <Setter Property="TextWrapping" Value="Wrap" />
-    <Setter Property="MaxLines" Value="2" />
-    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-  </Style>
-
-  <Style Selector="wc|FluentIcon.tool-status">
-    <Setter Property="Width" Value="13" />
-    <Setter Property="Height" Value="13" />
-  </Style>
-
-  <Style Selector="wc|FluentIcon.tool-status.ok">
-    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
-  </Style>
-
-  <Style Selector="wc|FluentIcon.tool-status.fail">
-    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
-  </Style>
-
-  <!-- Waiting for the user's answer: a still glyph, not a turning one - the call is not running yet. -->
-  <Style Selector="wc|FluentIcon.tool-status.waiting">
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-  </Style>
-
   <Style Selector="Border.tool-open">
     <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />

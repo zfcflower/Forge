@@ -15,9 +15,9 @@ internal static class ProviderJson
     };
 
     /// <summary>Serialises with a fixed property order so identical requests stay byte-identical.</summary>
-    internal static byte[] Write(Action<Utf8JsonWriter> body)
+    internal static ChunkedBuffer Write(Action<Utf8JsonWriter> body)
     {
-        var buffer = new ArrayBufferWriter<byte>(1024);
+        var buffer = new ChunkedBuffer();
         using (var writer = new Utf8JsonWriter(buffer, Options))
         {
             writer.WriteStartObject();
@@ -26,7 +26,7 @@ internal static class ProviderJson
             writer.Flush();
         }
 
-        return buffer.WrittenSpan.ToArray();
+        return buffer;
     }
 
     internal static void WriteRaw(Utf8JsonWriter writer, string json)

@@ -29,7 +29,7 @@ public sealed class TranscriptPrefetchTests
         var (window, list, scroller, follower) = Mount(transcript, loadOlder: null);
         try
         {
-            var watched = transcript.Rounds[20];
+            var watched = transcript.Segments[transcript.Segments.IndexOfRound(20)];
             Place(list, scroller, watched, 0, window);
             var before = Y(list, scroller, watched);
             Assert.True(before is not null, "the watched round is not on screen");
@@ -144,7 +144,7 @@ public sealed class TranscriptPrefetchTests
         var (window, list, scroller, follower) = Mount(transcript, loadOlder: null);
         try
         {
-            Place(list, scroller, transcript.Rounds[20], 0, window);
+            Place(list, scroller, transcript.Segments[transcript.Segments.IndexOfRound(20)], 0, window);
             Assert.False(follower.IsFollowing);
 
             transcript.AddUserMessage("a question sent now", At);
@@ -218,7 +218,7 @@ public sealed class TranscriptPrefetchTests
         window.Show();
         Settle(window);
         var follower = TranscriptFollower.Attach(list, loadOlder)!;
-        list.ItemsSource = transcript.Rounds;
+        list.ItemsSource = transcript.Segments;
         Settle(window);
         var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
         follower.StopFollowing();

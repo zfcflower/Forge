@@ -401,6 +401,28 @@ public sealed class GitDockTests : IDisposable
         Assert.False(sync.StashCommand.CanExecute(null));
     });
 
+    /// <summary>
+    /// forge-app 「已改动徽标」: the file panel hands the dock the status it read for a tick, and that read can have begun
+    /// before a write of the dock's own; taken as is, it would put the discarded change back on the dock.
+    /// </summary>
+    [Fact]
+    public Task A_status_read_from_before_a_discard_does_not_bring_the_change_back() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.ChangedCount == 1 && !sync.IsBusy);
+        var before = await WorkingTreeStatus.ReadAsync(git, repo, TestContext.Current.CancellationToken);
+
+        sync.BeginDiscardCommand.Execute(null);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => !sync.HasChanges && sync.IsIdle && !sync.IsBusy);
+        sync.NotifyWorkingTreeChanged(before);
+
+        Assert.Equal("a.txt", Assert.Single(before!.Entries).Path);
+        Assert.False(sync.HasChanges);
+    });
+
     [Fact]
     public Task An_open_discard_confirmation_keeps_the_scope_it_was_opened_with() => SharedUi.RunAsync(async () =>
     {

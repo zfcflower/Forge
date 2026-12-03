@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -15,7 +14,6 @@ namespace Forge.App.Views;
 public partial class SessionView : UserControl
 {
     private SessionWorkspaceViewModel? viewModel;
-    private INotifyCollectionChanged? items;
     private TranscriptFollower? follower;
 
     public SessionView()
@@ -170,7 +168,10 @@ public partial class SessionView : UserControl
         if (sender is Button { DataContext: ComposerHistoryEntry entry })
         {
             HideHistoryFlyout(sender);
-            follower?.Locate(entry.RoundIndex);
+            if (viewModel is not null)
+            {
+                follower?.Locate(viewModel.Transcript.Segments.IndexOfRound(entry.RoundIndex));
+            }
         }
     }
 
@@ -190,17 +191,9 @@ public partial class SessionView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (items is not null)
-        {
-            items.CollectionChanged -= OnItemsChanged;
-            items = null;
-        }
-
         viewModel = DataContext as SessionWorkspaceViewModel;
         if (viewModel is not null)
         {
-            items = viewModel.Transcript.Rounds;
-            items.CollectionChanged += OnItemsChanged;
             // An agent-session tab re-shapes the composer's chips - only the kinds that may drive one, the kind's own model,
             // no orchestration chip (forge-app "Agent 会话的界面与接线"); an ordinary session's composer stays as it is.
             viewModel.Composer.IsAgentSession = viewModel.IsAgentSession;
@@ -210,11 +203,6 @@ public partial class SessionView : UserControl
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)    {
         base.OnAttachedToVisualTree(e);
         ScrollToEnd();
-    }
-
-    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        // Scrolling after an add is the transcript follower's job (it stops following once the user scrolls away).
     }
 
     private void ScrollToEnd()

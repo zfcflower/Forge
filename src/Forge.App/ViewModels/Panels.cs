@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Forge.Abstractions;
+using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.Services;
 using Forge.Editor.Highlighting;
@@ -265,25 +266,39 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         get => isExpanded;
         set
         {
-            if (!Set(ref isExpanded, value))
+            if (Apply(value))
             {
-                return;
+                expansionChanged(this);
             }
-
-            OnPropertyChanged(nameof(ChevronRotated));
-            OnPropertyChanged(nameof(Icon));
-            if (value)
-            {
-                LoadChildren();
-            }
-
-            foreach (var child in children)
-            {
-                child.RefreshGuideMask();
-            }
-
-            expansionChanged(this);
         }
+    }
+
+    /// <summary>
+    /// Opens a row of a tree being rebuilt off the UI thread, the way the panel remembers it: the panel already counts the
+    /// folder as open, so it is not told - its notifications reach bound controls, which only the UI thread may touch.
+    /// </summary>
+    internal void Restore() => Apply(true);
+
+    private bool Apply(bool value)
+    {
+        if (!Set(ref isExpanded, value))
+        {
+            return false;
+        }
+
+        OnPropertyChanged(nameof(ChevronRotated));
+        OnPropertyChanged(nameof(Icon));
+        if (value)
+        {
+            LoadChildren();
+        }
+
+        foreach (var child in children)
+        {
+            child.RefreshGuideMask();
+        }
+
+        return true;
     }
 
     private void Toggle()
@@ -432,8 +447,17 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     private readonly FlatTree<FileNodeViewModel> tree = new();
     private readonly HashSet<string> expandedPaths = new(StringComparer.OrdinalIgnoreCase);
     private FileIndex? index;
+
+    /// <summary>The status read the shown tree was marked from; with the index it decides whether a tick changes the tree at all.</summary>
+    private WorkingTreeStatus? treeStatus;
     private FileSystemWatcher? watcher;
     private DispatcherTimer? watcherTimer;
+
+    /// <summary>Which watcher events reach the refresh (read on the watcher's pool threads).</summary>
+    private WorkingTreeEvents? treeEvents;
+
+    /// <summary>1 once an event since the last tick could change which files exist; the tick then re-reads the index.</summary>
+    private int listingChanged;
     private CountsSnapshot? countsSnapshot;
     private readonly Func<string, CancellationToken, Task<Dictionary<string, LineCount>>>? lineCountsFactory;
     private readonly Func<string, Task> reveal;
@@ -704,7 +728,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     public Task RefreshAsync(CancellationToken ct) => RefreshAsync(ct, refreshChangeReview: true, fromWatcher: false);
 
-    private async Task RefreshAsync(CancellationToken ct, bool refreshChangeReview, bool fromWatcher)
+    private async Task RefreshAsync(CancellationToken ct, bool refreshChangeReview, bool fromWatcher, bool keepIndex = false)
     {
         var context = Context;
         if (!context.HasSession || !Directory.Exists(context.WorkingDirectory))
@@ -726,14 +750,23 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         }
 
         var generation = Interlocked.Increment(ref refreshGeneration);
+        var dockTold = !fromWatcher;
         IsLoading = true;
         try
         {
             var workingDirectory = context.WorkingDirectory;
             var expanded = new HashSet<string>(expandedPaths, StringComparer.OrdinalIgnoreCase);
-            var built = await Task.Run(() => BuildTreeAsync(workingDirectory, expanded, ct), ct).ConfigureAwait(true);
+            var reuse = keepIndex ? index : null;
+            var marked = reuse is null ? null : treeStatus;
+            var built = await Task.Run(() => BuildTreeAsync(workingDirectory, reuse, marked, expanded, ct), ct).ConfigureAwait(true);
+            if (!dockTold)
+            {
+                dockTold = true;
+                gitSync?.NotifyWorkingTreeChanged(built.Status);
+            }
+
             var status = changeReview is null
-                ? await Task.Run(() => ReadStatusAsync(workingDirectory, ct), ct).ConfigureAwait(true)
+                ? await Task.Run(() => ReadStatusAsync(workingDirectory, built.Status, ct), ct).ConfigureAwait(true)
                 : null;
             if (generation != Volatile.Read(ref refreshGeneration))
             {
@@ -741,7 +774,11 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             }
 
             index = built.Index;
-            tree.Replace(built.Rows);
+            treeStatus = built.Status;
+            if (built.Rows is not null)
+            {
+                tree.Replace(built.Rows);
+            }
 
             if (status is not null)
             {
@@ -757,7 +794,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             }
             else if (fromWatcher)
             {
-                await changeReview!.RefreshFromFileSystemChangeAsync(ct).ConfigureAwait(true);
+                await changeReview!.RefreshFromFileSystemChangeAsync(built.Status, ct).ConfigureAwait(true);
             }
 
             error = default;
@@ -766,6 +803,12 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         catch (Exception exception) when (exception is IOException or InvalidOperationException or GitException or UnauthorizedAccessException)
         {
             error = LocText.Literal(exception.Message);
+
+            // The tree failed, not the change: the dock reads the status for itself.
+            if (!dockTold)
+            {
+                gitSync?.NotifyWorkingTreeChanged();
+            }
         }
         finally
         {
@@ -777,16 +820,31 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>Index, node view models and visible rows are all built here, on a pool thread.</summary>
-    private async Task<(FileIndex Index, List<FileNodeViewModel> Rows)> BuildTreeAsync(
+    /// <param name="reuse">The index to keep when nothing since it was read can have added, removed or renamed a file; null reads it again.</param>
+    /// <param name="marked">The status read the shown tree was marked from, when <paramref name="reuse"/> is the shown index.</param>
+    /// <returns>
+    /// The tree - no rows when the kept index and an unchanged status would rebuild the very tree on screen (a file written
+    /// again, the common tick while an agent works: replacing the rows re-lays and re-draws the whole list for nothing) - and
+    /// the status read it was marked from (null when there was none) for the panels that follow it.
+    /// </returns>
+    private async Task<(FileIndex Index, List<FileNodeViewModel>? Rows, WorkingTreeStatus? Status)> BuildTreeAsync(
         string workingDirectory,
+        FileIndex? reuse,
+        WorkingTreeStatus? marked,
         HashSet<string> expanded,
         CancellationToken ct)
     {
         // The status read runs beside the index walk: the tree decorates what it lists, it never waits twice for git.
-        var indexTask = FileIndex.BuildAsync(workingDirectory, git, ct);
+        var indexTask = reuse is null ? FileIndex.BuildAsync(workingDirectory, git, ct) : Task.FromResult(reuse);
         var statusTask = ReadFileStatusAsync(workingDirectory, ct);
         var built = await indexTask.ConfigureAwait(false);
-        var status = await statusTask.ConfigureAwait(false);
+        var (status, read) = await statusTask.ConfigureAwait(false);
+        if (reuse is not null && read is not null && marked is not null && marked.Describes(workingDirectory)
+            && read.Entries.SequenceEqual(marked.Entries))
+        {
+            return (reuse, null, read);
+        }
+
         var actions = new FileRowActions(
             openFile,
             openFileInNewTab,
@@ -802,23 +860,23 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             roots.Add(node);
         }
 
-        return (built, FlatTree<FileNodeViewModel>.Flatten(roots));
+        return (built, FlatTree<FileNodeViewModel>.Flatten(roots), read);
     }
 
     /// <summary>
     /// What the tree marks: the working tree's own status. A read that fails leaves the tree unmarked rather than empty -
     /// a directory that git cannot describe still lists its files.
     /// </summary>
-    private async Task<FileStatusMap> ReadFileStatusAsync(string workingDirectory, CancellationToken ct)
+    private async Task<(FileStatusMap Map, WorkingTreeStatus? Read)> ReadFileStatusAsync(string workingDirectory, CancellationToken ct)
     {
         try
         {
-            var (entries, prefix) = await ReadRepositoryStatusAsync(workingDirectory, ct).ConfigureAwait(false);
-            return FileStatusMap.From(entries, prefix);
+            var read = await WorkingTreeStatus.ReadAsync(git, workingDirectory, ct).ConfigureAwait(false);
+            return (read is null ? FileStatusMap.None : FileStatusMap.From(read.Entries, read.Prefix), read);
         }
         catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException)
         {
-            return FileStatusMap.None;
+            return (FileStatusMap.None, null);
         }
     }
 
@@ -850,7 +908,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        node.IsExpanded = true;
+        node.Restore();
         foreach (var child in node.Children)
         {
             Expand(child, expanded);
@@ -879,16 +937,17 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     public void OpenChanged(FileDiffViewModel change) => openChanges(change.Path);
 
-    private async Task<IReadOnlyList<ChangedFileViewModel>> ReadStatusAsync(string workingDirectory, CancellationToken ct)
+    /// <param name="read">The tree's read; null reads again, so a git failure the tree swallowed surfaces as the panel's error.</param>
+    private async Task<IReadOnlyList<ChangedFileViewModel>> ReadStatusAsync(string workingDirectory, WorkingTreeStatus? read, CancellationToken ct)
     {
-        var (entries, prefix) = await ReadRepositoryStatusAsync(workingDirectory, ct).ConfigureAwait(false);
-        if (entries.Count == 0)
+        read ??= await WorkingTreeStatus.ReadAsync(git, workingDirectory, ct).ConfigureAwait(false);
+        if (read is not { Entries: { Count: > 0 } entries })
         {
             return [];
         }
 
-        var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
-        var counts = await ReadLineCountsAsync(workingDirectory, root ?? workingDirectory, entries, ct).ConfigureAwait(false);
+        var prefix = read.Prefix;
+        var counts = await ReadLineCountsAsync(workingDirectory, read.Root, entries, ct).ConfigureAwait(false);
         var result = new List<ChangedFileViewModel>(entries.Count);
         foreach (var entry in entries)
         {
@@ -915,35 +974,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
         result.Sort(static (left, right) => string.Compare(left.Path, right.Path, StringComparison.OrdinalIgnoreCase));
         return result;
-    }
-
-    /// <summary>
-    /// The repository's status entries plus the prefix that turns a repository-relative path into a session-relative one
-    /// (a session in a subdirectory - <c>docs/</c>, the general workspace's <c>scratch/…</c> - sees only its own files).
-    /// Empty when the directory is not a repository.
-    /// </summary>
-    private async Task<(IReadOnlyList<GitStatusEntry> Entries, string Prefix)> ReadRepositoryStatusAsync(
-        string workingDirectory,
-        CancellationToken ct)
-    {
-        if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
-        {
-            return ([], string.Empty);
-        }
-
-        var entries = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
-        var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
-        var prefix = root is null ? string.Empty : Path.GetRelativePath(root, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
-        if (string.Equals(prefix, ".", StringComparison.Ordinal))
-        {
-            prefix = string.Empty;
-        }
-        else if (prefix.Length > 0)
-        {
-            prefix += "/";
-        }
-
-        return (entries, prefix);
     }
 
     /// <summary>
@@ -1079,6 +1109,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         watcher?.Dispose();
         watcher = null;
         watcherTimer?.Stop();
+        Volatile.Write(ref treeEvents, null);
         if (!Context.HasSession || !Directory.Exists(Context.WorkingDirectory))
         {
             return;
@@ -1092,6 +1123,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
                 watcherTimer.Tick += OnWatcherTick;
             }
 
+            Volatile.Write(ref treeEvents, new WorkingTreeEvents(Context.WorkingDirectory));
             watcher = new FileSystemWatcher(Context.WorkingDirectory)
             {
                 IncludeSubdirectories = true,
@@ -1109,7 +1141,30 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         }
     }
 
-    private void OnFileSystemChanged(object sender, FileSystemEventArgs e) => Dispatcher.UIThread.Post(RestartDebounce);
+    /// <summary>
+    /// Runs on a pool thread for every file anything touches under the worktree: only what can change the panel restarts the
+    /// debounce (see <see cref="WorkingTreeEvents"/>), so a build in ignored folders or the agent's git commands cost nothing.
+    /// </summary>
+    private void OnFileSystemChanged(object sender, FileSystemEventArgs e)
+    {
+        if (Volatile.Read(ref treeEvents) is not { } events)
+        {
+            return;
+        }
+
+        var name = e.Name ?? string.Empty;
+        if (!events.Refreshes(name) && !(e is RenamedEventArgs { OldName: { } old } && events.Refreshes(old)))
+        {
+            return;
+        }
+
+        if (events.ChangesTheListing(e.ChangeType, name))
+        {
+            Volatile.Write(ref listingChanged, 1);
+        }
+
+        Dispatcher.UIThread.Post(RestartDebounce);
+    }
 
     private void RestartDebounce()
     {
@@ -1126,9 +1181,17 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        _ = RefreshAsync(CancellationToken.None, refreshChangeReview: false, fromWatcher: true);
-        gitSync?.NotifyWorkingTreeChanged();
+        _ = RefreshFromWatcherAsync(Interlocked.Exchange(ref listingChanged, 0) != 0);
     }
+
+    /// <summary>One debounced file-system change: what the watcher's tick runs.</summary>
+    /// <param name="listingChanged">A file appeared, went or was renamed; content and status changes keep the index.</param>
+    /// <remarks>
+    /// The tree reads the status once and the change review and the Git dock take that read instead of their own; each git
+    /// process costs tens of milliseconds and an agent at work edits files all the time.
+    /// </remarks>
+    internal Task RefreshFromWatcherAsync(bool listingChanged) =>
+        RefreshAsync(CancellationToken.None, refreshChangeReview: false, fromWatcher: true, keepIndex: !listingChanged);
 
     private void OnFailed(Exception exception) => error = LocText.Literal(exception.Message);
 
@@ -1493,7 +1556,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
     public Task LoadAsync(CancellationToken ct) => LoadAsync(ct, reloadChoices: true);
 
-    private async Task LoadAsync(CancellationToken ct, bool reloadChoices, string? precomputedFingerprint = null)
+    private async Task LoadAsync(CancellationToken ct, bool reloadChoices, UncommittedRead? precomputed = null)
     {
         var current = Interlocked.Increment(ref generation);
         var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -1552,11 +1615,11 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             var scopeSnapshot = scope;
             var turn = selectedTurn;
             var branch = picker.SelectedBranch;
-            var fingerprint = scopeSnapshot == ChangeScope.Uncommitted
-                ? precomputedFingerprint ?? await ReadUncommittedFingerprintAsync(workingDirectory, source.Token).ConfigureAwait(true)
+            var uncommitted = scopeSnapshot == ChangeScope.Uncommitted
+                ? precomputed ?? await ReadUncommittedAsync(workingDirectory, null, source.Token).ConfigureAwait(true)
                 : null;
             var built = await Task.Run(
-                    () => BuildRowsAsync(workingDirectory, scopeSnapshot, turn, branch, source.Token),
+                    () => BuildRowsAsync(workingDirectory, scopeSnapshot, turn, branch, uncommitted, source.Token),
                     source.Token)
                 .ConfigureAwait(true);
             if (current != Volatile.Read(ref generation) || source.IsCancellationRequested)
@@ -1571,7 +1634,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             OnFilesReplaced(built.RepositoryRoot, scopeSnapshot is ChangeScope.Uncommitted or ChangeScope.All);
             if (scopeSnapshot == ChangeScope.Uncommitted)
             {
-                Volatile.Write(ref uncommittedFingerprint, fingerprint);
+                Volatile.Write(ref uncommittedFingerprint, uncommitted?.Fingerprint);
             }
 
             var nextMessage = built.Message.IsEmpty
@@ -1711,16 +1774,22 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         ChangeScope selectedScope,
         TurnChoiceViewModel? turn,
         BranchChoiceViewModel? branch,
+        UncommittedRead? uncommitted,
         CancellationToken ct)
     {
+        var root = uncommitted?.Root ?? await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        if (root is null)
+        {
+            return new BuiltChanges([], workingDirectory, default, null, null);
+        }
+
         // Only the changes are read up front; unmodified stretches stay unloaded until the user opens one.
-        var read = await ReadDiffAsync(workingDirectory, selectedScope, turn, branch, SummaryContextLines, ct).ConfigureAwait(false);
+        var read = await ReadDiffAsync(workingDirectory, root, selectedScope, turn, branch, SummaryContextLines, uncommitted, ct).ConfigureAwait(false);
 
         // The Markdown preview renders the whole new document, so modified Markdown files are read whole right away (one
         // git call for all of them). A whole read that overflows git's output cap leaves them as hunks (Source diff only).
         var whole = await ReadMarkdownWholeAsync(workingDirectory, read, ct).ConfigureAwait(false);
 
-        var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
         var builtFiles = new List<FileDiffViewModel>(read.Diffs.Count);
         foreach (var diff in read.Diffs)
         {
@@ -1796,21 +1865,18 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             ct);
     }
 
+    /// <param name="uncommitted">The working tree read the uncommitted scope was fingerprinted with; its HEAD is reused.</param>
     private async Task<DiffRead> ReadDiffAsync(
         string workingDirectory,
+        string root,
         ChangeScope selectedScope,
         TurnChoiceViewModel? turn,
         BranchChoiceViewModel? branch,
         int contextLines,
+        UncommittedRead? uncommitted,
         CancellationToken ct)
     {
-        if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
-        {
-            return new DiffRead([], string.Empty, default, null, null);
-        }
-
-        var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
-        var relative = root is null ? "." : Path.GetRelativePath(root, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
+        var relative = Path.GetRelativePath(root, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
         var prefix = string.Equals(relative, ".", StringComparison.Ordinal) ? string.Empty : relative + "/";
 
         if (selectedScope == ChangeScope.ByTurn)
@@ -1865,7 +1931,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             return new DiffRead(branchDiffs, prefix, default, mergeBase, new DiffSource(workingDirectory, mergeBase, "HEAD"));
         }
 
-        var head = await git.RevParseAsync(workingDirectory, "HEAD", ct).ConfigureAwait(false);
+        var head = uncommitted is null ? await git.RevParseAsync(workingDirectory, "HEAD", ct).ConfigureAwait(false) : uncommitted.Head;
         var diffs = await git.GetDiffAsync(
                 workingDirectory,
                 new GitDiffOptions

@@ -123,10 +123,12 @@ public static class ModelCatalogFetcher
                 return ModelCatalogFetchResult.Failed("The catalog response is larger than " + maxBytes + " bytes.");
             }
 
-            byte[]? payload;
+            var payload = new ChunkedBuffer();
+            bool complete;
             try
             {
-                payload = await ReadBoundedAsync(response.Content, maxBytes, deadline.Token).ConfigureAwait(false);
+                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+                complete = await payload.ReadFromAsync(stream, maxBytes, deadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -137,44 +139,21 @@ public static class ModelCatalogFetcher
                 return ModelCatalogFetchResult.Failed("The catalog download failed: " + exception.Message);
             }
 
-            if (payload is null)
+            if (!complete)
             {
                 // A response without Content-Length (a chunked HTML error page, a streaming proxy) is bounded here rather
-                // than buffered whole: the size limit has to hold before the bytes become an array.
+                // than buffered whole: the size limit has to hold before the bytes are kept.
                 return ModelCatalogFetchResult.Failed("The catalog response is larger than " + maxBytes + " bytes.");
             }
 
             var validator = response.Headers.ETag?.ToString();
-            if (!ModelCatalogParser.TryParse(payload, trimmed, now, validator, out var snapshot, out var error) || snapshot is null)
+            if (!ModelCatalogParser.TryParse(payload.AsSequence(), trimmed, now, validator, out var snapshot, out var error) || snapshot is null)
             {
                 Trace.WriteLine("[model-catalog] parse failed: " + error);
                 return ModelCatalogFetchResult.Failed(error ?? "The catalog response could not be read.");
             }
 
             return ModelCatalogFetchResult.Updated(snapshot);
-        }
-    }
-
-    /// <summary>The body, or <c>null</c> when it exceeds <paramref name="maxBytes"/>.</summary>
-    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken ct)
-    {
-        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var buffer = new MemoryStream(1024 * 1024);
-        var chunk = new byte[64 * 1024];
-        while (true)
-        {
-            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
-            if (read == 0)
-            {
-                return buffer.ToArray();
-            }
-
-            if (buffer.Length + read > maxBytes)
-            {
-                return null;
-            }
-
-            buffer.Write(chunk, 0, read);
         }
     }
 }

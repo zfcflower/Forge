@@ -353,6 +353,33 @@ public sealed class SpecContractTests
             static name => name.EndsWith(".resources", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// forge-core 「提供商、限速与元数据 · 请求体分块写、不池化」: a request body may still be read by the connection after its
+    /// response arrived, so a pooled chunk could go out carrying another request's bytes.
+    /// </summary>
+    [Fact]
+    public void The_chunked_request_body_never_rents_from_a_pool()
+    {
+        var source = File.ReadAllText(Path.Combine(RepositoryRoot, "src/Forge.Core/Providers/ChunkedBuffer.cs"));
+
+        Assert.DoesNotContain("ArrayPool", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("MemoryPool", source, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// forge-workspace 「捕获字节级且诚实」: the capture grows with the output. Sized to the cap, every git and gh call took a
+    /// large-object-heap block for an answer of a few dozen bytes.
+    /// </summary>
+    [Theory]
+    [InlineData("src/Forge.Workspace/Git/GitCli.cs")]
+    [InlineData("src/Forge.Workspace/Git/GhCli.cs")]
+    public void A_process_capture_is_not_preallocated_to_its_limit(string path)
+    {
+        var source = File.ReadAllText(Path.Combine(RepositoryRoot, path));
+
+        Assert.DoesNotMatch(@"new StringBuilder\([^)]*[Ll]imit", source);
+    }
+
     /// <summary>forge-app 「风格与配色 · 硬规矩」: a key missing from one theme only shows up after switching to it.</summary>
     [Fact]
     public void Both_theme_dictionaries_define_the_same_keys()

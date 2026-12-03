@@ -2,13 +2,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:views="using:Forge.App.Views"
-             xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.ToolGroupView"
              x:DataType="vm:TurnToolGroupViewModel">
-  <UserControl.Resources>
-    <views:ToolIconConverter x:Key="ToolIcon" />
-  </UserControl.Resources>
-
   <UserControl.DataTemplates>
 
     <!-- One call as a card: the reply card's face (white, 1px outline, 8px corner); hovering and pressing only move the surface. -->
@@ -20,43 +15,9 @@
               AutomationProperties.AutomationId="tool-card"
               AutomationProperties.Name="{Binding Name}"
               ToolTip.Tip="{Binding Headline}">
-        <StackPanel Spacing="3">
-          <Grid ColumnDefinitions="Auto,*,Auto">
-            <wc:FluentIcon Data="{Binding Kind, Converter={StaticResource ToolIcon}}"
-                           Width="13"
-                           Height="13"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextMutedBrush}" />
-            <TextBlock Grid.Column="1"
-                       Classes="mono tool-card-name"
-                       Margin="5,0,6,0"
-                       VerticalAlignment="Center"
-                       Text="{Binding Name}" />
-            <Panel Grid.Column="2" VerticalAlignment="Center">
-              <wc:FluentIcon Classes="tool-status ok"
-                             Data="{StaticResource IconCheck}"
-                             IsVisible="{Binding IsSucceeded}" />
-              <wc:FluentIcon Classes="tool-status fail"
-                             Data="{StaticResource IconClose}"
-                             IsVisible="{Binding IsError}" />
-              <!-- Asked and not answered yet: a still clock, never a turning glyph - the call waits on the user, it does not run. -->
-              <wc:FluentIcon Classes="tool-status waiting"
-                             Data="{StaticResource IconClock}"
-                             IsVisible="{Binding IsAwaitingApproval}" />
-              <!-- A call that has not returned yet: the same glyph the history loader waits with, so one control covers every
-                   spinner in the app and no style animation has to run inside the transcript. -->
-              <views:WaitingGlyph Data="{StaticResource IconRefresh}"
-                                  Width="13"
-                                  Height="13"
-                                  Foreground="{DynamicResource BrandActionBrush}"
-                                  IsVisible="{Binding IsRunning}" />
-            </Panel>
-          </Grid>
-          <!-- One line of what went in; a finished script's counts instead, the calls that did not succeed first and coloured,
-               allowed a second line. Runs keep it one control: every card carries this line. The two runs touch: whitespace
-               between them would be a leading space on every card. -->
-          <TextBlock Classes="mono tool-card-body" Classes.stats="{Binding HasScriptStats}"><Run Text="{Binding ScriptFailedStat}" Foreground="{DynamicResource StatusErrorBrush}" /><Run Text="{Binding CardBody}" /></TextBlock>
-        </StackPanel>
+        <!-- The face draws the icon, name, status mark and body itself: a card is the transcript's most repeated row content,
+             and the composed face cost ~35 visuals per card (see ToolCardFace). -->
+        <views:ToolCardFace />
       </Button>
     </DataTemplate>
 

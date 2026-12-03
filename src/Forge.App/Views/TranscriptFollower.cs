@@ -143,7 +143,7 @@ internal sealed class TranscriptFollower
     /// <summary>
     /// Points the behaviour at the transcript it scrolls: a prepend must not be read as the user sending a message, and the
     /// prefetch resumes after a page lands.
-    /// <para>The transcript is read off the collection the list shows (see <see cref="TranscriptRoundCollection"/>): the
+    /// <para>The transcript is read off the collection the list shows (see <see cref="TranscriptSegmentCollection"/>): the
     /// signals cannot be left unbound by a view that forgot a second call. The fields above are not the list's business, so a
     /// swapped ItemsSource also re-arms the prefetch, which is exactly what a new tab needs.</para>
     /// </summary>
@@ -169,7 +169,7 @@ internal sealed class TranscriptFollower
     /// <summary>What keeps the paused transcript's content in place while rows change.</summary>
     internal TranscriptScrollAnchor Anchor => anchor;
 
-    /// <summary>The list's round collection changed (a new transcript, or none): listen to what it now shows.</summary>
+    /// <summary>The list's segment collection changed (a new transcript, or none): listen to what it now shows.</summary>
     private void Hook(INotifyCollectionChanged? source)
     {
         if (items is not null)
@@ -177,7 +177,7 @@ internal sealed class TranscriptFollower
             items.CollectionChanged -= OnItemsChanged;
         }
 
-        BindTranscript((source as TranscriptRoundCollection)?.Owner);
+        BindTranscript((source as TranscriptSegmentCollection)?.Owner);
         items = source;
         if (items is not null)
         {
@@ -309,16 +309,16 @@ internal sealed class TranscriptFollower
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        // Sending a message always brings the user back to the bottom. A message opens its own round, so it is the round's
-        // first row rather than the list's item.
+        // Sending a message always brings the user back to the bottom. A message opens its own round, so it is the first row
+        // of the round's first segment rather than the list's item.
         if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { Count: > 0 } added
-            && added[^1] is TranscriptRoundViewModel { Rows.Count: > 0 } opened && opened.Rows[0] is UserMessageViewModel)
+            && added[^1] is TranscriptSegmentViewModel { ContinuesAbove: false, Rows.Count: > 0 } opened && opened.Rows[0] is UserMessageViewModel)
         {
             following = true;
         }
 
         // The anchor hears about every change, following or not: a prepend turns following back off in the same turn (the
-        // behaviour binds the transcript through the rounds collection it shows), and the anchor then has to know the rows
+        // behaviour binds the transcript through the segment collection it shows), and the anchor then has to know the rows
         // moved around the one it holds.
         anchor.ItemsChanged(e);
         if (following)
@@ -482,8 +482,9 @@ internal sealed class TranscriptFollower
                 }
             }
 
-            // The list's items are rounds, so the message and the content below it are the same item: the sticky belongs to the
-            // first visible round when that round's own top has scrolled out of view, and to the round above it otherwise.
+            // The list's items are segments of rounds, and a round's message is the first row of its first segment: the sticky
+            // belongs to the round of the first visible segment when that segment's own top has scrolled out of view, and to
+            // the round reaching down to it otherwise.
             var candidate = first;
             if (candidate >= 0 && candidate < source.Count
                 && list.ContainerFromIndex(candidate)?.TranslatePoint(default, sv) is { Y: >= 0 })
@@ -493,7 +494,7 @@ internal sealed class TranscriptFollower
 
             for (var i = Math.Min(candidate, source.Count - 1); i >= 0; i--)
             {
-                if (source[i] is TranscriptRoundViewModel { Rows.Count: > 0 } round && round.Rows[0] is UserMessageViewModel)
+                if (source[i] is TranscriptSegmentViewModel { ContinuesAbove: false, Rows.Count: > 0 } segment && segment.Rows[0] is UserMessageViewModel)
                 {
                     stickyIndex = i;
                     break;
@@ -502,8 +503,8 @@ internal sealed class TranscriptFollower
         }
 
         if (stickyIndex >= 0 && list.ItemsSource is IList all
-            && all[stickyIndex] is TranscriptRoundViewModel { Rows.Count: > 0 } stickyRound
-            && stickyRound.Rows[0] is UserMessageViewModel message)
+            && all[stickyIndex] is TranscriptSegmentViewModel { Rows.Count: > 0 } stickySegment
+            && stickySegment.Rows[0] is UserMessageViewModel message)
         {
             stickyText.Text = message.Text;
             stickyTip.Text = message.Text;
@@ -527,8 +528,8 @@ internal sealed class TranscriptFollower
     }
 
     /// <summary>
-    /// Brings one round to the top of the viewport and stops following: the sticky message uses it for its own round, the
-    /// composer's Chat History for whichever round a listed message lives in.
+    /// Brings one list item to the top of the viewport and stops following: the sticky message uses it for its own round's
+    /// first segment, the composer's Chat History for the first segment of whichever round a listed message lives in.
     /// </summary>
     internal void Locate(int index)
     {

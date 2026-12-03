@@ -1,0 +1,167 @@
+using System.Buffers;
+using System.Net;
+
+namespace Forge.Core.Providers;
+
+/// <summary>
+/// A payload of a few megabytes kept in chunks below the large object heap's threshold: a provider request body (written by
+/// the adapter, sent with its length) and the model catalog download (read off the response, parsed as a sequence). Both used
+/// to live in one growing array copied out at the end, which cost several times the payload per use, all of it on the large
+/// object heap, where it stays until a full collection (<c>tools/Forge.Bench -- provider.request</c>, <c>catalog.fetch</c>).
+/// Chunks are written once, read in order and left to the young generation; nothing is pooled, so a request body still being
+/// sent after its response arrived can never be overwritten by another.
+/// <para>Not thread-safe: one buffer is written on one thread, then only read.</para>
+/// </summary>
+internal sealed class ChunkedBuffer : IBufferWriter<byte>
+{
+    /// <summary>Below the 85 000-byte large object threshold with room for the array header.</summary>
+    private const int ChunkSize = 80 * 1024;
+
+    private readonly List<(byte[] Chunk, int Used)> full = [];
+    private byte[] current = [];
+    private int used;
+
+    /// <summary>The bytes written so far.</summary>
+    public long Length { get; private set; }
+
+    public void Advance(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, current.Length - used);
+        used += count;
+        Length += count;
+    }
+
+    public Memory<byte> GetMemory(int sizeHint = 0)
+    {
+        Reserve(sizeHint);
+        return current.AsMemory(used);
+    }
+
+    public Span<byte> GetSpan(int sizeHint = 0)
+    {
+        Reserve(sizeHint);
+        return current.AsSpan(used);
+    }
+
+    /// <summary>
+    /// Starts a new chunk when the current one cannot take <paramref name="sizeHint"/> more bytes. A writer asks for its worst
+    /// case up front (an escaped string's), so one very large value still gets a chunk of its own size.
+    /// </summary>
+    private void Reserve(int sizeHint)
+    {
+        var needed = Math.Max(sizeHint, 1);
+        if (current.Length - used >= needed)
+        {
+            return;
+        }
+
+        if (used > 0)
+        {
+            full.Add((current, used));
+        }
+
+        current = GC.AllocateUninitializedArray<byte>(Math.Max(ChunkSize, needed));
+        used = 0;
+    }
+
+    /// <summary>
+    /// Reads <paramref name="source"/> to its end. False, with the buffer left partial, as soon as it would exceed
+    /// <paramref name="maxBytes"/>: the limit has to hold before the bytes are kept.
+    /// </summary>
+    public async Task<bool> ReadFromAsync(Stream source, long maxBytes, CancellationToken ct)
+    {
+        while (true)
+        {
+            var read = await source.ReadAsync(GetMemory(), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return true;
+            }
+
+            if (Length + read > maxBytes)
+            {
+                return false;
+            }
+
+            Advance(read);
+        }
+    }
+
+    /// <summary>The bytes as one sequence over the chunks, for a reader that takes segmented input.</summary>
+    public ReadOnlySequence<byte> AsSequence()
+    {
+        if (full.Count == 0)
+        {
+            return new ReadOnlySequence<byte>(current, 0, used);
+        }
+
+        var first = new Segment(full[0].Chunk.AsMemory(0, full[0].Used), 0);
+        var last = first;
+        for (var i = 1; i < full.Count; i++)
+        {
+            last = last.Append(full[i].Chunk.AsMemory(0, full[i].Used));
+        }
+
+        last = last.Append(current.AsMemory(0, used));
+        return new ReadOnlySequence<byte>(first, 0, last, used);
+    }
+
+    /// <summary>Writes the bytes to <paramref name="destination"/>, chunk by chunk.</summary>
+    public void CopyTo(Stream destination)
+    {
+        foreach (var (chunk, length) in full)
+        {
+            destination.Write(chunk, 0, length);
+        }
+
+        destination.Write(current, 0, used);
+    }
+
+    private async Task CopyToAsync(Stream destination, CancellationToken ct)
+    {
+        foreach (var (chunk, length) in full)
+        {
+            await destination.WriteAsync(chunk.AsMemory(0, length), ct).ConfigureAwait(false);
+        }
+
+        await destination.WriteAsync(current.AsMemory(0, used), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The bytes as request content, with its length known so the request carries a <c>Content-Length</c>.</summary>
+    public HttpContent ToContent() => new Content(this);
+
+    private sealed class Segment : ReadOnlySequenceSegment<byte>
+    {
+        public Segment(ReadOnlyMemory<byte> memory, long runningIndex)
+        {
+            Memory = memory;
+            RunningIndex = runningIndex;
+        }
+
+        public Segment Append(ReadOnlyMemory<byte> memory)
+        {
+            var next = new Segment(memory, RunningIndex + Memory.Length);
+            Next = next;
+            return next;
+        }
+    }
+
+    private sealed class Content(ChunkedBuffer body) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            body.CopyToAsync(stream, CancellationToken.None);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            body.CopyToAsync(stream, cancellationToken);
+
+        protected override void SerializeToStream(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            body.CopyTo(stream);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = body.Length;
+            return true;
+        }
+    }
+}

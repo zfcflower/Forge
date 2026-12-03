@@ -26,7 +26,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 
 **远程操作失败不抛、推送永不裸 `--force`。** 远程/分支操作的预期失败(非快进、远端不存在、落后/冲突、认证、超时)以结构化 `GitRemoteResult` 返回而非抛异常,仅取消抛 `OperationCanceledException`。推送只允许 `--force-with-lease`,lease 对着推送前刚读的 `ls-remote` tip;git 在“Everything up-to-date”时不校验 lease 直接退 0,故该短语触发 lease 的二次核对,空或过期的 lease 升级为非快进失败。merge/rebase/pull/continue 的冲突报告打印在 stdout 而非 stderr,分类器只扫 stderr,故这些操作失败时再查 `GetConflictStateAsync` 把结果升级为冲突。git 2.56 把落后推送的提示从 `(non-fast-forward)` 改为 `(fetch first)`,两者都识别。`GitReviewLedger` 记录代理最后一次完整读 diff 的 HEAD,后续批次的 PR 门禁以此判定发 PR 前是否审过自己的改动。
 
-**捕获字节级且诚实。** 输出按原始字节流读取(不按行重拼),保留 CRLF 与末尾无换行;超过上限时结构化接口抛 `GitOutputTruncatedException`,不把截断数据当完整结果。统一 Diff 解析器校验 hunk 声明的行数与内容一致,损坏块标记而非猜测。stdout 与 stderr 截断方向不同:stdout 保留**前缀**(diff 的开头最有用),stderr 保留**末尾**——诊断的决定性一行最后打印,超 64 KiB 上限也不丢(hook 的最终裁决);逐行回调 `OnStandardOutputLine`/`OnStandardErrorLine` 在两种方向下都照常逐行触发。
+**捕获字节级且诚实。** 输出按原始字节流读取(不按行重拼),保留 CRLF 与末尾无换行;超过上限时结构化接口抛 `GitOutputTruncatedException`,不把截断数据当完整结果。统一 Diff 解析器校验 hunk 声明的行数与内容一致,损坏块标记而非猜测。stdout 与 stderr 截断方向不同:stdout 保留**前缀**(diff 的开头最有用),stderr 保留**末尾**——诊断的决定性一行最后打印,超 64 KiB 上限也不丢(hook 的最终裁决);逐行回调 `OnStandardOutputLine`/`OnStandardErrorLine` 在两种方向下都照常逐行触发。捕获缓冲(`GitCli`、`GhCli` 的 `PumpAsync`)随输出按需增长,不按上限预分配:多数调用只输出几十字节,按上限预留会让每次调用都在大对象堆上分配一块用不上的缓冲。
 
 **路径身份与符号链接。** `WorkspacePaths.Normalize` 只做 `GetFullPath` 加去尾分隔符;`WorkspacePaths.Equals` 先比规范化串(Windows 不区分大小写、其余平台 Ordinal),不同时再解析两侧已存在组件的符号链接后比较。依据是 git 一律回报解析后的真实路径,而调用方可以经符号链接传入路径(macOS 的 `/tmp`、`/var` 都是链接,仓库在 `/var` 下时 git 报 `/private/var`)。因此 `AddWorktreeAsync`/`AttachWorktreeAsync` 在路径拼写不同时仍返回带分支、带 HEAD 的真实 worktree,而不是空分支的占位对象。测试夹具同样先把临时沙箱解析成真实路径,再与 git 输出逐字比较。
 

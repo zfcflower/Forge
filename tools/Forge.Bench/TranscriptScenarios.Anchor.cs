@@ -213,7 +213,7 @@ internal static partial class TranscriptScenarios
 
         private static double? RowY(Probe probe, object row)
         {
-            // A row lives inside its round, so the list has no container for it: find the realized visual that is bound to it.
+            // A row lives inside a segment of its round, so the list has no container for it: find the realized visual bound to it.
             if (probe.List.ContainerFromItem(row) is { } container && container.TranslatePoint(default, probe.Scroller) is { } point)
             {
                 return point.Y;
@@ -224,14 +224,14 @@ internal static partial class TranscriptScenarios
         }
 
         /// <summary>
-        /// The index of the round that hosts <paramref name="row"/>, which is what the list scrolls by. A tool row lives
+        /// The index of the segment that hosts <paramref name="row"/>, which is what the list scrolls by. A tool row lives
         /// inside its round's group, so the group has to be opened to find it.
         /// </summary>
-        private static int RoundIndexOf(TranscriptViewModel transcript, object row)
+        private static int SegmentIndexOf(TranscriptViewModel transcript, object row)
         {
-            for (var i = 0; i < transcript.Rounds.Count; i++)
+            for (var i = 0; i < transcript.Segments.Count; i++)
             {
-                foreach (var candidate in transcript.Rounds[i].Rows)
+                foreach (var candidate in transcript.Segments[i].Rows)
                 {
                     if (ReferenceEquals(candidate, row)
                         || (candidate is TurnToolGroupViewModel group && group.Tools.Any(tool => ReferenceEquals(tool, row))))
@@ -272,8 +272,8 @@ internal static partial class TranscriptScenarios
                 .FirstOrDefault(button => button.IsEffectivelyVisible && match(button))
             ?? throw new InvalidOperationException($"no button for {row.GetType().Name} at y {RowY(probe, row)?.ToString("F0", CultureInfo.InvariantCulture) ?? "not realized"}");
 
-        private static double? RoundY(Probe probe, TranscriptRoundViewModel round) =>
-            probe.List.ContainerFromItem(round) is { } container ? ElementY(probe, container) : null;
+        private static double? SegmentY(Probe probe, TranscriptSegmentViewModel segment) =>
+            probe.List.ContainerFromItem(segment) is { } container ? ElementY(probe, container) : null;
 
         private static double? ButtonY(Probe probe, object row, Func<Button, bool> match) =>
             ButtonOf(probe, row, match) is { } button ? ElementY(probe, button) : null;
@@ -297,7 +297,7 @@ internal static partial class TranscriptScenarios
         /// <summary>Scrolls until <paramref name="row"/>'s top sits at <paramref name="y"/> on screen (clamped by the extent).</summary>
         private async Task PlaceAsync(Probe probe, object row, double y)
         {
-            probe.List.ScrollIntoView(RoundIndexOf(probe.Transcript, row));
+            probe.List.ScrollIntoView(SegmentIndexOf(probe.Transcript, row));
             await FramesAsync(2).ConfigureAwait(true);
             for (var attempt = 0; attempt < 4; attempt++)
             {
@@ -413,7 +413,7 @@ internal static partial class TranscriptScenarios
                     // the content anchor have to agree on where the row crossing the top edge is while rows above it grow.
                     var tool = Tool(transcript, 100, 0);
                     await PlaceAsync(probe, tool, 40).ConfigureAwait(true);
-                    var top = probe.Transcript.Rounds.IndexOf((TranscriptRoundViewModel)TopRow(probe));
+                    var top = probe.Transcript.Rounds.IndexOf(((TranscriptSegmentViewModel)TopRow(probe)).Round);
                     if (top + 1 >= transcript.Rounds.Count)
                     {
                         top--;
@@ -421,9 +421,9 @@ internal static partial class TranscriptScenarios
 
                     // The round that crosses the top edge grows above the anchor row; the round after it is what a reader
                     // below the growth must keep seeing where it was.
-                    var watched = transcript.Rounds[top + 1];
+                    var watched = transcript.Segments[transcript.Segments.IndexOfRound(top + 1)];
                     var extentBefore = probe.Scroller.Extent.Height;
-                    var report = await MeasureAsync(probe, "open 6 above", () => RoundY(probe, watched), () =>
+                    var report = await MeasureAsync(probe, "open 6 above", () => SegmentY(probe, watched), () =>
                     {
                         for (var i = 0; i < 6; i++)
                         {
