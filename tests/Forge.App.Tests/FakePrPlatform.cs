@@ -28,7 +28,17 @@ internal sealed class FakePrPlatform : IPrPlatform
 
     public Func<string?>? CurrentUser { get; set; }
 
+    /// <summary>Overrides <see cref="CreatePullRequestAsync"/>; null keeps the default: a call the test did not expect.</summary>
+    public Func<PrResult<PrReference>>? CreateAnswer { get; init; }
+
     public PullRequestInfo? PullRequest { get; init; }
+
+    /// <summary>
+    /// Overrides the pull request read: lets a test answer "no pull request for this branch" (which a null
+    /// <see cref="PullRequest"/> cannot express) and do something in between the callers' two reads. Null keeps the
+    /// default: the pull request set on <see cref="PullRequest"/>, or a call the test did not expect.
+    /// </summary>
+    public Func<Task<PrResult<PullRequestInfo>>>? ViewAnswer { get; init; }
 
     public IReadOnlyList<PrReviewThread>? Threads { get; init; }
 
@@ -45,13 +55,15 @@ internal sealed class FakePrPlatform : IPrPlatform
     public string? GetFileUrl(string remoteUrl, string commit, string path) => Answer<string?>(nameof(GetFileUrl), null);
 
     public Task<PrResult<PullRequestInfo>> ViewPullRequestAsync(string workingDirectory, string? selector = null, CancellationToken ct = default) =>
-        Task.FromResult(Answer<PrResult<PullRequestInfo>>(nameof(ViewPullRequestAsync), PullRequest is { } info ? () => PrResult.Ok<PullRequestInfo>(info) : null));
+        ViewAnswer is { } answer
+            ? AnswerAsync(nameof(ViewPullRequestAsync), answer())
+            : Task.FromResult(Answer<PrResult<PullRequestInfo>>(nameof(ViewPullRequestAsync), PullRequest is { } info ? () => PrResult.Ok<PullRequestInfo>(info) : null));
 
     public Task<PrResult<IReadOnlyList<PrReviewThread>>> GetReviewThreadsAsync(string workingDirectory, int number, CancellationToken ct = default) =>
         Task.FromResult(Answer<PrResult<IReadOnlyList<PrReviewThread>>>(nameof(GetReviewThreadsAsync), Threads is { } threads ? () => PrResult.Ok<IReadOnlyList<PrReviewThread>>(threads) : null));
 
     public Task<PrResult<PrReference>> CreatePullRequestAsync(string workingDirectory, string title, string body, string baseBranch, string headBranch, bool draft = false, CancellationToken ct = default) =>
-        Task.FromResult(Answer<PrResult<PrReference>>(nameof(CreatePullRequestAsync), null));
+        Task.FromResult(Answer(nameof(CreatePullRequestAsync), CreateAnswer));
 
     public Task<PrResult<PrReference>> EditPullRequestAsync(string workingDirectory, int number, string? title = null, string? body = null, CancellationToken ct = default) =>
         Task.FromResult(Answer<PrResult<PrReference>>(nameof(EditPullRequestAsync), null));
@@ -79,5 +91,15 @@ internal sealed class FakePrPlatform : IPrPlatform
         }
 
         return answer is null ? throw new NotSupportedException($"The test did not expect {member}.") : answer();
+    }
+
+    private Task<T> AnswerAsync<T>(string member, Task<T> answer)
+    {
+        lock (calls)
+        {
+            calls.Add(member);
+        }
+
+        return answer;
     }
 }

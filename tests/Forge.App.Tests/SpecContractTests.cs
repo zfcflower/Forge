@@ -204,7 +204,6 @@ public sealed class SpecContractTests
         ["forge-app"] = [2, 5, 11, 12],
         ["forge-core"] = [1, 3, 5, 6, 10, 11, 13],
         ["forge-io"] = [8, 10],
-        ["forge-workspace"] = [1, 2, 3, 5, 9, 10, 12],
     };
 
     /// <summary>The specs written past the line limit, with the ceiling each may not grow past.</summary>
