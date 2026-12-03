@@ -212,9 +212,12 @@ public sealed class AnthropicProvider : HttpChatProvider
         message.Headers.TryAddWithoutValidation("x-claude-code-session-id", SessionUuid(request.SessionId));
     }
 
-    /// <summary>A uuid shaped from a session id: the id itself when it already is one, else a name-based (v5) uuid.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5351:Do not use broken cryptographic algorithms",
-        Justification = "MD5 here derives a stable identifier (a name-based uuid shape for the session header), not a security primitive; changing the hash would change a live session's header mid-session.")]
+    /// <summary>
+    /// A uuid shaped from a session id: the id itself when it already is one, else a name-based uuid — SHA-256 over the id,
+    /// first 16 bytes, with the version and variant bits set. The hash is not a security primitive here (the value only
+    /// labels the session on the wire), but it is a cryptographic one anyway so nothing has to reason about that: MD5 was
+    /// used before 2026-12-03, and the value therefore changed once for ids that are not guids.
+    /// </summary>
     internal static string SessionUuid(string sessionId)
     {
         if (Guid.TryParse(sessionId, out var parsed))
@@ -222,10 +225,12 @@ public sealed class AnthropicProvider : HttpChatProvider
             return parsed.ToString("D");
         }
 
-        var hash = System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes(sessionId));
-        hash[6] = (byte)((hash[6] & 0x0F) | 0x30);
-        hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
-        return new Guid(hash).ToString("D");
+        Span<byte> hash = stackalloc byte[32];
+        System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sessionId), hash);
+        var uuid = hash[..16].ToArray();
+        uuid[6] = (byte)((uuid[6] & 0x0F) | 0x30);
+        uuid[8] = (byte)((uuid[8] & 0x3F) | 0x80);
+        return new Guid(uuid).ToString("D");
     }
 
     private static string OperatingSystemName() =>
