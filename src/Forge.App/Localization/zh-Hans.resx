@@ -5936,15 +5936,6 @@
   <data name="providers.cacheTtl.tooltip" feature="provider" xml:space="preserve">
     <value>提示词缓存的存活时间。一小时档写入按 2 倍输入价、五分钟档 1.25 倍，读取都是 0.1 倍且读一次就续命；“自动”在会话停顿超过 5 分钟后才升到一小时，那时短档本来已经过期，升档不多付一次写入</value>
   </data>
-  <data name="providers.usageLog.enabled" feature="provider" xml:space="preserve">
-    <value>记录用量日志</value>
-  </data>
-  <data name="providers.usageLog.hint" feature="provider" xml:space="preserve">
-    <value>开启后，每次模型请求都会追加一行到 {0} 下按天分文件的 JSONL：提供商、模型、声称的入口、缓存寿命、各类 token、账号额度读数与耗时；不记录提示词正文。默认关闭</value>
-  </data>
-  <data name="providers.usageLog.saveFailed" feature="provider" xml:space="preserve">
-    <value>无法写入 settings.json：{0}</value>
-  </data>
   <data name="providers.store.settingsMissing" feature="provider" xml:space="preserve">
     <value>找不到 settings.json</value>
   </data>

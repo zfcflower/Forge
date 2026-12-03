@@ -1,5 +1,3 @@
-using Forge.Abstractions;
-
 namespace Forge.Core.Providers;
 
 /// <summary>
@@ -32,12 +30,6 @@ public sealed record ProviderOptions
     /// the cache barely hits for the Claude models Copilot serves.
     /// </summary>
     public bool SendInteractionId { get; init; }
-
-    /// <summary>
-    /// Where every model request is recorded, when the user turned the usage log on. Null means recording is off, which is the default:
-    /// the log is for diagnosis and analysis, so the user opts in and it never runs behind their back.
-    /// </summary>
-    public IUsageRecorder? UsageRecorder { get; init; }
 
     /// <summary>
     /// The clock a provider reads when it turns a relative reset in a response header into an instant. Injectable so a caller

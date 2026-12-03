@@ -41,11 +41,7 @@ internal sealed class ProviderServices
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
         ArgumentNullException.ThrowIfNull(http);
         this.http = http;
-        // The usage log is optional by construction: the store always exists (the settings row drives it) and the recorder writes only
-        // while it is enabled, so flipping the switch takes effect on the next request without rebuilding the catalogue.
-        UsageLog = new LogSwitchSettingsStore(settingsPath, LogSections.Usage);
-        UsageRecorder = new JsonlUsageRecorder(Path.Combine(dataDirectory, "usage"), UsageLog, time);
-        Store = new ProviderStore(settingsPath, usageRecorder: UsageRecorder);
+        Store = new ProviderStore(settingsPath);
         Secrets = new ProviderSecretStore(dataDirectory);
         // Both caches live beside settings.json and are read on the pool: a cold start shows unknown prices until they
         // arrive instead of blocking the window on a JSON parse.
@@ -65,12 +61,6 @@ internal sealed class ProviderServices
     }
 
     public ProviderStore Store { get; }
-
-    /// <summary>The <c>usageLog</c> section, shared by the settings row (writes) and the recorder (reads).</summary>
-    public LogSwitchSettingsStore UsageLog { get; }
-
-    /// <summary>Where model requests are recorded while the log is on; always present, silent while it is off.</summary>
-    public JsonlUsageRecorder UsageRecorder { get; }
 
     public ProviderSecretStore Secrets { get; }
 
@@ -138,8 +128,8 @@ internal sealed class ProviderServices
         // Null means "the page did not touch the address"; the URL is only ever changed from the catalog row.
         var sourceUrl = modelCatalogSourceUrl ?? catalog.ModelCatalogSourceUrl;
         await Task.Run(() => Store.Save(frozen, defaultId, defaultContextWindow, sourceUrl), cancellationToken).ConfigureAwait(true);
-        // Re-read rather than rebuild from the arguments: the file also holds the wire claim and the usage-log switch, and a catalogue
-        // assembled from the save call alone would silently drop both until the next launch.
+        // Re-read rather than rebuild from the arguments: the file also holds the wire claim, and a catalogue assembled from the save
+        // call alone would silently drop it until the next launch.
         Memo.Invalidate();
         catalog = await Task.Run(() => Store.Load(Secrets, Credentials, Cache, ModelCatalog), cancellationToken).ConfigureAwait(true);
         Changed?.Invoke(this, EventArgs.Empty);

@@ -5908,15 +5908,6 @@ Try again once it is idle.</value>
   <data name="providers.cacheTtl.tooltip" feature="provider" xml:space="preserve">
     <value>How long a cached prefix survives. An hour costs 2× the input price to write against 1.25× for five minutes, while a read costs 0.1× either way and refreshes the entry. Auto moves to the hour only after a pause longer than five minutes, when the short entry has already expired, so promoting never pays for an extra write</value>
   </data>
-  <data name="providers.usageLog.enabled" feature="provider" xml:space="preserve">
-    <value>Record a usage log</value>
-  </data>
-  <data name="providers.usageLog.hint" feature="provider" xml:space="preserve">
-    <value>While on, every model request appends one JSONL line to a per-day file under {0}: provider, model, claimed entrypoint, cache lifetime, tokens by category, the account's meters and the latency. Prompt text is never recorded. Off by default</value>
-  </data>
-  <data name="providers.usageLog.saveFailed" feature="provider" xml:space="preserve">
-    <value>Could not write settings.json: {0}</value>
-  </data>
   <data name="providers.store.settingsMissing" feature="provider" xml:space="preserve">
     <value>settings.json was not found</value>
   </data>

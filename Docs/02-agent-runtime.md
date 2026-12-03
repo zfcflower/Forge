@@ -163,7 +163,7 @@
 - 元数据链：目录快照 → 提供商 `/models` 上报 → `settings.json` 的 `providers[].modelMeta`，逐字段合并，未知保持未知，绝不补 0。
 - composer 条带：`RC 98.5%` + 五段量规 + `62k/170k · 36%`（C / U · 百分比）；窗口未知时只写 C 的 token 数。量规三态：常态、C ≥ 触发线 − 10 个百分点为警告色、C ≥ 触发线为超限色。
 - 账号额度读数（`strip-quota`）：订阅窗口（5 小时 / 周）与 API 密钥的分钟级限流分两套标签；只在提供商确实报告时出现，倒计时 ≤90 秒用秒、≤5 秒写“即将”；颜色只跟服务端状态（`allowed_warning` 警告色、`rejected` 超限色）。
-- Anthropic 响应头 `anthropic-ratelimit-unified-{5h,7d}-*` 解析成订阅窗口；通用 `x-ratelimit-*` 解析成分钟级限流（不进用量日志的 `rateLimit` 节点）。
+- Anthropic 响应头 `anthropic-ratelimit-unified-{5h,7d}-*` 解析成订阅窗口；通用 `x-ratelimit-*` 解析成分钟级限流。
 - **Agent 会话的用量取每轮事件**：轮次指标直接取该轮 `AgentSubAgentFinished` 上的 `Usage`/`Elapsed`（事件本就带每 run 增量，底部子 Agent 区已在用），不要复用只读根实例的 `ReadRootCounters`（那会让子会话那一轮把根的 token 再记一遍）。需要在一轮之外显示实时读数时再按实例取数。
 
 ## 2.11 按提供商限速与额度恢复

@@ -588,7 +588,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
         // The streaming-time measurement every MessageCompleted must carry: first output increment to stream end, the
         // denominator of a turn's output rate. A pair of clock timestamps rather than a Stopwatch instance, so the
-        // read loop stays allocation-free (the same shape UsageAttempt uses). The clock starts at the first output
+        // read loop stays allocation-free. The clock starts at the first output
         // increment - a content or reasoning delta, a tool-call announcement or a tool-argument delta; a chunk that
         // carries only usage is bookkeeping, not output, so a call that streamed nothing measures zero. It stops
         // wherever the loop ends; an attempt interrupted before its completion carries no MessageCompleted at all, so

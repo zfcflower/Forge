@@ -21,22 +21,17 @@ internal sealed class ProviderStore
 {
     private readonly string settingsPath;
     private readonly Func<string?> claudeVersion;
-    private readonly IUsageRecorder? usageRecorder;
 
     /// <param name="claudeVersion">
     /// What version to claim when the section is first written. Defaults to asking the locally installed CLI, so the claim names a
     /// build the user actually has; a machine without the CLI falls back to the shipped default. Injectable so the
     /// section's shape can be exercised without a 300 MB program on the machine.
     /// </param>
-    /// <param name="usageRecorder">
-    /// Where model requests are recorded once the user turns the usage log on; null in a build without the composition root.
-    /// </param>
-    public ProviderStore(string settingsPath, Func<string?>? claudeVersion = null, IUsageRecorder? usageRecorder = null)
+    public ProviderStore(string settingsPath, Func<string?>? claudeVersion = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         this.settingsPath = settingsPath;
         this.claudeVersion = claudeVersion ?? DefaultClaudeVersion;
-        this.usageRecorder = usageRecorder;
     }
 
     private static string? DefaultClaudeVersion() => ClaudeCliProbe.ReadVersion(ClaudeCliProbe.Locate());
@@ -48,7 +43,7 @@ internal sealed class ProviderStore
     /// claim's default — an absent <c>claudeWire</c> section means "claim", so a missing file must not read as "off".
     /// </summary>
     private ProviderCatalogOptions EmptyOptions(ModelCatalogStore? modelCatalog) =>
-        new(ModelCatalog: modelCatalog, Wire: ClaudeWireSettings.Resolve(null), UsageRecorder: usageRecorder);
+        new(ModelCatalog: modelCatalog, Wire: ClaudeWireSettings.Resolve(null));
 
     /// <summary>
     /// Loads the connected providers. Never throws for file problems: the returned catalogue carries the sentence that says
@@ -90,8 +85,7 @@ internal sealed class ProviderStore
             ContextWindowDefault.FromJson(document.ModelCatalog?.DefaultContextWindow),
             document.ModelCatalog?.SourceUrl,
             modelCatalog,
-            Wire: ClaudeWireSettings.Resolve(document.ClaudeWire),
-            UsageRecorder: usageRecorder);
+            Wire: ClaudeWireSettings.Resolve(document.ClaudeWire));
 
         var entries = document.Providers?.Items;
         if (entries is null or { Count: 0 })

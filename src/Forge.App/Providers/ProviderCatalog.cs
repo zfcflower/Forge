@@ -233,7 +233,6 @@ internal sealed class ConnectedProvider
     private readonly ModelCatalogStore? modelCatalog;
     private readonly ModelMetadataMemo? memo;
     private readonly ClaudeWire? wire;
-    private readonly IUsageRecorder? usageRecorder;
 
     public ConnectedProvider(
         ProviderDefinition definition,
@@ -242,8 +241,7 @@ internal sealed class ConnectedProvider
         ProviderCredentials credentials,
         ModelCatalogStore? modelCatalog = null,
         ModelMetadataMemo? memo = null,
-        ClaudeWire? wire = null,
-        IUsageRecorder? usageRecorder = null)
+        ClaudeWire? wire = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         Definition = definition;
@@ -253,7 +251,6 @@ internal sealed class ConnectedProvider
         this.modelCatalog = modelCatalog;
         this.memo = memo;
         this.wire = wire;
-        this.usageRecorder = usageRecorder;
     }
 
     public ProviderDefinition Definition { get; }
@@ -476,7 +473,6 @@ internal sealed class ConnectedProvider
             ?? Definition.Protocol is ProviderProtocol.OpenAiCompatible or ProviderProtocol.OpenAiResponses,
         SendConversationCacheHeader = Definition.Preset.CacheWiring is ProviderCacheWiring.XAi,
         SendInteractionId = Definition.Preset.CacheWiring is ProviderCacheWiring.Copilot,
-        UsageRecorder = usageRecorder,
     };
 
     /// <summary>
@@ -563,8 +559,7 @@ internal sealed record ProviderCatalogOptions(
     string? ModelCatalogSourceUrl = null,
     ModelCatalogStore? ModelCatalog = null,
     ModelMetadataMemo? Memo = null,
-    ClaudeWire? Wire = null,
-    IUsageRecorder? UsageRecorder = null);
+    ClaudeWire? Wire = null);
 
 /// <summary>
 /// Every connected provider plus the default one. Immutable: editing the list produces a new catalogue, which the
@@ -676,8 +671,7 @@ internal sealed class ProviderCatalog
                 sharedCredentials,
                 options?.ModelCatalog,
                 options?.Memo,
-                options?.Wire,
-                options?.UsageRecorder));
+                options?.Wire));
         }
 
         var defaultProvider = providers.FirstOrDefault(provider =>

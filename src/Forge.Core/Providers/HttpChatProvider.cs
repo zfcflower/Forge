@@ -114,7 +114,6 @@ public abstract class HttpChatProvider : IChatProvider
 
         var body = BuildBody(request);
         var degrades = 0;
-        UsageAttempt? attempt = null;
         HttpResponseMessage response;
         for (var attemptNumber = 1; ; attemptNumber++)
         {
@@ -124,22 +123,18 @@ public abstract class HttpChatProvider : IChatProvider
             // type and every call below are compiled out, so a shipped binary has no capture call to skip.
             using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
 #endif
-            attempt = new UsageAttempt(
-                Config.Id, request, Config.Wire?.Entrypoint, degrades > 0, Options.UsageRecorder);
             try
             {
                 response = await SendAsync(message, ct).ConfigureAwait(false);
 #if DEBUG
                 wire?.Response(response);
 #endif
-                attempt.Observe(response);
                 break;
             }
             catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
             {
                 // The server refused part of the shape rather than the request: drop it and send once more, then remember for the
-                // rest of the process that this provider does not accept it. The refused attempt is recorded like any other.
-                attempt.Failed(failure);
+                // rest of the process that this provider does not accept it.
 #if DEBUG
                 wire?.Failed(failure);
 #endif
@@ -147,22 +142,13 @@ public abstract class HttpChatProvider : IChatProvider
                 Degrade();
                 body = BuildBody(request);
             }
-            catch (ProviderException failure)
-            {
-                attempt.Failed(failure);
 #if DEBUG
-                wire?.Failed(failure);
-#endif
-                throw;
-            }
             catch (Exception exception)
             {
-                attempt.Failed(exception);
-#if DEBUG
                 wire?.Failed(exception);
-#endif
                 throw;
             }
+#endif
         }
 
         using var lease = response;
@@ -170,28 +156,14 @@ public abstract class HttpChatProvider : IChatProvider
         var notice = degrades > 0 ? DegradationNotice : null;
         var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var idle = new IdleTimeoutStream(stream, _idleTimeout);
-        var settled = attempt;
         await using (idle.ConfigureAwait(false))
         {
             var reader = new SseReader(idle);
-            try
+            await foreach (var evt in ParseAsync(reader, ct).WithCancellation(ct).ConfigureAwait(false))
             {
-                await foreach (var evt in ParseAsync(reader, ct).WithCancellation(ct).ConfigureAwait(false))
-                {
-                    if (evt is MessageCompleted done)
-                    {
-                        settled?.Completed(done.Usage);
-                    }
-
-                    yield return evt is MessageCompleted completed && (rateLimit is not null || notice is not null)
-                        ? completed with { RateLimit = rateLimit ?? completed.RateLimit, Notice = notice }
-                        : evt;
-                }
-            }
-            finally
-            {
-                // One record per attempt, written when the stream ends however it ends — a cancelled turn included.
-                settled?.Close();
+                yield return evt is MessageCompleted completed && (rateLimit is not null || notice is not null)
+                    ? completed with { RateLimit = rateLimit ?? completed.RateLimit, Notice = notice }
+                    : evt;
             }
         }
     }

@@ -332,7 +332,7 @@ internal static class TurnMetricsRowFactory
 /// formats anything for the sake of its own metrics.
 /// <para><b>Contract.</b> <see cref="Record"/> never throws and never awaits; a database without the <c>turn_metrics</c> table,
 /// a full queue and a failing write all end the same way — the row is dropped (a warning once, then silently). The turn is
-/// never the thing that pays for its metrics (the same best-effort contract as <c>IUsageRecorder</c>). The writer finishes
+/// never the thing that pays for its metrics. The writer finishes
 /// the queued rows within a two-second budget on <see cref="DisposeAsync"/> and abandons the rest, so closing the app never
 /// waits on metrics either.</para>
 /// <para><b>Cost of one <see cref="Record"/>.</b> A null/existence check on a cached flag, then
