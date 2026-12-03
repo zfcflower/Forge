@@ -63,14 +63,18 @@ internal sealed class RunBudget : IDisposable
     /// <summary>The budget the caller asked for, for the timeout message.</summary>
     internal TimeSpan Duration => budget;
 
-    /// <summary>How much waiting this run has spent its forgiveness on so far.</summary>
+    /// <summary>
+    /// How much waiting this run has spent its forgiveness on so far, the wait in progress included: the deadline can fire
+    /// inside a wait, and the timeout message has to say how much of the run was waiting rather than only the waits that had
+    /// already ended.
+    /// </summary>
     internal TimeSpan Waited
     {
         get
         {
             lock (gate)
             {
-                return forgiven;
+                return clockStopped ? forgiven + time.GetElapsedTime(waitStarted) : forgiven;
             }
         }
     }

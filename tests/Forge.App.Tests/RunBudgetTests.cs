@@ -63,6 +63,28 @@ public sealed class RunBudgetTests
     /// A clock no time passes on unless the test moves it, and timers that fire when it does — the budget's whole
     /// contract is about elapsed time, and a real clock would make these cases measure the machine instead.
     /// </summary>
+    [Fact]
+    public void A_wait_in_progress_counts_toward_the_report()
+    {
+        // The deadline can fire inside a wait (the forgiveness runs out mid-card). The timeout message still has to say how
+        // much of the run was waiting, so what a wait in progress has cost counts before it ends.
+        var clock = new Scheduler();
+        using var budget = new RunBudget(TimeSpan.FromSeconds(30), CancellationToken.None, TimeSpan.FromMinutes(10), clock);
+
+        Assert.Equal(TimeSpan.Zero, budget.Waited);
+
+        budget.Pause();
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(TimeSpan.FromMinutes(2), budget.Waited);
+
+        budget.Resume();
+        Assert.Equal(TimeSpan.FromMinutes(2), budget.Waited);
+
+        budget.Pause();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(TimeSpan.FromMinutes(3), budget.Waited);
+    }
+
     private sealed class Scheduler : TimeProvider
     {
         private readonly List<ArmedTimer> timers = [];

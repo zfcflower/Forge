@@ -143,11 +143,12 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
     }
 
     /// <summary>The <c>ask_user</c> handler of one session; its cards share the approval queue and its notifications.</summary>
-    public SessionQuestionHandler CreateQuestionHandler(SessionInfo session, IAgentSessionScope? childSessions = null)
+    public SessionQuestionHandler CreateQuestionHandler(
+        SessionInfo session, IAgentSessionScope? childSessions = null, Func<bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         Sessions.Register(session.Id, session.Title);
-        return new SessionQuestionHandler(Queue, session, Notifications, childSessions);
+        return new SessionQuestionHandler(Queue, session, Notifications, childSessions, isUnattended);
     }
 
     /// <summary>

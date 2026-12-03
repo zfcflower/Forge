@@ -743,7 +743,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.TitleNamed -= OnTitleNamed;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
         runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
-        runtime.UnattendedTurn = null;
+        // UnattendedTurn is deliberately left in place: a turn outlives the tab that closed on it, and the rest of that
+        // automation turn must keep refusing cards. The next tab to attach replaces the delegate with its own.
     }
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>

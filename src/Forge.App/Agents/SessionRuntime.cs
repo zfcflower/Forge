@@ -2225,7 +2225,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         approvalHandler?.Dispose();
         approvalHandler = handler;
         questionHandler?.Dispose();
-        questionHandler = services.Approvals?.CreateQuestionHandler(Session, this);
+        questionHandler = services.Approvals?.CreateQuestionHandler(Session, this, () => UnattendedTurn?.Invoke() == true);
 
         // One snapshot per build: the system slot, the agent kinds and the compaction prompt stay fixed for this host.
         var templates = services.PromptTemplates?.Resolve(Session.WorkspacePath)
