@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
+using Forge.App.Views;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -60,7 +61,9 @@ public sealed class SessionReplyBubbleTests
     {
         var receipt = new SessionReplyViewModel(Receipt(), DateTimeOffset.UnixEpoch);
         var content = new ContentControl { Content = receipt };
-        var window = new Window { Width = 720, Height = 360, Content = content };
+        // The receipt's template lives in SessionView's own data templates, so it renders where a receipt renders: inside one.
+        var view = new SessionView { Content = content };
+        var window = new Window { Width = 720, Height = 360, Content = view };
         window.Show();
         SharedUi.Settle(window);
 

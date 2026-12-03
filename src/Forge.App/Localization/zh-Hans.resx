@@ -7282,6 +7282,9 @@
   <data name="session.mentions.row" feature="session" xml:space="preserve">
     <value>已投递给「{0}」#{1} · {2}</value>
   </data>
+  <data name="session.reply.caption" feature="session" xml:space="preserve">
+    <value>{0} · 回复 #{1} · {2}</value>
+  </data>
   <data name="turn.user.round" feature="session" xml:space="preserve">
     <value>第 {0} 轮</value>
   </data>

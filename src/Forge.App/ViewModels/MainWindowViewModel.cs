@@ -1215,7 +1215,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             openInspector: OpenInspector,
             openSession: () => ActivateSessionTab(info.Id),
             sessionMentions: () => created is null ? [] : SessionMentionTargetsFor(created),
-            sessionReceipt: DeliverReceipt,
             sessionComposer: composerSelections,
             saveAsInstruction: OpenPromptFromMessage)
         {
@@ -3388,7 +3387,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private Review.ReviewServices CreateReviewServices() =>
         reviewServices ??= new(
             reviews,
-            (sessionId, text, withdrawn) => sessions.TryGetValue(sessionId, out var target) && target.TryQueueReview(text, withdrawn),
+            (sessionId, text, withdrawn) => sessions.TryGetValue(sessionId, out var target) && target.TryQueueMessage(text, withdrawn),
             () => _ = RefreshReviewsAsync());
 
     private async Task RefreshReviewsAsync()

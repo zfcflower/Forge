@@ -413,8 +413,8 @@ internal sealed partial class SessionWorkspaceViewModel
         Interlocked.Exchange(ref agentRunEnded, null);
         Interlocked.Exchange(ref agentTurnCompleted, 0);
         turnToolCalls = 0;
-        var userRow = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
-        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, text, userRow);
+        var task = Transcript.AddTask(text, turnStartedAt, prompt.Attachments);
+        mentionDelivery = task is UserMessageViewModel userRow ? MentionDelivery.Begin(prompt.Mentions, text, userRow) : null;
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
 
@@ -483,7 +483,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 // The child's own turn number, the one its checkpoint and metrics row are keyed by; the ledger row keys by
                 // the same one, set here before the run so the loop never has to guess.
                 child.TurnSequence = turnNo;
-                await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note).ConfigureAwait(true);
+                await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note, SessionReplyViewModel.IsReply(text)).ConfigureAwait(true);
             }
         }
         catch (OperationCanceledException)

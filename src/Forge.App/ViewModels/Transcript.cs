@@ -1547,7 +1547,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// lines the receipt carries - header, change line, report - instead of a plain notice, so a reply that arrived while the
     /// session was idle reads as a message and not as a system note. It opens a round of its own; it never starts a turn.
     /// </summary>
-    public void AddSessionReply(string text, DateTimeOffset at)
+    public SessionReplyViewModel AddSessionReply(string text, DateTimeOffset at)
     {
         var reply = new SessionReplyViewModel(text, at);
         items.Add(reply);
@@ -1555,7 +1555,16 @@ internal sealed class TranscriptViewModel : ObservableObject
         host.RowList.Add(reply);
         rounds.Add(host);
         OnPropertyChanged(nameof(IsEmpty));
+        return reply;
     }
+
+    /// <summary>
+    /// The message one turn answers, drawn as the row it reads as: a receipt that came from another session is that receipt
+    /// (the text the turn was given is the receipt itself), anything else is the person's own bubble. The stored text is the
+    /// same either way, so a replay picks the same row again.
+    /// </summary>
+    internal TranscriptItemViewModel AddTask(string text, DateTimeOffset at, IReadOnlyList<ContentBlock>? attachments = null) =>
+        SessionReplyViewModel.IsReply(text) ? AddSessionReply(text, at) : AddUserMessage(text, at, attachments);
 
     public void AddNotice(LocText text, bool isError = false, TimelineNodeKind kind = TimelineNodeKind.Notice)
     {

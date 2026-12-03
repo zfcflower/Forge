@@ -333,7 +333,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Action? openSession = null,
         AgentSessionLaunch? agentSession = null,
         Func<IReadOnlyList<SessionMentionTarget>>? sessionMentions = null,
-        Action<string, string>? sessionReceipt = null,
         SessionComposerStore? sessionComposer = null,
         Action<string>? saveAsInstruction = null)
     {
@@ -467,7 +466,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         SetSessionMentionSource(sessionMentions);
         // The shell's receipt path (forge-core "reply receipt"): a receipt that arrives at a turn boundary it never reached is
         // stored and drawn through the very path a delivered one takes, never drawn alone.
-        receiptSink = sessionReceipt;
     }
 
     public SessionInfo Info { get; private set; }
@@ -2004,7 +2002,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    public bool TryQueueReview(string text, Action? withdrawn = null)
+    /// <summary>
+    /// Queues one prepared message - the checks panel's fix request, a receipt that arrived while this tab was busy - and
+    /// starts it when the tab is idle. Returns false for a session that may not take messages any more.
+    /// </summary>
+    public bool TryQueueMessage(string text, Action? withdrawn = null)
     {
         if (disposed || string.IsNullOrWhiteSpace(text))
         {
@@ -2351,7 +2353,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             // The undelivered interjections are the root instance's inbox, so only the root's own tab may take them: an agent
             // session's run has its own leftovers, and they are routed by TakeUndeliveredInterjections. A child tab that took
-            // them would draw the root's receipts in its own transcript and lose them to the session they belong to.
+            // them would send the root's words from the wrong session.
             IReadOnlyList<Interjection> undelivered = agentSession is null
                 ? runtime?.TakeUndeliveredInterjections() ?? []
                 : [];
@@ -2363,15 +2365,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             for (var i = undelivered.Count - 1; i >= 0; i--)
             {
                 var leftover = undelivered[i];
-                if (SessionReplyViewModel.IsReply(leftover.Text))
-                {
-                    // A receipt the running turn did not reach its boundary for: it goes through the shell's idle path
-                    // (written to the history, then drawn) and never becomes the next queued turn - that is the unattended
-                    // A->B->A loop. Drawing it alone would lose it to the next turn's context and to a restart.
-                    DeliverSessionReply(leftover.Text);
-                    continue;
-                }
-
                 queued.Insert(
                     0,
                     new QueuedMessageViewModel(
@@ -2508,8 +2501,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
         Instruments.RefreshCounters();
-        var userRow = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
-        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, text, userRow);
+        var task = Transcript.AddTask(text, turnStartedAt, prompt.Attachments);
+        mentionDelivery = task is UserMessageViewModel userRow ? MentionDelivery.Begin(prompt.Mentions, text, userRow) : null;
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
 
@@ -2563,7 +2556,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     turnSequence: turnNo,
                     // The mention directive, this turn only: the model delivers the user's words to the sessions they
                     // pointed at and then stops, instead of answering for them.
-                    turnNote: mentionDelivery?.Note)
+                    turnNote: mentionDelivery?.Note,
+                    // A receipt is a task, but the session that answers one must not deliver back.
+                    receiptTurn: SessionReplyViewModel.IsReply(text))
                 .ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -3345,14 +3340,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             queued.Remove(chip);
             OnQueueChanged();
-        }
-
-        if (SessionReplyViewModel.IsReply(interjected.Text))
-        {
-            // A session reply that reached this turn at its tool-batch boundary: the model reads it as a user message (the
-            // loop persisted it), and the transcript shows it as the card it is rather than as a plain interjected notice.
-            ShowSessionReply(interjected.Text, unseen: false);
-            return;
         }
 
         // Marked as the user's own words: the note reads at body size in the primary colour, not as a muted caption.

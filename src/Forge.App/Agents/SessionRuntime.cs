@@ -1304,26 +1304,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         SessionMessaging?.Authorizations.RevokeRoot(SessionId) ?? 0;
 
     /// <summary>
-    /// Hands one receipt to the running turn of <paramref name="sessionId"/> - the root's or a user-driven child's - so the
-    /// loop delivers it at the next tool-batch boundary (forge-core "reply receipt"). False when no turn of that session runs, in
-    /// which case the receipt goes to the transcript instead (never into a new turn).
-    /// </summary>
-    internal bool TryInterjectSessionMessage(string sessionId, string text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return false;
-        }
-
-        if (string.Equals(sessionId, SessionId, StringComparison.Ordinal))
-        {
-            return TryInterject(text) is not null;
-        }
-
-        return TryInterjectChild(sessionId, text, []) is not null;
-    }
-
-    /// <summary>
     /// Adds one message to a session's history without running a turn (a receipt that arrived while it was idle). The
     /// caller checked that no turn of that session is running.
     /// </summary>

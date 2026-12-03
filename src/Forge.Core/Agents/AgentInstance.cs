@@ -58,6 +58,13 @@ public sealed class AgentInstance
     /// </summary>
     public string? TurnNote { get; set; }
 
+    /// <summary>
+    /// True for the one turn a receipt opened. A receipt is a task like any other, but the session that answers it must not
+    /// deliver again: A delivers, B answers, A's receipt turn delivers, and nobody is watching the loop. The delivery tool is
+    /// simply not part of this turn's surface. Turn-scoped like <see cref="TurnNote"/>; the loop clears it when the turn ends.
+    /// </summary>
+    public bool ReceiptTurn { get; set; }
+
     internal void NoteCacheTtl(string ttl) => cacheTtlInUse = ttl;
 
     internal AgentInstance(

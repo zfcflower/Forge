@@ -32,7 +32,6 @@ internal sealed partial class SessionWorkspaceViewModel
     /// then draws the card, which is what a receipt delivered at a turn's tool-batch boundary gets. Null on a standalone view,
     /// which then draws the card alone.
     /// </summary>
-    private Action<string, string>? receiptSink;
 
     /// <summary>The grants this session holds, shown above the input as one revocable mark each.</summary>
     public ObservableCollection<SessionAuthorizationMarkViewModel> SessionAuthorizations { get; } = [];
@@ -207,73 +206,13 @@ internal sealed partial class SessionWorkspaceViewModel
         return builder.ToString();
     }
 
-    /// <summary>
-    /// Hands one receipt to this tab's running turn, so the loop delivers it at the next tool-batch boundary of the very turn
-    /// that is running (<see cref="AgentInstance.Interject(string)"/>). False when no turn runs here.
-    /// </summary>
-    internal bool TryInterjectSessionMessage(string text)
-    {
-        if (disposed || isReadOnlyView || runtime is null || !IsRunning || !SessionReplyViewModel.IsReply(text))
-        {
-            return false;
-        }
-
-        return runtime.TryInterjectSessionMessage(agentSession is null ? SessionInfoId : agentChildSessionId ?? SessionInfoId, text);
-    }
-
     /// <summary>The session id of this tab's own row; a draft agent session has none, so its receipts wait in the store path.</summary>
     private string SessionInfoId => Info.Id;
 
     /// <summary>
-    /// Shows one receipt in this tab's transcript. <paramref name="unseen"/> marks the tab and its tree row as unread (the user
-    /// is looking at another tab), which is the same mark an ended agent-session turn raises.
-    /// </summary>
-    internal void ShowSessionReply(string text, bool unseen)
-    {
-        if (disposed)
-        {
-            return;
-        }
-
-        Transcript.AddSessionReply(text, DateTimeOffset.Now);
-        if (unseen && !HasAgentUnread)
-        {
-            HasAgentUnread = true;
-            AgentTreeChanged?.Invoke();
-        }
-    }
-
-    /// <summary>
-    /// Puts one receipt the running turn never reached its boundary for in front of everybody who has to see it: the shell's
-    /// path writes it into the session's history (the next turn's context has it, and a restart replays it as the card) and then
-    /// draws it. <see cref="ShowSessionReply"/> alone only drew it, so the reply stopped at the screen: the next turn answered
-    /// as if it never came, and a restart took the card away. This tab is idle whenever the caller runs (a turn that took its
-    /// receipt at a boundary never leaves one behind), so the shell's append branch is the one that fires.
-    /// </summary>
-    private void DeliverSessionReply(string text)
-    {
-        if (disposed || string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-
-        // A draft agent session has no row yet, so there is no id a receipt could be stored under; its leftovers wait until
-        // the session it belongs to exists.
-        var initiator = agentSession is null ? Info.Id : agentChildSessionId;
-        if (receiptSink is { } deliver && initiator is { Length: > 0 })
-        {
-            deliver(initiator, text);
-            return;
-        }
-
-        ShowSessionReply(text, unseen: true);
-    }
-
-    /// <summary>
-    /// Interjections of a finished agent-session turn that the loop never delivered. A receipt among them is not sent as a new
-    /// turn (that is the unattended loop the feature forbids): it goes through the shell's path like the root's leftovers
-    /// (<see cref="DeliverSessionReply"/>). Everything else is a message the user typed at this tab, so it goes back to the
-    /// front of the queue, oldest first - the same result the root's leftovers get, and the next turn sends it. The root
+    /// Interjections of a finished agent-session turn that the loop never delivered: messages the user typed at this tab, so
+    /// they go back to the front of the queue, oldest first - the same result the root's leftovers get, and the next turn
+    /// sends them. A receipt never lands here: it is queued as a task of its own when it arrives. The root
     /// instance's own inbox is never read here - it belongs to the root's tab.
     /// </summary>
     internal void TakeUndeliveredInterjections()
@@ -295,12 +234,6 @@ internal sealed partial class SessionWorkspaceViewModel
         for (var index = leftovers.Count - 1; index >= 0; index--)
         {
             var leftover = leftovers[index];
-            if (SessionReplyViewModel.IsReply(leftover.Text))
-            {
-                DeliverSessionReply(leftover.Text);
-                continue;
-            }
-
             // The chip that stood for it is replaced by the queued one below, here rather than in ScheduleNext: a turn end is
             // the moment the strip is read, and it must never show the same message twice.
             if (queued.FirstOrDefault(chip => ReferenceEquals(chip.Interjection, leftover)) is { } pending)

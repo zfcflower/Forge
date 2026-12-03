@@ -355,7 +355,6 @@ internal sealed partial class MainWindowViewModel
             openSession: () => ActivateAgentSessionTab(info.Id),
             agentSession: new AgentSessionLaunch(root, ordinal, isDraft, kind, kindFallbackFrom),
             sessionMentions: () => created is null ? [] : SessionMentionTargetsFor(created),
-            sessionReceipt: DeliverReceipt,
             // An agent session is a session like any other: its chip comes back where the user left it, and a pick made there
             // is remembered even when no turn follows it.
             sessionComposer: composerSelections,
