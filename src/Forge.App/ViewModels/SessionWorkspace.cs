@@ -482,9 +482,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Raised on the UI thread when <see cref="PromptsStale"/> may have changed.</summary>
     internal event Action? PromptsStaleChanged;
 
-    /// <summary>The grant table moved (a pick applied when the host was built, or a revoke): re-read the input area's marks.</summary>
-    private void OnSessionGrantsChanged() => Forge.App.Approval.UiThreadDispatcher.Instance.Post(RefreshSessionAuthorizations);
-
     private void OnRuntimePromptsStaleChanged() => Forge.App.Approval.UiThreadDispatcher.Instance.Post(() =>
     {
         if (disposed)
@@ -597,7 +594,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// one strip (they share the composer card's top edge), so a collapsed one hides them all - and, with nothing to show, the
     /// strip is not measured at all, whose negative top margin would otherwise pull the input up by 8px.
     /// </summary>
-    public bool HasComposerStrip => SessionAuthorizations.Count > 0 || queued.Count > 0;
+    public bool HasComposerStrip => queued.Count > 0;
 
     /// <summary>True after Stop while messages wait: the queue resumes with the next send.</summary>
     public bool QueuePaused => queuePaused && queued.Count > 0 && !isRunning;
@@ -730,8 +727,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // popup this lands in are all UI-owned collections.
         runtime.TitleNamed += OnTitleNamed;
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
-        // The host can be built (and its grants written) after this tab was opened: the marks follow the table.
-        runtime.SessionGrantsChanged += OnSessionGrantsChanged;
     }
 
     /// <summary>Withdraws everything <see cref="AttachRuntime"/> installed; a no-op on a runtime this view is not hooked to.</summary>
@@ -745,7 +740,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.ClearDynamicContext(this);
         runtime.TitleNamed -= OnTitleNamed;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
-        runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
     }
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>
@@ -1257,10 +1251,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // refreshed the whole tree.
             SubAgentsChanged?.Invoke();
 
-            // The grants live in the host's memory, so a reopened tab of the same root reads back the marks it had; a tab
-            // whose host was never built shows none, which is exactly what a restart means for this table.
-            RefreshSessionAuthorizations();
-            OnPropertyChanged(nameof(HasSessionAuthorizations));
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException)
         {
@@ -1754,10 +1744,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         var text = draft.Trim();
         Draft = string.Empty;
-        // The session mentions the user picked travel with the message (queue, interjection and redirect alike) and are the
-        // whole authorization for it: a mention taken here is a grant, one the user deleted from the text is not.
+        // The session mentions the user picked travel with the message (queue, interjection and redirect alike) and become the
+        // turn's delivery note: a mention taken here counts, one the user deleted from the text does not.
         var mentions = Composer.TakeMentions(text);
-        AuthorizeMentions(mentions);
         return new ComposerPrompt(Composer.ExpandCommand(text), Composer.TakeAttachments(), Composer.TakeOrchestration())
         {
             Mentions = mentions,
@@ -1899,7 +1888,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         queuePaused = false;
-        await RunTurnAsync(prompt).ConfigureAwait(true);
+        // The user's own send: the delivery stop token has nothing to do with this turn, so nothing is forwarded.
+        await RunTurnAsync(prompt, CancellationToken.None).ConfigureAwait(true);
     }
 
     // --- compaction (feature B) ---
@@ -2006,14 +1996,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// Queues one prepared message - the checks panel's fix request, a receipt that arrived while this tab was busy - and
     /// starts it when the tab is idle. Returns false for a session that may not take messages any more.
     /// </summary>
-    public bool TryQueueMessage(string text, Action? withdrawn = null)
+    public bool TryQueueMessage(string text, Action? withdrawn = null, bool receipt = false)
     {
-        if (disposed || string.IsNullOrWhiteSpace(text))
+        // A tab that can no longer run a turn (closed, read-only, taken over) must say so: the caller's fallback is the store,
+        // where the message waits for the next resume instead of sitting in a queue nothing will ever drain.
+        if (disposed || isReadOnlyView || runtime is null || string.IsNullOrWhiteSpace(text))
         {
             return false;
         }
 
-        var message = new QueuedMessageViewModel(text.Trim(), isInterjection: false, WithdrawQueued, workspace: WorkDir);
+        var message = new QueuedMessageViewModel(text.Trim(), isInterjection: false, WithdrawQueued, workspace: WorkDir)
+        {
+            Receipt = receipt,
+        };
         if (withdrawn is not null)
         {
             reviewWithdrawn.Add(message, withdrawn);
@@ -2082,8 +2077,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>
     /// Runs <paramref name="text"/> as a turn on behalf of an automation; the caller checked <see cref="IsAutomationIdle"/>.
     /// A rejected turn never lands in the user's draft or queue: it is reported as withdrawn instead.
+    /// <para><paramref name="stop"/> is an outer stop this turn shares (a delivered turn's own token): cancelling it cancels the
+    /// turn exactly like the tab's stop button does.</para>
     /// </summary>
-    public async Task<MailboxResult> RunAutomationTurnAsync(string text, LocText origin, AgentDefinition? agent)
+    public Task<MailboxResult> RunAutomationTurnAsync(string text, LocText origin, AgentDefinition? agent) =>
+        RunAutomationTurnCoreAsync(text, origin, agent, CancellationToken.None);
+
+    /// <summary>The turn itself, with the outer stop a delivered turn brings (the interface member passes none).</summary>
+    private async Task<MailboxResult> RunAutomationTurnCoreAsync(
+        string text,
+        LocText origin,
+        AgentDefinition? agent,
+        CancellationToken stop)
     {
         if (!IsAutomationIdle)
         {
@@ -2111,7 +2116,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         try
         {
-            await RunTurnAsync(ComposerPrompt.FromText(text)).ConfigureAwait(true);
+            await RunTurnAsync(ComposerPrompt.FromText(text), stop).ConfigureAwait(true);
         }
         finally
         {
@@ -2448,7 +2453,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    private async Task RunTurnAsync(ComposerPrompt prompt)
+    private async Task RunTurnAsync(ComposerPrompt prompt, CancellationToken stop = default)
     {
         // Any turn starting is the end of an automatic continue's reason to exist — a queued message, a redirect, a review
         // request that queues one, the user's own send (which also cancels earlier, before the composer is read). Doing it
@@ -2462,7 +2467,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (agentSession is not null)
         {
-            await RunAgentSessionTurnAsync(prompt).ConfigureAwait(true);
+            await RunAgentSessionTurnAsync(prompt, stop).ConfigureAwait(true);
             return;
         }
 
@@ -2519,7 +2524,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         turnNumber = card.Round;
         IsRunning = true;
 
-        turn = new CancellationTokenSource();
+        turn = stop.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(stop) : new CancellationTokenSource();
         var token = turn.Token;
         LocText? error = null;
         var turnNo = turnNumber;
@@ -2550,15 +2555,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     prompt.Attachments,
                     OnAgentEvent,
                     token,
-                    deriveTitle: !automationTurn,
+                    // A receipt never names the session: its first line is the other session's answer, not this one's task.
+                    deriveTitle: !automationTurn && !prompt.Receipt,
                     // The number this turn already owns - its checkpoint and metrics row are keyed by it, and the ledger
                     // row keys by the same one.
                     turnSequence: turnNo,
                     // The mention directive, this turn only: the model delivers the user's words to the sessions they
                     // pointed at and then stops, instead of answering for them.
                     turnNote: mentionDelivery?.Note,
-                    // A receipt is a task, but the session that answers one must not deliver back.
-                    receiptTurn: SessionReplyViewModel.IsReply(text))
+                    // A receipt is a task, but the session that answers one must not deliver back. The flag travels with the
+                    // message (queue included) instead of being read off its text: the receipt marker is shared with sub-agent
+                    // reports, and a user message that starts with it is still the user's.
+                    receiptTurn: prompt.Receipt)
                 .ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -4043,10 +4051,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         OnPropertyChanged(nameof(SubAgentLabel));
-        foreach (var mark in SessionAuthorizations)
-        {
-            mark.RefreshText();
-        }
         OnPropertyChanged(nameof(SubAgentToggleName));
         OnPropertyChanged(nameof(SubAgentToggleTooltip));
         Transcript.RefreshText();

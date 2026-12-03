@@ -153,6 +153,27 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
+        try
+        {
+            return await RunCoreAsync(instance, input, sink, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // The turn's own marks are turn-scoped, and the caller set them before this call. The clearing has to cover the
+            // steps in front of the run's own protected block as well (the slot, the cache state, the ledger row): a throw
+            // there would leave a mark standing, and a session whose ReceiptTurn never clears silently loses the delivery
+            // tool for every later turn.
+            instance.TurnNote = null;
+            instance.ReceiptTurn = false;
+        }
+    }
+
+    private async Task<AgentRunResult> RunCoreAsync(
+        AgentInstance instance,
+        ChatMessage input,
+        IAgentEventSink sink,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(sink);
 
@@ -173,8 +194,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             instance.Depth < services.Options.MaxSubAgentDepth,
             services.SubAgentToolNames,
             instance.Depth == 0,
-            // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does.
-            (instance.Depth == 0 || instance.IsUserSession) && !instance.ReceiptTurn,
+            // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does. A receipt
+            // turn keeps it declared and refuses the call instead (see MessageSessionTool): dropping it from the array would
+            // change the tools block - and with it the whole cached prefix - twice per exchange.
+            (instance.Depth == 0 || instance.IsUserSession),
             instance.IsUserSession);
         var provider = services.Providers(instance.Definition.Model);
 
@@ -433,10 +456,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
         finally
         {
-            // The turn's own marks are turn-scoped: whatever way the turn ended, the next one starts clean.
-            instance.TurnNote = null;
-            instance.ReceiptTurn = false;
-
             // The belt under every path above, the one that makes a pending row impossible: whatever way out the turn
             // found - including paths that rethrow - the row it opened is settled exactly once. The text is the run's
             // own accumulation: a turn cancelled before its first delta produced nothing, and the previous turn's
@@ -597,11 +616,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedContext(dynamicText))]));
         }
 
-        // The turn's own instruction, last: providers fold a system message into the system prompt (Anthropic) or send it as
-        // one (OpenAI), and a trailing note never touches the cached prefix in front of it. Nothing writes it to the store.
+        // The turn's own instruction, last and as a USER message: Anthropic folds every system message into the system prompt,
+        // which is the one prefix a provider caches - a per-turn system note rewrote that prefix at both ends of a mention turn
+        // (added, then cleared) and cost a cache miss each time. A trailing user message sits after the breakpoint above on
+        // every provider, so the note costs nothing but its own tokens. The markers keep it from reading as the person's words.
+        // The carrier in front of it is what keeps the note out of the task message's own block: providers that merge consecutive
+        // same-role messages would otherwise fold the two into one, and clearing the note mid-turn (a successful delivery does)
+        // would rewrite that block.
         if (instance.TurnNote is { Length: > 0 } turnNote)
         {
-            messages.Add(new ChatMessage(MessageRole.System, [new TextBlock(turnNote)]));
+            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
+            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedInstruction(turnNote))]));
         }
 
         return new ChatRequest(
@@ -638,6 +663,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     private const string ContextClose = "</forge-context>";
 
     private static string MarkedContext(string text) => string.Concat(ContextOpen, "\n", text, "\n", ContextClose);
+
+    /// <summary>
+    /// The markers around the turn note: the harness is telling the model what to do with this turn, not the person. Same
+    /// contract as the context pair above - a fixed pair a reader of the wire can rely on - and, like the dynamic block, the
+    /// message that carries it rides outside the provider's cache breakpoint.
+    /// </summary>
+    private const string InstructionOpen = "<forge-instruction>";
+
+    private const string InstructionClose = "</forge-instruction>";
+
+    private static string MarkedInstruction(string text) => string.Concat(InstructionOpen, "\n", text, "\n", InstructionClose);
 
     /// <summary>
     /// Whether this turn's tool results may carry their images to the model: the user's switch, and a model whose catalogue
@@ -1814,6 +1850,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             AgentId = instance.Id,
             AgentName = instance.Definition.Name,
+            ReceiptTurn = instance.ReceiptTurn,
             Tools = tools.Current(),
             YieldSlot = _ => YieldCurrentSlot(ct),
             FileVersions = instance.FileVersions,
@@ -1944,6 +1981,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
     }
 
+    /// <summary>What this turn already answered for the same call, read under the lock its writer takes.</summary>
+    private static ToolResult? FirstRepeatedCall(Dictionary<string, ToolResult> repeats, string key)
+    {
+        lock (repeats)
+        {
+            return repeats.TryGetValue(key, out var first) ? first : null;
+        }
+    }
+
     private async Task<ContentBlock> RunOneAsync(
         AgentInstance instance,
         ToolSelection tools,
@@ -1972,7 +2018,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // answer instead of doing the work a second time. The row still appears - the transcript has to show every call the
         // model made - and the answer says nothing ran.
         var repeatKey = tool is ITurnRepeatableTool ? string.Concat(call.Name, ":", call.ArgumentsJson) : null;
-        if (repeatKey is not null && repeats.TryGetValue(repeatKey, out var first))
+        if (repeatKey is not null && FirstRepeatedCall(repeats, repeatKey) is { } first)
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false));
             var repeated = new ToolResult(first.Content + SameCallAgain, first.IsError);
@@ -2050,6 +2096,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 lock (repeats)
                 {
                     repeats.TryAdd(repeatKey, result);
+                }
+
+                if (!result.IsError && instance.TurnNote is not null)
+                {
+                    // The note exists to make the model do this once (the mention directive does). Done, so it leaves the turn:
+                    // every later request of this turn carries no instruction to do it again, which is what stops the repeats at
+                    // their source - the dedupe above is only the belt for a repeat already emitted in this same batch. The tool
+                    // surface itself stays: adding or dropping a tool changes the cached prefix.
+                    instance.TurnNote = null;
                 }
             }
         }

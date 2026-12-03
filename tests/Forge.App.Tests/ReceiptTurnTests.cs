@@ -121,10 +121,12 @@ public sealed class ReceiptTurnTests : IDisposable
         var begin = Assert.Single(ledger.Begins);
         Assert.Equal(receipt, begin.TaskText);
 
-        // …and that turn's surface has no delivery tool, so the receipt cannot start another round of deliveries.
+        // …and that turn still declares the delivery tool - dropping it would rewrite the tools block, and with it the whole
+        // cached prefix, twice per exchange. The refusal is the tool's own (see A_receipt_turn_declares_the_tool_and_refuses_its_call
+        // in SessionMessagingTests), so the receipt cannot start another round of deliveries.
         var names = provider.Requests[0].Tools.Select(static tool => tool.Name).ToArray();
         Assert.Contains("read", names);
-        Assert.DoesNotContain(SessionReplies.ToolName, names);
+        Assert.Contains(SessionReplies.ToolName, names);
 
         // The mark is turn-scoped: the next turn holds the tool again.
         Assert.False(root.ReceiptTurn);

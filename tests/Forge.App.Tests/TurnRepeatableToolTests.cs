@@ -38,12 +38,25 @@ public sealed class TurnRepeatableToolTests
 
         public string Id => "scripted-same-call";
 
+        /// <summary>Every request the loop sent, so a test can read what the model was handed.</summary>
+        public List<ChatRequest> Requests { get; } = [];
+
+        /// <summary>The turn note one request carried, or empty: the provider's own view of the instruction.</summary>
+        public string NoteOf(int index) =>
+            string.Join(
+                Environment.NewLine,
+                Requests[index].Messages
+                    .SelectMany(static message => message.Content.OfType<Forge.Abstractions.TextBlock>())
+                    .Select(static block => block.Text)
+                    .Where(static text => text.Contains("<forge-instruction>", StringComparison.Ordinal)));
+
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
             ct.ThrowIfCancellationRequested();
+            Requests.Add(request);
             var request_number = Interlocked.Increment(ref requests);
             yield return request_number switch
             {
@@ -61,6 +74,35 @@ public sealed class TurnRepeatableToolTests
                     StopReason.EndTurn),
             };
         }
+    }
+
+    [Fact]
+    public async Task The_turn_note_leaves_the_turn_once_its_tool_succeeded()
+    {
+        var tool = new CountingTool();
+        var provider = new SameCallProvider();
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+        });
+        var root = host.CreateRoot("session-note-once", Directory.GetCurrentDirectory());
+        root.TurnNote = "deliver the user's words to the target";
+
+        await foreach (var _ in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
+        {
+        }
+
+        // The note is what made the model act; once the call succeeded it must not ride another request of the same turn, or
+        // every later request would instruct the model to deliver again. The tool surface stays - dropping it would break the
+        // provider's cached prefix - so the note is the one thing that changes.
+        Assert.Equal(1, tool.Calls);
+        Assert.Contains("deliver the user's words", provider.NoteOf(0), StringComparison.Ordinal);
+        Assert.DoesNotContain(provider.Requests.Skip(1), request =>
+            request.Messages.Any(message =>
+                message.Content.OfType<Forge.Abstractions.TextBlock>().Any(block => block.Text.Contains("deliver the user's words", StringComparison.Ordinal))));
+        Assert.Null(root.TurnNote);
     }
 
     [Fact]

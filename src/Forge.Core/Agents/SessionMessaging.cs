@@ -9,141 +9,7 @@ using Forge.Abstractions.Logging;
 namespace Forge.Core.Agents;
 
 /// <summary>
-/// One pair the user authorized by picking the target in the composer's <c>@</c> picker: "this session may deliver to that
-/// one". The root it belongs to is recorded with it so a root that leaves <see cref="SessionStatus.Active"/> can drop every
-/// pair of its tree in one call. In memory only - a restart forgets every grant, exactly like the table itself.
-/// </summary>
-public sealed record SessionGrant(string RootSessionId, string InitiatorSessionId, string TargetSessionId, string TargetName);
-
-/// <summary>
-/// Who may deliver to whom (forge-core "授权通信"): pairs of (initiating session, target session) written only by the user's
-/// structured <c>@</c> mention, kept until the target session ends. The only state is the pairs; every expiry is a removal
-/// from this table, so <see cref="IsGranted"/> can never answer for a session that is gone but was not pruned yet - the
-/// messenger prunes before it resolves a target (see <see cref="SessionMessenger"/>), and the app prunes on the events it
-/// sees (tab closed, archived, root left Active, the user pressed revoke).
-/// </summary>
-public sealed class SessionAuthorizationTable
-{
-    private readonly Lock gate = new();
-    private readonly Dictionary<(string Initiator, string Target), SessionGrant> grants = [];
-
-    /// <summary>Whether the user let <paramref name="initiatorSessionId"/> deliver to <paramref name="targetSessionId"/>.</summary>
-    public bool IsGranted(string? initiatorSessionId, string? targetSessionId)
-    {
-        if (string.IsNullOrEmpty(initiatorSessionId) || string.IsNullOrEmpty(targetSessionId))
-        {
-            return false;
-        }
-
-        lock (gate)
-        {
-            return grants.ContainsKey((initiatorSessionId, targetSessionId));
-        }
-    }
-
-    /// <summary>Records the pair (a second grant of the same pair only renames the target).</summary>
-    public SessionGrant Grant(SessionGrant grant)
-    {
-        ArgumentNullException.ThrowIfNull(grant);
-        lock (gate)
-        {
-            grants[(grant.InitiatorSessionId, grant.TargetSessionId)] = grant;
-            return grant;
-        }
-    }
-
-    /// <summary>The user withdrew one pair; false when it was never granted.</summary>
-    public bool Revoke(string? initiatorSessionId, string? targetSessionId)
-    {
-        if (string.IsNullOrEmpty(initiatorSessionId) || string.IsNullOrEmpty(targetSessionId))
-        {
-            return false;
-        }
-
-        lock (gate)
-        {
-            return grants.Remove((initiatorSessionId, targetSessionId));
-        }
-    }
-
-    /// <summary>Drops every pair that names <paramref name="targetSessionId"/> (it was archived or closed); returns how many.</summary>
-    public int RevokeTarget(string? targetSessionId)
-    {
-        if (string.IsNullOrEmpty(targetSessionId))
-        {
-            return 0;
-        }
-
-        lock (gate)
-        {
-            return RemoveWhere(grant => string.Equals(grant.TargetSessionId, targetSessionId, StringComparison.Ordinal));
-        }
-    }
-
-    /// <summary>Drops every pair of one root's tree - it left <see cref="SessionStatus.Active"/>; returns how many.</summary>
-    public int RevokeRoot(string? rootSessionId)
-    {
-        if (string.IsNullOrEmpty(rootSessionId))
-        {
-            return 0;
-        }
-
-        lock (gate)
-        {
-            return RemoveWhere(grant => string.Equals(grant.RootSessionId, rootSessionId, StringComparison.Ordinal));
-        }
-    }
-
-    /// <summary>The pairs <paramref name="initiatorSessionId"/> holds, newest grant last; what the composer's marks show.</summary>
-    public IReadOnlyList<SessionGrant> GrantsOf(string? initiatorSessionId)
-    {
-        if (string.IsNullOrEmpty(initiatorSessionId))
-        {
-            return [];
-        }
-
-        lock (gate)
-        {
-            var found = new List<SessionGrant>();
-            foreach (var grant in grants.Values)
-            {
-                if (string.Equals(grant.InitiatorSessionId, initiatorSessionId, StringComparison.Ordinal))
-                {
-                    found.Add(grant);
-                }
-            }
-
-            return found;
-        }
-    }
-
-    private int RemoveWhere(Func<SessionGrant, bool> predicate)
-    {
-        List<(string, string)>? doomed = null;
-        foreach (var (key, grant) in grants)
-        {
-            if (predicate(grant))
-            {
-                (doomed ??= []).Add(key);
-            }
-        }
-
-        if (doomed is null)
-        {
-            return 0;
-        }
-
-        foreach (var key in doomed)
-        {
-            grants.Remove(key);
-        }
-
-        return doomed.Count;
-    }
-}
-
-/// <summary>
-/// The app's side of a delivery (forge-core "授权通信" / "回程回执"): everything Core cannot do itself. The app owns the
+/// The app's side of a delivery (forge-core "会话间投递" / "回程回执"): everything Core cannot do itself. The app owns the
 /// session views, the transcript, the git checkpoints and the root's own turns, so Core asks through this seam instead of
 /// growing a second copy of any of them.
 /// <para>Implemented by the window; every member may be called from a worker thread and must marshal itself.</para>
@@ -202,18 +68,12 @@ public interface ISessionMessageEndpoint
     Task<SessionTurnChanges?> ReadChangesAsync(string sessionId, int turn, CancellationToken ct);
 
     /// <summary>
-    /// Hands one receipt to the session that asked for it. Never starts a turn: when that session is running a turn the app
-    /// puts the receipt at the next tool-batch boundary, otherwise it lands in the transcript as an unread message. Only called
-    /// while <see cref="AcceptsReceipts"/> is true - the messenger checks it, and a receipt the seam does not take goes into the
-    /// initiator's own history instead of being dropped.
+    /// Hands one receipt to the session that asked for it and answers whether it was kept: true once the receipt is that
+    /// session's next task (a turn when it is idle, queued behind the one in flight) or a row in its history. False means
+    /// nothing was kept - no view of that session, a window already closing, or a write that failed - and the messenger keeps
+    /// it itself, so a receipt is never lost by a seam that answered yes and did nothing.
     /// </summary>
-    void DeliverReceipt(string initiatorSessionId, string text);
-
-    /// <summary>
-    /// Whether this app can still take a receipt. False once the window is closing: the delivery is asynchronous (it posts to the
-    /// UI thread), so a report handed over then would be dropped without a trace - the caller keeps it itself instead.
-    /// </summary>
-    bool AcceptsReceipts { get; }
+    Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text);
 }
 
 /// <summary>One message handed to a target session.</summary>
@@ -226,7 +86,7 @@ public sealed record SessionTurnOutcome(string Report, SessionReplyStatus Status
 public readonly record struct SessionTurnChanges(int Files, long Added, long Removed);
 
 /// <summary>
-/// The mailbox of one root session's tree (forge-core "授权通信"): the authorization table, the per-target dispatch queues and
+/// The mailbox of one root session's tree (forge-core "会话间投递"): the per-target dispatch queues and
 /// the reply receipts. <c>message_session</c> is pure async - <see cref="SendAsync"/> only enqueues and returns the dispatch
 /// number - and a delivery's receipt is written back to the initiator when the target's turn ended, whatever its outcome.
 /// <para>The tool, the authorization table and the receipt producer live here; running the target's turn is
@@ -257,7 +117,6 @@ public sealed class SessionMessenger : IDisposable
     private readonly Func<ISessionMessageEndpoint?> endpoint;
     private readonly Func<AgentInstance, ChatMessage, CancellationToken, IAsyncEnumerable<AgentEvent>> runUserChildTurn;
     private readonly Func<string, string, CancellationToken, Task> keepReceipt;
-    private readonly SessionAuthorizationTable grants = new();
     private readonly Dictionary<string, Mailbox> mailboxes = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
     private long dispatchSequence;
@@ -296,39 +155,8 @@ public sealed class SessionMessenger : IDisposable
         this.keepReceipt = keepReceipt;
     }
 
-    /// <summary>The grant table of this root: written by the app's <c>@</c> mentions, read by the tool and by the input marks.</summary>
-    public SessionAuthorizationTable Authorizations => grants;
-
     /// <summary>
-    /// The user picked <paramref name="targetSessionId"/> in the composer's <c>@</c> picker of
-    /// <paramref name="initiatorSessionId"/>: that pair is now authorized until the target ends, the root leaves
-    /// <see cref="SessionStatus.Active"/> or the user revokes it.
-    /// </summary>
-    /// <returns>The root the pair belongs to, or null when the initiator is neither this root nor one of its user sessions.</returns>
-    public string? Grant(string initiatorSessionId, string targetSessionId, string targetName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(initiatorSessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(targetSessionId);
-        var current = anchor() ?? throw new InvalidOperationException("This host has no root session yet, so it can grant nothing.");
-        var root = string.Equals(initiatorSessionId, current.SessionId, StringComparison.Ordinal)
-            ? current.SessionId
-            : scheduler.TryGetUserSession(initiatorSessionId, out var child) ? current.SessionId : null;
-        if (root is null)
-        {
-            // Not a session of this tree: a stale tab of another root, or a model-spawned child that has no voice here.
-            return null;
-        }
-
-        var grant = new SessionGrant(root, initiatorSessionId, targetSessionId, targetName ?? string.Empty);
-        grants.Grant(grant);
-        return root;
-    }
-
-    /// <summary>Every grant of this root's tree; the app drops them all when the root leaves Active.</summary>
-    public int RevokeRoot(string? rootSessionId) => grants.RevokeRoot(rootSessionId);
-
-    /// <summary>
-    /// Stops every delivery this root's mailboxes still owe (forge-core "授权通信": the root's stop takes the sessions under it
+    /// Stops every delivery this root's mailboxes still owe (forge-core "会话间投递": the root's stop takes the sessions under it
     /// and the messages already handed to them together): the queued deliveries are dropped and the one a mailbox is running
     /// right now ends with it, each one answered by a <see cref="SessionReplyStatus.Stopped"/> receipt, and the turns in flight
     /// get a stop token, so a mailbox whose target is busy returns to the next delivery instead of holding a wait the stop
@@ -446,7 +274,6 @@ public sealed class SessionMessenger : IDisposable
         var root = await ReadSessionAsync(current.SessionId, ct).ConfigureAwait(false);
         if (root is { Status: not SessionStatus.Active })
         {
-            grants.RevokeRoot(current.SessionId);
             return Error("The root session is no longer active, so its sessions cannot deliver to each other.");
         }
 
@@ -458,34 +285,21 @@ public sealed class SessionMessenger : IDisposable
         var resolved = await ResolveAsync(current.SessionId, initiatorIsRoot, initiator, targetName.Trim(), ct).ConfigureAwait(false);
         if (resolved.Error is { } problem)
         {
-            if (resolved.Invalidated is { } gone)
-            {
-                grants.RevokeTarget(gone);
-            }
-
             return Error(problem);
         }
 
         var target = resolved.Target!;
-        if (!grants.IsGranted(initiator, target.SessionId))
-        {
-            return Error(
-                $"No authorization to deliver to '{target.Name}'. The user has to pick that session in the composer's @ picker "
-                + "of this session first; a typed @name is not an authorization, and neither is a message from the model.");
-        }
 
         if (!target.IsRoot)
         {
             var child = await ReadSessionAsync(target.SessionId, ct).ConfigureAwait(false);
             if (child is { Status: not SessionStatus.Active })
             {
-                grants.RevokeTarget(target.SessionId);
                 return Error($"The session '{target.Name}' is no longer active, so it cannot take a message.");
             }
 
             if (child is null)
             {
-                grants.RevokeTarget(target.SessionId);
                 return Error($"The session '{target.Name}' no longer exists, so it cannot take a message.");
             }
         }
@@ -560,19 +374,19 @@ public sealed class SessionMessenger : IDisposable
             var rootName = NameOf(root, rootSessionId);
             return string.Equals(name, rootName, StringComparison.OrdinalIgnoreCase)
                    || string.Equals(name, rootSessionId, StringComparison.Ordinal)
-                ? new Resolved(new Target(rootSessionId, rootName, IsRoot: true), null, null)
-                : new Resolved(null, $"This session can only deliver to its root session '{rootName}', not to '{name}'.", null);
+                ? new Resolved(new Target(rootSessionId, rootName, IsRoot: true), null)
+                : new Resolved(null, $"This session can only deliver to its root session '{rootName}', not to '{name}'.");
         }
 
         var catalog = SessionCatalogs.From(store);
         if (catalog is null || store is null)
         {
-            return new Resolved(null, "This session's store cannot list child sessions, so no target can be resolved.", null);
+            return new Resolved(null, "This session's store cannot list child sessions, so no target can be resolved.");
         }
 
         var children = await catalog.QueryAsync(new SessionQuery { ParentSessionId = rootSessionId }, ct).ConfigureAwait(false);
         List<Target> matches = [];
-        string? invalidated = null;
+        var invalidated = false;
         foreach (var child in children)
         {
             if (!string.Equals(child.ChildDriver, StorageSchema.ChildDriverUser, StringComparison.Ordinal))
@@ -589,8 +403,8 @@ public sealed class SessionMessenger : IDisposable
 
             if (child.Status != SessionStatus.Active)
             {
-                // The target was archived or closed: the grant it had is dead with it.
-                invalidated = child.Id;
+                // The target was archived or closed: that name is not answered for by a dead session.
+                invalidated = true;
                 continue;
             }
 
@@ -599,14 +413,13 @@ public sealed class SessionMessenger : IDisposable
 
         return matches.Count switch
         {
-            1 => new Resolved(matches[0], null, null),
-            0 => invalidated is { } gone
-                ? new Resolved(null, $"The session '{name}' is no longer active, so it cannot take a message.", gone)
-                : new Resolved(null, $"There is no agent session named '{name}' under this root session.", null),
+            1 => new Resolved(matches[0], null),
+            0 => invalidated
+                ? new Resolved(null, $"The session '{name}' is no longer active, so it cannot take a message.")
+                : new Resolved(null, $"There is no agent session named '{name}' under this root session."),
             _ => new Resolved(
                 null,
-                $"More than one agent session is named '{name}' under this root session, so the target is ambiguous; the user has to rename one of them.",
-                null),
+                $"More than one agent session is named '{name}' under this root session, so the target is ambiguous; the user has to rename one of them."),
         };
     }
 
@@ -678,7 +491,7 @@ public sealed class SessionMessenger : IDisposable
 
     private sealed record Target(string SessionId, string Name, bool IsRoot);
 
-    private sealed record Resolved(Target? Target, string? Error, string? Invalidated);
+    private sealed record Resolved(Target? Target, string? Error);
 
     /// <summary>One delivery waiting in a mailbox: what it says, who asked for it (id and name, as the target's card shows it)
     /// and what the receipt will call it.</summary>
@@ -906,16 +719,24 @@ public sealed class SessionMessenger : IDisposable
             return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, exception.Message, 0);
         }
 
+        // No view: the two endings that look alike from here are not the same. A target whose row left Active is closed, and
+        // the initiator reads that; a target that is still Active but has nowhere to run in this host is a failure of this
+        // host and says so. The stored row decides, never the app's views.
+        if (await ClosedAsync(delivery.TargetSessionId, isRoot).ConfigureAwait(false) is { } closed)
+        {
+            return closed;
+        }
+
         if (isRoot)
         {
             // The root's turns are the app's to start: without its view there is nowhere to run one, and starting one here
             // is exactly the unattended loop this feature must not have.
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the root session is not open", 0);
+            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the root session has no open view", 0);
         }
 
         if (!scheduler.TryGetUserSession(delivery.TargetSessionId, out var child))
         {
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the session is no longer loaded", 0);
+            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the session has no runnable instance", 0);
         }
 
         if (!await WaitUntilIdleAsync(child, stop).ConfigureAwait(false))
@@ -1031,38 +852,51 @@ public sealed class SessionMessenger : IDisposable
     /// The gate a delivery Core drives itself passes right before it starts the turn (forge-core "回合前校验", the rule the
     /// root's own turn already follows): the mailbox waited for the target, so the sessions are read again - the user can take
     /// the root over or archive it, and the target can be closed, while the delivery sits in the queue. A session that left
-    /// <see cref="SessionStatus.Active"/> means no turn at all: the delivery fails saying so, and the grants that can no longer
-    /// hold are dropped instead of surviving into the next delivery.
+    /// <see cref="SessionStatus.Active"/> means no turn at all, and the delivery ends as <see cref="ClosedAsync"/> says.
     /// </summary>
     /// <returns>The refused outcome when the turn must not start, null when it may.</returns>
     private async Task<SessionTurnOutcome?> RefuseInactiveAsync(AgentInstance child)
     {
         var rootId = anchor()?.SessionId;
-        var root = rootId is null ? null : await ReadSessionAsync(rootId, CancellationToken.None).ConfigureAwait(false);
-        if (root is not { Status: SessionStatus.Active })
+        if (rootId is not null && await ClosedAsync(rootId, isRoot: true).ConfigureAwait(false) is { } rootClosed)
         {
-            grants.RevokeRoot(rootId);
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "会话已不再活动（根会话已离开 Active）", 0);
+            return rootClosed;
         }
 
-        var target = await ReadSessionAsync(child.SessionId, CancellationToken.None).ConfigureAwait(false);
-        if (target is not { Status: SessionStatus.Active })
-        {
-            grants.RevokeTarget(child.SessionId);
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "会话已不再活动（目标会话已归档或关闭）", 0);
-        }
-
-        return null;
+        return await ClosedAsync(child.SessionId, string.Equals(child.SessionId, rootId, StringComparison.Ordinal))
+            .ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The one definition of "the other session is closed": its stored row left <see cref="SessionStatus.Active"/> (archived,
+    /// deleted) or is not there at all. The app's views and this host's instances never enter it - a session whose tab is closed
+    /// but whose row is still Active can still take the delivery - so only the store answers. Null while the session is Active,
+    /// which leaves the reason to the caller: a host that cannot run an active session is a failure, never "closed".
+    /// </summary>
+    private async Task<SessionTurnOutcome?> ClosedAsync(string sessionId, bool isRoot)
+    {
+        if (store is null)
+        {
+            // Nothing to read the row from: that is not a closed session.
+            return null;
+        }
+
+        return await ReadSessionAsync(sessionId, CancellationToken.None).ConfigureAwait(false) is { Status: SessionStatus.Active }
+            ? null
+            : new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, ClosedReason(isRoot), 0);
+    }
+
+    /// <summary>The receipt's reason for a session that is closed - the wire text of "已关", one definition for both directions.</summary>
+    private static string ClosedReason(bool isRoot) =>
+        isRoot ? "会话已归档或不存在（根会话）" : "会话已归档或不存在（目标会话）";
 
     /// <summary>
     /// Reads the sender's row again at the moment the delivery's turn comes up: the mailbox may have held the message for as
     /// long as the target needed, and the session that asked for it may have closed or been archived meanwhile. Such a
-    /// delivery is dropped without a turn and without a receipt (forge-core "授权通信"): the asker is gone, so there is no
+    /// delivery is dropped without a turn and without a receipt (forge-core "会话间投递"): the asker is gone, so there is no
     /// reader left for either — and the drop is logged, because an intentional silence is still something an operator has
     /// to be able to see. A store that cannot answer is **not** a sender that left: that delivery keeps its receipt, so a
-    /// transient read failure can never make a message disappear. The sender's grants are left alone: the app clears a
-    /// root's pairs when it sees the root leave Active, and a refused send clears them again on the way in.
+    /// transient read failure can never make a message disappear.
     /// </summary>
     private async Task<InitiatorState> InitiatorStateAsync(PendingDelivery delivery)
     {
@@ -1174,21 +1008,20 @@ public sealed class SessionMessenger : IDisposable
     }
 
     /// <summary>
-    /// Hands one receipt to the app's delivery seam, which owns what this host cannot do: drawing it in a tab it shows, storing it
-    /// when that tab is idle, marking it unread. False when no endpoint is installed (a script, a test), when the one there no
-    /// longer takes receipts (a window already closing), or when it threw - the caller then has to keep the message itself.
+    /// Hands one receipt to the app's delivery seam, which owns what this host cannot do: running the receipt as that session's
+    /// next task, or storing it when no tab can take it. False when no endpoint is installed (a script, a test), when the seam
+    /// answered that it kept nothing (a window closing, a write that failed), or when it threw - the caller keeps it then.
     /// </summary>
-    internal bool TryDeliverReceipt(string sessionId, string text)
+    internal async Task<bool> TryDeliverReceiptAsync(string sessionId, string text)
     {
-        if (endpoint() is not { } seam || !seam.AcceptsReceipts)
+        if (endpoint() is not { } seam)
         {
             return false;
         }
 
         try
         {
-            seam.DeliverReceipt(sessionId, text);
-            return true;
+            return await seam.DeliverReceiptAsync(sessionId, text).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1301,9 +1134,9 @@ public sealed class SessionMessenger : IDisposable
     /// a turn that ended before the stop counts (<see cref="CancelPending"/> no longer answers for a delivery that recorded its
     /// <see cref="PendingDelivery.Outcome"/>, and this first-wins check is the belt to that suspender), a stopped delivery does
     /// not owe a second line.
-    /// <para>The answer has two routes and no third: the app's seam when it still takes receipts, its own history otherwise. A
-    /// receipt nobody kept would leave the initiator reading "no message yet" as success - the one outcome the state line must
-    /// never produce - so the fallback is not optional and not fire-and-forget from where the turn ended.</para>
+    /// <para>The answer has two routes and no third: the app's seam when it answers that it kept the receipt, its own history
+    /// otherwise. A receipt nobody kept would leave the initiator reading "no message yet" as success - the one outcome the state
+    /// line must never produce - so the fallback is not optional and not fire-and-forget from where the turn ended.</para>
     /// </summary>
     private async Task AnswerAsync(PendingDelivery delivery, string receipt)
     {
@@ -1317,7 +1150,7 @@ public sealed class SessionMessenger : IDisposable
             delivery.Replied = true;
         }
 
-        if (TryDeliverReceipt(delivery.InitiatorSessionId, receipt))
+        if (await TryDeliverReceiptAsync(delivery.InitiatorSessionId, receipt).ConfigureAwait(false))
         {
             return;
         }
@@ -1328,7 +1161,13 @@ public sealed class SessionMessenger : IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ForgeLog.Warn("message-session", $"message_session: receipt of #{delivery.DispatchId} kept nowhere: {exception.Message}");
+            // The last route, and the only place a receipt can end up nowhere: neither the app nor this host's own store kept it.
+            // The text itself goes into the log with the failure - a line naming the number and nothing else leaves nothing to
+            // recover, and this is the one outcome the initiator can never read.
+            ForgeLog.Error(
+                "message-session",
+                $"message_session: receipt of #{delivery.DispatchId} kept nowhere: {exception.Message}\n{receipt}",
+                exception);
         }
     }
 
@@ -1363,9 +1202,9 @@ public sealed class SessionMessenger : IDisposable
 }
 
 /// <summary>
-/// <c>message_session</c> (forge-core "授权通信"): pure async delivery from a root session to one of the agent sessions the
+/// <c>message_session</c> (forge-core "会话间投递"): pure async delivery from a root session to one of the agent sessions the
 /// user opened under it, or from one of those back to its root. The tool is always in the tool array of those two surfaces -
-/// it costs a constant number of prefix bytes and its answer depends on the user's grants, not on the array's shape - and it
+/// it costs a constant number of prefix bytes and its answer depends on the tree's sessions, not on the array's shape - and it
 /// never runs the target inline: it enqueues, says "已投递"/"已排队" and the reply arrives as a receipt.
 /// </summary>
 public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
@@ -1377,8 +1216,7 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
         + "or from such a session back to its root. The target is named the way the tree and the @ picker show it. Delivery is async: this "
         + "returns as soon as the message is queued and never carries the answer. The target runs one turn with the message as its next user "
         + "message and then writes a receipt back to you (status, the files it changed and its full report), which you see at your next tool "
-        + "batch or that lands in the transcript while you are idle. Only the sessions the user picked in the composer's @ picker may be "
-        + "addressed; a name without such an authorization is an error. Call it once per message: a second call with the same "
+        + "batch or that lands in the transcript while you are idle. Call it once per message: a second call with the same "
         + "target and the same words in the same turn is answered from the first one and is not delivered again. "
         + "When the user's own message names a session with @ - that token is how the picker writes a pick - deliver it before you "
         + "answer: call this tool with that session's name as target and the user's words as message, verbatim except that the "
@@ -1429,6 +1267,15 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
         if (target is null || message is null)
         {
             return new ToolResult("message_session needs both 'target' and 'message', as strings.", IsError: true);
+        }
+
+        if (context.ReceiptTurn)
+        {
+            // This turn is an answer to another session's receipt: delivering again would let two sessions ping-pong without a
+            // reader. The tool stays declared (its absence would rewrite the cached prefix), so the refusal lives here.
+            return new ToolResult(
+                "This turn answers another session's receipt, so it cannot deliver: answer it here instead of sending it on.",
+                IsError: true);
         }
 
         return await messenger.SendAsync(context, target, message, ct).ConfigureAwait(false);

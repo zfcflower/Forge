@@ -79,6 +79,13 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     public IFileVersionLedger? FileVersions { get; init; }
 
     /// <summary>
+    /// Whether this call belongs to a turn that answers another session's receipt. Such a turn still declares
+    /// <c>message_session</c> - dropping it would rewrite the tools block and the cached prefix - so the tool itself refuses
+    /// here instead: a receipt is answered, never delivered further back, which is what keeps two sessions from ping-ponging.
+    /// </summary>
+    public bool ReceiptTurn { get; init; }
+
+    /// <summary>
     /// Set on the one call the user allowed across the workspace boundary: the file and shell tools then resolve their paths
     /// outside the workspace instead of refusing them. Never set for a call that stayed inside - their own containment check
     /// is the second gate behind the approval policy, so a policy the caller forgot still cannot write outside.

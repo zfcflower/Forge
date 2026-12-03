@@ -185,19 +185,22 @@ public sealed class SessionMessagingTests
             return new SessionTurnChanges(2, 5, 3);
         }
 
-        public bool AcceptsReceipts => !RefusesReceipts;
-
-        /// <summary>Whether the seam no longer takes receipts (the window began closing): the receipt must then be kept by Core.</summary>
+        /// <summary>Whether the seam answers that it kept nothing (a window already closing, a store that refused the row): the receipt must then be kept by Core.</summary>
         public bool RefusesReceipts { get; set; }
 
         /// <summary>Raise instead of taking a receipt: the other way a hand-over fails, and the one that used to end in a log line.</summary>
         public bool ThrowsOnReceipt { get; set; }
 
-        public void DeliverReceipt(string initiatorSessionId, string text)
+        public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text)
         {
             if (ThrowsOnReceipt)
             {
                 throw new InvalidOperationException("the app is going away");
+            }
+
+            if (RefusesReceipts)
+            {
+                return Task.FromResult(false);
             }
 
             receipts.Enqueue(text);
@@ -207,6 +210,7 @@ public sealed class SessionMessagingTests
             }
 
             firstReceipt.TrySetResult(text);
+            return Task.FromResult(true);
         }
 
         public void CompleteTurn(SessionTurnOutcome? outcome = null) =>
@@ -310,6 +314,25 @@ public sealed class SessionMessagingTests
     /// <summary>The receipt's header line, which carries the dispatch number, the status and the task label.</summary>
     private static string Header(string receipt) => receipt.Split('\n')[0];
 
+    [Fact]
+    public async Task A_receipt_turn_declares_the_tool_and_refuses_its_call()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddUserSessionAsync();
+        var tool = new MessageSessionTool(harness.Host.SessionMessaging);
+
+        var result = await tool.InvokeAsync(
+            new ToolCall("call", MessageSessionTool.Name, """{"target":"Worker","message":"send it on"}"""),
+            RootContext(harness) with { ReceiptTurn = true },
+            TestContext.Current.CancellationToken);
+
+        // The tool is still declared on a receipt turn (dropping it would rewrite the cached tools block), so the refusal is
+        // the tool's own answer: nothing was queued and no turn was asked for.
+        Assert.True(result.IsError);
+        Assert.Contains("answers another session's receipt", result.Text);
+        Assert.Empty(harness.Endpoint.Requests);
+    }
+
     /// <summary>
     /// Completes when a receipt for <paramref name="dispatchId"/> reaches the initiator. The fake's hook is a signal, not a
     /// wait: it is installed before the step that produces the receipt, so a receipt already there and one still coming are
@@ -345,70 +368,6 @@ public sealed class SessionMessagingTests
     }
 
     [Fact]
-    public async Task Missing_grant_is_not_delivered_grant_allows_delivery_and_revoke_blocks_the_same_pair()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var child = await harness.AddUserSessionAsync();
-
-        var denied = await SendAsync(harness, RootContext(harness), "Worker");
-        Assert.True(denied.IsError);
-        Assert.Contains("No authorization", denied.Text);
-        Assert.Empty(harness.Endpoint.Requests);
-
-        Assert.Equal(harness.Root.SessionId, harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title));
-        var sent = await SendAsync(harness, RootContext(harness), "Worker");
-        Assert.False(sent.IsError);
-        Assert.Equal("已投递 #1（未完成，你现在没有结果）", sent.Text);
-        var request = await harness.Endpoint.FirstRequest;
-        Assert.Equal(child.Id, request.SessionId);
-        Assert.Equal("inspect the change", request.Message);
-
-        harness.Endpoint.CompleteTurn();
-        Assert.StartsWith("[会话回复 #1 · 来自 Worker · 状态:完成", await harness.Endpoint.FirstReceipt);
-
-        Assert.True(harness.Host.SessionMessaging.Authorizations.Revoke(harness.Root.SessionId, child.Id));
-        var revoked = await SendAsync(harness, RootContext(harness), "Worker");
-        Assert.True(revoked.IsError);
-        Assert.Contains("No authorization", revoked.Text);
-        Assert.Single(harness.Endpoint.Requests);
-    }
-
-    [Fact]
-    public async Task RevokeTarget_removes_that_target_pair_and_revokeRoot_removes_every_pair_in_its_tree()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var first = await harness.AddUserSessionAsync("First");
-        var second = await harness.AddUserSessionAsync("Second");
-
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, first.Id, first.Title);
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, second.Id, second.Title);
-        harness.Host.SessionMessaging.Grant(first.Id, harness.Root.SessionId, "Root");
-
-        Assert.Equal(1, harness.Host.SessionMessaging.Authorizations.RevokeTarget(first.Id));
-        Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, first.Id));
-        Assert.True(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, second.Id));
-        Assert.True(harness.Host.SessionMessaging.Authorizations.IsGranted(first.Id, harness.Root.SessionId));
-
-        var targetRevoked = await SendAsync(harness, RootContext(harness), "First");
-        Assert.True(targetRevoked.IsError);
-        Assert.Contains("No authorization", targetRevoked.Text);
-
-        var delivered = await SendAsync(harness, RootContext(harness), "Second");
-        Assert.Equal("已投递 #1（未完成，你现在没有结果）", delivered.Text);
-        await harness.Endpoint.FirstRequest;
-        harness.Endpoint.CompleteTurn();
-        await harness.Endpoint.FirstReceipt;
-
-        Assert.Equal(2, harness.Host.SessionMessaging.RevokeRoot(harness.Root.SessionId));
-        Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, second.Id));
-        Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(first.Id, harness.Root.SessionId));
-        var rootRevoked = await SendAsync(harness, RootContext(harness), "Second");
-        Assert.True(rootRevoked.IsError);
-        Assert.Contains("No authorization", rootRevoked.Text);
-        Assert.Single(harness.Endpoint.Requests);
-    }
-
-    [Fact]
     public async Task Target_is_resolved_by_unique_user_session_name_and_rejects_ambiguous_missing_and_model_children()
     {
         await using var harness = await Harness.CreateAsync();
@@ -439,35 +398,30 @@ public sealed class SessionMessagingTests
             var modelChild = await SendAsync(harness, RootContext(harness), modelIdentifier);
             Assert.True(modelChild.IsError);
             Assert.Contains("There is no agent session named", modelChild.Text);
-            Assert.DoesNotContain("No authorization", modelChild.Text);
         }
 
         Assert.Empty(harness.Endpoint.Requests);
     }
 
     [Fact]
-    public async Task A_non_active_target_is_refused_and_its_pair_is_revoked()
+    public async Task A_non_active_target_is_refused()
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(child.Id, SessionStatus.Archived, CancellationToken.None));
 
         var result = await SendAsync(harness, RootContext(harness), "Worker");
 
         Assert.True(result.IsError);
         Assert.Contains("no longer active", result.Text);
-        Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, child.Id));
         Assert.Empty(harness.Endpoint.Requests);
     }
 
     [Fact]
-    public async Task A_root_that_left_active_refuses_delivery_and_drops_every_grant_of_its_tree()
+    public async Task A_root_that_left_active_refuses_delivery()
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
-        Assert.True(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, child.Id));
         Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(
             harness.Root.SessionId,
             SessionStatus.Archived,
@@ -475,22 +429,8 @@ public sealed class SessionMessagingTests
 
         var refused = await SendAsync(harness, RootContext(harness), "Worker");
 
-        // A root that left Active authorizes nothing: the failure says so, the pair is gone and no turn was started for it.
         Assert.True(refused.IsError);
         Assert.Contains("The root session is no longer active", refused.Text);
-        Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, child.Id));
-        Assert.Empty(harness.Endpoint.Requests);
-        Assert.Equal(0, harness.Provider.Calls);
-
-        // The pair itself is gone: bringing the root back to Active does not revive it, so the next attempt is refused for
-        // want of authorization instead of running a turn.
-        Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(
-            harness.Root.SessionId,
-            SessionStatus.Active,
-            CancellationToken.None));
-        var again = await SendAsync(harness, RootContext(harness), "Worker");
-        Assert.True(again.IsError);
-        Assert.Contains("No authorization", again.Text);
         Assert.Empty(harness.Endpoint.Requests);
         Assert.Equal(0, harness.Provider.Calls);
     }
@@ -500,7 +440,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(child.Id, harness.Root.SessionId, "Root");
         harness.Endpoint.RootBusy = true;
 
         // heldTurn is intentionally never completed until after SendAsync has returned. WaitAsync is only a deadlock
@@ -526,7 +465,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
 
         // #1 leaves the queue and is held inside its turn, so what is counted below is exactly the waiting part.
         Assert.Equal(
@@ -556,7 +494,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         // No app view of this session, so the delivery's turn is Core's own and it has to wait for the turn the user is running.
         harness.Endpoint.ViewSessionId = harness.Root.SessionId;
         var receipt = NextReceiptOf(harness, "#1");
@@ -601,7 +538,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         // The app has no live view of this session, so its turn is Core's own - the only place a delivery can be held in
         // flight inside a turn that really runs.
         harness.Endpoint.ViewSessionId = harness.Root.SessionId;
@@ -650,7 +586,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         // No app view of this session, so the delivery's turn is Core's own - the only place a delivery can be held in
         // flight inside a turn that really runs.
         harness.Endpoint.ViewSessionId = harness.Root.SessionId;
@@ -685,7 +620,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         harness.Endpoint.ViewSessionId = harness.Root.SessionId;
         var inFlight = harness.Provider.BlockNextTurn();
         Assert.Equal(
@@ -709,14 +643,13 @@ public sealed class SessionMessagingTests
             receipt => receipt.StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
         Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:first message]", Header(first));
         Assert.Equal(
-            "[会话回复 #2 · 来自 Worker · 状态:失败(会话已不再活动（目标会话已归档或关闭）) · 回你投递的:second message]",
+            "[会话回复 #2 · 来自 Worker · 状态:失败(会话已归档或不存在（目标会话）) · 回你投递的:second message]",
             Header(refused));
 
         // Refused by the recheck, not by the send: no checkpoint was opened for #2 and the model was never called for it.
         Assert.Single(harness.Endpoint.Begins);
         Assert.Equal(1, harness.Provider.Calls);
         Assert.Contains("\n改动: 0 个文件 (+0/−0)", refused);
-        Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, child.Id));
     }
 
     [Fact]
@@ -724,7 +657,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         harness.Endpoint.ViewSessionId = harness.Root.SessionId;
         var inFlight = harness.Provider.BlockNextTurn();
         Assert.Equal(
@@ -766,7 +698,6 @@ public sealed class SessionMessagingTests
         var reads = new FailingInitiatorStore();
         await using var harness = await Harness.CreateAsync(reads);
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         harness.Endpoint.ViewSessionId = harness.Root.SessionId;
         var inFlight = harness.Provider.BlockNextTurn();
         Assert.Equal(
@@ -807,8 +738,6 @@ public sealed class SessionMessagingTests
         await using var harness = await Harness.CreateAsync();
         var sender = await harness.AddUserSessionAsync("Sender");
         var other = await harness.AddUserSessionAsync("Other");
-        harness.Host.SessionMessaging.Grant(sender.Id, harness.Root.SessionId, "Root");
-        harness.Host.SessionMessaging.Grant(other.Id, harness.Root.SessionId, "Root");
 
         // Two children message their root: the first delivery runs (held by the endpoint), the second queues behind it.
         // The first request seen by the endpoint is what pins #1 as past the initiator check and inside its turn - the
@@ -844,7 +773,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(child.Id, harness.Root.SessionId, "Root");
 
         // The app has no live view of the root: Core cannot start a root's turn anywhere, but the child still gets its
         // answer - a failure receipt, never silence.
@@ -855,7 +783,7 @@ public sealed class SessionMessagingTests
 
         var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.Equal(
-            "[会话回复 #1 · 来自 Root · 状态:失败(the root session is not open) · 回你投递的:inspect the change]",
+            "[会话回复 #1 · 来自 Root · 状态:失败(the root session has no open view) · 回你投递的:inspect the change]",
             Header(receipt));
     }
 
@@ -864,7 +792,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         // The stop lands inside the delivery of the receipt itself: the turn is over and its answer is on the wire, while
         // the mailbox still holds that delivery as its current one. The flag keeps the fake from answering its own receipt
         // with another stop, so what this test measures stays the mailbox's decision and not the fake's recursion.
@@ -896,7 +823,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         var receipt = NextReceiptOf(harness, "#1");
         // Blocking the change-line read is what puts #1 in the window this test pins: its turn has returned and its outcome
         // is recorded, while the receipt is still being put together.
@@ -931,7 +857,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         // The window begins closing while the delivery is inside its turn: the answer must survive in the root's own history.
         if (throwing)
         {
@@ -977,7 +902,6 @@ public sealed class SessionMessagingTests
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
         Task? appended = null;
         harness.Endpoint.OnReceipt = text => appended = harness.Host.AppendSessionMessageAsync(harness.Root.SessionId, text);
 
@@ -1070,7 +994,6 @@ public sealed class SessionMessagingTests
                 ChildDriver = "user",
             },
             CancellationToken.None);
-        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
 
         var result = await SendAsync(harness, RootContext(harness), "say hi", "say hi");
 

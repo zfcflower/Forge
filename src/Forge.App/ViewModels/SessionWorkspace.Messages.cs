@@ -13,39 +13,13 @@ namespace Forge.App.ViewModels;
 /// session delivered, and showing the receipt that comes back.
 /// <para>A tab is the initiator when the user sends a message carrying a picked session mention, and the target when
 /// <c>message_session</c> picks it: the root's own turns are run here, a user-driven session's turns are run here too while
-/// its tab is open (Core drives them itself only when it is not). Receipts never start a turn - a busy tab takes them at the
-/// next tool-batch boundary and an idle one drops them into the transcript as an unread message.</para>
+/// its tab is open (Core drives them itself only when it is not). A receipt is that session's next task: an idle tab runs it
+/// at once, a busy one queues it behind the turn in flight, and only a tab without a live runtime leaves it to the store.</para>
 /// </summary>
 internal sealed partial class SessionWorkspaceViewModel
 {
-    /// <summary>
-    /// Session mentions picked while this tab was still a draft: the child's session row (and with it the id a grant is
-    /// written under) only exists once its first run announced itself, so the grants are written then.
-    /// </summary>
-    private readonly List<SessionMention> deferredMentions = [];
-
     /// <summary>Replaced by the shell whenever a session of this tree appears, disappears or is renamed.</summary>
     private IReadOnlyList<SessionMentionTarget> sessionMentionTargets = [];
-
-    /// <summary>
-    /// The shell's receipt path, <c>(initiatorSessionId, text)</c>: the window writes a receipt into the session's history and
-    /// then draws the card, which is what a receipt delivered at a turn's tool-batch boundary gets. Null on a standalone view,
-    /// which then draws the card alone.
-    /// </summary>
-
-    /// <summary>The grants this session holds, shown above the input as one revocable mark each.</summary>
-    public ObservableCollection<SessionAuthorizationMarkViewModel> SessionAuthorizations { get; } = [];
-
-    public bool HasSessionAuthorizations => SessionAuthorizations.Count > 0;
-
-    /// <summary>The runtime this tab runs on; null for a read-only view. The shell's message endpoint reads it.</summary>
-    internal SessionRuntime? Runtime => runtime;
-
-    /// <summary>
-    /// The id the grants of this tab are written under: the root's session id on an ordinary tab, the child's own session id
-    /// on an agent-session tab (the draft's placeholder id is never used - such a tab defers its mentions).
-    /// </summary>
-    private string InitiatorSessionId => agentSession is null ? Info.Id : agentChildSessionId ?? Info.Id;
 
     /// <summary>Replaces the <c>@</c> picker's session group; a popup already open on a mention token refills at once.</summary>
     internal void SetSessionMentionTargets(IReadOnlyList<SessionMentionTarget> targets)
@@ -55,116 +29,14 @@ internal sealed partial class SessionWorkspaceViewModel
     }
 
     /// <summary>
-    /// Re-reads the grants of this tab into the input area's marks. Called after a send, a revoke, a tab close and whenever the
-    /// shell learns that the target ended or the root left Active.
-    /// </summary>
-    internal void RefreshSessionAuthorizations()
-    {
-        if (disposed)
-        {
-            return;
-        }
-
-        var wanted = runtime?.SessionMessageGrants(InitiatorSessionId) ?? [];
-        SessionAuthorizations.Clear();
-        foreach (var grant in wanted)
-        {
-            SessionAuthorizations.Add(new SessionAuthorizationMarkViewModel(grant, OnRevokeSessionAuthorization));
-        }
-
-        OnPropertyChanged(nameof(HasSessionAuthorizations));
-        OnPropertyChanged(nameof(HasComposerStrip));
-    }
-
-    /// <summary>The user pressed the revoke button of one mark: that pair is gone for good (a new <c>@</c> pick is a new grant).</summary>
-    private void OnRevokeSessionAuthorization(SessionAuthorizationMarkViewModel mark)
-    {
-        runtime?.RevokeSessionMessage(InitiatorSessionId, mark.TargetSessionId);
-        RefreshSessionAuthorizations();
-    }
-
-    /// <summary>
-    /// <paramref name="targetSessionId"/> was archived or closed: its grants are dead with it, so its marks go too
-    /// (forge-core: a grant lives until the target session ends).
-    /// </summary>
-    internal void ForgetMessageTarget(string targetSessionId)
-    {
-        if (string.IsNullOrEmpty(targetSessionId))
-        {
-            return;
-        }
-
-        runtime?.RevokeTargetSessionMessages(targetSessionId);
-        RefreshSessionAuthorizations();
-    }
-
-    /// <summary>The root this tab hangs under left <see cref="SessionStatus.Active"/>: every grant of its tree goes.</summary>
-    internal void RevokeSessionMessages()
-    {
-        runtime?.RevokeRootSessionMessages();
-        deferredMentions.Clear();
-        RefreshSessionAuthorizations();
-    }
-
-    /// <summary>
-    /// Turns the session mentions of one outgoing message into grants. Only a mention the user picked in the picker reaches
-    /// here - typed <c>@text</c> never becomes one - which is what makes "the user pointed at it" the whole authorization.
-    /// </summary>
-    private void AuthorizeMentions(IReadOnlyList<SessionMention> mentions)
-    {
-        if (mentions.Count == 0 || runtime is null)
-        {
-            return;
-        }
-
-        if (agentSession is not null && agentChildSessionId is null)
-        {
-            // A draft's session row - and with it the id the grant belongs to - arrives with the first run.
-            foreach (var mention in mentions)
-            {
-                deferredMentions.RemoveAll(held => string.Equals(held.SessionId, mention.SessionId, StringComparison.Ordinal));
-                deferredMentions.Add(mention);
-            }
-
-            return;
-        }
-
-        var initiator = InitiatorSessionId;
-        foreach (var mention in mentions)
-        {
-            runtime.GrantSessionMessage(initiator, mention.SessionId, mention.Name);
-        }
-
-        RefreshSessionAuthorizations();
-    }
-
-    /// <summary>
-    /// The first run of a draft named its session row: the grants the user picked before it existed can be written now.
-    /// </summary>
-    private void FlushDeferredMentions()
-    {
-        if (deferredMentions.Count == 0 || runtime is null || agentChildSessionId is null)
-        {
-            return;
-        }
-
-        var initiator = agentChildSessionId;
-        foreach (var mention in deferredMentions)
-        {
-            runtime.GrantSessionMessage(initiator, mention.SessionId, mention.Name);
-        }
-
-        deferredMentions.Clear();
-        RefreshSessionAuthorizations();
-    }
-
-    /// <summary>
     /// Runs one turn of this tab for a message another session delivered (<c>message_session</c>). It goes through the same
     /// automation path every programmatic turn uses: the transcript shows it with its origin, the checkpoint and the metrics
     /// row are this session's own, and the answer is what the caller writes into the receipt. Null when the tab is busy -
     /// the caller keeps waiting, a delivery is queued, never refused.
+    /// <para><paramref name="stop"/> is the delivery's own stop token (the root's stop): it has to reach the turn, otherwise the
+    /// initiator reads "已停止" while the target keeps working through the answer.</para>
     /// </summary>
-    internal async Task<SessionTurnOutcome?> RunDeliveredTurnAsync(string message, string fromName)
+    internal async Task<SessionTurnOutcome?> RunDeliveredTurnAsync(string message, string fromName, CancellationToken stop = default)
     {
         if (disposed || isReadOnlyView || runtime is null || IsRunning || !IsAutomationIdle)
         {
@@ -172,7 +44,11 @@ internal sealed partial class SessionWorkspaceViewModel
         }
 
         var previous = Transcript.Current;
-        var result = await RunAutomationTurnAsync(message, AgentSessionStrings.AgentSessionDeliveryFromText(fromName), agent: null)
+        var result = await RunAutomationTurnCoreAsync(
+                message,
+                AgentSessionStrings.AgentSessionDeliveryFromText(fromName),
+                agent: null,
+                stop)
             .ConfigureAwait(true);
         var card = Transcript.Current;
         var ran = !ReferenceEquals(card, previous) && card is not null;
@@ -272,44 +148,6 @@ internal sealed partial class SessionWorkspaceViewModel
     {
         sessionMentionSource = source;
         RefreshSessionMentions();
-    }
-}
-
-/// <summary>
-/// One revocable mark above the input ("Authorized: X"): the target of one grant of this session, with the button that withdraws
-/// it. Reads its texts on every access so a language switch needs no rebuild of the collection.
-/// </summary>
-internal sealed class SessionAuthorizationMarkViewModel : NotifyingObject
-{
-    private readonly Action<SessionAuthorizationMarkViewModel> revoke;
-
-    public SessionAuthorizationMarkViewModel(SessionGrant grant, Action<SessionAuthorizationMarkViewModel> revoke)
-    {
-        ArgumentNullException.ThrowIfNull(grant);
-        ArgumentNullException.ThrowIfNull(revoke);
-        Grant = grant;
-        this.revoke = revoke;
-        RevokeCommand = new RelayCommand(() => this.revoke(this));
-    }
-
-    public SessionGrant Grant { get; }
-
-    public string TargetSessionId => Grant.TargetSessionId;
-
-    /// <summary>"Authorized: X" in the current language.</summary>
-    public string Text => AgentSessionStrings.AgentSessionAuthorizationGranted(Grant.TargetName);
-
-    public string RevokeText => AgentSessionStrings.AgentSessionAuthorizationRevoke;
-
-    public string RevokeTip => AgentSessionStrings.AgentSessionAuthorizationRevokeTip(Grant.TargetName);
-
-    public RelayCommand RevokeCommand { get; }
-
-    public void RefreshText()
-    {
-        OnPropertyChanged(nameof(Text));
-        OnPropertyChanged(nameof(RevokeText));
-        OnPropertyChanged(nameof(RevokeTip));
     }
 }
 

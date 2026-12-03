@@ -60,14 +60,19 @@ public sealed class TurnNoteTests
         {
         }
 
+        // It comes last and it is a USER message: Anthropic folds every system message into the system prompt, the one prefix a
+        // provider caches - a per-turn system note rewrote that prefix at both ends of a mention turn.
         var noted = provider.Requests[0].Messages;
-        Assert.Equal(MessageRole.System, noted[^1].Role);
-        Assert.Equal(note, TextOf(noted[^1]));
+        Assert.Equal(MessageRole.User, noted[^1].Role);
+        // The marker joins with a plain newline, the same way the context markers do.
+        var expected = "<forge-instruction>" + (char)10 + note + (char)10 + "</forge-instruction>";
+        Assert.Equal(expected, TextOf(noted[^1]));
+        Assert.DoesNotContain(noted, message => message.Role == MessageRole.System);
 
-        // The second turn's last message is the user's own, and nothing in it is the note.
+        // The second turn carries neither the note nor its markers.
         var plain = provider.Requests[1].Messages;
         Assert.Equal(MessageRole.User, plain[^1].Role);
-        Assert.DoesNotContain(plain, message => message.Role == MessageRole.System && TextOf(message).Contains("Deliver their words", StringComparison.Ordinal));
+        Assert.DoesNotContain(plain, message => TextOf(message).Contains("Deliver their words", StringComparison.Ordinal));
     }
 
     private static string TextOf(ChatMessage message) =>

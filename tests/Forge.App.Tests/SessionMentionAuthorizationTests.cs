@@ -7,10 +7,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The product invariant behind session grants (forge-core "授权通信"): only a session mention the user picked in the
-/// composer's <c>@</c> picker exists as a <see cref="SessionMention"/>, so a typed <c>@name</c> authorizes nothing.
+/// The product invariant behind a mention: only a session mention the user picked in the composer's <c>@</c> picker exists
+/// as a <see cref="SessionMention"/>, so a typed <c>@name</c> is plain text and delivers nothing.
 /// <see cref="ComposerViewModel.TakeMentions"/> is the seam the session tab reads on every send (queue, interjection and
-/// redirect too), and what it returns is exactly what becomes a grant.
+/// redirect too), and what it returns is exactly what becomes the turn's delivery instruction.
 /// </summary>
 public sealed class SessionMentionAuthorizationTests : IDisposable
 {

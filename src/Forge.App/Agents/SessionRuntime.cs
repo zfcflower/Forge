@@ -765,8 +765,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         // What this request is about decides which MCP tools are offered (see RefreshMcpTools); it is read when the tool
-        // surface is refreshed at the start of the turn and never stored.
-        Volatile.Write(ref mcpFocus, userText);
+        // surface is refreshed at the start of the turn and never stored. A receipt keeps the previous focus: the other session's
+        // answer is not this session's subject, and letting it pick a different MCP subset would rewrite the tools block - and with
+        // it the cached prefix - once more.
+        if (!receiptTurn)
+        {
+            Volatile.Write(ref mcpFocus, userText);
+        }
 
         // The turn's own baseline replaces the fallback the moment its instance exists: sampled here, on the instance this
         // turn resolved and before it wrote anything, it is both what the row is differenced against and the position the

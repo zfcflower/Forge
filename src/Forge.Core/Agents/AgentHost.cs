@@ -164,7 +164,7 @@ public sealed record AgentHostOptions
     public Action<FirstRequestCacheReport>? CacheDiagnostics { get; init; }
 
     /// <summary>
-    /// The app's side of session-to-session delivery (forge-core "授权通信"): running a root session's turn, the checkpoint
+    /// The app's side of session-to-session delivery (forge-core "会话间投递"): running a root session's turn, the checkpoint
     /// numbering of a user session's delivered turn, the change line of a turn, and the receipt's way back into a transcript.
     /// Core cannot do any of those itself, so <c>message_session</c> reaches them through this seam. Read at delivery time
     /// (the window installs it after the host settings are built); null leaves the tool answering that nothing is connected,
@@ -293,7 +293,7 @@ public sealed class AgentHost : IDisposable
         builtIns.Add(new SubAgentFollowUpTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentStopTool(scheduler.ModelControl));
 
-        // The one channel between a root and the sessions the user drove under it: its grants, its dispatch queues and its
+        // The one channel between a root and the sessions the user drove under it: its dispatch queues and its
         // receipts. The tool is part of every host's fixed segment (a constant cost in the cached prefix) and answers by
         // itself for a host whose app seam is missing.
         messenger = new SessionMessenger(
@@ -413,9 +413,9 @@ public sealed class AgentHost : IDisposable
     public ToolRegistry Tools => toolSurface.Tools;
 
     /// <summary>
-    /// This host's session-to-session mailboxes and the user's grants (forge-core "授权通信"): the app writes a grant when the
-    /// user picks a session in the composer's <c>@</c> picker and revokes it when the target ends, the root leaves Active or
-    /// the user presses the mark's revoke button.
+    /// This host's session-to-session mailboxes (forge-core "会话间投递"): the per-target dispatch queues and the reply receipts.
+    /// Nothing is authorized per pair - a target only has to be an <c>Active</c> session of the same tree whose name resolves
+    /// to it alone.
     /// </summary>
     public SessionMessenger SessionMessaging => messenger;
 
@@ -606,7 +606,7 @@ public sealed class AgentHost : IDisposable
             : scheduler.TryGetInstance(report.ParentAgentId, out var held) ? held : null;
 
         // A session the app has a view of: its own receipt path is the complete one (boundary delivery, transcript card, unread).
-        if ((isRoot || isUserSession) && messenger.TryDeliverReceipt(report.ParentSessionId, text))
+        if ((isRoot || isUserSession) && await messenger.TryDeliverReceiptAsync(report.ParentSessionId, text).ConfigureAwait(false))
         {
             return;
         }
@@ -653,7 +653,7 @@ public sealed class AgentHost : IDisposable
     public int StopUserChildren(string? reason = null)
     {
         var stopped = scheduler.StopUserSessions(reason);
-        // The root's stop takes the undelivered messages with it (forge-core "授权通信"): a delivery left in a mailbox would
+        // The root's stop takes the undelivered messages with it (forge-core "会话间投递"): a delivery left in a mailbox would
         // otherwise open its turn later, on a worktree the user has already taken back.
         messenger.CancelPending(reason);
         return stopped;
