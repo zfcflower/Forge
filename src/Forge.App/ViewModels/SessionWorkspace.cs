@@ -2057,9 +2057,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         automationTurn = true;
-        // The handlers read the runtime, not this tab: one runtime serves the root's tab and every agent tab of it, and the
-        // turn has to stay unattended even if the tab that started it closes.
-        runtime?.SetUnattendedTurn(true);
+        // Marked on the instance this turn started on, not on the field, and keyed by this session: the runtime serves the
+        // root's tab and every agent tab of it, so a user working in another tab must still be asked, and a turn that outlives
+        // its tab must stay unattended. Reading the field again in the finally would miss a tab taken over mid-turn.
+        var turnRuntime = runtime;
+        turnRuntime?.MarkUnattendedTurn(Info.Id, true);
         automationRejected = false;
         rootFailure = null;
         lastTurnError = null;
@@ -2080,7 +2082,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         finally
         {
             automationTurn = false;
-            runtime?.SetUnattendedTurn(false);
+            turnRuntime?.MarkUnattendedTurn(Info.Id, false);
             automationModel = null;
             if (agent is not null && !disposed)
             {

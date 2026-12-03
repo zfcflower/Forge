@@ -135,7 +135,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
     /// runtime's list of user-driven child sessions, so their cards name the child instead of the root.
     /// </summary>
     public SessionApprovalHandler CreateHandler(
-        SessionInfo session, IAgentSessionScope? childSessions = null, Func<bool>? isUnattended = null)
+        SessionInfo session, IAgentSessionScope? childSessions = null, Func<string, bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         Sessions.Register(session.Id, session.Title);
@@ -144,7 +144,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
 
     /// <summary>The <c>ask_user</c> handler of one session; its cards share the approval queue and its notifications.</summary>
     public SessionQuestionHandler CreateQuestionHandler(
-        SessionInfo session, IAgentSessionScope? childSessions = null, Func<bool>? isUnattended = null)
+        SessionInfo session, IAgentSessionScope? childSessions = null, Func<string, bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         Sessions.Register(session.Id, session.Title);
