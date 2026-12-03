@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Forge.IO;
 
 namespace Forge.Workspace;
@@ -14,14 +16,6 @@ namespace Forge.Workspace;
 public sealed class SpecGraph
 {
     private const int MaxGraphDepth = 10;
-
-    /// <summary>
-    /// The agents' artifacts folder, skipped by the scanner itself and never configurable: a working file there can be
-    /// an excerpt of a real spec with its frontmatter still attached, and that stray frontmatter must not be able to
-    /// declare a duplicate id in the graph. Not part of <see cref="SpecGraphOptions.SkippedDirectories"/> on purpose,
-    /// because a caller that builds its own options would silently reopen that hole.
-    /// </summary>
-    private const string UnskippableDirectoryName = ".thinkrail";
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -197,6 +191,8 @@ public sealed class SpecGraph
                     issues.Add(new SpecIssue(SpecIssueCode.DanglingLink, $"Linked spec '{target}' does not exist.", entry.Id, entry.RelativePath));
                 }
             }
+
+            ValidateRules(entry, issues);
         }
 
         issues.AddRange(FindCycles(snapshot));
@@ -316,7 +312,6 @@ public sealed class SpecGraph
                 if (child is DirectoryInfo subdirectory)
                 {
                     if ((subdirectory.Attributes & FileAttributes.ReparsePoint) != 0
-                        || string.Equals(subdirectory.Name, UnskippableDirectoryName, StringComparison.OrdinalIgnoreCase)
                         || options.SkippedDirectories.Contains(subdirectory.Name, StringComparer.OrdinalIgnoreCase))
                     {
                         continue;
@@ -582,6 +577,78 @@ public sealed class SpecGraph
         }
 
         return new SpecGraphSlice(root.Id, SpecGraphDirection.Neighbors, depth, nodes, edges);
+    }
+
+    /// <summary>The character budget of one <c>## Rules</c> section: the part <c>spec_get</c> hands to every agent.</summary>
+    private const int RulesBudget = 1500;
+
+    /// <summary>One rule of a <c>## Rules</c> section: <c>- **R3** text</c>, on one line.</summary>
+    private static readonly Regex RuleLine = new(@"^- \*\*R(?<n>[1-9][0-9]*)\*\* \S", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A module or submodule spec's rules are what <c>spec_get</c> hands out and what the built-in writing-specs skill
+    /// mandates, so a section that is missing, misplaced, malformed, numbered twice or over budget is a defect the graph
+    /// can see without reading anything the snapshot does not already hold.
+    /// </summary>
+    private static void ValidateRules(SpecEntry entry, List<SpecIssue> issues)
+    {
+        if (entry.Frontmatter.Type is not ("module-design" or "submodule-design"))
+        {
+            return;
+        }
+
+        if (SpecSections.Rules(entry.Body) is not { } rules)
+        {
+            issues.Add(new SpecIssue(
+                SpecIssueCode.MissingRules,
+                $"Spec '{entry.Id}' has no ## Rules section.",
+                entry.Id,
+                entry.RelativePath));
+            return;
+        }
+
+        var first = SpecSections.Outline(entry.Body).FirstOrDefault(static section => section.Level == 2);
+        if (first is null || !string.Equals(first.Title, SpecSections.RulesTitle, StringComparison.OrdinalIgnoreCase))
+        {
+            issues.Add(new SpecIssue(
+                SpecIssueCode.RulesNotFirst,
+                $"Spec '{entry.Id}' must open with ## Rules.",
+                entry.Id,
+                entry.RelativePath));
+        }
+
+        if (rules.Length > RulesBudget)
+        {
+            issues.Add(new SpecIssue(
+                SpecIssueCode.RulesTooLong,
+                $"Spec '{entry.Id}' has {rules.Length} characters of rules, over {RulesBudget}.",
+                entry.Id,
+                entry.RelativePath));
+        }
+
+        var numbers = new HashSet<int>();
+        foreach (var line in rules.Split('\n').Select(static line => line.TrimEnd('\r')).Where(static line => line.Length > 0))
+        {
+            if (RuleLine.Match(line) is not { Success: true } match)
+            {
+                issues.Add(new SpecIssue(
+                    SpecIssueCode.MalformedRuleLine,
+                    $"Spec '{entry.Id}' has a rule line that is not '- **R<n>** ...': {line}",
+                    entry.Id,
+                    entry.RelativePath));
+                continue;
+            }
+
+            var number = int.Parse(match.Groups["n"].Value, CultureInfo.InvariantCulture);
+            if (!numbers.Add(number))
+            {
+                issues.Add(new SpecIssue(
+                    SpecIssueCode.DuplicateRuleNumber,
+                    $"Spec '{entry.Id}' numbers rule R{number} twice.",
+                    entry.Id,
+                    entry.RelativePath));
+            }
+        }
     }
 
     private static IEnumerable<SpecIssue> FindCycles(Snapshot current)

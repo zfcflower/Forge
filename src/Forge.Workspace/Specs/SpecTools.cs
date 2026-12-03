@@ -256,7 +256,7 @@ public sealed class SpecTools
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_validate",
-        "Check the spec tree for duplicate ids, missing parents, dangling links and parent cycles.",
+        "Check the spec tree for duplicate ids, missing parents, dangling links, parent cycles and a malformed ## Rules section.",
         """{"type":"object","properties":{"refresh":{"type":"boolean","description":"Re-read every spec file instead of trusting size and write time; default false."}},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
@@ -351,6 +351,11 @@ internal static class SpecToolJson
         SpecIssueCode.DanglingParent => "dangling-parent",
         SpecIssueCode.DanglingLink => "dangling-link",
         SpecIssueCode.ParentCycle => "parent-cycle",
+        SpecIssueCode.MissingRules => "missing-rules",
+        SpecIssueCode.RulesNotFirst => "rules-not-first",
+        SpecIssueCode.MalformedRuleLine => "malformed-rule-line",
+        SpecIssueCode.DuplicateRuleNumber => "duplicate-rule-number",
+        SpecIssueCode.RulesTooLong => "rules-too-long",
         _ => "unknown",
     };
 
