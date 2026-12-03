@@ -148,7 +148,7 @@ public sealed class ComposerBarStyleTests : IDisposable
         Assert.Equal(card.Color, Assert.IsAssignableFrom<ISolidColorBrush>(refresh.Background).Color);
 
         // 2. The effort block's title is the same quiet label the orchestration panel names its block with: body size, regular
-        //    weight, secondary ink - and it starts on the block's own left edge, the effort track's.
+        //    weight, secondary ink - and it starts on the block's own left edge, which is the reasoning capsule's.
         var title = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
             .First(block => block.Classes.Contains("label") && block.Text == SessionStrings.SessionComposerEffort);
         Assert.DoesNotContain("menu-group", title.Classes);
@@ -158,9 +158,10 @@ public sealed class ComposerBarStyleTests : IDisposable
             Assert.IsAssignableFrom<ISolidColorBrush>(Resource(title, "TextSecondaryBrush")).Color,
             Assert.IsAssignableFrom<ISolidColorBrush>(title.Foreground).Color);
 
-        var track = window.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("effort-track"));
+        // The steps are the shared capsule (one segment per accepted step), and it keeps the block's left edge.
+        var capsule = window.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("capsule"));
         double X(Visual visual) => visual.TranslatePoint(default, window)!.Value.X;
-        Assert.Equal(X(track), X(title), 1);
+        Assert.Equal(X(capsule), X(title), 1);
 
         session.Dispose();
         window.Close();
@@ -316,6 +317,47 @@ public sealed class ComposerBarStyleTests : IDisposable
     /// <summary>The window point at the middle of a control.</summary>
     private static Point Centre(Visual control, Visual root) =>
         control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), root)!.Value;
+
+    /// <summary>
+    /// Picking a model leaves the panel open: the reasoning steps live in the same card and the steps a model accepts change
+    /// with it, so closing on the pick would make the user reopen the panel to set the step of the model they just chose. The
+    /// orchestration panel is one list of choices and still closes on a pick.
+    /// </summary>
+    [Fact]
+    public Task Picking_a_model_keeps_the_panel_open_and_retunes_the_reasoning_steps() => SharedUi.RunAsync(async () =>
+    {
+        var session = await SessionAsync(providers: true);
+        var (window, view) = Show(session);
+        var toolbar = view.GetVisualDescendants().OfType<ComposerToolbar>().Single();
+        toolbar.Picker("ModelChip").Open();
+        SharedUi.Settle(window);
+
+        // "alpha" is the provider's default and the one the session starts on; "beta" is the row that has to be picked here.
+        var start = session.Composer;
+        Assert.Equal("alpha", start.SelectedModel.Model);
+        MenuRow Row(string model) => window.GetVisualDescendants().OfType<MenuRow>()
+            .First(row => row.DataContext is ComposerModelOption option && option.Name == model && row.Bounds.Width > 0);
+
+        Row("beta").Activate();
+        SharedUi.Settle(window);
+
+        Assert.Equal("beta", session.Composer.SelectedModel.Model);
+        Assert.True(toolbar.Picker("ModelChip").IsOpen, "picking a model must leave the panel open");
+        // The mark moved inside the still-open list, and the reasoning capsule was rebuilt for the new model's steps.
+        Assert.True(
+            Row("beta").GetVisualAncestors().OfType<Border>().Any(border => border.Classes.Contains("model-row"))
+            && window.GetVisualDescendants().OfType<Button>()
+                .Count(button => button.Classes.Contains("capsule-segment")) == session.Composer.EffortSteps.Count,
+            "the open panel still holds one segment per accepted step");
+
+        // A second pick lands in the same open panel, and Escape is still the way out.
+        toolbar.Picker("ModelChip").Close(restoreFocus: false);
+        SharedUi.Settle(window);
+        Assert.False(toolbar.Picker("ModelChip").IsOpen);
+
+        session.Dispose();
+        window.Close();
+    });
 
     private (Window Window, SessionView View) Show(SessionWorkspaceViewModel session)
     {

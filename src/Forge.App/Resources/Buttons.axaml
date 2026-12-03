@@ -200,11 +200,14 @@
 
 
     <!-- 开关：ToggleButton 也穿同一套模板（TargetType 不同，所以只能复制一份模板，不能 BasedOn）。
-         未选 = outlined 小档，选中 = 品牌浅底 + 品牌边（"这就是开"的既有表面）。四个状态都写齐，理由同四档。 -->
+         未选 = outlined 小档，选中 = 品牌浅底 + 品牌边（"这就是开"的既有表面）。四个状态都写齐，理由同四档。
+         BorderThickness 写在主题根上：各状态只换底色与边框色，框宽一律 1px——不写它，Fluent 的默认值是 0，
+         于是“描边档”的两个颜色写齐了也没有一根边，chip 只能靠底色读。 -->
     <ControlTheme x:Key="ForgeToggleButton" TargetType="ToggleButton">
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
       <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
       <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
       <Setter Property="Padding" Value="8,2" />

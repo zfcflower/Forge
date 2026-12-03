@@ -10,12 +10,15 @@ internal sealed record OrchestrationSkillLine(string Name, string Path, SkillSco
 /// <summary>
 /// The orchestration block split into the pieces it is composed of, so a reader can size and link each part instead of
 /// only the whole. <see cref="Text"/> is exactly <see cref="Lead"/> + every skill's line + <see cref="Tail"/>.
+/// <paramref name="Routed"/> says whether <see cref="Tail"/> carries the routing rule (a root's block) or is just the
+/// closing tag (a kind's bare index); the window names the framework part after it.
 /// </summary>
 internal sealed record OrchestrationBreakdown(
     string Text,
     string Lead,
     string Tail,
-    IReadOnlyList<OrchestrationSkillLine> Skills)
+    IReadOnlyList<OrchestrationSkillLine> Skills,
+    bool Routed = false)
 {
     public static OrchestrationBreakdown Empty { get; } = new(string.Empty, string.Empty, string.Empty, []);
 }
@@ -72,7 +75,7 @@ internal static class OrchestrationPrompt
         var (lines, index, router) = IndexLines(skills);
         return lines.Count == 0 || !router
             ? OrchestrationBreakdown.Empty
-            : new OrchestrationBreakdown(Header + "\n\n" + index + Routing, Header + "\n\n", Routing, lines);
+            : new OrchestrationBreakdown(Header + "\n\n" + index + Routing, Header + "\n\n", Routing, lines, Routed: true);
     }
 
     /// <summary>
@@ -80,12 +83,21 @@ internal static class OrchestrationPrompt
     /// role (<see cref="SkillSnapshot.Decorate"/>). Empty when the set is empty. The block is assembled from the same parts
     /// as <see cref="Describe"/>, so an index line reads the same in a root's role and a sub-agent's.
     /// </summary>
-    public static string SkillIndex(IReadOnlyList<SlashEntry> skills)
+    public static string SkillIndex(IReadOnlyList<SlashEntry> skills) => KindIndex(skills).Text;
+
+    /// <summary>
+    /// The same index block split into the pieces it is composed of: the header, the closing tag as the tail, and one line per
+    /// skill. A kind's index goes into its role (<see cref="SkillSnapshot.Decorate"/>) and the resource window lists what that
+    /// role carries, so the row it heads and its breakdown are one text split up rather than two renderings that can drift.
+    /// </summary>
+    public static OrchestrationBreakdown KindIndex(IReadOnlyList<SlashEntry> skills)
     {
         ArgumentNullException.ThrowIfNull(skills);
 
         var (lines, index, _) = IndexLines(skills);
-        return lines.Count == 0 ? string.Empty : Header + "\n\n" + index + Close;
+        return lines.Count == 0
+            ? OrchestrationBreakdown.Empty
+            : new OrchestrationBreakdown(Header + "\n\n" + index + Close, Header + "\n\n", Close, lines);
     }
 
     /// <summary>One line per skill, in the catalog's own order, together with the rendering and whether a router is among them.</summary>

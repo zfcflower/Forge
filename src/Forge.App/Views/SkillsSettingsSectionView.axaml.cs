@@ -2,15 +2,18 @@ using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.App.Services;
 using Forge.App.ViewModels.Settings;
 using ZLogger;
 
 namespace Forge.App.Views;
 
 /// <summary>
-/// The <c>skills</c> section's view. The folder picker cannot live in the view model (it needs a window), so the view model
-/// raises <see cref="SkillsSettingsSectionViewModel.BrowseRequested"/> and the view answers with the picked folder through
-/// <see cref="SkillsSettingsSectionViewModel.BeginAdd"/>; everything else - the cards, the switches, the add list - is bound.
+/// The <c>skills</c> section's view. Two things need a window and so live here: the folder picker (the view model raises
+/// <see cref="SkillsSettingsSectionViewModel.BrowseRequested"/> and the view answers through
+/// <see cref="SkillsSettingsSectionViewModel.BeginAdd"/>), and a skill's path being opened in the editor
+/// (<see cref="SkillsSettingsSectionViewModel.OpenFileRequested"/>). Everything else - the cards, the switches, the add list -
+/// is bound.
 /// </summary>
 internal sealed partial class SkillsSettingsSectionView : UserControl
 {
@@ -27,12 +30,33 @@ internal sealed partial class SkillsSettingsSectionView : UserControl
         if (model is not null)
         {
             model.BrowseRequested -= OnBrowseRequested;
+            model.OpenFileRequested -= OnOpenFileRequested;
         }
 
         model = DataContext as SkillsSettingsSectionViewModel;
         if (model is not null)
         {
             model.BrowseRequested += OnBrowseRequested;
+            model.OpenFileRequested += OnOpenFileRequested;
+        }
+    }
+
+    /// <summary>
+    /// Opens the skill's file in the main window's editor - <see cref="EditorFileOpener.Handler" is the app's one file opener and
+    /// reuses the preview tab - then closes the settings window, so the file that was asked for is what the user is looking at.
+    /// A host without an editor opens nothing, and then the window stays where it is rather than closing onto nothing.
+    /// </summary>
+    private void OnOpenFileRequested(string path)
+    {
+        if (EditorFileOpener.Handler is not { } open)
+        {
+            return;
+        }
+
+        open(path);
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.Close();
         }
     }
 

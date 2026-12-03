@@ -1632,16 +1632,16 @@
     <value>Confirm extension deletion</value>
   </data>
   <data name="extensions.tool.deleteNote" feature="extensions" xml:space="preserve">
-    <value>Deleting an extension cannot be remembered; every deletion asks again.</value>
+    <value>Deleting an extension is its own confirmation; it is never covered by an allow rule.</value>
   </data>
   <data name="extensions.tool.commandTitle" feature="extensions" xml:space="preserve">
     <value>Plugin command approval</value>
   </data>
   <data name="extensions.tool.commandNote" feature="extensions" xml:space="preserve">
-    <value>A plugin command is confirmed on every call and cannot be remembered.</value>
+    <value>A plugin command is authorized by the plugin's approval.</value>
   </data>
   <data name="extensions.tool.fileAppNote" feature="extensions" xml:space="preserve">
-    <value>This runs a C# app: once allowed it is not restricted (any path, process or the network). Every run asks and the answer is never remembered.</value>
+    <value>This runs a C# app: once allowed it is not restricted (any path, process or the network), so every run asks again.</value>
   </data>
   <data name="extensions.tool.script" feature="extensions" xml:space="preserve">
     <value>Script</value>
@@ -8516,6 +8516,9 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="skills.reveal" feature="skills" xml:space="preserve">
     <value>Show in file manager</value>
+  </data>
+  <data name="skills.open" feature="skills" xml:space="preserve">
+    <value>Open in editor</value>
   </data>
   <data name="skills.row.enabledHint" feature="skills" xml:space="preserve">
     <value>When off, the skill is not indexed, not offered by / and not readable with the skill tool.</value>

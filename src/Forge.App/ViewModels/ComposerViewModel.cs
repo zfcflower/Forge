@@ -218,41 +218,6 @@ internal sealed class ComposerEffortBarViewModel : NotifyingObject
     public double Opacity => isActive ? 1 : 0.3;
 }
 
-/// <summary>
-/// One label under the effort track: the accepted step's name and whether it is the chosen one. Where the label sits is the
-/// panel's business (<see cref="Views.EffortTickPanel"/>), not the item's.
-/// </summary>
-internal sealed class ComposerEffortTickViewModel : NotifyingObject
-{
-    private readonly ThinkingEffort step;
-    private bool isSelected;
-
-    public ComposerEffortTickViewModel(ThinkingEffort step)
-    {
-        this.step = step;
-        Name = SessionStrings.ComposerEffortTickName(step);
-    }
-
-    public string Name { get; private set; }
-
-    public bool IsSelected
-    {
-        get => isSelected;
-        set => Set(ref isSelected, value);
-    }
-
-    /// <summary>Re-reads the step's name after a language switch; the selected step is unchanged by one.</summary>
-    public void RefreshText()
-    {
-        var name = SessionStrings.ComposerEffortTickName(step);
-        if (!string.Equals(name, Name, StringComparison.Ordinal))
-        {
-            Name = name;
-            OnPropertyChanged(nameof(Name));
-        }
-    }
-}
-
 /// <summary>A message waiting above the input: queued for after the running turn, or interjected and not yet delivered.</summary>
 internal sealed class QueuedMessageViewModel : ObservableObject
 {
@@ -464,10 +429,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     private string model = string.Empty;
     private ThinkingEffort effort;
-    // The thumb's continuous position while it is being dragged, and whether the step is being read from that position rather
-    // than written to it (so a drag can move the thumb without the step setter pulling it back onto a notch).
-    private double effortPosition;
-    private bool draggingPosition;
+    // The capsule's labels, built once per accepted-step set: one name per step, in the picker's short spelling.
+    private IReadOnlyList<string>? effortLabels;
     private string modelSearch = string.Empty;
     private string? status;
     private IReadOnlyList<SlashEntry>? skills;
@@ -782,7 +745,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         get => effort;
         set
         {
-            // The dial never offers a step the model does not accept, and a value set from code is clamped the same way.
+            // The picker never offers a step the model does not accept, and a value set from code is clamped the same way.
             var accepted = ThinkingEfforts.Clamp(value, effortSteps);
             if (!Set(ref effort, accepted))
             {
@@ -790,80 +753,38 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             }
 
             UpdateEffortBars();
-            UpdateEffortTicks();
+            OnPropertyChanged(nameof(EffortIndex));
             OnPropertyChanged(nameof(EffortName));
             Apply();
-            // A step chosen from anywhere but the dial pulls the thumb onto its notch; during a drag the thumb stays where the
-            // pointer put it and only the step follows (see EffortValue).
-            if (!draggingPosition)
-            {
-                SetEffortPosition(ThinkingEfforts.IndexOf(effort, effortSteps));
-            }
         }
     }
 
     /// <summary>The steps the current model accepts, ascending and always starting with off.</summary>
     public IReadOnlyList<ThinkingEffort> EffortSteps => effortSteps;
 
-    /// <summary>The slider's top position: the last accepted step's index.</summary>
-    public double EffortMaximum => Math.Max(0, effortSteps.Count - 1);
+    /// <summary>The step names, one per accepted step, in the picker's own short spelling (this is the capsule's labels).</summary>
+    public IReadOnlyList<string> EffortLabels =>
+        effortLabels ??= [.. effortSteps.Select(SessionStrings.ComposerEffortTickName)];
 
-    /// <summary>
-    /// The dial's thumb position in accepted-step indices: continuous while the pointer drags, so a four-step model still gives
-    /// a thumb that follows the pointer, while the step itself changes only when the thumb crosses a notch's midpoint
-    /// (never the enum value, so a model with gaps still lands on a step it takes). <see cref="SnapEffort"/> pulls the thumb
-    /// onto that step when the drag ends.
-    /// </summary>
-    public double EffortValue
+    /// <summary>Which accepted step is chosen: the capsule's selected segment, two-way with <see cref="Effort"/>.</summary>
+    public int EffortIndex
     {
-        get => effortPosition;
+        get => ThinkingEfforts.IndexOf(effort, effortSteps);
         set
         {
-            if (effortSteps.Count == 0 || !double.IsFinite(value))
+            if (effortSteps.Count == 0)
             {
                 return;
             }
 
-            var position = Math.Clamp(value, 0, EffortMaximum);
-            if (!Set(ref effortPosition, position))
-            {
-                return;
-            }
-
-            var index = Math.Clamp((int)Math.Round(position, MidpointRounding.AwayFromZero), 0, effortSteps.Count - 1);
-            draggingPosition = true;
-            try
-            {
-                Effort = effortSteps[index];
-            }
-            finally
-            {
-                draggingPosition = false;
-            }
+            Effort = effortSteps[Math.Clamp(value, 0, effortSteps.Count - 1)];
         }
-    }
-
-    /// <summary>Puts the thumb back on the step it landed on; the view calls this when the pointer lets go of the dial.</summary>
-    public void SnapEffort() => SetEffortPosition(ThinkingEfforts.IndexOf(effort, effortSteps));
-
-    private void SetEffortPosition(double position)
-    {
-        if (!double.IsFinite(position) || position == effortPosition)
-        {
-            return;
-        }
-
-        effortPosition = position;
-        OnPropertyChanged(nameof(EffortValue));
     }
 
     public string EffortName => SessionStrings.ComposerEffortName(effort);
 
     /// <summary>The small bars on the model chip: one per accepted step, lit up to the chosen one.</summary>
     public ObservableCollection<ComposerEffortBarViewModel> EffortBars { get; } = [];
-
-    /// <summary>The labels under the effort track in the model picker: one per accepted step, the chosen one highlighted.</summary>
-    public ObservableCollection<ComposerEffortTickViewModel> EffortTicks { get; } = [];
 
     /// <summary>The result of the last refresh, written under the model list; empty when there is none.</summary>
     public string? Status
@@ -1180,10 +1101,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         OnPropertyChanged(nameof(EffortName));
-        foreach (var tick in EffortTicks)
-        {
-            tick.RefreshText();
-        }
+        effortLabels = null;
+        OnPropertyChanged(nameof(EffortLabels));
 
         RefreshImageText();
         // The row labels, the price line and the pinned caption are localised, so the picker's rows are rebuilt for the new language.
@@ -1434,22 +1353,20 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     /// <summary>
     /// Re-reads the current model's accepted steps and clamps the chosen effort to them. Called whenever the model or the
-    /// catalogue changes: the dial must never keep a step the new model rejects.
+    /// catalogue changes: the capsule must never keep a step the new model rejects.
     /// </summary>
     private void RefreshEffortSteps()
     {
         var accepted = thinkingLevels(model, providerId);
         effortSteps = accepted is { Count: > 0 } ? accepted : [ThinkingEffort.Off];
         effort = ThinkingEfforts.Clamp(effort, effortSteps);
-        effortPosition = ThinkingEfforts.IndexOf(effort, effortSteps);
+        effortLabels = null;
         RebuildEffortBars();
-        RebuildEffortTicks();
         UpdateEffortBars();
-        UpdateEffortTicks();
         RefreshImageGate();
         OnPropertyChanged(nameof(EffortSteps));
-        OnPropertyChanged(nameof(EffortMaximum));
-        OnPropertyChanged(nameof(EffortValue));
+        OnPropertyChanged(nameof(EffortLabels));
+        OnPropertyChanged(nameof(EffortIndex));
         OnPropertyChanged(nameof(EffortName));
     }
 
@@ -1469,24 +1386,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         for (var index = 0; index < EffortBars.Count; index++)
         {
             EffortBars[index].IsActive = index <= selected;
-        }
-    }
-
-    private void RebuildEffortTicks()
-    {
-        EffortTicks.Clear();
-        foreach (var step in effortSteps)
-        {
-            EffortTicks.Add(new ComposerEffortTickViewModel(step));
-        }
-    }
-
-    private void UpdateEffortTicks()
-    {
-        var selected = ThinkingEfforts.IndexOf(effort, effortSteps);
-        for (var index = 0; index < EffortTicks.Count; index++)
-        {
-            EffortTicks[index].IsSelected = index == selected;
         }
     }
 

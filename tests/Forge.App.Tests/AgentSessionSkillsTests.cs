@@ -3,6 +3,7 @@ using Forge.App.Agents;
 using Forge.App.Preferences;
 using Forge.App.Skills;
 using Forge.App.ViewModels;
+using Forge.Core.Agents;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
 using Microsoft.Data.Sqlite;
@@ -31,6 +32,50 @@ public sealed class AgentSessionSkillsTests : IDisposable
     {
         Skill("codemode");
         Skill("csharp-file-apps");
+        var (runtime, instance) = await ResumedWorkerAsync();
+        using (runtime)
+        {
+            // The Worker's two default product skills are here as workspace copies, so the kind set is not empty.
+            Assert.NotNull(instance.Definition.ToolNames);
+            Assert.Contains("skill", instance.Definition.ToolNames!, StringComparer.Ordinal);
+            Assert.Contains("- codemode — ", instance.Definition.Prompt, StringComparison.Ordinal);
+            Assert.Contains("- csharp-file-apps — ", instance.Definition.Prompt, StringComparison.Ordinal);
+            Assert.DoesNotContain("<workflow-routing>", instance.Definition.Prompt, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_window_sizes_the_kind_index_apart_from_the_role_it_was_appended_to()
+    {
+        // The two rows are the prompt the instance actually runs, split at the separator the decoration inserts. Counting the
+        // index inside the role row too is the way this table silently doubles it - the numbers still add up to something.
+        Skill("codemode");
+        Skill("csharp-file-apps");
+        var (runtime, instance) = await ResumedWorkerAsync();
+        using (runtime)
+        {
+            var usage = runtime.DescribeUsage(AgentUsageScope.UserSession(BuiltInAgents.Worker));
+
+            var role = Assert.Single(usage.Prompts, row => row.Kind == PromptUsageKind.Role);
+            var skills = Assert.Single(usage.Prompts, row => row.Kind == PromptUsageKind.Skills);
+            Assert.Equal(BuiltInAgents.Worker.Prompt.Length, role.Size.Chars);
+            Assert.Equal(
+                instance.Definition.Prompt.Length - BuiltInAgents.Worker.Prompt.Length - 2,
+                skills.Size.Chars);
+            Assert.Equal(
+                ["codemode", "csharp-file-apps"],
+                skills.Parts!.Where(part => part.Kind == PromptPartKind.Skill).Select(part => part.Name));
+
+            // The rendering block is the root's alone, and the index that is listed is the bare kind one.
+            Assert.DoesNotContain(usage.Prompts, row => row.Kind == PromptUsageKind.Rendering);
+            Assert.Equal(PromptPartKind.Framework, skills.Parts![0].Kind);
+            Assert.DoesNotContain("workflow-routing", skills.Parts![0].Name, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>One stored root and its Worker child, resumed on a runtime whose host therefore exists.</summary>
+    private async Task<(SessionRuntime Runtime, AgentInstance Instance)> ResumedWorkerAsync()
+    {
         var store = TempDirectories.Sessions(directory);
         var root = await store.CreateAsync(new SessionCreate(directory, "Root"), CancellationToken.None);
         var child = await store.CreateAsync(
@@ -42,7 +87,7 @@ public sealed class AgentSessionSkillsTests : IDisposable
             },
             CancellationToken.None);
         var preferences = new AppPreferences();
-        using var runtime = new SessionRuntime(
+        var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => throw new InvalidOperationException("no model call happens in this test."),
                 HostClient: null,
@@ -60,13 +105,7 @@ public sealed class AgentSessionSkillsTests : IDisposable
             directory,
             BuiltInAgents.Worker,
             TestContext.Current.CancellationToken);
-
-        // The Worker's two default product skills are here as workspace copies, so the kind set is not empty.
-        Assert.NotNull(instance.Definition.ToolNames);
-        Assert.Contains("skill", instance.Definition.ToolNames!, StringComparer.Ordinal);
-        Assert.Contains("- codemode — ", instance.Definition.Prompt, StringComparison.Ordinal);
-        Assert.Contains("- csharp-file-apps — ", instance.Definition.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("<workflow-routing>", instance.Definition.Prompt, StringComparison.Ordinal);
+        return (runtime, instance);
     }
 
     private void Skill(string name)

@@ -44,8 +44,8 @@ internal static partial class SessionStrings
     }];
 
     /// <summary>
-    /// The step's name for a narrow label — the model picker's tick row, where a seventh of the track is all a label gets.
-    /// Only XHigh differs ("Extra high" does not fit); every roomier surface keeps <see cref="ComposerEffortName"/>.
+    /// The step's name for a narrow label - the model picker's reasoning capsule, where a seventh of the row is all a segment
+    /// gets. Only XHigh differs ("Extra high" does not fit); every roomier surface keeps <see cref="ComposerEffortName"/>.
     /// </summary>
     public static string ComposerEffortTickName(ThinkingEffort effort) => effort == ThinkingEffort.XHigh
         ? SessionComposerEffortXhighCompact

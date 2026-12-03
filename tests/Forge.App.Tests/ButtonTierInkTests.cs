@@ -112,11 +112,16 @@ public sealed class ButtonTierInkTests
 
                 var presenter = Face(toggle);
                 Assert.Equal(Color(Resource("CardBackgroundBrush", variant)), Color(presenter.Background));
+                // The outlined tier's frame, in both states: a thickness of 0 leaves the border colours above and below
+                // painted but invisible, which is what the collection chips wore before the theme named its width.
+                Assert.Equal(new Thickness(1), presenter.BorderThickness);
+                Assert.Equal(Color(Resource("BorderBrush", variant)), Color(presenter.BorderBrush));
 
                 toggle.IsChecked = true;
                 SharedUi.Settle(window);
                 Assert.Equal(Color(Resource("BrandTintBrush", variant)), Color(presenter.Background));
                 Assert.Equal(Color(Resource("BrandInteractiveBrush", variant)), Color(presenter.BorderBrush));
+                Assert.Equal(new Thickness(1), presenter.BorderThickness);
 
                 window.Close();
             }

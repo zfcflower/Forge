@@ -54,12 +54,21 @@ internal sealed class SkillSnapshot
     /// when its set is not empty. A kind with no set comes back unchanged, byte for byte. The index carries no routing block:
     /// routing belongs to a root session, and a sub-agent handed one task must not stop to choose a workflow.
     /// </summary>
-    public AgentDefinition Decorate(AgentDefinition definition)
+    public AgentDefinition Decorate(AgentDefinition definition) => Decorate(definition, out _);
+
+    /// <summary>
+    /// <see cref="Decorate(AgentDefinition)"/> together with the split of the index it appended (<see cref="OrchestrationPrompt.KindIndex"/>),
+    /// so the one reader that has to list the index' parts - the resource window - reuses the split the decoration already
+    /// built instead of assembling the same block a second time. The breakdown is empty when the definition came back
+    /// unchanged.
+    /// </summary>
+    public AgentDefinition Decorate(AgentDefinition definition, out OrchestrationBreakdown index)
     {
         ArgumentNullException.ThrowIfNull(definition);
         var set = OfKind(definition.Name);
         if (set.Count == 0)
         {
+            index = OrchestrationBreakdown.Empty;
             return definition;
         }
 
@@ -69,11 +78,11 @@ internal sealed class SkillSnapshot
             tools = [.. tools, SkillTool.Name];
         }
 
-        var index = OrchestrationPrompt.SkillIndex(set);
+        index = OrchestrationPrompt.KindIndex(set);
         return definition with
         {
             ToolNames = tools,
-            Prompt = definition.Prompt.Length == 0 ? index : definition.Prompt + "\n\n" + index,
+            Prompt = definition.Prompt.Length == 0 ? index.Text : definition.Prompt + "\n\n" + index.Text,
         };
     }
 

@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Localization;
 using Forge.App.Services;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
@@ -103,29 +104,51 @@ public sealed class ResourceUsageTests
     }
 
     [Fact]
-    public void The_skill_index_and_the_rendering_block_belong_to_the_roots_prompts_only()
+    public void The_rendering_block_belongs_to_the_roots_prompts_only()
     {
-        // Both are appended to the root agent's role alone (SessionRuntime.WithOrchestration), so a session the user drives must
-        // not be told it pays for them - and its own kind's text, which it does pay for, is a row of its own.
+        // It is appended to the root agent's role alone (SessionRuntime.WithOrchestration), so a session the user drives must
+        // not be told it pays for it.
         var layers = new PromptLayers("system text", null, "workspace rules");
-        var orchestration = new OrchestrationBreakdown(
-            Text: "lead\n- mine — one\ntail\n",
-            Lead: "lead\n",
-            Tail: "tail\n",
-            Skills: [new OrchestrationSkillLine("mine", "/ws/.forge/skills/mine/SKILL.md", SkillScope.Project, "- mine — one\n")]);
         var role = new PromptUsageRow(PromptUsageKind.Role, UsageSize.Of("scout text"), Label: "Role · Scout");
 
-        var root = ResourceUsageBuilder.Prompts(layers, orchestration, "render", PromptSourceFiles.Empty, root: true, role);
+        var root = ResourceUsageBuilder.Prompts(layers, null, "render", PromptSourceFiles.Empty, root: true);
         Assert.Equal(
-            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role, PromptUsageKind.Skills, PromptUsageKind.Rendering],
+            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Rendering],
             root.Select(row => row.Kind));
 
-        var agent = ResourceUsageBuilder.Prompts(layers, orchestration, "render", PromptSourceFiles.Empty, root: false, role);
+        var agent = ResourceUsageBuilder.Prompts(layers, null, "render", PromptSourceFiles.Empty, root: false, role: role);
         Assert.Equal(
             [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role],
             agent.Select(row => row.Kind));
-        Assert.Equal("scout text".Length, agent[2].Size.Chars);
         Assert.Equal("Role · Scout", agent[2].Label);
+    }
+
+    [Fact]
+    public void An_agent_sessions_skill_index_is_a_row_of_its_own()
+    {
+        // The kind's index is appended to its role (SkillSnapshot.Decorate), and the role row the window draws is that role
+        // without the index - so the skills are listed one by one instead of hiding inside the role's character count.
+        var layers = new PromptLayers("system text", null, "workspace rules");
+        var index = new OrchestrationBreakdown(
+            Text: "lead\n- mine — one\n</skills>\n",
+            Lead: "lead\n",
+            Tail: "</skills>\n",
+            Skills: [new OrchestrationSkillLine("mine", "/ws/.forge/skills/mine/SKILL.md", SkillScope.Project, "- mine — one\n")]);
+        var role = new PromptUsageRow(PromptUsageKind.Role, UsageSize.Of("scout text"), Label: "Role · Scout");
+
+        var agent = ResourceUsageBuilder.Prompts(layers, index, "render", PromptSourceFiles.Empty, root: false, role: role);
+
+        Assert.Equal(
+            [PromptUsageKind.System, PromptUsageKind.WorkspaceAgents, PromptUsageKind.Role, PromptUsageKind.Skills],
+            agent.Select(row => row.Kind));
+        Assert.Equal("scout text".Length, agent[2].Size.Chars);
+        var skills = agent[3];
+        Assert.Equal(index.Text.Length, skills.Size.Chars);
+        // A kind's index is the bare block: no routing rule, so the framework part is labelled as the index frame alone.
+        Assert.Equal(ResourceInspectorStrings.ResourcesPromptsIndexFrame, skills.Parts![0].Name);
+        Assert.Equal("mine", Assert.Single(skills.Parts!, part => part.Kind == PromptPartKind.Skill).Name);
+        // A skill the user owns links its file; the two rows are the role and the index, not one lumped count.
+        Assert.Equal("/ws/.forge/skills/mine/SKILL.md", skills.Parts![1].File!.DisplayPath);
     }
 
     [Fact]
@@ -151,7 +174,8 @@ public sealed class ResourceUsageTests
             [
                 new OrchestrationSkillLine("mine", Path.Combine(workspace, ".forge", "skills", "mine", "SKILL.md"), SkillScope.Project, "- mine — one\n"),
                 new OrchestrationSkillLine("theirs", Path.Combine(home, ".forge", "builtin-skills", "v1", "theirs", "SKILL.md"), SkillScope.BuiltIn, "- theirs — two\n"),
-            ]);
+            ],
+            Routed: true);
 
         var rows = ResourceUsageBuilder.Prompts(layers, orchestration, "render", files);
 
@@ -169,6 +193,8 @@ public sealed class ResourceUsageTests
         // The framework text plus its two line breaks is 10 characters; the two index lines are 13 and 15.
         Assert.Equal(10 + 13 + 15, skills.Size.Chars);
         Assert.Equal(PromptPartKind.Framework, skills.Parts[0].Kind);
+        // A root's index carries the routing rule, and its framework part says so.
+        Assert.Equal(ResourceInspectorStrings.ResourcesPromptsFramework, skills.Parts[0].Name);
 
         // Only the skill the user owns has a file; the product's copy is replaced on upgrade and stays unlinked.
         Assert.Equal(".forge/skills/mine/SKILL.md", skills.Parts[1].File!.DisplayPath);

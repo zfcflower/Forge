@@ -41,6 +41,37 @@ public sealed class SegmentPickerTests
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// The filled capsule shares the caller's width: the model picker holds two to seven reasoning steps in a panel narrower
+    /// than seven label-width segments, so equal star columns are what keeps every segment hit-target-sized. A rebuild that fell
+    /// back to label widths would still draw every step, just unnavigable, which no click test would catch.
+    /// </summary>
+    [Fact]
+    public Task The_filled_capsule_gives_every_segment_the_same_width() => SharedUi.RunAsync(() =>
+    {
+        var picker = new SegmentPicker { Labels = ["Off", "Low", "Medium", "High"], Stretch = true, SelectedIndex = 2 };
+        var window = new Window { Width = 400, Height = 120, Content = picker };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var segments = Segments(picker);
+        Assert.Equal(4, segments.Length);
+        // One pixel of the 396 is left over after the three 1 px gaps, so the star columns land within a pixel of each other.
+        Assert.All(segments, segment => Assert.True(
+            Math.Abs(segment.Bounds.Width - segments[0].Bounds.Width) <= 1.5,
+            $"segment '{segment.Content}' is {segment.Bounds.Width} wide, the first is {segments[0].Bounds.Width}"));
+        // Wider than the label alone: "Off" at 13 px is about 22 px, so a label-sized segment would be far under this.
+        Assert.True(segments[0].Bounds.Width > 80, $"a filled segment is {segments[0].Bounds.Width} wide");
+        Assert.Equal(new[] { 2 }, Enumerable.Range(0, segments.Length).Where(index => segments[index].Classes.Contains("selected")).ToArray());
+
+        segments[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SharedUi.Settle(window);
+        Assert.Equal(3, picker.SelectedIndex);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
     /// <summary>The segments the capsule drew, left to right.</summary>
     private static Button[] Segments(SegmentPicker picker) =>
         picker.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("capsule-segment")).ToArray();

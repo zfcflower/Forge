@@ -1,11 +1,12 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="Forge.App.Views.SegmentPicker">
-  <!-- The capsule: one row of mutually exclusive segments on the pale brand tint. The appearance page's theme switch and the
-       add-project flow's "where does this project come from" are this one control, so its geometry is written here instead of
-       once per caller. The track wears the brand's own hairline, the chosen segment is filled with the brand action colour and
-       inked with its on-brand colour, and it keeps the other two's weight - the fill is the emphasis, a heavier glyph would be
-       a second one. Pill radii, so the ends are round rather than merely rounded.
+             x:Class="Forge.App.Views.SegmentPicker"
+             HorizontalContentAlignment="Stretch">
+  <!-- The capsule: one row of mutually exclusive segments on the pale brand tint. The appearance page's theme switch, the
+       add-project flow's "where does this project come from" and the model picker's reasoning steps are this one control, so
+       its geometry is written here instead of once per caller. The track wears the brand's own hairline, the chosen segment is
+       filled with the brand action colour and inked with its on-brand colour, and it keeps the other two's weight - the fill is
+       the emphasis, a heavier glyph would be a second one. Pill radii, so the ends are round rather than merely rounded.
 
        The inset is one pixel: the chosen pill sits a hairline inside the track instead of floating in a pale gutter, and two
        neighbouring segments are one pixel apart. Both numbers live here - a caller that wants them other than 1px would be a
@@ -19,8 +20,10 @@
       <Setter Property="Padding" Value="1" />
       <Setter Property="HorizontalAlignment" Value="Left" />
     </Style>
-    <Style Selector="Border.capsule > StackPanel">
-      <Setter Property="Spacing" Value="1" />
+    <!-- Fill: the caller has a fixed width and wants the segments to share it equally. The row is written in code (a Grid of
+         star columns); only the border's own alignment differs. -->
+    <Style Selector="Border.capsule.fill">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
     <Style Selector="Button.capsule-segment">
       <Setter Property="MinHeight" Value="24" />
@@ -33,6 +36,16 @@
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- A filled capsule gives each segment a star column, which at five or seven steps is narrower than the outlined tier's
+         62 px and its 14 px side padding: the minimum goes away and the label keeps a 6 px breathing room, so a step name is
+         always whole rather than trimmed. Declared after the base geometry above, which is the order that decides. -->
+    <Style Selector="Button.capsule-segment.fill">
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="6,0" />
+      <!-- The segment fills its star column: a button's own alignment is left elsewhere in this app, and with it the label would
+           keep its natural width inside a column far wider than itself. -->
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
     <!-- The ink sits on the content presenter, not on the button: Fluent's own hover/pressed rules paint that presenter's
          foreground, and a value set on the button would only be the inherited one it overrides. With the ink here, every
@@ -56,7 +69,5 @@
       <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
     </Style>
   </UserControl.Styles>
-  <Border Classes="capsule">
-    <StackPanel x:Name="Row" Orientation="Horizontal" />
-  </Border>
+  <Border x:Name="Capsule" Classes="capsule" />
 </UserControl>
