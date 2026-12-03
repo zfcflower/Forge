@@ -75,6 +75,28 @@ public sealed class ProviderEditorProtocolTests
     }
 
     [Fact]
+    public void Changing_the_protocol_takes_back_a_passed_test()
+    {
+        var services = Services();
+        var stored = ProviderDefinition
+            .FromPreset(ProviderPresets.Custom, "custom-openai-gateway", credentialKind: ProviderCredentialKind.ApiKey) with
+        {
+            DisplayName = "gateway",
+            BaseUrl = BaseUrl,
+        };
+
+        using var editor = new ProviderEditorViewModel(services, stored);
+        // An entry that already works opens with its last test's verdict, so only a real endpoint change takes it back.
+        Assert.Equal(ProviderTestState.Passed, editor.TestState);
+
+        editor.SelectedProtocol = Choice(editor, ProviderProtocol.Anthropic);
+
+        // Saving without testing would re-point a working entry at a different wire protocol on the strength of a test the
+        // old endpoint passed.
+        Assert.Equal(ProviderTestState.Untested, editor.TestState);
+    }
+
+    [Fact]
     public void A_built_in_vendor_has_no_protocol_choice()
     {
         var services = Services();

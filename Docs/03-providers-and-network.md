@@ -61,7 +61,7 @@
   - OpenAI 兼容与 OpenAI Responses：`prompt_cache_key` 与 `prompt_cache_retention`（`5m` → `in_memory`，其余 → `24h`）默认都发（`provider.sendPromptCacheKey: false` 关掉；DeepSeek 实测接受但无效果）；网关 400 点名字段时重发一次并记住：只点名 retention 只去掉它，其余情况两者一起去掉。
   - xAI：`x-grok-conv-id`（自动缓存 + 命中率）。
   - GitHub Copilot：`X-Interaction-Id`（按它分桶，不填几乎拿不到 Claude 模型缓存命中）。
-  - DeepSeek/自定义：只有自动前缀缓存，请求级字段发了也没有收益。
+  - DeepSeek 与走 OpenAI 兼容/Responses 协议的自定义条目：只有自动前缀缓存，请求级字段发了也没有收益；自定义条目选 Anthropic 协议后按 Anthropic 那档走（显式断点 + 寿命）。
 - 缓存路由键取 `CacheRoutingKey ?? SessionId`（`CacheRoutingKey` = 谱系根），交接/分叉后仍命中同一批条目。
 - 被 400 拒的旋钮走**一次性降级**：缩到必需 beta、不写 ttl，按 `Id|AuthStyle|入口` 记进进程级备忘，之后不再多付一个往返；降级必须可见——`MessageCompleted.Notice` 转成 `AgentNotice`，UI 以警告色 toast 呈现，并在当轮卡片留一行说明。是否算“点名了旋钮”按可读句**加原始错误体**判定（`ProviderErrors.MatchText`，见 §3.8）：字段名常常只出现在 `error.param` 里。
 - 同一前缀一小时内被整段重写 3 次时，以信息色 toast 提示一次（会话级去重，首轮全量写入排除）。

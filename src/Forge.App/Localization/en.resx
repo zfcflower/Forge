@@ -6019,7 +6019,7 @@ Try again once it is idle.</value>
     <comment>Label of the wire-protocol picker; only a custom provider offers it.</comment>
   </data>
   <data name="providers.editor.protocolHint" feature="provider" xml:space="preserve">
-    <value>The protocol this server speaks. Anthropic lists models at the base URL plus /v1/models and takes images and PDFs; OpenAI Responses posts to the base URL plus /responses. Changing it re-tests the connection.</value>
+    <value>The protocol this server speaks. Anthropic lists models at the base URL plus /v1/models and takes images and PDFs; OpenAI Responses posts to the base URL plus /responses. Changing it means the connection must be tested again.</value>
   </data>
   <data name="providers.protocol.openaiCompatible" feature="provider" xml:space="preserve">
     <value>OpenAI-compatible</value>
