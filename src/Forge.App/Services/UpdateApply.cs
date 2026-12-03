@@ -122,8 +122,8 @@ internal static class UpdateApplyPaths
         if (value.Length is 0 or > MaxVersionLength ||
             value is "." or ".." ||
             value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            value.IndexOf('/') >= 0 ||
-            value.IndexOf('\\') >= 0)
+            value.Contains('/') ||
+            value.Contains('\\'))
         {
             return false;
         }

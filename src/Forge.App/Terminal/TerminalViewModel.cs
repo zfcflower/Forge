@@ -259,7 +259,9 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         StatusText = TerminalStrings.TerminalStatusStarting;
         if (previous is not null)
         {
-            _ = DisposeSessionAsync(previous);
+            // AsTask so the fire-and-forget ValueTask is consumed: discarding it raw would break a pooled
+            // source's reuse; the disposal itself keeps running untended, exactly as before.
+            _ = DisposeSessionAsync(previous).AsTask();
         }
 
         pump = Task.Run(PumpAsync);
@@ -1004,7 +1006,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         MarkDirty();
     }
 
-    private string BuildStatusText(TerminalStatus value, int code, string? key, string? detail) => value switch
+    private static string BuildStatusText(TerminalStatus value, int code, string? key, string? detail) => value switch
     {
         TerminalStatus.Starting => TerminalStrings.TerminalStatusStarting,
         TerminalStatus.Running => string.Empty,

@@ -224,18 +224,18 @@ internal sealed partial class ModelMetadataWindow : Window
             Add(VisibilityMinWidth, new GridLength(VisibilityWidth), "MetaVisibilityCell", VisibilityHeader(viewModel));
         }
 
-        fillColumn = Add(ModelMinWidth, new GridLength(1, GridUnitType.Star), "MetaModelCell", TextHeader(viewModel.ModelHeader));
-        Add(CapabilitiesMinWidth, new GridLength(CapabilitiesWidth), "MetaCapabilitiesCell", TextHeader(viewModel.CapabilitiesHeader));
+        fillColumn = Add(ModelMinWidth, new GridLength(1, GridUnitType.Star), "MetaModelCell", TextHeader(ModelMetadataViewModel.ModelHeader));
+        Add(CapabilitiesMinWidth, new GridLength(CapabilitiesWidth), "MetaCapabilitiesCell", TextHeader(ModelMetadataViewModel.CapabilitiesHeader));
         // The tier list is the longest text in the row and was clipped at 92 px: it gets a fixed width that fits it whole, and the
         // model name keeps the leftover so widening the window never squeezes the list again.
-        Add(ReasoningMinWidth, new GridLength(ReasoningWidth), "MetaReasoningCell", TextHeader(viewModel.ReasoningHeader));
-        AddNumber(ContextMinWidth, new GridLength(ContextWidth), "MetaContextCell", "MetaContextEditor", viewModel.ContextHeader);
-        AddNumber(MaxOutputMinWidth, new GridLength(MaxOutputWidth), "MetaMaxOutputCell", "MetaMaxOutputEditor", viewModel.MaxOutputHeader);
-        AddNumber(PriceMinWidth, new GridLength(PriceWidth), "MetaInputCell", "MetaInputEditor", viewModel.InputHeader);
-        AddNumber(PriceMinWidth, new GridLength(PriceWidth), "MetaOutputCell", "MetaOutputEditor", viewModel.OutputHeader);
-        AddNumber(CacheMinWidth, new GridLength(CacheWidth), "MetaCacheReadCell", "MetaCacheReadEditor", viewModel.CacheReadHeader);
+        Add(ReasoningMinWidth, new GridLength(ReasoningWidth), "MetaReasoningCell", TextHeader(ModelMetadataViewModel.ReasoningHeader));
+        AddNumber(ContextMinWidth, new GridLength(ContextWidth), "MetaContextCell", "MetaContextEditor", ModelMetadataViewModel.ContextHeader);
+        AddNumber(MaxOutputMinWidth, new GridLength(MaxOutputWidth), "MetaMaxOutputCell", "MetaMaxOutputEditor", ModelMetadataViewModel.MaxOutputHeader);
+        AddNumber(PriceMinWidth, new GridLength(PriceWidth), "MetaInputCell", "MetaInputEditor", ModelMetadataViewModel.InputHeader);
+        AddNumber(PriceMinWidth, new GridLength(PriceWidth), "MetaOutputCell", "MetaOutputEditor", ModelMetadataViewModel.OutputHeader);
+        AddNumber(CacheMinWidth, new GridLength(CacheWidth), "MetaCacheReadCell", "MetaCacheReadEditor", ModelMetadataViewModel.CacheReadHeader);
         cacheWriteColumn = AddNumber(
-            CacheMinWidth, new GridLength(CacheWidth), "MetaCacheWriteCell", "MetaCacheWriteEditor", viewModel.CacheWriteHeader);
+            CacheMinWidth, new GridLength(CacheWidth), "MetaCacheWriteCell", "MetaCacheWriteEditor", ModelMetadataViewModel.CacheWriteHeader);
         cacheWriteColumn.IsVisible = viewModel.ShowsCacheWriteColumn;
 
         Table.Columns = columns;
@@ -657,9 +657,9 @@ internal sealed partial class ModelMetadataWindow : Window
             IsChecked = viewModel.AllShown,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTip.SetTip(check, viewModel.VisibilityTooltip);
+        ToolTip.SetTip(check, ModelMetadataViewModel.VisibilityTooltip);
         AutomationProperties.SetAutomationId(check, "model-metadata-all-shown");
-        AutomationProperties.SetName(check, viewModel.VisibilityTooltip);
+        AutomationProperties.SetName(check, ModelMetadataViewModel.VisibilityTooltip);
         check.IsCheckedChanged += (_, _) =>
         {
             if (!syncingAllShown)
@@ -675,7 +675,7 @@ internal sealed partial class ModelMetadataWindow : Window
             Spacing = 4,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        panel.Children.Add(TextHeader(viewModel.VisibilityHeader));
+        panel.Children.Add(TextHeader(ModelMetadataViewModel.VisibilityHeader));
         panel.Children.Add(check);
         return panel;
     }

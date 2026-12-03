@@ -202,7 +202,7 @@ internal sealed class ExtensionRepositoryService : IDisposable
 
     /// <summary>Extracts a local zip (no index, so no SHA-256) into a fresh directory under the destination root. The
     /// directory name is a fresh GUID, so neither the index id nor the picked file name becomes a path segment.</summary>
-    public Task<string> ExtractLocalZipAsync(string zipPath, string destinationRoot, CancellationToken ct)
+    public static Task<string> ExtractLocalZipAsync(string zipPath, string destinationRoot, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(zipPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationRoot);
@@ -576,6 +576,7 @@ internal sealed class ExtensionRepositoryService : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // Deleting a leftover file during cleanup: a locked one goes on the next run.
         }
     }
 
@@ -590,6 +591,7 @@ internal sealed class ExtensionRepositoryService : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // The same for a leftover tree: left behind rather than failing the operation that is cleaning up.
         }
     }
 }

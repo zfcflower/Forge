@@ -271,7 +271,7 @@ internal sealed partial class MainWindowViewModel : IPaletteHost
     {
         if (Workbench.FindTab(id) is { } tab)
         {
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
         }
     }
 
@@ -296,7 +296,7 @@ internal sealed partial class MainWindowViewModel : IPaletteHost
         }
         else
         {
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
         }
 
         if (line <= 0 || tab?.Content is not FileDocumentViewModel document ||

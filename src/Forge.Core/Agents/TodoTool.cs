@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.Core.Tools;
 
 namespace Forge.Core.Agents;
@@ -146,7 +147,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
     }
 
-    private bool IsReadOnly(ToolCall call)
+    private static bool IsReadOnly(ToolCall call)
     {
         try
         {
@@ -399,7 +400,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         // A step commits when it becomes done; an already-done step with a failed commit is retried by saying done again.
         if (committer is not null && finishes && item.Status == TodoStatus.Done)
         {
-            await AppendStepCommitAsync(builder, committer, item, ct).ConfigureAwait(false);
+            await AppendStepCommitAsync(builder, sessionId, committer, item, ct).ConfigureAwait(false);
         }
 
         return new ToolResult(builder.ToString());
@@ -466,7 +467,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         return builder.ToString();
     }
 
-    private async ValueTask AppendStepCommitAsync(StringBuilder builder, IStepCommitter stepCommitter, TodoItem item, CancellationToken ct)
+    private async ValueTask AppendStepCommitAsync(StringBuilder builder, string sessionId, IStepCommitter stepCommitter, TodoItem item, CancellationToken ct)
     {
         StepCommitResult result;
         try
@@ -476,7 +477,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             result = new StepCommitResult(StepCommitOutcome.Failed, null, exception.Message);
-            await TryRecordFailureAsync(item.Id, exception.Message, ct).ConfigureAwait(false);
+            await TryRecordFailureAsync(sessionId, item.Id, exception.Message, ct).ConfigureAwait(false);
         }
 
         builder.Append("\nStep commit: ");
@@ -517,7 +518,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     /// A committer that throws instead of reporting leaves no trace on the item, so the retry path would not open; record
     /// the failure here. Best effort: the tool result already carries the failure.
     /// </summary>
-    private async ValueTask TryRecordFailureAsync(string id, string message, CancellationToken ct)
+    private async ValueTask TryRecordFailureAsync(string sessionId, string id, string message, CancellationToken ct)
     {
         try
         {
@@ -525,6 +526,11 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // The tool result already carries the failure; this write only opens the retry path, and a failure of that
+            // write is exactly the kind of invisible second failure the diagnostics channel exists for. The session id
+            // rides in the message because Report writes the area alone, and a bare "todo.commit-result" line names
+            // neither the conversation nor the item.
+            ForgeLog.Error("todo.commit-result", $"session={sessionId} item={id}", exception);
         }
     }
 

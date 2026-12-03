@@ -274,7 +274,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        _ = RefreshToolsAsync(owner.NotificationToken(), userAction: false);
+        _ = RefreshToolsAsync(userAction: false, owner.NotificationToken());
     }
 
     /// <summary>A <c>resources/list_changed</c> notification arrived: one re-list per burst, on the section's notification token.</summary>
@@ -285,7 +285,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        _ = RefreshResourcesAsync(owner.NotificationToken(), userAction: false);
+        _ = RefreshResourcesAsync(userAction: false, owner.NotificationToken());
     }
 
     /// <summary>
@@ -309,7 +309,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        _ = RefreshResourcesAsync(owner.NotificationToken(), userAction: false);
+        _ = RefreshResourcesAsync(userAction: false, owner.NotificationToken());
     }
 
     private Task StartAsync(CancellationToken _) => RunManagerActionAsync(
@@ -583,10 +583,10 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(ToolsEmpty));
     }
 
-    private Task RefreshToolsAsync(CancellationToken _) => RefreshToolsAsync(owner.ActionToken(), userAction: true);
+    private Task RefreshToolsAsync(CancellationToken _) => RefreshToolsAsync(userAction: true, owner.ActionToken());
 
     /// <param name="userAction">A click (busy state, errors in the status bar) rather than a notification-driven refresh.</param>
-    private async Task RefreshToolsAsync(CancellationToken ct, bool userAction)
+    private async Task RefreshToolsAsync(bool userAction, CancellationToken ct)
     {
         var services = owner.Services;
         if (services is null || disposed)
@@ -697,10 +697,10 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(ResourcesEmpty));
     }
 
-    private Task RefreshResourcesAsync(CancellationToken _) => RefreshResourcesAsync(owner.ActionToken(), userAction: true);
+    private Task RefreshResourcesAsync(CancellationToken _) => RefreshResourcesAsync(userAction: true, owner.ActionToken());
 
     /// <param name="userAction">A click (busy state, errors in the status bar) rather than a notification-driven refresh.</param>
-    private async Task RefreshResourcesAsync(CancellationToken ct, bool userAction)
+    private async Task RefreshResourcesAsync(bool userAction, CancellationToken ct)
     {
         var services = owner.Services;
         if (services is null || disposed)

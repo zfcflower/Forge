@@ -514,6 +514,16 @@
             <Run Foreground="{DynamicResource TiffanyInkBrush}" FontWeight="SemiBold" Text="{Binding RoundText}" />
             <Run Text="{Binding MetaText}" />
           </TextBlock>
+          <!-- The delivery this message made, with the dispatch number the receipt opens with: the one place the user can
+               match "I sent it there" to "it answered". -->
+          <TextBlock Classes="caption"
+                     Margin="6,0,0,0"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource BrandActionBrush}"
+                     IsVisible="{Binding HasDeliveryMark}"
+                     Text="{Binding DeliveryMark}"
+                     TextTrimming="CharacterEllipsis"
+                     AutomationProperties.AutomationId="message-delivered" />
         </StackPanel>
       </StackPanel>
       </Grid>

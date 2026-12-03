@@ -293,12 +293,12 @@ internal sealed class PrCommentsViewModel : ObservableObject, IDisposable
 
     private PrCommentThreadViewModel Create(PrReviewThread thread) => new(
         thread,
-        lifetime.Token,
         post,
         platform,
         workingDirectory,
         handToAgent is null ? null : HandOffAsync,
-        RaiseReading);
+        RaiseReading,
+        lifetime.Token);
 
     /// <summary>
     /// Hands one thread to the open session's agent: the panel owns the pull request's address and the session, so it
@@ -433,12 +433,12 @@ internal sealed class PrCommentThreadViewModel : NotifyingObject, IDisposable
 
     public PrCommentThreadViewModel(
         PrReviewThread thread,
-        CancellationToken panelLifetime,
         Action<Action> post,
         IPrPlatform platform,
         string workingDirectory,
         Func<PrReviewThread, Task<ChecksHandOff>>? handOff,
-        Action? changed = null)
+        Action? changed = null,
+        CancellationToken panelLifetime = default)
     {
         ArgumentNullException.ThrowIfNull(thread);
         ArgumentNullException.ThrowIfNull(platform);

@@ -18,6 +18,9 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ToolTipInkTests
 {
+    private static readonly string[] TooltipTierNames = ["none", "tinted", "primary", "flat", "outline", "ghost", "link", "icon"];
+    private static readonly string[] TooltipTexts = ["the title", "a hint under the title"];
+
     private const string LongText = "A tip long enough to need wrapping: it keeps going past the width a card is allowed to take, so the reader sees several lines.";
 
     [Fact]
@@ -34,7 +37,7 @@ public sealed class ToolTipInkTests
                 var expected = Color(Resource("TextPrimaryBrush", variant));
                 var sizeExpected = (double)app.FindResource("FontSizeSm")!;
 
-                foreach (var tier in new[] { "none", "tinted", "primary", "flat", "outline", "ghost", "link", "icon" })
+                foreach (var tier in TooltipTierNames)
                 {
                     var button = new Button { Content = "Go" };
                     if (tier != "none")
@@ -106,7 +109,7 @@ public sealed class ToolTipInkTests
         var texts = tip.GetVisualDescendants().OfType<TextBlock>().ToList();
         Assert.Equal(2, texts.Count);
         Assert.All(texts, text => Assert.Equal(expected, Color(text.Foreground)));
-        Assert.Equal(new[] { "the title", "a hint under the title" }, texts.Select(text => text.Text));
+        Assert.Equal(TooltipTexts, texts.Select(text => text.Text));
         Assert.Equal(6, Assert.IsType<StackPanel>(tip.Content).Spacing);
 
         ToolTip.SetIsOpen(button, false);

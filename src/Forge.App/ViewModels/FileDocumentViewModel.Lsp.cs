@@ -207,11 +207,11 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     private async Task<(EditorLspRequest Request, CancellationTokenSource Linked)?> BeginEditorRequestAsync(
         int offset,
-        CancellationToken ct,
         bool silent,
-        Func<EditorLspRequest, string?> missingFeature)
+        Func<EditorLspRequest, string?> missingFeature,
+        CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -269,7 +269,7 @@ internal sealed partial class FileDocumentViewModel
         bool automatic,
         CancellationToken ct)
     {
-        if (await BeginEditorRequestAsync(offset, ct, silent: automatic, MissingCompletion).ConfigureAwait(true) is not { } scope)
+        if (await BeginEditorRequestAsync(offset, silent: automatic, MissingCompletion, ct).ConfigureAwait(true) is not { } scope)
         {
             return null;
         }
@@ -356,7 +356,7 @@ internal sealed partial class FileDocumentViewModel
 
     internal async Task<EditorLspHover?> RequestHoverAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent: true).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -420,7 +420,7 @@ internal sealed partial class FileDocumentViewModel
 
     internal async Task<EditorLspDefinition?> RequestDefinitionAsync(int offset, CancellationToken ct)
     {
-        if (await BeginEditorRequestAsync(offset, ct, silent: false, MissingDefinition).ConfigureAwait(true) is not { } scope)
+        if (await BeginEditorRequestAsync(offset, silent: false, MissingDefinition, ct).ConfigureAwait(true) is not { } scope)
         {
             return null;
         }
@@ -494,7 +494,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorLspReferenceList?> RequestReferencesAsync(int offset, CancellationToken ct)
     {
-        if (await BeginEditorRequestAsync(offset, ct, silent: false, MissingReferences).ConfigureAwait(true) is not { } scope)
+        if (await BeginEditorRequestAsync(offset, silent: false, MissingReferences, ct).ConfigureAwait(true) is not { } scope)
         {
             return null;
         }
@@ -595,7 +595,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorLspCodeActionList?> RequestCodeActionsAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent: true).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -811,7 +811,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorLspPrepareRename?> PrepareRenameAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent: true).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -862,7 +862,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorLspRenameResult?> RequestRenameAsync(int offset, string newName, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent: false).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: false, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -1595,7 +1595,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<IReadOnlyList<Forge.Editor.Folding.FoldingRange>?> RequestFoldingRangesAsync(CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(0, ct, silent: true).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(0, silent: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -1728,7 +1728,7 @@ internal sealed partial class FileDocumentViewModel
         EditorDiagnosticsChanged?.Invoke(this, new EditorLspDiagnosticsEventArgs(set));
     }
 
-    private async Task<EditorLspRequest?> PrepareEditorRequestAsync(int offset, CancellationToken ct, bool silent)
+    private async Task<EditorLspRequest?> PrepareEditorRequestAsync(int offset, bool silent, CancellationToken ct)
     {
         if (document is not { } doc || IsEditorFaulted || editorLspCts is not { } own)
         {

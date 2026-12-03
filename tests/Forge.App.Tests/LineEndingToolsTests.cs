@@ -91,6 +91,7 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(original, File.ReadAllText(path));
     }
 
+    // forge-io/R5
     [Fact]
     public async Task Edit_counts_every_occurrence_and_names_the_first_two_lines_of_a_crlf_file()
     {
@@ -128,6 +129,7 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(original, File.ReadAllText(path));
     }
 
+    // forge-io/R5
     [Fact]
     public async Task Write_lands_crlf_content_as_lf()
     {

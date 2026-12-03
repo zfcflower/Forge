@@ -22,6 +22,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ButtonTierInkTests
 {
+    private static readonly string[] PseudoStates = ["", ":pointerover", ":pressed"];
+
     /// <summary>Each tier of the one button system and the ink it keeps in all three states.</summary>
     private static readonly (string Tier, string Ink)[] Tiers =
     [
@@ -67,7 +69,7 @@ public sealed class ButtonTierInkTests
                     var presenter = Face(button);
                     var expected = Color(Resource(ink, variant));
 
-                    foreach (var state in new[] { "", ":pointerover", ":pressed" })
+                    foreach (var state in PseudoStates)
                     {
                         ((IPseudoClasses)button.Classes).Set(":pointerover", state == ":pointerover");
                         ((IPseudoClasses)button.Classes).Set(":pressed", state == ":pressed");
@@ -187,7 +189,7 @@ public sealed class ButtonTierInkTests
             // Two shapes carry a button state: a class style on a Button (`Button.primary:pointerover`) and the nested style
             // of a button ControlTheme (`^:pointerover /template/ ...`; TextBox and spinner themes have their own `^` rules and
             // are none of this test's business).
-            var isTierState = selector.StartsWith("^", StringComparison.Ordinal) && theme is "Button" or "ToggleButton" or "RepeatButton";
+            var isTierState = selector.StartsWith('^', StringComparison.Ordinal) && theme is "Button" or "ToggleButton" or "RepeatButton";
             if (!isTierState && !Regex.IsMatch(selector, @"(^|[ ,>])(Button|ToggleButton|RepeatButton)([.:]|$)"))
             {
                 continue;
@@ -263,7 +265,7 @@ public sealed class ButtonTierInkTests
             }
 
             // The presenter rule that must exist beside it: same root (a theme's `^` or a class), same state, the part.
-            var root0 = selector.StartsWith("^", StringComparison.Ordinal)
+            var root0 = selector.StartsWith('^', StringComparison.Ordinal)
                 ? "^"
                 : Regex.Match(selector, @"(?:Button|ToggleButton|RepeatButton)\.[\w.-]+").Value;
             var expected = root0 + ":disabled /template/ ContentPresenter";
@@ -309,7 +311,7 @@ public sealed class ButtonTierInkTests
             // Everything else is a flat style; the `^` ones were yielded with their theme above.
             foreach (Match match in Regex.Matches(text, "<Style Selector=\"(?<selector>[^\"]+)\">(?<body>.*?)</Style>", RegexOptions.Singleline))
             {
-                if (!match.Groups["selector"].Value.StartsWith("^", StringComparison.Ordinal))
+                if (!match.Groups["selector"].Value.StartsWith('^', StringComparison.Ordinal))
                 {
                     yield return (relative, match.Groups["selector"].Value, match.Groups["body"].Value, null);
                 }

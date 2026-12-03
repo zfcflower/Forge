@@ -228,7 +228,7 @@ internal sealed class AgentDefaultsStore
         // No entry anywhere: the model comes from the first connected provider, which only differs from the default one when
         // the user picked another provider as default.
         var target = entry is null
-            ? catalog.Providers.FirstOrDefault()
+            ? (catalog.Providers.Count > 0 ? catalog.Providers[0] : null)
             : catalog.Find(entry.ProviderId) ?? catalog.Default;
         if (target is null)
         {

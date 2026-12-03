@@ -84,7 +84,7 @@ public sealed class PrTools
     public ITool Edit { get; }
 
     /// <summary>
-    /// <c>{"phase": "creating"|"syncing"|"body"|"checks"|"review-comments"|"screenshots"}</c> (ReadOnly) → the written
+    /// <c>{"phase": "creating"|"syncing"|"body"|"checks"|"review-comments"}</c> (ReadOnly) → the written
     /// guidance from <see cref="PrWorkflowText"/>.
     /// </summary>
     public ITool Workflow { get; }

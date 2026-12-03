@@ -149,7 +149,7 @@ public sealed class LspClient : IAsyncDisposable
         }
     }
 
-    public string UriFor(TextDocument document)
+    public static string UriFor(TextDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
         return document.Path is { Length: > 0 } path
@@ -836,6 +836,7 @@ public sealed class LspClient : IAsyncDisposable
         }
         catch (Exception ex) when (ex is LspProtocolException or OperationCanceledException or IOException)
         {
+            // The exit notification below and the owner's kill are what actually end the server process.
         }
 
         try
@@ -844,6 +845,7 @@ public sealed class LspClient : IAsyncDisposable
         }
         catch (Exception ex) when (ex is LspProtocolException or IOException)
         {
+            // The connection is closing; the server's exit is enforced by its owner anyway (idle-exit kill, KillOnParentExit).
         }
     }
 
@@ -963,7 +965,7 @@ public sealed class LspClient : IAsyncDisposable
         writer.WriteEndObject();
     }
 
-    private void WriteClientCapabilities(Utf8JsonWriter writer)
+    private static void WriteClientCapabilities(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
 
@@ -2655,7 +2657,7 @@ public sealed class LspClient : IAsyncDisposable
         return cts;
     }
 
-    private LspPosition ToLsp(LinePosition position) => new(position.Line, position.Character);
+    private static LspPosition ToLsp(LinePosition position) => new(position.Line, position.Character);
 
     private static LspRange ParseRange(JsonElement element)
     {

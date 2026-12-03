@@ -87,12 +87,12 @@
 - 提交成功后若开了“步骤提交后自动评审”且评审方式是 subagent，把带 `step_id` 的 `request_review` 请求交给该会话（不是第二步提交，用户不会看到第二个回合抢占）。
 - **有父会话的会话不提交**：模型派生的子 Agent 与 Agent 会话都不提交——它们共享根的 worktree，提交会把别人的工作扫进自己这一步；改动留在工作树里，由**根会话的下一次步骤提交**带走，根会话的步骤门禁会把这些改动当成待评审的改动来把关。Agent 会话的清单也不参与 `pr_create` 的“全部步骤完成”闸门（它本就没有 `pr_*`）。
 
-## 4.6 PR 工具（13 个）
+## 4.6 PR 工具（12 个）
 
 | 工具 | 副作用 | 说明 |
 |---|---|---|
 | `pr_view` | 只读 | PR 概览、分支、状态、评审、检查摘要 |
-| `pr_workflow` | 只读 | 六段 `pr.workflow.<阶段>` 文本（槽位可覆盖） |
+| `pr_workflow` | 只读 | 五段 `pr.workflow.<阶段>` 文本（槽位可覆盖） |
 | `pr_checks` | 只读 | 一次读取检查并给判决（与等待模式同一规则） |
 | `pr_ci_log` | 只读 | 失败作业日志尾部 |
 | `pr_comments` | 只读 | PR 评审线程（GraphQL 分页，上限 100/50 页） |
@@ -103,11 +103,9 @@
 | `pr_comment_reply` | 写 | 必须带 verdict（`apply`/`push_back`/`clarify`）；`apply` 引用的提交按 PR 实际 head 核对 |
 | `pr_comment_resolve` | 写 | 只对已回复且 verdict 为 apply/push_back 的线程生效；verdict 之后任何新评论都阻塞 |
 | `review_comment_resolve` | 写 | 本地评论；草稿（未 Sent）不可 resolve；verdict apply/push_back 存回答并解决，clarify 存提问、保持未解决 |
-| `pr_screenshots` | 执行 | 在会话 worktree 跑 after、在 `origin/<base>` 临时分离 worktree 跑 before，按文件名配对；图片经孤儿提交推到 `refs/heads/assets/<分支 slug>` 并更新正文 `## Screenshots` 段；返回文本报告 + 已发布图片块 |
 
 - 没有工具会**合并 PR** 或**标记可评审**：这两个只有 UI 在用户点击后调用；接口默认实现直接拒绝，平台不支持时调用方拿到明确答复。
 - PR 工具与 git 工具同源（`Git/`，经 `AgentRuntimeServices.PullRequestTools` 注入），只依赖 `IPrPlatform`；工具名、参数与文案不随平台变（见 forge-workspace「PR 托管平台契约」）。目前唯一的适配器是 `GitHubPlatform`（基于 `GhCli`）；平台不可用时 PR 工具报明确错误，本地 git 不受影响。
-- 截图命令由仓库 `.forge/screenshots.json` 声明（`command`/`output`/`timeoutSeconds`），也可传一次性命令；任一侧失败返回退出码 + 输出尾部，不附图；临时 worktree 在 `finally` 移除。
 
 ## 4.7 `pr_create` 的五道闸门
 

@@ -418,7 +418,7 @@ internal sealed partial class MainWindowViewModel
     {
         ArgumentNullException.ThrowIfNull(target);
         var removed = await RemovedRootsAtAsync(target, ct).ConfigureAwait(true);
-        var probe = removed.FirstOrDefault();
+        var probe = removed.Count > 0 ? removed[0] : null;
         if (probe is null)
         {
             await NotifyOrReportAsync(RemovalStrings.LifecycleRestoreFailedTitle, RemovalStrings.LifecycleRemoveChanged).ConfigureAwait(true);

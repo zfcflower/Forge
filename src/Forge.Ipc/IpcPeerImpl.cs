@@ -184,6 +184,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
+            // The transport already tore itself down; stopping a closed transport only needs the end state.
         }
 
         try
@@ -192,6 +193,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or ObjectDisposedException)
         {
+            // The receive pump did not end within its 2 s bound; closing cannot wait on it forever.
         }
     }
 
@@ -212,6 +214,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or ObjectDisposedException)
         {
+            // In-flight handlers did not end within the 2 s bound; disposal must not hang the caller on them.
         }
 
         handlerGate.Dispose();
@@ -306,6 +309,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception)
         {
+            // A mismatch subscriber threw; the peer stays usable for every other subscriber.
         }
     }
 
@@ -334,6 +338,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception)
         {
+            // A notification subscriber threw; one broken listener must not stop the dispatch loop.
         }
     }
 
@@ -381,6 +386,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is ChannelClosedException or ObjectDisposedException or InvalidOperationException)
         {
+            // The request channel completes as part of closing; the peer's Closed event is where that surfaces.
         }
     }
 
@@ -392,6 +398,8 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception)
         {
+            // HandleRequestAsync already answered the caller (handler_error or its own cancellation); this catch only
+            // keeps the fire-and-forget task observed so the handler entry and the completion are always released.
         }
         finally
         {
@@ -441,6 +449,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException)
         {
+            // The pipe is going away; a ping that cannot be answered ends in the close, not here.
         }
     }
 
@@ -453,6 +462,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException)
         {
+            // The error reply needs a live pipe; when it is gone the close event is the failure the caller sees.
         }
     }
 
@@ -473,6 +483,7 @@ public sealed class IpcPeer : IIpcPeer
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException or IpcConnectionClosedException)
             {
+                // The peer is closing anyway; a cancellation the other side never sees ends with that close.
             }
         });
     }
@@ -489,6 +500,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception)
         {
+            // A protocol-error subscriber threw; the close that follows the protocol error still reaches the others.
         }
     }
 
@@ -534,6 +546,7 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception)
         {
+            // A Closed subscriber threw; the close itself already happened, one broken listener must not fail the rest.
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Forge.Abstractions.Logging;
 
 namespace Forge.ExtensionHost;
 
@@ -36,6 +37,11 @@ public static class Program
             return 2;
         }
 
+        // The shared log file first: everything below — a missing worker, an unusable state directory, a plugin that
+        // fails to load — is worth a line in <data>/logs/forge-host-*.log, and the crash handler needs the sink too.
+        using var logging = ForgeLogStart.Start("host", options.DataDirectory);
+        ForgeLogStart.CaptureCrashes(logging);
+
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, eventArgs) =>
         {
@@ -47,9 +53,11 @@ public static class Program
 
         if (options.WorkerPath is null)
         {
-            Console.Error.WriteLine(
-                "forge-extension-host: no plugin worker was found; approved plugins cannot run until --worker or " +
-                $"{HostOptions.WorkerEnvironmentVariable} points at {HostOptions.WorkerExecutableName}.dll/.exe.");
+            var warning =
+                "no plugin worker was found; approved plugins cannot run until --worker or " +
+                $"{HostOptions.WorkerEnvironmentVariable} points at {HostOptions.WorkerExecutableName}.dll/.exe.";
+            Console.Error.WriteLine($"forge-extension-host: {warning}");
+            ForgeLog.Warn("host.start", warning);
         }
 
         ExtensionHost host;
@@ -60,6 +68,7 @@ public static class Program
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"forge-extension-host: the host state in '{options.DataDirectory}' is unusable: {exception.Message}");
+            ForgeLog.Error("host.start", $"the host state in '{options.DataDirectory}' is unusable", exception);
             return 1;
         }
 

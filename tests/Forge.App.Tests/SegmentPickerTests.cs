@@ -15,6 +15,10 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class SegmentPickerTests
 {
+    private static readonly string[] SegmentContents = ["System", "Light", "Dark"];
+    private static readonly int[] FirstSelected = [1];
+    private static readonly int[] ThirdSelected = [2];
+
     [Fact]
     public Task The_choice_survives_a_new_label_list() => SharedUi.RunAsync(() =>
     {
@@ -33,9 +37,9 @@ public sealed class SegmentPickerTests
         SharedUi.Settle(window);
 
         var rebuilt = Segments(picker);
-        Assert.Equal(new[] { "System", "Light", "Dark" }, rebuilt.Select(segment => segment.Content));
+        Assert.Equal(SegmentContents, rebuilt.Select(segment => segment.Content));
         Assert.Equal(1, picker.SelectedIndex);
-        Assert.Equal(new[] { 1 }, Enumerable.Range(0, rebuilt.Length).Where(index => rebuilt[index].Classes.Contains("selected")).ToArray());
+        Assert.Equal(FirstSelected, Enumerable.Range(0, rebuilt.Length).Where(index => rebuilt[index].Classes.Contains("selected")).ToArray());
 
         window.Close();
         return Task.CompletedTask;
@@ -62,7 +66,7 @@ public sealed class SegmentPickerTests
             $"segment '{segment.Content}' is {segment.Bounds.Width} wide, the first is {segments[0].Bounds.Width}"));
         // Wider than the label alone: "Off" at 13 px is about 22 px, so a label-sized segment would be far under this.
         Assert.True(segments[0].Bounds.Width > 80, $"a filled segment is {segments[0].Bounds.Width} wide");
-        Assert.Equal(new[] { 2 }, Enumerable.Range(0, segments.Length).Where(index => segments[index].Classes.Contains("selected")).ToArray());
+        Assert.Equal(ThirdSelected, Enumerable.Range(0, segments.Length).Where(index => segments[index].Classes.Contains("selected")).ToArray());
 
         segments[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         SharedUi.Settle(window);

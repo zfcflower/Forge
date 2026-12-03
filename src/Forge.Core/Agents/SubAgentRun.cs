@@ -159,6 +159,7 @@ internal sealed class SubAgentRun : IDisposable
         }
         catch (Exception exception) when (exception is ObjectDisposedException or AggregateException)
         {
+            // A token source that is already disposed, or whose handlers threw while cancelling: the stop itself is recorded above.
         }
 
         return SubAgentControlResult.Accepted;

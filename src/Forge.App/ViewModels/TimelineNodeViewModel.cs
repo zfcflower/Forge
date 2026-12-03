@@ -162,7 +162,6 @@ internal static class TimelineNodeMap
             [PrCommentTools.ResolveName] = TimelineNodeKind.Network,
             [PrCommentTools.ReviewListName] = TimelineNodeKind.Network,
             [PrCommentTools.ReviewResolveName] = TimelineNodeKind.Network,
-            [ScreenshotTools.ScreenshotsName] = TimelineNodeKind.Network,
 
             // MCP: the search helper, plus every server tool by its naming separator (see KindForTool).
             [McpToolSearchTool.Name] = TimelineNodeKind.McpTool,

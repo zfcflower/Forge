@@ -442,7 +442,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     {
         ArgumentNullException.ThrowIfNull(summary);
         ArgumentNullException.ThrowIfNull(summary.Text);
-        StoragePaths.SafeSegment(summary.SessionId, "summary");
+        StoragePaths.SafeSegment(summary.SessionId, nameof(summary));
         await EnqueueAsync(new PutSummaryOp(summary, ct), ct).ConfigureAwait(false);
     }
 
@@ -808,7 +808,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         return await op.Task.ConfigureAwait(false);
     }
 
-    private async Task<long> ReadLastSeqAsync(SqliteConnection connection, SqliteTransaction? transaction, string sessionId, CancellationToken ct)
+    private static async Task<long> ReadLastSeqAsync(SqliteConnection connection, SqliteTransaction? transaction, string sessionId, CancellationToken ct)
     {
         await using var command = StorageDb.Command(
             connection,
@@ -1025,7 +1025,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             {
                 current = owner._lastSeq.TryGetValue(sessionId, out var cached)
                     ? cached
-                    : await owner.ReadLastSeqAsync(connection, transaction, sessionId, CancellationToken.None).ConfigureAwait(false);
+                    : await ReadLastSeqAsync(connection, transaction, sessionId, CancellationToken.None).ConfigureAwait(false);
             }
 
             var next = current + 1;

@@ -9,13 +9,28 @@ parent: forge-architecture
 
 Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。只依赖 `Forge.Abstractions`、`Forge.IO`(规格写入的原子替换)与 BCL + Microsoft.Data.Sqlite;不含 UI。
 
+## Rules
+
+- **R1** git 只经系统 `git` 的 `ArgumentList` 调用;接受引用/范围的类型化接口拒绝以 `-` 开头的参数并加 `--end-of-options`;子进程先移除继承的仓库定位变量。
+- **R2** 推送只用 `--force-with-lease`,永不裸 `--force`;远程操作的预期失败以 `GitRemoteResult` 返回,只有取消抛异常。
+- **R3** 结构化接口的输出超上限时抛 `GitOutputTruncatedException`,不把截断数据当完整结果。
+- **R4** `GitCli`/`GhCli` 的捕获缓冲随输出增长,不按上限预分配。
+- **R5** 非强制删除 worktree 在有未提交改动、未合入提交、游离 HEAD 独有提交或无法确定基线时拒绝;创建及其重试从不删除已存在的分支、目录或 worktree,失败创建的回滚只用 `branch -d`。
+- **R6** `GetHeadAsync` 除取消外不抛异常;裸仓库与非仓库都报 `NotRepository`。
+- **R7** `SpecGraph` 与三个规格工具只读;`spec_get` 按 `path` 答复最近的拥有者,并附每个外层拥有者的 `## Rules`。
+- **R8** 托管平台的名字与原词只出现在适配器文件里:`git_*`/`pr_*` 工具定义、`pr_workflow` 正文、`Git/` 下其他源文件与内置技能都不含。
+- **R9** 没有工具会合并 PR 或把它标为可评审;这两个动作只由 UI 在用户点击后调用。
+- **R10** `pr_create` 的五道闸门固定、不可配置,推送钉死到被审阅的提交。
+- **R11** 本地评审意见的 `clarify` 必须带 note、不解决意见,已解决的意见不接受 `clarify`。
+- **R12** `reviews.db` 的 `outcome` 整数只在末尾追加新值。
+
 ## 边界
 
 - 规格树文件写入被限制在所属工作区内;创建/更新/删除前解析符号链接与 junction 的真实目标,越界即拒绝。评审意见不入仓库,另存应用数据目录 SQLite(见「评审意见存储」),不受此工作区守卫约束。
 - 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。按代码路径找规格与按节读取见「规格按需读取」,修改走 `edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。
 - 另有 6 个 git 工具(实现于 `Git/`,由 App 组合根构造、经 `AgentRuntimeServices.Git` 注入,不走 `Forge.Abstractions` 契约):`git_status`/`git_log`/`git_diff`/`git_fetch` 只读,`git_branch`/`git_sync` 写;`git_log` 可带 `paths` 与 `patch`(逐提交附 diff,只含这些路径)——解决冲突前读两边来历就靠它,PR syncing 指引与 `git_sync` 描述都指向它,而 `bash` 的 `git log` 一律转给它;副作用按工具名固定划分(`git_fetch` 只读、`git_sync` 含写),拉取策略与网络超时仅来自用户设置,不接受工具参数。`GitCli.GetDiffSnapshotAsync` 返回 `GitDiffSnapshot(Text, Files)`:一次 git 调用同时给出 diff 文本与解析后的文件,给“既要文本又要文件清单”的调用方(评审变更集)用,`GetDiffAsync` 改为它的 `.Files`,所以解析/补未跟踪的逻辑只有一份;`GitCli.EmptyTreeSha` 是 `public`(根提交的评审要与空树对比,常量只能有一份定义)。
 - **评审变更集的 git 侧(`Git/ReviewChangeSetSource.cs`)属于 App,不在这里。** 它只调本模块的公开 API,不把 git 叶子能力拉到 Core(见 forge-app / forge-core)。
-- PR 工具同理(经 `AgentRuntimeServices.PullRequestTools` 注入):`pr_view`/`pr_workflow`/`pr_checks`/`pr_ci_log`/`pr_comments`/`review_comments` 只读,`pr_create`/`pr_sync`/`pr_edit`/`pr_comment_reply`/`pr_comment_resolve`/`review_comment_resolve` 写,`pr_screenshots` 执行(`ToolSideEffect.Execute`)。工具与 UI 只依赖 `IPrPlatform` 接口(契约见「PR 托管平台契约」);`GitHubPlatform`(基于 `GhCli`)是目前唯一的适配器。**没有工具会合并 PR 或把它标记为可评审**:`MergePullRequestAsync` 与 `MarkPullRequestReadyAsync` 只由 UI 在用户点击后调用,接口给两者的默认实现都直接拒绝,所以平台不支持时调用方拿到的是一句明确答复而不是空实现。`pr_create` 的 `body` 为空白时按“没给”处理,描述由计划摘要渲染(见 forge-core 的工具参数约定)。
+- PR 工具同理(经 `AgentRuntimeServices.PullRequestTools` 注入):`pr_view`/`pr_workflow`/`pr_checks`/`pr_ci_log`/`pr_comments`/`review_comments` 只读,`pr_create`/`pr_sync`/`pr_edit`/`pr_comment_reply`/`pr_comment_resolve`/`review_comment_resolve` 写。工具与 UI 只依赖 `IPrPlatform` 接口(契约见「PR 托管平台契约」);`GitHubPlatform`(基于 `GhCli`)是目前唯一的适配器。**没有工具会合并 PR 或把它标记为可评审**:`MergePullRequestAsync` 与 `MarkPullRequestReadyAsync` 只由 UI 在用户点击后调用,接口给两者的默认实现都直接拒绝,所以平台不支持时调用方拿到的是一句明确答复而不是空实现。`pr_create` 的 `body` 为空白时按“没给”处理,描述由计划摘要渲染(见 forge-core 的工具参数约定)。
 **评审意见存储。** 评审意见存应用数据目录的 SQLite,不入仓库;`MarkSentAsync` 幂等——对已发送评论重复标记不改写原始 `sent_at`。同一 `reviews.db` 有四张表:`review_comments`、`review_marks`、`review_conclusions`(一次 `request_review` 一行:工作目录、session、`step_id` 或 `base`、HEAD、`outcome` 整数、Reviewer 原文、时间)与步骤评审台账 `step_review_verdicts`((session, step) 主键:verdict 整数、commit、时间、工作树指纹 `tree`、非 approve 轮数;由 Core 的 `StepReviewLedger` 经 App 适配器读写)。**schema 没有版本号**:`EnsureInitializedAsync` 跑一份幂等脚本(`PRAGMA journal_mode=WAL` + `CREATE TABLE/INDEX IF NOT EXISTS`),后续波次加表只是往这份脚本里追加,已有数据库下次打开即补上,不做列迁移(产品尚未投入生产,改列直接改脚本,旧库重建);`outcome` 是整数(`0=Unstructured,1=Approve,2=RequestChanges,3=Stopped,4=Failed`),追加新值只能加在末尾。按 session 归属:`ReviewStore.CopySessionAsync`(接管/分叉)把结论与评论、标记一起复制且只换 `session_id`(台账不复制:新会话的步骤是新 id,旧结论不适用),`DeleteSessionAsync`(移除会话)把它们与台账一起删掉。**评审意见的查询按会话归属。** `review_comments`/`review_comment_resolve` 与评审面板都同时带 `WorkspacePath` 和 `ReviewQuery.SessionId`:同 worktree 的根会话与 Agent 会话互不可见、互不 resolve 对方的意见;跨会话交办用 `message_session`,不把评审意见当传话筒。不改表。
 
 ## 关键决策
@@ -62,7 +77,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 - **不透明句柄。** 检查日志经 `PrCheck.LogRef` → `GetCheckLogAsync(logRef)` 读取,句柄由同一适配器编解码;`pr_ci_log` 的参数只有 `log_ref`。
 - **平台数据经接口给出。** 正文上限 `MaxBodyLength`(工具在写入前用 Forge 措辞校验)、当前登录名 `GetCurrentUserAsync`、建 PR 的比较页 `GetCompareUrl`、正文图片地址 `GetFileUrl`(后两者是纯函数,不认识的地址给 null)。
 - **随平台变的只有三样。** 适配器实现(含原值→中性值的映射)、可用性文字 `PrPlatformAvailability.Detail` 与 `SetupUrl`/`LoginCommand`(唯一允许出现平台名与其工具名的用户可见文字)、App 侧绑定表的一项(见 forge-app「托管平台绑定与设置」)。工具名、参数、描述、`pr_workflow` 正文、Forge 自己写的工具结果措辞与 UI 文案逐字不随平台变。
-- **守卫。** `SpecContractTests` 断言:全部 `git_*`/`pr_*` 工具定义、`pr_workflow` 各阶段正文、`Git/` 下非适配器源文件不含平台词(`GitHub`、`github.com`、独立词 `gh`、`mergeStateStatus` 与其原值、`run_id`/`job_id`);适配器文件是 `GitHubPlatform.cs`、`GhCli.cs`、`GhParsers.cs`、`GhJson.cs`、`GhFailureClassifier.cs`。
+- **守卫。** R8 的平台词是 `GitHub`、`github.com`、独立词 `gh`、`mergeStateStatus` 与其原值、`run_id`/`job_id`;适配器文件是 `GitHubPlatform.cs`、`GhCli.cs`、`GhParsers.cs`、`GhJson.cs`、`GhFailureClassifier.cs`。
 
 **GitHub 适配器:经 `gh` CLI。** `GitHubPlatform` 是目前唯一的适配器,基于 `GhCli`(与 `GitCli` 同一套 `ArgumentList`/字节捕获/超时杀树纪律;环境 `GH_PROMPT_DISABLED=1`、`GH_NO_UPDATE_NOTIFIER=1`、`GH_PAGER=cat`、`NO_COLOR=1` 并清掉仓库定位变量;JSON 走 `GhJsonContext` 源生成,不反射)。认证复用宿主 CLI 的登录,Forge 不存凭据。`GetAvailabilityAsync` 由 `gh auth status --hostname <origin 主机>` 得出 `NotInstalled`/`NotAuthenticated`/`Ready`;不是 `Ready` 时 PR 工具报明确错误,本地 git 不受影响。`github.com` 以外的主机登录不上时,`Detail` 如实给出两种可能(GitHub Enterprise 需登录,或该主机不是 GitHub)——主机名与 gh 都无法区分二者。就绪度映射:`CLEAN`/`HAS_HOOKS`/`UNSTABLE`→`Ready`,`BEHIND`→`Behind`,`DIRTY` 或 `mergeable=CONFLICTING`→`Conflicting`,`BLOCKED`/`DRAFT`→`Blocked`,其余→`Unknown`;`DRAFT` 已被 GitHub 弃用,所以 `isDraft` 为真时得到的 `Ready` 一律记为 `Blocked`;登录命令是 `gh auth login [--hostname <主机>] --web` 的参数表;`LogRef` 是 `<run>/<job>`;比较页只对 `github.com` 生成,图片地址对任何 GitHub 主机生成。
 
@@ -74,15 +89,13 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 - (4) 正文 `## Testing` 非空且非空话(最小长度 + 禁用词)。
 - (5) **本会话计划的分组步骤全部 done**——只算 `GroupId` 非空的条目,待排散项(`GroupId` 为 null)是用户排队的原始输入、不是本次计划的步骤,所以不拦;拒绝时列出未完成步骤的 id 与标题(最多 10 条,超出写 `... and N more`,标题压平换行并截到 120 字符),并告诉模型去做完或 `todo remove`。
 
-第五道是编排的机械节点之一(另一个是步骤完成门禁,见 forge-core)。五道闸门都是固定行为,不可配置(原 `gatesEnabled` 参数已删除);**唯一的追加**是计划批准:偏好 `planApprovalRequired` 开启时,第五道还要求用户对当前计划摘要与步骤集合的批准有效(`PlanApproval`,契约与拒绝文案见 forge-core「计划批准」「批准闸门」),**即使会话从没写过步骤**;偏好经 `PrTools` 构造时注入的 `Func<bool>` 每次调用读取,关闭时第五道与此前一致。
+第五道是编排的机械节点之一(另一个是步骤完成门禁,见 forge-core)。五道闸门都是固定行为,不可配置;**唯一的追加**是计划批准:偏好 `planApprovalRequired` 开启时,第五道还要求用户对当前计划摘要与步骤集合的批准有效(`PlanApproval`,契约与拒绝文案见 forge-core「计划批准」「批准闸门」),**即使会话从没写过步骤**;偏好经 `PrTools` 构造时注入的 `Func<bool>` 每次调用读取,关闭时第五道与此前一致。
 
 闸门通过后重读 HEAD 与工作树,再把推送钉死到被审阅的提交:`GitPushOptions.SourceCommit` 把 refspec 写成 `<sha>:refs/heads/<branch>` 并在 push 前再核一次 HEAD,闸门之后落到 HEAD 的新提交不可能被发布——即 gate-to-push 竞态被拒绝而非静默发布;`-u` 对 sha refspec 不生效,由 `WriteUpstreamAsync` 成功后补写 `branch.<n>.remote`/`branch.<n>.merge`。`pr_sync` 拒绝没有 PR 的分支,按分支既有历史选 rebase 或 merge,冲突停下交 Agent 解,成功后带 lease 推送。
 
 **检查的判决、排序与文本只有一份。** `PrChecksPoller.Verdict(observation)` 是 `WaitAsync` 用的同一条判决规则的单次读出版:面板读一次就能标出“通过/失败/等待”,而“这个仓库没有 CI”只由等待模式在连续多次成功空读后得出(单参 `Verdict` 传 streak 0,空列表永远是“未定”;App 面板用 `Verdict(observation, noChecksStreak, noChecksConfirmations)` 自己数连续空读,与 `WaitAsync` 同一规则得出 no CI)。`PrCheckText` 与 `PrCheckText.BucketRank` 公开给 App:面板的行顺序、工具返回的文本、交给 agent 的修复消息共用同一套判决词汇与同一份检查清单渲染,不再有第二份实现。`MarkPullRequestReadyAsync` 对已经是可评审的 PR 记为成功(幂等;GitHub 适配器把 gh 的 "already ready" 非零退出映射为成功),不把一次假失败报给用户。这一步与合并一样不重试、不改标题正文、不请求评审。
 
 **评审意见:先判断再改,verdict 由代码门禁。** 评审线程分页拉全(GitHub 适配器走 GraphQL)(`reviewThreads` 与每条线程的 `comments` 都翻页,上限 100/50 页;超限或 cursor 空/不前进时拒绝返回残缺列表)。`pr_comment_reply` 必须带 verdict(`apply`/`push_back`/`clarify`);`apply` 引用的提交按 **PR 实际 head**(平台返回的 `headRefOid`)核对(`merge-base --is-ancestor`),不再按同名分支 ref;发回复超时后回读线程比对,不重复发。`pr_comment_resolve` 只对已回复且 verdict 为 apply/push_back、且平台允许当前账号解决(`CanResolve`)的线程生效,verdict 之后**任何**新评论(含同一平台账号)都阻塞 resolve;clarify 不能 resolve;不能解决的线程保持打开,verdict 回复即答复。本地 `review_comments`/`review_comment_resolve` 与 PR 意见共用同一“先判断再改”指引,草稿(未 Sent)意见不可 resolve。本地意见的回复落库:`review_comment_resolve` 的 `apply`/`push_back` 存 verdict 与 note 并标已解决,`clarify`(必须带 note 作为提问)只存回复、意见保持未解决,后一次回答覆盖前一次;已解决的意见不接受 clarify。回复随 `CopySessionAsync` 复制,在 `review_comments` 输出与评审面板里可见。
-
-**自动截图:项目命令 + before/after + 孤儿提交。** 截图命令由仓库 `.forge/screenshots.json` 声明(`command`/`output`/`timeoutSeconds`),没有声明时可传一次性命令。`pr_screenshots`(副作用 Execute)在会话 worktree 跑 after、在 `origin/<base>` 的临时分离 worktree 跑 before,按文件名配对,仅一侧有的图保留并标注;任一侧失败返回退出码 + 输出尾部,不附图;临时 worktree 在 `finally` 移除。图片经孤儿提交(`hash-object -w`/`mktree`/`commit-tree`)push 到 `refs/heads/assets/<分支 slug>`,再用 `pr_edit` 的读-改-核对更新正文 `## Screenshots` 段,图片不进 PR 文件树;采集脚本若被提交过,删除它的提交也一并推送。`ScreenshotCapture`/`ScreenshotRunner` 与 App 的 Git panel 按钮共用同一编排。**返回给模型的是文本报告 + 图片块**:`ScreenshotRunner` 在删除捕获目录前把已发布的图读进 `ScreenshotImages`(单图 5 MiB 上限、PNG 签名校验、读不到就跳过),工具据此构造 `[TextBlock, ImageBlock…]`,所以模型看得到实际发布的内容而不只是文件名。
 
 **PR 正文的计划按分组渲染。** `PrBodyRenderer.Render(planSummary, steps, groups)` 是纯函数:用户(Agent)写的 `## Summary/Changes/Testing` 正文照原样保留,其后追一个生成的 `## Plan`。计划按分组组织:每个**有步骤**的分组一个小节 `### <分组标题>`(组内步骤按 `TodoItem.Order` 从 1 编号),不属于任何分组(或 `GroupId` 指向已不存在的分组)的散项收进末尾的 `### Other steps`(重新从 1 编号,无散项时不出现);**空分组不出小节**——刚 promote 出来的分组本来就可能一条步骤都没有,裸 `###` 是噪音。每步仍展示标题、7 位提交 sha、summary 与 `Verification:`;未完成的状态标记为 `_(pending)_`/`_(in progress)_`/`_(paused)_`,done 不带标记。分组标题与步骤标题走 `OneLine` 压平换行(正文是 markdown,不许注入标题层级);标题与 id 都空时用 `Group` 兜底。`PrCreateTool` 因此要两读:`ListAsync` 与 `ListGroupsAsync`(不合并成新接口,契约不动);没分组支持的存储(`ListGroupsAsync` 默认空表)退化成全部步骤进 `### Other steps`。
 

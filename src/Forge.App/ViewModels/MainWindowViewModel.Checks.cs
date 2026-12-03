@@ -80,7 +80,7 @@ internal sealed partial class MainWindowViewModel
     /// it as one turn, a busy one gets it in its composer so the user sends it when the current turn is done. Never starts a
     /// second turn behind the user's back.
     /// </summary>
-    private async Task<ChecksHandOff> HandChecksToAgentAsync(SessionWorkspaceViewModel? session, string message)
+    private static async Task<ChecksHandOff> HandChecksToAgentAsync(SessionWorkspaceViewModel? session, string message)
     {
         if (session is null || !session.CanHandOff)
         {

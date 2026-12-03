@@ -125,6 +125,7 @@ internal sealed class ComposerPreferences
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
+            // An unreadable pinned-models list leaves the preference at its default; the file is user-editable JSON.
         }
     }
 

@@ -275,8 +275,8 @@ internal sealed partial class ProjectTreeViewModel
     private async Task<MenuGitReads> ReadMenuGitStateAsync(
         IReadOnlyList<ProjectInfo> all,
         IReadOnlyList<SessionInfo> sessions,
-        CancellationToken ct,
-        bool reuseStale)
+        bool reuseStale,
+        CancellationToken ct)
     {
         var readState = ReadWorkspaceState;
         var readDefault = ReadDefaultBranch;
@@ -503,7 +503,7 @@ internal sealed partial class ProjectTreeViewModel
     }
 
     /// <summary>Runs the refresh's git reads off the dispatcher, at most <see cref="MaxConcurrentHeadReads"/> at a time.</summary>
-    private Task RunReadsAsync(List<Func<CancellationToken, Task>> work, CancellationToken ct) =>
+    private static Task RunReadsAsync(List<Func<CancellationToken, Task>> work, CancellationToken ct) =>
         work.Count == 0
             ? Task.CompletedTask
             : BackgroundRead.RunAsync(

@@ -4,19 +4,19 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 
-namespace Forge.App.Logging;
+namespace Forge.Abstractions.Logging;
 
 /// <summary>
-/// Forwards <see cref="Trace"/> output of the projects that do not reference Microsoft.Extensions.Logging (Core,
-/// Workspace, HostClient, Editor, ...) into <see cref="AppLog"/>; Avalonia's own log goes through
-/// <see cref="AvaloniaLogSink"/> instead, because its trace sink drops the level. A message starting
-/// with <c>[tag]</c> logs under category <c>tag</c> with the prefix removed, anything else under <c>trace</c>.
-/// <c>TraceWarning</c>/<c>TraceError</c> map to Warning/Error, the rest to Information. It never throws.
+/// Forwards <see cref="Trace"/> output into <see cref="ForgeLog"/>: the channel the libraries wrote to before the shared
+/// implementation existed, and still the channel of anything that has not been moved to a typed logger. A message
+/// starting with <c>[tag]</c> logs under category <c>tag</c> with the prefix removed, anything else under
+/// <see cref="ForgeLogStart.TraceCategory"/>; <c>TraceWarning</c>/<c>TraceError</c> map to Warning/Error, the rest to
+/// Information. It never throws.
+/// <para>Lives here rather than in an enclosing process so that every process — main program, host, worker, executor —
+/// gets the same bridge, and a library's <c>Trace.WriteLine</c> lands in that process's own file.</para>
 /// </summary>
-internal sealed class TraceBridgeListener : TraceListener
+internal sealed class TraceBridge : TraceListener
 {
-    internal const string DefaultCategory = "trace";
-
     private const int MaxTagLength = 40;
     private const int MaxPendingCharacters = 16 * 1024;
 
@@ -85,7 +85,7 @@ internal sealed class TraceBridgeListener : TraceListener
         _ => LogLevel.Information,
     };
 
-    /// <summary>Splits a leading <c>[tag]</c> off <paramref name="message"/>; the category is <see cref="DefaultCategory"/> without one.</summary>
+    /// <summary>Splits a leading <c>[tag]</c> off <paramref name="message"/>; the category is the trace category without one.</summary>
     internal static (string Category, string Text) Parse(string message)
     {
         if (message.Length > 2 && message[0] == '[')
@@ -97,7 +97,7 @@ internal sealed class TraceBridgeListener : TraceListener
             }
         }
 
-        return (DefaultCategory, message);
+        return (ForgeLogStart.TraceCategory, message);
     }
 
     private static bool IsTag(ReadOnlySpan<char> tag)
@@ -155,7 +155,7 @@ internal sealed class TraceBridgeListener : TraceListener
         }
 
         var (category, text) = Parse(line);
-        var logger = Loggers.GetOrAdd(category, static name => AppLog.Create(name));
+        var logger = Loggers.GetOrAdd(category, static name => ForgeLog.Create(name));
         if (logger.IsEnabled(level))
         {
             logger.Log(level, default, text, null, static (state, _) => state);

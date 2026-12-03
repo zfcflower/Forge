@@ -209,6 +209,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
             }
             catch (Exception)
             {
+                // The request was already abandoned locally; its late answer is dropped on arrival either way.
             }
         });
     }

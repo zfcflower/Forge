@@ -11,6 +11,8 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class FindToolOutputTests : IDisposable
 {
+    private static readonly string[] SearchedFileNames = ["a.md", "b.md", "c.md"];
+
     private readonly string workspace = TempDirectories.Create("forge-find-output-");
 
     public void Dispose() => TempDirectories.Delete(workspace);
@@ -67,7 +69,7 @@ public sealed class FindToolOutputTests : IDisposable
         // "in walk order"): the truncated listing showing two of them, naming the total and telling how to see the rest is.
         Assert.Equal(3, lines.Length);
         Assert.Equal(2, lines[..2].Distinct(StringComparer.Ordinal).Count());
-        Assert.All(lines[..2], line => Assert.Contains(line, new[] { "a.md", "b.md", "c.md" }));
+        Assert.All(lines[..2], line => Assert.Contains(line, SearchedFileNames));
         Assert.Equal("… (truncated: showing 2 of 3 entries; raise limit or narrow pattern)", lines[2]);
     }
 }

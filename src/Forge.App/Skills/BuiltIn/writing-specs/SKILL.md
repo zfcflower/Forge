@@ -24,9 +24,13 @@ A rule that spans modules belongs to their common parent (the architecture spec)
 ## Rules
 
 A `module-design` or `submodule-design` spec opens with a `## Rules` section: the constraints anyone changing its code
-must keep, each one checkable, in a few lines (under about 1500 characters). `spec_get` hands this section to every
-agent that asks about a path the spec owns, so it is the part read most; the reasons and details stay in the sections
-below it.
+must keep, each one checkable, in at most 1500 characters. `spec_get` hands this section to every agent that asks
+about a path the spec owns, so it is the part read most; the reasons and details stay in the sections below it.
+
+Write one rule per line as `- **R1** …`, `- **R2** …`. A number names its rule for good: when a rule is deleted its
+number is not reused, so a stale reference cannot quietly point at a different rule. A test that protects a rule names
+it in a comment as the spec id and the number joined by `/R` (for a spec `billing`, rule 3 is `billing/R3`), so a reader
+can go from a rule to its test and back, and a rule no test names is visibly unprotected.
 
 ## What goes in
 
@@ -38,10 +42,21 @@ below it.
 
 ## What stays out
 
-- Implementation steps, pseudo-code, and the order of edits; the code is the authority on how.
+- Implementation steps, pseudo-code, and the order of edits; the code is the authority on how. The test for a line:
+  if a different implementation with the same behavior would have to change it, it does not belong in the spec.
 - History: what it used to be, when it changed, who asked. Git keeps that.
 - Interview notes, plans, open questions that are now settled, and anything else from a task spec that was only true
-  while the work was in flight.
+  while the work was in flight. An open-questions section holds only what is still undecided or not yet built; once
+  settled, the answer moves into the body as a rule.
+
+## Spec first, then code
+
+- A change in behavior changes the spec first; the code is then brought in line with it.
+- Code that breaks its spec is a bug: the spec stays as it is, and a test that reproduces the bug comes with the fix.
+- A test takes its expectations from the spec, not from the code. A test that disagrees with the code stays failing
+  until one of them is fixed; never loosen its assertion to match the code.
+- When writing a spec for code that already exists, record what the code gets wrong as a bug or an open question, never
+  as a rule.
 
 ## One fact, one place
 

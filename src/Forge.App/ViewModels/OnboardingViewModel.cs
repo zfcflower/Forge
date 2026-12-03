@@ -112,7 +112,7 @@ internal sealed class OnboardingViewModel : NotifyingObject, IDisposable
     /// <summary>The step's position, 1-based, for "step 2 of 3".</summary>
     public int StepNumber => (int)step + 1;
 
-    public int StepCount => 4;
+    public static int StepCount => 4;
 
     public bool IsLanguageStep => step == OnboardingStep.Language;
 

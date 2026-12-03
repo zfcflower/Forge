@@ -347,6 +347,7 @@ public static class AtomicFile
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
+            // The mode could not be read; the open-for-write probe right below answers the question instead.
         }
 
         try
@@ -377,6 +378,7 @@ public static class AtomicFile
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
+            // The file's content is already durable; only the copied permission bit is skipped.
         }
     }
 
@@ -440,6 +442,7 @@ public static class AtomicFile
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // The write already failed on its own channel; this only clears the leftover temp file.
         }
     }
 }

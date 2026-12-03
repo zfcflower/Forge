@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 
 namespace Forge.Mcp;
 
@@ -536,16 +537,16 @@ public sealed class McpServerManager : IAsyncDisposable
 
     /// <summary>Lists one server's resources; empty when it is not ready or advertises no resources.</summary>
     public Task<IReadOnlyList<McpResourceInfo>> ListResourcesAsync(string name, CancellationToken ct) =>
-        RunAgainstServerAsync(name, ct, async client =>
-            client.Capabilities.Resources ? await client.ListResourcesAsync(ct).ConfigureAwait(false) : []);
+        RunAgainstServerAsync(name, async client =>
+            client.Capabilities.Resources ? await client.ListResourcesAsync(ct).ConfigureAwait(false) : [], ct);
 
     public Task<McpResourceResult> ReadResourceAsync(string name, string uri, CancellationToken ct) =>
-        RunAgainstServerAsync(name, ct, client => client.ReadResourceAsync(uri, ct));
+        RunAgainstServerAsync(name, client => client.ReadResourceAsync(uri, ct), ct);
 
     public async Task SubscribeAsync(string name, string uri, CancellationToken ct)
     {
         var server = Resolve(name);
-        await RunAgainstServerAsync(name, ct, async client =>
+        await RunAgainstServerAsync(name, async client =>
         {
             if (!client.Capabilities.ResourcesSubscribe)
             {
@@ -553,7 +554,7 @@ public sealed class McpServerManager : IAsyncDisposable
             }
 
             await client.SubscribeAsync(uri, ct).ConfigureAwait(false);
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
 
         lock (gate)
         {
@@ -584,7 +585,7 @@ public sealed class McpServerManager : IAsyncDisposable
     public async Task UnsubscribeAsync(string name, string uri, CancellationToken ct)
     {
         var server = Resolve(name);
-        await RunAgainstServerAsync(name, ct, client => client.UnsubscribeAsync(uri, ct)).ConfigureAwait(false);
+        await RunAgainstServerAsync(name, client => client.UnsubscribeAsync(uri, ct), ct).ConfigureAwait(false);
         lock (gate)
         {
             server.Subscriptions.Remove(uri);
@@ -649,8 +650,8 @@ public sealed class McpServerManager : IAsyncDisposable
     {
         return await RunAgainstServerAsync(
             serverName,
-            ct,
-            client => client.CallToolAsync(toolName, argumentsJson, ct)).ConfigureAwait(false);
+            client => client.CallToolAsync(toolName, argumentsJson, ct),
+            ct).ConfigureAwait(false);
     }
 
     internal async Task<McpToolCallResult> InvokeToolAsync(
@@ -662,8 +663,8 @@ public sealed class McpServerManager : IAsyncDisposable
     {
         return await RunAgainstServerAsync(
             serverName,
-            ct,
-            client => client.CallToolAsync(toolName, argumentsJson, ct, progress)).ConfigureAwait(false);
+            client => client.CallToolAsync(toolName, argumentsJson, ct, progress),
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -671,7 +672,7 @@ public sealed class McpServerManager : IAsyncDisposable
     /// connection stayed up) marks the server as needing sign-in before the failure reaches the caller, so the settings page's
     /// sign-in action appears instead of only a red line the user cannot act on.
     /// </summary>
-    private async Task<TResult> RunAgainstServerAsync<TResult>(string name, CancellationToken ct, Func<McpClient, Task<TResult>> body)
+    private async Task<TResult> RunAgainstServerAsync<TResult>(string name, Func<McpClient, Task<TResult>> body, CancellationToken ct)
     {
         var server = Resolve(name);
         try
@@ -686,7 +687,7 @@ public sealed class McpServerManager : IAsyncDisposable
         }
     }
 
-    private async Task RunAgainstServerAsync(string name, CancellationToken ct, Func<McpClient, Task> body)
+    private async Task RunAgainstServerAsync(string name, Func<McpClient, Task> body, CancellationToken ct)
     {
         var server = Resolve(name);
         try
@@ -950,6 +951,7 @@ public sealed class McpServerManager : IAsyncDisposable
         }
         catch (Exception)
         {
+            // Dispose of a client that is being thrown away: the failure leaves nothing to recover.
         }
     }
 
@@ -981,6 +983,7 @@ public sealed class McpServerManager : IAsyncDisposable
             }
             catch (Exception)
             {
+                // Close is the polite step before the dispose two lines below, which runs either way.
             }
 
             try
@@ -989,6 +992,7 @@ public sealed class McpServerManager : IAsyncDisposable
             }
             catch (Exception)
             {
+                // The server is already gone from the set; a client that will not dispose has nothing left to hand back.
             }
         }
 
@@ -1045,6 +1049,7 @@ public sealed class McpServerManager : IAsyncDisposable
         }
         catch (Exception)
         {
+            // Stop is best effort: the transport is disposed next whether or not it stopped.
         }
     }
 
@@ -1075,6 +1080,7 @@ public sealed class McpServerManager : IAsyncDisposable
         }
         catch (Exception)
         {
+            // Dispose of a transport that is being dropped; the handle is going away either way.
         }
     }
 
@@ -1248,6 +1254,7 @@ public sealed class McpServerManager : IAsyncDisposable
             }
             catch (Exception)
             {
+                // The client is already replaced and detached from the server; this dispose keeps nothing alive.
             }
         });
     }
@@ -1259,8 +1266,9 @@ public sealed class McpServerManager : IAsyncDisposable
             {
                 await RefreshToolsCoreAsync(server, lifetime.Token).ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                ForgeLog.Report("mcp.tools-refresh", exception);
             }
         });
 
@@ -1301,8 +1309,9 @@ public sealed class McpServerManager : IAsyncDisposable
 
                 await EnsureClientAsync(server.Config.Name, lifetime.Token).ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                ForgeLog.Report("mcp.reconnect", exception);
             }
         });
     }
@@ -1452,8 +1461,11 @@ public sealed class McpServerManager : IAsyncDisposable
         {
             await EnsureClientAsync(name, ct).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            // The server's own failure state is raised inside EnsureClientAsync; anything that escaped it — a bug, a
+            // disposal race — would otherwise leave a server that "started" and never connected with no trace at all.
+            ForgeLog.Report("mcp.start", exception);
         }
     }
 

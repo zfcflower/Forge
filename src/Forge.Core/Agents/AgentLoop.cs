@@ -1,6 +1,6 @@
-using System.Diagnostics;
 using System.Text;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.Core.Prompts;
 
 namespace Forge.Core.Agents;
@@ -61,6 +61,8 @@ public sealed record FirstRequestCacheReport(
 /// as skipped and the instruction becomes the next user message; pending follow-ups keep a run alive
 /// where it would otherwise finish.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "AgentLoop's lifetime is its AgentHost's, and a host is built per session and dropped with it — it has no disposal point to hand a disposed loop to (see every AgentHost construction site). approvalGate is waited on asynchronously only, so it never allocates a kernel handle; a Dispose would ripple a lifecycle through the whole host tree and release nothing.")]
 public sealed class AgentLoop(AgentLoopServices services)
 {
     private const string SkippedResult = "skipped: the agent was redirected";
@@ -166,6 +168,9 @@ public sealed class AgentLoop(AgentLoopServices services)
         // normal end never does, it answers with the reply the run ended on, exactly as the user saw it.
         instance.BeginRunText();
 
+        // A tool that declares a same-argument repeat as one call: what this turn already ran, so a model re-reading the same
+        // instruction on the next request cannot make it run twice (a delivery is the case that matters).
+        var repeats = new Dictionary<string, ToolResult>(StringComparer.Ordinal);
         var noEvidenceLimit = services.Options.NoEvidenceTurnLimit;
         var noEvidenceTurns = 0;
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
@@ -304,7 +309,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                     return new AgentRunResult(answerText, instance.Usage, stop);
                 }
 
-                var execution = await ExecuteToolsAsync(instance, tools, calls, control, sink, ct).ConfigureAwait(false);
+                var execution = await ExecuteToolsAsync(instance, tools, calls, control, repeats, sink, ct).ConfigureAwait(false);
                 // The turn's evidence grows with every batch the model ran, and it reads the batch's own results: the
                 // spec ids come out of the result text already in memory, so no file is ever opened for them. A batch
                 // that never returned (the turn was cancelled mid-run) pins nothing - its calls never happened.
@@ -375,7 +380,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                     else
                     {
                         return await StopByHarnessAsync(
-                                instance, NoEvidenceText(instance, noEvidenceTurns), TurnLedgerStatus.Stalled, stop, turnStartedAt, sink, ct, ledger)
+                                instance, NoEvidenceText(instance, noEvidenceTurns), TurnLedgerStatus.Stalled, stop, turnStartedAt, sink, ledger, ct)
                             .ConfigureAwait(false);
                     }
                 }
@@ -400,6 +405,9 @@ public sealed class AgentLoop(AgentLoopServices services)
         }
         finally
         {
+            // The turn's instruction is turn-scoped: whatever way the turn ended, the next one starts without it.
+            instance.TurnNote = null;
+
             // The belt under every path above, the one that makes a pending row impossible: whatever way out the turn
             // found - including paths that rethrow - the row it opened is settled exactly once. The text is the run's
             // own accumulation: a turn cancelled before its first delta produced nothing, and the previous turn's
@@ -560,6 +568,13 @@ public sealed class AgentLoop(AgentLoopServices services)
             messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedContext(dynamicText))]));
         }
 
+        // The turn's own instruction, last: providers fold a system message into the system prompt (Anthropic) or send it as
+        // one (OpenAI), and a trailing note never touches the cached prefix in front of it. Nothing writes it to the store.
+        if (instance.TurnNote is { Length: > 0 } turnNote)
+        {
+            messages.Add(new ChatMessage(MessageRole.System, [new TextBlock(turnNote)]));
+        }
+
         return new ChatRequest(
             instance.Prompt.StablePrefix,
             definitions,
@@ -670,8 +685,11 @@ public sealed class AgentLoop(AgentLoopServices services)
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            // The routing key and the origin only steer the ledger and the handover hint; a store that cannot answer
+            // leaves both at their defaults, but the failure still gets a line.
+            ForgeLog.Error("agent.routing", $"session={instance.SessionId}", exception);
         }
 
         state.Resolved = true;
@@ -741,11 +759,12 @@ public sealed class AgentLoop(AgentLoopServices services)
             }
             else
             {
-                Trace.WriteLine(report.ToString());
+                ForgeLog.Info("cache", report.ToString());
             }
         }
         catch (Exception)
         {
+            // A diagnostics callback (the host's or a test's) that throws must not fail the turn it is reporting on.
         }
     }
 
@@ -822,7 +841,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         {
             // Every kind of begin failure - including one that arrived mid-write - leaves the handle in place with no
             // number: the settle retries the begin once and, failing that, files the row itself.
-            Trace.TraceWarning($"turn ledger of '{instance.SessionId}' not opened: {exception.Message}");
+            ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not opened: {exception.Message}");
         }
 
         return ledger;
@@ -839,7 +858,7 @@ public sealed class AgentLoop(AgentLoopServices services)
     /// store files the row under its own number without losing the turn's identity. Best effort throughout, and idempotent
     /// through <see cref="LedgerTurn.Settled"/>: a store failure costs the row, never the turn.
     /// </summary>
-    private async ValueTask SettleLedgerAsync(
+    private static async ValueTask SettleLedgerAsync(
         LedgerTurn ledger,
         AgentInstance instance,
         string answerText,
@@ -867,7 +886,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 }
                 catch (Exception exception)
                 {
-                    Trace.TraceWarning($"turn ledger of '{instance.SessionId}' not opened on the settle's retry: {exception.Message}");
+                    ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not opened on the settle's retry: {exception.Message}");
                 }
             }
 
@@ -896,7 +915,7 @@ public sealed class AgentLoop(AgentLoopServices services)
             // Everything is a ledger failure here. The token this settle runs on is CancellationToken.None, so even an
             // OperationCanceledException can only be the store cancelling itself - swallowing everything is what keeps
             // a store failure from taking the turn's own event down with it.
-            Trace.TraceWarning($"turn ledger of '{instance.SessionId}' not settled: {exception.Message}");
+            ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not settled: {exception.Message}");
         }
     }
 
@@ -1374,8 +1393,8 @@ public sealed class AgentLoop(AgentLoopServices services)
         StopReason stop,
         DateTimeOffset turnStartedAt,
         IAgentEventSink sink,
-        CancellationToken ct,
-        LedgerTurn? ledger)
+        LedgerTurn? ledger,
+        CancellationToken ct)
     {
         instance.AppendText(text);
         instance.CommitText(text);
@@ -1583,6 +1602,12 @@ public sealed class AgentLoop(AgentLoopServices services)
     /// The command's result with the files it changed appended as a <c>[changed]</c> block: the model learns what a build or a
     /// one-file app wrote from the working tree, not from what the program chose to print.
     /// </summary>
+    /// <summary>How a call answered from earlier in the same turn says so; the receipt and its number are unchanged.</summary>
+    private static readonly string SameCallAgain = string.Concat(
+        Environment.NewLine,
+        Environment.NewLine,
+        "（同一轮里重复的同一条调用：没有再次执行，编号与结果仍是上面这次。）");
+
     internal static ToolResult WithChangedFiles(ToolResult result, IReadOnlyList<string> changed)
     {
         if (changed.Count == 0)
@@ -1750,6 +1775,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         ToolSelection tools,
         ToolCallBlock[] calls,
         SubAgentRun? control,
+        Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1792,12 +1818,12 @@ public sealed class AgentLoop(AgentLoopServices services)
 
                 if (end == index)
                 {
-                    results[index] = await RunOneAsync(instance, tools, calls[index], context, log, sink, ct).ConfigureAwait(false);
+                    results[index] = await RunOneAsync(instance, tools, calls[index], context, log, repeats, sink, ct).ConfigureAwait(false);
                     index++;
                 }
                 else
                 {
-                    await RunBatchAsync(instance, tools, calls, results, index, end, context, log, sink, ct).ConfigureAwait(false);
+                    await RunBatchAsync(instance, tools, calls, results, index, end, context, log, repeats, sink, ct).ConfigureAwait(false);
                     index = end;
                 }
             }
@@ -1828,6 +1854,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         int to,
         ToolContext context,
         BatchLog log,
+        Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1836,7 +1863,7 @@ public sealed class AgentLoop(AgentLoopServices services)
                 results,
                 from,
                 to,
-                call => RunOneAsync(instance, tools, call, context, log, sink, ct))
+                call => RunOneAsync(instance, tools, call, context, log, repeats, sink, ct))
             .ConfigureAwait(false);
 
         // The whole set has answered, each call into its own slot; only then does a cancelled turn end the run, so the tool
@@ -1894,6 +1921,7 @@ public sealed class AgentLoop(AgentLoopServices services)
         ToolCallBlock block,
         ToolContext context,
         BatchLog log,
+        Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
         CancellationToken ct)
     {
@@ -1909,6 +1937,18 @@ public sealed class AgentLoop(AgentLoopServices services)
         if (registry.IsScriptOnly(call.Name))
         {
             return new ToolResultBlock(call.Id, ScriptOnlyMessage(call.Name), IsError: true);
+        }
+
+        // A tool that declares a same-argument repeat as one call: this turn already answered it, so answer again from that
+        // answer instead of doing the work a second time. The row still appears - the transcript has to show every call the
+        // model made - and the answer says nothing ran.
+        var repeatKey = tool is ITurnRepeatableTool ? string.Concat(call.Name, ":", call.ArgumentsJson) : null;
+        if (repeatKey is not null && repeats.TryGetValue(repeatKey, out var first))
+        {
+            sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false));
+            var repeated = new ToolResult(first.Content + SameCallAgain, first.IsError);
+            sink.Emit(new AgentToolFinished(instance.Id, call, repeated));
+            return new ToolResultBlock(call.Id, repeated.Content, repeated.IsError);
         }
 
         var sideEffect = IToolSideEffectResolver.Of(tool, call);
@@ -1972,6 +2012,16 @@ public sealed class AgentLoop(AgentLoopServices services)
                 var changed = WorkingTreeDiff.Changed(before, after);
                 log.AddChanged(changed);
                 result = WithChangedFiles(result, changed);
+            }
+
+            if (repeatKey is not null)
+            {
+                // Under the turn's own lock: calls of one batch run concurrently, and two identical ones must still leave the
+                // ledger in one piece (the earlier of them owns the entry).
+                lock (repeats)
+                {
+                    repeats.TryAdd(repeatKey, result);
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -2146,8 +2196,13 @@ public sealed class AgentLoop(AgentLoopServices services)
         catch (OperationCanceledException)
         {
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            // A missed timestamp update outlives nothing: the next turn touches the session again. It is still a store
+            // failure the user would otherwise only notice as a stale "last used" ordering. The area stays greppable;
+            // the session id travels in the message, because Report writes the area alone and a bare "session.touch"
+            // line cannot be traced back to a conversation.
+            ForgeLog.Error("session.touch", $"session={instance.SessionId}", exception);
         }
     }
 

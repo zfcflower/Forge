@@ -47,6 +47,7 @@ internal sealed class HostCleanupReport
         }
         catch (Exception)
         {
+            // The problem is already kept in the report the main program receives; stderr is only a console bonus.
         }
     }
 
@@ -55,7 +56,7 @@ internal sealed class HostCleanupReport
 
     /// <summary>Logs a shutdown reason without marking the shutdown as failed; used when the host retires a connection on
     /// purpose and its own cleanup can still be verified.</summary>
-    public void Diagnose(string message)
+    public static void Diagnose(string message)
     {
         try
         {
@@ -63,6 +64,7 @@ internal sealed class HostCleanupReport
         }
         catch (Exception)
         {
+            // The line is advisory; a stderr that cannot take it is not itself a failure worth recording.
         }
     }
 

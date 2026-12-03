@@ -33,6 +33,22 @@
                      Text="{Binding NameError}" />
         </StackPanel>
 
+        <StackPanel Spacing="4" IsVisible="{Binding CanChooseProtocol}">
+          <TextBlock Classes="label" Text="{Binding ProtocolLabel}" />
+          <ComboBox ItemsSource="{Binding ProtocolChoices}"
+                    SelectedItem="{Binding SelectedProtocol, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="{Binding ProtocolLabel}"
+                    AutomationProperties.AutomationId="provider-editor-protocol">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="settings:ProviderProtocolChoice">
+                <TextBlock Text="{Binding Name}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProtocolHint}" />
+        </StackPanel>
+
         <StackPanel Spacing="4">
           <TextBlock Classes="label" Text="{Binding BaseUrlLabel}" />
           <TextBox Text="{Binding BaseUrl, Mode=TwoWay}"

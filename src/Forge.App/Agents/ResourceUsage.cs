@@ -22,7 +22,7 @@ internal readonly record struct UsageSize(int Chars, int Tokens)
     public static UsageSize OfTool(in ToolDefinition definition) =>
         new(
             definition.Name.Length + definition.Description.Length + definition.InputSchemaJson.Length,
-            Counter.Count(definition.Name, definition.Description, definition.InputSchemaJson));
+            ApproximateTokenCounter.Count(definition.Name, definition.Description, definition.InputSchemaJson));
 
     public static UsageSize operator +(UsageSize left, UsageSize right) => new(left.Chars + right.Chars, left.Tokens + right.Tokens);
 }

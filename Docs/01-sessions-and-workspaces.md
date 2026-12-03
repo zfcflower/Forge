@@ -28,7 +28,7 @@
 
 | 目录 | 内容 | git |
 |---|---|---|
-| `.forge/` | 配置：`AGENTS.md`（项目层提示词）、`mcp.json`、`prompts/`·`commands/`·`agents/`、`screenshots.json` | 由仓库自己决定，通常提交 |
+| `.forge/` | 配置：`AGENTS.md`（项目层提示词）、`mcp.json`、`prompts/`·`commands/`·`agents/` | 由仓库自己决定，通常提交 |
 | `.forge/context/` | Agent 给**用户**的产物：`reports/`、`mockups/`、`data/`、`attachments/`、`_work/`（草稿，可重建） | **不进 git**：session 解析时 `WorkspaceSeed`（`Forge.IO`）建好这棵树并写一个内容为 `*` 的 `.gitignore`；已存在的 `.gitignore` 不重写 |
 
 - seed 只尝试一次、失败不阻塞会话（只读检出、被文件占位都返回 false，需要它的那次写入会自己报错）。

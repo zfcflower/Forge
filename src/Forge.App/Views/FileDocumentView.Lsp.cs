@@ -880,7 +880,7 @@ public partial class FileDocumentView
         flyout?.Hide();
     }
 
-    private void OpenReference(FileDocumentViewModel viewModel, EditorLspReference reference)
+    private static void OpenReference(FileDocumentViewModel viewModel, EditorLspReference reference)
     {
         if (viewModel.IsEditorPath(reference.Path))
         {

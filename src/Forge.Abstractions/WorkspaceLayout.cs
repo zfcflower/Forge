@@ -2,7 +2,7 @@ namespace Forge.Abstractions;
 
 /// <summary>
 /// The workspace folders the product owns by convention: <c>.forge/</c> holds configuration a repository commits
-/// (<c>AGENTS.md</c>, <c>mcp.json</c>, prompt templates, screenshot settings), and <c>.forge/context/</c> holds what an agent
+/// (<c>AGENTS.md</c>, <c>mcp.json</c>, prompt templates), and <c>.forge/context/</c> holds what an agent
 /// produces <em>for the user</em> rather than for the codebase - reports, mockups, exported data, drafts - so it must not be
 /// committed. A <c>.gitignore</c> inside the context folder carries <see cref="IgnoreEverything"/>, which keeps that one
 /// subtree out of git without touching the repository's own ignore file.

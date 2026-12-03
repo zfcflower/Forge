@@ -51,6 +51,8 @@ public sealed class NetworkAddressRefusedException(string host, IPAddress addres
 /// server or DoH URL falls back to the system resolver, an unusable manual proxy to the system proxy, bad bypass patterns
 /// are ignored. Handlers never use cookies: one cookie jar shared by every provider and tool would leak between them.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "The stack is what the specs call it (forge-core 「网络栈」), same as INetworkStack; renaming it would churn every reference for a suffix rule.")]
 public sealed class NetworkStack : INetworkStack, IDisposable
 {
     private static readonly TimeSpan MinAttemptTimeout = TimeSpan.FromSeconds(2);

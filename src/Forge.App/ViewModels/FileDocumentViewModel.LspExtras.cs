@@ -50,7 +50,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorSignatureHelp?> RequestSignatureHelpAsync(int offset, string? triggerCharacter, bool retrigger, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent: true).ConfigureAwait(true) is not { } request ||
+        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request ||
             request.Session.Client?.Capabilities is not { SupportsSignatureHelp: true })
         {
             return null;
@@ -86,7 +86,7 @@ internal sealed partial class FileDocumentViewModel
     /// <summary>Every occurrence of the symbol at <paramref name="offset"/>; null (not empty) when the server has no answer.</summary>
     internal async Task<EditorLspHighlights?> RequestDocumentHighlightsAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, ct, silent: true).ConfigureAwait(true) is not { } request ||
+        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request ||
             request.Session.Client?.Capabilities is not { SupportsDocumentHighlight: true })
         {
             return null;
@@ -133,7 +133,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task FormatAsync((int Start, int End)? selection, Action<IReadOnlyList<EditorLspEdit>> applyLocal, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(0, ct, silent: false).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(0, silent: false, ct).ConfigureAwait(true) is not { } request)
         {
             return;
         }
@@ -297,7 +297,7 @@ internal sealed partial class FileDocumentViewModel
             symbol.Info.Name, detail, symbol.Info.Kind, new EditorLspDefinitionTarget(path, symbol.Info.Range?.Start ?? default, symbol.Encoding));
     }
 
-    private async Task<List<(WorkspaceSymbolInfo Info, PositionEncoding Encoding)>?> AskSymbolsAsync(
+    private static async Task<List<(WorkspaceSymbolInfo Info, PositionEncoding Encoding)>?> AskSymbolsAsync(
         LanguageSession server, string query, List<string> failures, CancellationToken ct)
     {
         try

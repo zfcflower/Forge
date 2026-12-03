@@ -58,6 +58,8 @@ internal sealed record ModelCatalogRefreshResult(
 /// sentences of the ones that did not, and the catalog that did arrive is kept either way.
 /// </para>
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The refresh service is owned by the composition root for the whole window lifetime, with no disposal point to hand it to; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
 internal sealed class ModelCatalogRefreshService
 {
     private readonly ProviderServices providers;

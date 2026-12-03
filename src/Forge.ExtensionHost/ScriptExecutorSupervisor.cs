@@ -642,6 +642,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         }
         catch (Exception)
         {
+            // The drained task was cancelled or already answered through its own channel; this only keeps it observed.
         }
     }
 
@@ -717,7 +718,16 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             pending = startsIdle.Task;
         }
 
-        await Task.WhenAny(pending, Task.Delay(bound)).ConfigureAwait(false);
+        // WaitAsync instead of WhenAny + Task.Delay: no timer is left running when the wait ends, and a signal that
+        // never comes leaves nothing behind but the elapsed bound.
+        try
+        {
+            await pending.WaitAsync(bound).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // The bound ran out; the idle state is re-checked by the caller.
+        }
     }
 
     private async Task WaitForIdleAsync(TimeSpan bound)
@@ -734,7 +744,15 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             pending = idleAll.Task;
         }
 
-        await Task.WhenAny(pending, Task.Delay(bound)).ConfigureAwait(false);
+        // WaitAsync instead of WhenAny + Task.Delay: no timer is left running when the wait ends.
+        try
+        {
+            await pending.WaitAsync(bound).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // The bound ran out; the idle state is re-checked by the caller.
+        }
     }
 
     /// <summary>Processes of executors that are being started right now: created by the operating system inside

@@ -723,12 +723,12 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         }
 
         RestartWatcher();
-        _ = RefreshAsync(CancellationToken.None, refreshChangeReview: false, fromWatcher: false);
+        _ = RefreshAsync(refreshChangeReview: false, fromWatcher: false, ct: CancellationToken.None);
     }
 
-    public Task RefreshAsync(CancellationToken ct) => RefreshAsync(ct, refreshChangeReview: true, fromWatcher: false);
+    public Task RefreshAsync(CancellationToken ct) => RefreshAsync(refreshChangeReview: true, fromWatcher: false, ct: ct);
 
-    private async Task RefreshAsync(CancellationToken ct, bool refreshChangeReview, bool fromWatcher, bool keepIndex = false)
+    private async Task RefreshAsync(bool refreshChangeReview, bool fromWatcher, bool keepIndex = false, CancellationToken ct = default)
     {
         var context = Context;
         if (!context.HasSession || !Directory.Exists(context.WorkingDirectory))
@@ -1191,7 +1191,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     /// process costs tens of milliseconds and an agent at work edits files all the time.
     /// </remarks>
     internal Task RefreshFromWatcherAsync(bool listingChanged) =>
-        RefreshAsync(CancellationToken.None, refreshChangeReview: false, fromWatcher: true, keepIndex: !listingChanged);
+        RefreshAsync(refreshChangeReview: false, fromWatcher: true, keepIndex: !listingChanged, ct: CancellationToken.None);
 
     private void OnFailed(Exception exception) => error = LocText.Literal(exception.Message);
 
@@ -1478,7 +1478,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
             if (SetSelectedTurn(value))
             {
-                _ = LoadAsync(CancellationToken.None, reloadChoices: false);
+                _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
             }
         }
     }
@@ -1554,9 +1554,9 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         }
     }
 
-    public Task LoadAsync(CancellationToken ct) => LoadAsync(ct, reloadChoices: true);
+    public Task LoadAsync(CancellationToken ct) => LoadAsync(reloadChoices: true, ct: ct);
 
-    private async Task LoadAsync(CancellationToken ct, bool reloadChoices, UncommittedRead? precomputed = null)
+    private async Task LoadAsync(bool reloadChoices, UncommittedRead? precomputed = null, CancellationToken ct = default)
     {
         var current = Interlocked.Increment(ref generation);
         var source = CancellationTokenSource.CreateLinkedTokenSource(ct);

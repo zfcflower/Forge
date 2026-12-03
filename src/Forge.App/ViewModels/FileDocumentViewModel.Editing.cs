@@ -49,7 +49,7 @@ internal sealed partial class FileDocumentViewModel
     public string? Workspace { get; set; }
 
     /// <summary>The live editor options the view's toolbar and context menu bind to (compiled bindings need a property on the view model).</summary>
-    public EditorSettings EditorSettings => EditorSettings.Current;
+    public static EditorSettings EditorSettings => EditorSettings.Current;
 
     public Task LspOpening => lspOpening;
     public bool HasDocument => document is not null;
@@ -627,7 +627,7 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
     /// user configured is not announced — it is what they asked for — while a discovered one is, so a feature that
     /// suddenly works has a visible reason.
     /// </summary>
-    private LocText StatusFor(LanguageSession? opened)
+    private static LocText StatusFor(LanguageSession? opened)
     {
         if (opened is { State: LanguageSessionState.Unavailable })
         {

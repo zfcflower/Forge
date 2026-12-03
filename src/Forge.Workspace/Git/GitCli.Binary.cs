@@ -32,7 +32,7 @@ public sealed partial class GitCli
         using var process = Start(workingDirectory, arguments);
         using var stdoutPipe = process.StandardOutput;
         using var stderrPipe = process.StandardError;
-        using var timeoutSource = CreateTimeoutSource(ct, DefaultTimeout);
+        using var timeoutSource = CreateTimeoutSource(DefaultTimeout, ct);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
 
         // stderr is drained the normal way so a git that complains cannot fill the pipe and stall; the text is only used for

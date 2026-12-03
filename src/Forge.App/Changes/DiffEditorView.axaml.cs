@@ -24,6 +24,8 @@ namespace Forge.App.Changes;
 /// fold bars and Markdown previews are placeholder lines that only reserve height; the real controls live in
 /// <c>OverlayLayer</c> and exist for the visible rows only.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "Avalonia never disposes a UserControl: it calls Detach, not Dispose. The overlay and the review controller live exactly as long as the view and are dropped with it; an IDisposable on a control class would have no caller in the framework.")]
 internal sealed partial class DiffEditorView : UserControl
 {
 

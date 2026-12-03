@@ -176,16 +176,16 @@ internal static class SubAgentScenarios
         var builder = new StringBuilder(CharsPerMessage + 64);
         if (chinese)
         {
-            builder.Append("第").Append(message + 1).Append("轮：看了 SubAgentScheduler")
+            builder.Append('第').Append(message + 1).Append("轮：看了 SubAgentScheduler")
                 .Append(candidate).Append('_').Append(message)
                 .Append(".cs 里复用窗口的判断，把结束时间记在实例旁边，顺手清理了旧的分支。");
             while (builder.Length < CharsPerMessage)
             {
-                builder.Append("第").Append(builder.Length).Append("处又发现一遍同样的边界问题，")
+                builder.Append('第').Append(builder.Length).Append("处又发现一遍同样的边界问题，")
                     .Append(candidate % 3 == 0 ? "把池子接过来" : "把窗口挪到实例上")
                     .Append("，用 dotnet build 和复用测试验证过，")
                     .Append(candidate % 2 == 0 ? "剩下的问题是要把证据面放宽" : "剩下的问题是要让中文也能命中")
-                    .Append("；");
+                    .Append('；');
             }
 
             return builder.ToString();

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Avalonia.Threading;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.App.Agents;
 using Forge.App.Approval;
 using Forge.App.Composition;
@@ -725,7 +726,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         if (sessions.ContainsKey(sessionId) && Workbench.FindTab(WorkbenchIds.SessionTab(sessionId)) is { } tab)
         {
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
         }
         else
         {
@@ -902,7 +903,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         // then take the foreground in the same order they were saved in.
         if (tabs.ActivePreview is { } previewId && Workbench.FindTab(previewId) is { } previewTab)
         {
-            Workbench.ActivateTab(previewTab);
+            WorkbenchLayout.ActivateTab(previewTab);
         }
 
         ApplyFloating(restored);
@@ -1027,9 +1028,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// taking the focus: a role that moved behind a background tab is repaired in place, not brought forward.
     /// </summary>
     internal Task OpenSessionByIdAsync(string sessionId, bool activate, CancellationToken ct) =>
-        OpenSessionByIdCoreAsync(sessionId, activate, ct, deferHistory: false, index: null);
+        OpenSessionByIdCoreAsync(sessionId, activate, deferHistory: false, index: null, ct);
 
-    private async Task OpenSessionByIdCoreAsync(string sessionId, bool activate, CancellationToken ct, bool deferHistory, int? index)
+    private async Task OpenSessionByIdCoreAsync(string sessionId, bool activate, bool deferHistory, int? index, CancellationToken ct)
     {
         var sessions = composition.Sessions;
         var info = await BackgroundRead.RunAsync(token => sessions.GetSessionAsync(sessionId, token), ct)
@@ -1577,7 +1578,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         try
         {
-            await RunHandoverDialogAsync(holder, intent, ct, style).ConfigureAwait(true);
+            await RunHandoverDialogAsync(holder, intent, style, ct).ConfigureAwait(true);
         }
         finally
         {
@@ -1610,8 +1611,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private async Task RunHandoverDialogAsync(
         SessionInfo holder,
         HandoverIntent intent,
-        CancellationToken ct,
-        HandoverDialogStyle style)
+        HandoverDialogStyle style,
+        CancellationToken ct)
     {
         var flow = composition.Handover;
         var directory = HandoverFlow.DirectoryOf(holder);
@@ -2356,7 +2357,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             existing.Title = session.TabTitle;
             if (activate)
             {
-                Workbench.ActivateTab(existing);
+                WorkbenchLayout.ActivateTab(existing);
             }
 
             return;
@@ -2371,7 +2372,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         if (Workbench.FindTab(WorkbenchIds.SessionTab(sessionId)) is { } tab)
         {
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
             return;
         }
 
@@ -3290,7 +3291,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 sameTab.Title = same.TabTitle;
             }
 
-            Workbench.ActivateTab(sameTab);
+            WorkbenchLayout.ActivateTab(sameTab);
             return;
         }
 
@@ -3305,7 +3306,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ConfigureReview(open, reviewOwnerOverride, hasReviewOwnerOverride);
             await open.LoadAsync(resolved, ct, discardEdits: true).ConfigureAwait(true);
             tab.Title = open.TabTitle;
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
             return;
         }
 
@@ -3814,6 +3815,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
+            ForgeLog.Report("shell.open", exception);
         }
 
         return Task.CompletedTask;

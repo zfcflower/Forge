@@ -22,7 +22,7 @@ depends-on: [forge-ipc, forge-scripting]
 ## 边界
 
 - 依赖 Ipc、Plugin.Sdk、Scripting(`PluginLoadContext`);**不做权限检查**——所有对宿主工具的调用经 `host.tool_call` 走同一管道,由 Host 转主程序审批。
-- 协议:`worker.load/execute/command/prompt/unload/stop`。`worker.load` 携带 `assemblySha256`、`files:{相对名: sha256}` 与 manifest `permissions`,返回 `{tools, contributions:PluginContributionSet}`;`worker.execute/command/prompt` 必须携带 Host 绑定的 `context`(SDK `ExtensionCallContext`)与 `timeoutMilliseconds`。`worker.execute` 的结局是 `{content,isError}`;`worker.command`/`worker.prompt` 返回 SDK 的 `CommandOutput`/`PromptOutput`;`IpcError` 只用于参数畸形、不支持的操作与加载失败。**Worker 是纯插件进程**:`worker.run_code` 已移除,脚本由一次性 `Forge.ScriptExecutor` 执行。
+- 协议:`worker.load/execute/command/prompt/unload/stop`。`worker.load` 携带 `assemblySha256`、`files:{相对名: sha256}` 与 manifest `permissions`,返回 `{tools, contributions:PluginContributionSet}`;`worker.execute/command/prompt` 必须携带 Host 绑定的 `context`(SDK `ExtensionCallContext`)与 `timeoutMilliseconds`。`worker.execute` 的结局是 `{content,isError}`;`worker.command`/`worker.prompt` 返回 SDK 的 `CommandOutput`/`PromptOutput`;`IpcError` 只用于参数畸形、不支持的操作与加载失败。**Worker 是纯插件进程**:Worker 没有 `worker.run_code`,脚本由一次性 `Forge.ScriptExecutor` 执行。
 - `host.tool_call` 只发 `{runId,name,args}`:runId 是 Host 派发时绑定的那个,session、工作目录与深度由 Host 的绑定表决定,Worker 既不发送也不可信。
 - **绑定上下文只校验、不推算根。** 四个执行操作收到的 `ExtensionCallContext` 里,runId 必须是 `[A-Za-z0-9_-]` 且 ≤128 字符;`rootRunId` 若带则同样校验形状,空链且缺省时按“根即本 runId”补全(兼容旧调用),链非空却缺 `rootRunId` 一律 `invalid_arguments` 拒绝——Worker 不拿插件身份或链首项补根,插件看到的 context 与 Host 判定的是同一个根;回调只能带 runId,不能提供或替换根。
 - 不再有 `--script-only` 模式:Worker 只服务插件操作,脚本编译/运行能力不进入 Worker(它仍引用 `Forge.Scripting` 只为 `PluginLoadContext`/`ManagedImage`)。
@@ -41,5 +41,5 @@ depends-on: [forge-ipc, forge-scripting]
 - **命令行与并发。** `--pipe <name>`、可选 `--max-concurrency <n>` 与 `--data <dir>`(Host 总是传,用来写这个进程自己的 `forge-worker-*.log`;默认值与 Host 的状态目录相同);`--dotnet <path>` 仅为兼容旧 Host 而接受并忽略(Worker 不启动子进程),其余未知参数仍是退出码 2;并发上限默认 8;工具异常只返回错误结果、不拖垮进程,取消向上抛出而不回复。
 - **入口类型。** 唯一公开 `IPlugin` 实现;多个则按 `Info.Id` 匹配,零或多匹配即 `load_failed`。
 - 连接先订阅处理器再连管道,避免 Host 在接入瞬间发出的 `worker.load` 丢失。
-- **不含 P/Invoke,也不自管进程组。** 原生进程归属全在 Host 侧 `forge-extension-host`(`posix_spawn` + `POSIX_SPAWN_SETPGROUP`):Worker 不再调用 `setpgid`(原 `WorkerProcessGroup` 已删除),本项目没有 `DllImport`/`LibraryImport`、没有 `Marshal`、没有 unsafe,启动时也不做任何平台相关动作——进程组在 spawn 系统调用内建立,子进程执行第一条指令时已是组长,Host 用 `kill(-pgid, SIGKILL)` 整组清理并自管收割循环。这个组**不是硬边界**:插件代码可自行 `setsid`/`setpgid` 脱离,Host 被强杀时 POSIX 侧没有 KILL_ON_JOB_CLOSE 等价物;Windows 上 Worker 仍自动继承 Host 的 Job Object。
+- **不含 P/Invoke,也不自管进程组。** 原生进程归属全在 Host 侧 `forge-extension-host`(`posix_spawn` + `POSIX_SPAWN_SETPGROUP`):Worker 不再调用 `setpgid`,本项目没有 `DllImport`/`LibraryImport`、没有 `Marshal`、没有 unsafe,启动时也不做任何平台相关动作——进程组在 spawn 系统调用内建立,子进程执行第一条指令时已是组长,Host 用 `kill(-pgid, SIGKILL)` 整组清理并自管收割循环。这个组**不是硬边界**:插件代码可自行 `setsid`/`setpgid` 脱离,Host 被强杀时 POSIX 侧没有 KILL_ON_JOB_CLOSE 等价物;Windows 上 Worker 仍自动继承 Host 的 Job Object。
 - 退出码:0 正常/Host 关闭,1 协议或连接失败,2 命令行错误。

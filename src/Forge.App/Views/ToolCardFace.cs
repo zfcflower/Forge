@@ -36,6 +36,8 @@ internal enum ToolCardMark
 /// when the theme or the resources change, like <see cref="TimelineGutter"/>.
 /// </para>
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "Avalonia never disposes a Control: it calls Detach, not Dispose. The cached TextLayouts are replaced on every refresh and die with the control, like every other cached brush and layout the renderer holds.")]
 internal sealed class ToolCardFace : Control
 {
     private const double IconSize = 13;
@@ -233,7 +235,7 @@ internal sealed class ToolCardFace : Control
             textStyleOverrides: overrides);
     }
 
-    private double MarkWidth(ToolCardMark mark) => mark == ToolCardMark.None ? 0 : IconSize;
+    private static double MarkWidth(ToolCardMark mark) => mark == ToolCardMark.None ? 0 : IconSize;
 
     /// <summary>A text line's height rounded up to whole device pixels, as a text block's own layout rounding does.</summary>
     private double Rounded(double height)

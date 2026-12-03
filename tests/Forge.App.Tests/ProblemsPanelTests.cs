@@ -23,6 +23,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ProblemsPanelTests
 {
+    private static readonly string[] ProblemBlockIds = ["problem-file", "problem-dir", "problem-location", "problem-code"];
+
     private const string Workspace = @"C:\proj";
     private const string OtherWorkspace = @"C:\other";
 
@@ -237,7 +239,7 @@ public sealed class ProblemsPanelTests
         // construction makes them exactly equal (four line boxes of one font and size), so the tolerance only absorbs the
         // sub-pixel rounding of where the baseline lands on screen.
         var baselines = new List<double>();
-        foreach (var id in new[] { "problem-file", "problem-dir", "problem-location", "problem-code" })
+        foreach (var id in ProblemBlockIds)
         {
             var block = window.GetVisualDescendants().OfType<TextBlock>()
                 .Single(text => AutomationProperties.GetAutomationId(text) == id);

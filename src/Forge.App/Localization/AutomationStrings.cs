@@ -16,17 +16,6 @@ internal static partial class AutomationStrings
         _ => name,
     };
 
-    /// <summary>The description of a built-in; null for a user definition.</summary>
-    public static string? BuiltInDescription(string automationId) => automationId switch
-    {
-        BuiltInAutomations.QuotaResume => AutomationsBuiltinQuotaResumeDescription,
-        BuiltInAutomations.CiChain => AutomationsBuiltinCiChainDescription,
-        BuiltInAutomations.SessionWatch => AutomationsBuiltinSessionWatchDescription,
-        BuiltInAutomations.ModelCatalogRefresh => AutomationsBuiltinModelCatalogDescription,
-        BuiltInAutomations.Housekeeping => AutomationsBuiltinHousekeepingDescription,
-        _ => null,
-    };
-
     public static string CiRefusal(Forge.App.Automations.CiPushRefusal refusal, string branch) => refusal switch
     {
         Forge.App.Automations.CiPushRefusal.DetachedHead => AutomationsCiRefuseDetached,

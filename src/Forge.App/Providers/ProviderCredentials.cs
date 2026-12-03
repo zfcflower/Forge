@@ -73,7 +73,7 @@ internal sealed class ProviderCredentials
     /// </summary>
     public bool HasClaudeLogin() => ClaudeSubscriptionCredentials.LooksSignedIn(claudeCredentialsPath);
 
-    public LocText ClaudeLoginSummary() => ProviderStrings.ProvidersStatusClaudeText();
+    public static LocText ClaudeLoginSummary() => ProviderStrings.ProvidersStatusClaudeText();
 
     /// <summary>Reads (and, when close to expiry, refreshes) the Claude access token.</summary>
     public Task<ClaudeSubscription> ReadClaudeAsync(CancellationToken ct) => claude.ReadAsync(ct);

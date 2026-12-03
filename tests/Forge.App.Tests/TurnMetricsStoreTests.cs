@@ -12,6 +12,8 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class TurnMetricsStoreTests : IDisposable
 {
+    private static readonly int[] TurnSequence = [1, 2, 3];
+
     private const string Session = "s1";
     private readonly string dir = TempDirectories.Create("forge-turn-metrics-");
 
@@ -137,7 +139,7 @@ public sealed class TurnMetricsStoreTests : IDisposable
         }
 
         var rows = await store.ListAsync(Session, CancellationToken.None);
-        Assert.Equal(new[] { 1, 2, 3 }, rows.Select(m => m.Turn));
+        Assert.Equal(TurnSequence, rows.Select(m => m.Turn));
     }
 
     [Fact]

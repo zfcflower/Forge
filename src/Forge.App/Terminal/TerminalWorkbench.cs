@@ -282,7 +282,7 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
 
         if (!tab.IsFloating)
         {
-            layout.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
         }
 
         terminal.ShowClosePrompt();

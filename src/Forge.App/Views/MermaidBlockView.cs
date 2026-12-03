@@ -296,15 +296,15 @@ internal sealed class MermaidBlockView : Border, ICopyableText
 
         var cts = new CancellationTokenSource();
         pending = cts;
-        _ = RunAsync(request, ++generation, cts.Token, preserveSourceChoice, retryOnEvicted);
+        _ = RunAsync(request, ++generation, preserveSourceChoice, retryOnEvicted, cts.Token);
     }
 
     private async Task RunAsync(
         MermaidRenderRequest request,
         int number,
-        CancellationToken cancellation,
         bool preserveSourceChoice,
-        bool retryOnEvicted)
+        bool retryOnEvicted,
+        CancellationToken cancellation)
     {
         MermaidRenderResult result;
         try
@@ -626,7 +626,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
     };
 
     /// <summary>The renderer's own message, with the line it points at when one is known.</summary>
-    private string FailureDetail(MermaidRenderResult result)
+    private static string FailureDetail(MermaidRenderResult result)
     {
         var error = result.Error;
         if (string.IsNullOrWhiteSpace(error))

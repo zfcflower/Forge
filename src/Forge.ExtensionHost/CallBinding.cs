@@ -495,6 +495,7 @@ internal static class BoundToolCallHandler
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException or OperationCanceledException)
         {
+            // The worker pipe is gone; the worker's own connection-closed fault is how its caller learns of it.
         }
     }
 }

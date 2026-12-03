@@ -984,7 +984,7 @@ internal static partial class TranscriptScenarios
             if (guard)
             {
                 var broken = new List<string>();
-                if (lengthJumps.Count(j => j > 1) > 0)
+                if (lengthJumps.Any(j => j > 1))
                 {
                     broken.Add($"the thumb changed its length by up to {F(lengthJumps.Max())} px in a step");
                 }

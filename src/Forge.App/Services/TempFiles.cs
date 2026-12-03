@@ -60,11 +60,13 @@ internal static class TempFiles
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
+                    // An expired temp file that cannot be deleted goes on the next sweep.
                 }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // A locked temp entry is skipped; the sweep is housekeeping, not an assertion about the disk.
         }
     }
 }

@@ -77,7 +77,7 @@ internal static partial class TranscriptScenarios
                     Note = "TranscriptStackPanel can steer and price: _scrollToIndex, _scrollToElement and _lastEstimatedElementSizeU exist in the pinned Avalonia",
                     Run = async _ =>
                     {
-                        if (!await rig.CanSteerAsync().ConfigureAwait(false))
+                        if (!await Rig.CanSteerAsync().ConfigureAwait(false))
                         {
                             throw new InvalidOperationException("VirtualizingStackPanel lost _scrollToIndex, _scrollToElement or _lastEstimatedElementSizeU: TranscriptStackPanel has fallen back to the stock panel (or stock extent); re-derive it for this Avalonia.");
                         }
@@ -182,7 +182,7 @@ internal static partial class TranscriptScenarios
             return await ready.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
         }
 
-        public Task<bool> CanSteerAsync() => Dispatcher.UIThread.InvokeAsync(TranscriptStackPanel.CanSteer).GetTask();
+        public static Task<bool> CanSteerAsync() => Dispatcher.UIThread.InvokeAsync(TranscriptStackPanel.CanSteer).GetTask();
 
         private Task NextFrameAsync()
         {
@@ -267,7 +267,7 @@ internal static partial class TranscriptScenarios
 
         private static bool unpooled;
 
-        private ListBox NewList(TranscriptViewModel transcript, string stack)
+        private static ListBox NewList(TranscriptViewModel transcript, string stack)
         {
             ListBox box = Unpooled ? new ListBox() : new Forge.App.Views.TranscriptListBox();
             box.Padding = new Thickness(8);

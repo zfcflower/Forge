@@ -93,7 +93,7 @@ public sealed class GitChangeWritesTests : IDisposable
         File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
         File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
 
-        await git.AmendAsync(repo, ["a.txt"], TestContext.Current.CancellationToken);
+        await git.AmendAsync(repo, ["a.txt"], ct: TestContext.Current.CancellationToken);
 
         Assert.Equal("two", await OutputAsync("show", "HEAD:a.txt"));
         Assert.Equal("?? b.txt", await OutputAsync("status", "--porcelain"));

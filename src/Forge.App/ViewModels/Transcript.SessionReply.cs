@@ -56,6 +56,7 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
 
         var lines = body.ReplaceLineEndings(Newline).Split(Newline[0]);
         Header = lines.Length > 0 ? lines[0] : body;
+        (From, Dispatch, Quote, Caption) = Split(Header);
         Changes = lines.Length > 1 && !string.IsNullOrWhiteSpace(lines[1]) ? lines[1] : string.Empty;
         var report = new StringBuilder(body.Length);
         if (lines.Length > ReportLine)
@@ -75,10 +76,58 @@ internal sealed class SessionReplyViewModel : TranscriptItemViewModel, ICopyable
         OpenReportCommand = new RelayCommand(OpenReport);
     }
 
-    /// <summary>The header line as the receipt wrote it: reply number, sender, status and the short task label.</summary>
+    /// <summary>The header line as the receipt wrote it: reply number, sender, status and the message it answers.</summary>
     public string Header { get; }
 
+    /// <summary>
+    /// The header split into what a reader needs to place the receipt: who answered, the dispatch number its own caller's
+    /// <c>message_session</c> returned, and the first line of the message it answers. Null pieces mean the header did not read
+    /// as the contract's shape (an older stored receipt, a name carrying a separator), and the bubble falls back to
+    /// <see cref="Header"/>.
+    /// </summary>
+    public string? From { get; }
+
+    public string? Dispatch { get; }
+
+    public string? Quote { get; }
+
+    public bool HasQuote => Quote is { Length: > 0 };
+
+    /// <summary>"Agent会话 · 回复 #7 · 完成" for the bubble's caption; the whole header when it did not parse.</summary>
+    public string Caption { get; }
+
     public bool HasHeader => Header.Length > 0;
+
+    /// <summary>
+    /// The header's fields, by the markers the contract puts in it (never by a translated label of this view's own): the
+    /// dispatch number, the sender, the status and the message the receipt answers. A header that does not carry all of them
+    /// is shown whole rather than half-parsed.
+    /// </summary>
+    private static (string? From, string? Dispatch, string? Quote, string Caption) Split(string header)
+    {
+        const string FromMark = " · 来自 ";
+        const string QuoteMark = " · 回你投递的:";
+        const string StatusMark = " · 状态:";
+        var from = header.IndexOf(FromMark, StringComparison.Ordinal);
+        var quote = header.LastIndexOf(QuoteMark, StringComparison.Ordinal);
+        var status = header.IndexOf(StatusMark, StringComparison.Ordinal);
+        var dispatch = header.IndexOf('#');
+        if (from < 0 || quote < from || status < from || dispatch < 0 || dispatch > from)
+        {
+            return (null, null, null, header.TrimStart('[').TrimEnd(']'));
+        }
+
+        var sender = header[(from + FromMark.Length)..status].Trim();
+        var number = header[(dispatch + 1)..from].Trim().TrimEnd('·').Trim();
+        var state = header[(status + StatusMark.Length)..quote].Trim();
+        var quoted = header[(quote + QuoteMark.Length)..].TrimEnd(']').Trim();
+        if (sender.Length == 0 || number.Length == 0 || state.Length == 0 || quoted.Length == 0)
+        {
+            return (null, null, null, header.TrimStart('[').TrimEnd(']'));
+        }
+
+        return (sender, number, quoted, $"{sender} · 回复 #{number} · {state}");
+    }
 
     /// <summary>The change line: files touched and added/removed lines, read from that turn's checkpoint.</summary>
     public string Changes { get; }

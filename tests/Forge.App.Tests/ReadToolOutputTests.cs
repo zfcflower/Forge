@@ -12,6 +12,11 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ReadToolOutputTests : IDisposable
 {
+    private static readonly string[] PairPaths = ["a.txt", "b.txt"];
+    private static readonly string[] MissingFirstPaths = ["missing.txt", "a.txt"];
+    private static readonly string[] TwoPaths = ["one.txt", "two.txt"];
+    private static readonly string[] SinglePath = ["a.txt"];
+
     private readonly string workspace = TempDirectories.Create("forge-read-output-");
 
     public void Dispose() => TempDirectories.Delete(workspace);
@@ -89,7 +94,7 @@ public sealed class ReadToolOutputTests : IDisposable
 
         Assert.Equal(
             "a.txt: 3 lines\n1→one\n2→two\n3→three\nb.txt: 2 lines\n1→alpha\n2→beta",
-            await ReadAsync(("paths", new[] { "a.txt", "b.txt" })));
+            await ReadAsync(("paths", PairPaths)));
     }
 
     [Fact]
@@ -119,13 +124,13 @@ public sealed class ReadToolOutputTests : IDisposable
 
         Assert.Equal(
             "missing.txt: does not exist\na.txt: 2 lines\n1→one\n2→two",
-            await ReadAsync(("paths", new[] { "missing.txt", "a.txt" })));
+            await ReadAsync(("paths", MissingFirstPaths)));
     }
 
     [Fact]
     public async Task A_call_whose_files_all_fail_is_an_error()
     {
-        var result = await InvokeAsync(("paths", new[] { "one.txt", "two.txt" }));
+        var result = await InvokeAsync(("paths", TwoPaths));
 
         Assert.True(result.IsError);
         Assert.Equal("one.txt: does not exist\ntwo.txt: does not exist", result.Content);
@@ -137,19 +142,20 @@ public sealed class ReadToolOutputTests : IDisposable
         Make("a.txt", string.Join('\n', Enumerable.Range(1, 40).Select(index => $"line {index} {new string('x', 60)}")) + "\n");
         Make("b.txt", "beta\n");
 
-        var content = await ReadAsync(("paths", new[] { "a.txt", "b.txt" }), ("max_chars", 1000));
+        var content = await ReadAsync(("paths", PairPaths), ("max_chars", 1000));
 
         Assert.StartsWith("a.txt: 40 lines\n1→line 1 ", content, StringComparison.Ordinal);
         Assert.Contains("… (cut at line ", content, StringComparison.Ordinal);
         Assert.EndsWith("1 more file not returned: b.txt; raise max_chars, read them in a smaller group, or narrow with pattern)", content, StringComparison.Ordinal);
     }
 
+    // forge-io/R4
     [Fact]
     public async Task Path_and_paths_together_are_refused()
     {
         Make("a.txt", "one\n");
 
-        var result = await InvokeAsync(("path", "a.txt"), ("paths", new[] { "a.txt" }));
+        var result = await InvokeAsync(("path", "a.txt"), ("paths", SinglePath));
 
         Assert.True(result.IsError);
         Assert.Equal("read: pass either 'path' or 'paths', not both.", result.Content);

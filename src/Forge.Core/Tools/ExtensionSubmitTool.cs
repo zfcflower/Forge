@@ -80,7 +80,7 @@ public sealed class ExtensionSubmitTool : ITool
         return Report(draft, result);
     }
 
-    private ToolResult Report(ExtensionDraft draft, ExtensionSubmitResult result)
+    private static ToolResult Report(ExtensionDraft draft, ExtensionSubmitResult result)
     {
         switch (result.Outcome)
         {

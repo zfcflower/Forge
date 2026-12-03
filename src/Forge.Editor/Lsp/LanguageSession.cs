@@ -286,6 +286,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
             {
+                // The server's own state for a closed editor is of no consequence to the session's outcome.
             }
         }
         finally
@@ -316,6 +317,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
             {
+                // A server that missed the save event simply re-syncs on the next open; the editor holds the truth.
             }
         }
         finally
@@ -633,6 +635,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
             {
+                // The session is being disposed; the server process is killed by its owner right after.
             }
         }
 
@@ -872,7 +875,9 @@ public sealed class LanguageSession : IAsyncDisposable
         client.RefreshRequested += OnClientRefreshRequested;
         client.BusyChanged += OnClientBusyChanged;
         client.Closed += OnClientClosed;
-        _syncPump ??= Task.Run(() => SyncLoopAsync(_lifetime.Token));
+        // None is explicit: the pump belongs to the session's own lifetime token, not to the request that started
+        // the server - a cancelled init request must not kill the pump of a session that is already running.
+        _syncPump ??= Task.Run(() => SyncLoopAsync(_lifetime.Token), CancellationToken.None);
 
         SetState(LanguageSessionState.Running);
         await OpenRoslynWorkspaceAsync(client).ConfigureAwait(false);

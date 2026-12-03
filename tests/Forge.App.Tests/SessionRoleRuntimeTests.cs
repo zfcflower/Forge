@@ -67,6 +67,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         Assert.Equal(root.Id, runtime.SessionId);
     }
 
+    // forge-core/R9
     [Fact]
     public void The_extension_tools_reach_the_root_agent_and_no_agent_session()
     {

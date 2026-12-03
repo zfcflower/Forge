@@ -76,7 +76,7 @@ public interface IPrPlatform
         PrMergeMethod method,
         bool deleteBranch = false,
         CancellationToken ct = default) =>
-        Task.FromResult(PrResult<PrReference>.NotSupported("merge pull requests"));
+        Task.FromResult(PrResult.NotSupported<PrReference>("merge pull requests"));
 
     /// <summary>
     /// Marks the pull request ready for review, i.e. takes it out of draft. Nothing else about it changes: the title, the
@@ -87,7 +87,7 @@ public interface IPrPlatform
         string workingDirectory,
         int number,
         CancellationToken ct = default) =>
-        Task.FromResult(PrResult<PrReference>.NotSupported("mark a pull request ready for review"));
+        Task.FromResult(PrResult.NotSupported<PrReference>("mark a pull request ready for review"));
 
     /// <summary>
     /// The checks reported for the pull request. A successful read with no checks means none are reported yet – CI may
@@ -116,5 +116,5 @@ public interface IPrPlatform
 
     /// <summary>Marks a review thread resolved. A platform without resolvable threads keeps the default refusal.</summary>
     Task<PrResult<PrThreadResolution>> ResolveReviewThreadAsync(string workingDirectory, string threadId, CancellationToken ct = default) =>
-        Task.FromResult(PrResult<PrThreadResolution>.NotSupported("resolve review threads"));
+        Task.FromResult(PrResult.NotSupported<PrThreadResolution>("resolve review threads"));
 }

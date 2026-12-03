@@ -128,18 +128,6 @@ internal static class KeymapCatalog
     public static KeymapAction? Find(string? id) =>
         id is null ? null : Array.Find(All, action => action.Id == id);
 
-    /// <summary>The actions of one <see cref="KeymapScope"/>, in catalog order.</summary>
-    public static IEnumerable<KeymapAction> InScope(KeymapScope scope)
-    {
-        foreach (var action in All)
-        {
-            if (action.Scope == scope)
-            {
-                yield return action;
-            }
-        }
-    }
-
     /// <summary>The default gesture of <paramref name="id"/>; an unknown id returns an empty gesture rather than throwing.</summary>
     public static KeyGesture DefaultGesture(string id) => Find(id)?.DefaultGesture ?? new KeyGesture(Key.None);
 }

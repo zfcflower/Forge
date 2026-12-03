@@ -41,6 +41,8 @@ public interface IHostFacade
 
 /// <summary>A capability the plugin asks the user to grant; shown at approval time.</summary>
 [MessagePackObject]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "A plugin asks for a Permission; the type is the plugin SDK’s public vocabulary and renaming it breaks plugin sources.")]
 public sealed partial record Permission([property: Key(0)] PermissionKind Kind, [property: Key(1)] string? Scope = null);
 
 public enum PermissionKind { ReadFile, WriteFile, ExecuteCommand, Network, Database }

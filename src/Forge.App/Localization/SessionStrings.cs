@@ -117,14 +117,26 @@ internal static partial class SessionStrings
     public static LocText RoleChangedToastBody(string session, bool becameRoot) =>
         new(becameRoot ? Keys.SessionRoleChangedRoot : Keys.SessionRoleChangedAgent, [session]);
 
-    public static string StopReasonText(StopReason reason) =>
-        Loc.Instance[reason switch
-        {
-            StopReason.EndTurn => Keys.TurnStopReasonEndTurn,
-            StopReason.ToolUse => Keys.TurnStopReasonToolUse,
-            StopReason.MaxTokens => Keys.TurnStopReasonMaxTokens,
-            _ => Keys.TurnStopReasonUnknown,
-        }];
+    /// <summary>
+    /// "→ 已投递给「Agent会话」#7" / "→ Delivered to \"Agent session\" #7": the mark the user's bubble wears once the message
+    /// it carried was delivered to a session it pointed at. The number is the dispatch number and the receipt opens with it.
+    /// </summary>
+    public static string MentionDelivered(string target, long dispatch) =>
+        SessionMentionsDelivered(LocText.Literal(target), TextFormat.Id(dispatch));
+
+    /// <summary>
+    /// "已投递给「Agent会话」#7 · 看一下 build 日志" / "Delivered to \"Agent session\" #7 · look at the build log": a delivery
+    /// call's row - the target, the dispatch number the receipt opens with, and the first line of what was sent.
+    /// </summary>
+    public static string MentionsRow(string target, long dispatch, string digest) =>
+        SessionMentionsRow(LocText.Literal(target), TextFormat.Id(dispatch), LocText.Literal(digest));
+
+    /// <summary>
+    /// "未投递：本轮没有把消息发给「X」…" / "Not delivered: nothing was sent to \"X\" in this turn…": the line a turn ends with
+    /// when the user pointed at a session and the model delivered nothing. Nothing is sent on the model's behalf.
+    /// </summary>
+    public static LocText MentionsNotDelivered(string target) =>
+        SessionMentionsNotDeliveredText(LocText.Literal(target));
 
     /// <summary>The round marker of the meta line under a main-session user message: <c>第 2 轮</c> / <c>Turn 2</c>.</summary>
     public static string UserTurnRound(int round) =>

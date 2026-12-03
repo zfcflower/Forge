@@ -104,7 +104,7 @@ internal static partial class EvalTasks
         var expression = new Regex(regex);
         return Directory.EnumerateFiles(Path.Combine(root, directory), pattern, SearchOption.AllDirectories)
             .Where(path => !IsBuildOutput(path))
-            .Sum(path => expression.Matches(File.ReadAllText(path)).Count);
+            .Sum(path => expression.Count(File.ReadAllText(path)));
     }
 
     private static List<string> FilesIn(string root, string directory, string pattern, string regex)

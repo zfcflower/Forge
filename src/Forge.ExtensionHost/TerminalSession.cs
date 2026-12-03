@@ -311,6 +311,7 @@ internal sealed class TerminalSession
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
+            // The terminal's pipe is closed or closing; the input loop ends with it, exactly as shutdown intends.
         }
     }
 

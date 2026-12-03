@@ -16,7 +16,7 @@ public sealed class LanguageServerSetupTests : IDisposable
 
     private string Touch(string relative)
     {
-        var full = Path.Combine(root, Path.Combine(relative.Split('/')));
+        var full = Path.Combine([root, .. relative.Split('/')]);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, string.Empty);
         return full;

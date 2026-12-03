@@ -22,7 +22,21 @@ internal static class LinkLauncher
     /// <summary>Whether <paramref name="url"/> is worth a hand cursor; cheap enough for every pointer move.</summary>
     internal static bool LooksOpenable(string url) => LinkTarget.LooksOpenable(url);
 
+    /// <summary>How many remembered answers the cache keeps before the oldest leaves.</summary>
+    internal const int CacheLimit = 512;
+
     private static readonly Dictionary<string, bool> ExistsCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly KeyOrder ExistsOrder = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many answers the cache holds (a measurement the retention tests read).</summary>
+    internal static int CachedCount => ExistsCache.Count;
+
+    /// <summary>Empties the remembered answers, so a retention test starts from a known cache.</summary>
+    internal static void ResetForTests()
+    {
+        ExistsCache.Clear();
+        ExistsOrder.Clear();
+    }
 
     /// <summary>
     /// Whether an inline code path points at a real file of this session. Asked on hover, so the answer is remembered: the disk
@@ -57,9 +71,16 @@ internal static class LinkLauncher
 
     private static bool Remember(string key, bool exists)
     {
-        if (ExistsCache.Count >= 512)
+        if (!ExistsCache.ContainsKey(key))
         {
-            ExistsCache.Clear();
+            // One answer leaves, not the whole cache: a wholesale clear threw away every path the session had learned, and the
+            // next hover paid for those disk probes again.
+            while (ExistsCache.Count >= CacheLimit && ExistsOrder.TryTakeOldest(out var oldest))
+            {
+                ExistsCache.Remove(oldest);
+            }
+
+            ExistsOrder.Add(key);
         }
 
         ExistsCache[key] = exists;

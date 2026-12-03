@@ -4,6 +4,8 @@ namespace Forge.Editor.Text;
 /// Editable text buffer over an immutable rope. Writes are serialised by one lock; readers only ever see
 /// <see cref="Snapshot"/> instances, which never mutate and can be used from any thread.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "A TextDocument is a shared buffer: views, sessions and tests all hold references to one instance on purpose, so it deliberately has no single owner a Dispose could belong to. _saveGate is waited on asynchronously only and never allocates a kernel handle.")]
 public sealed class TextDocument
 {
     private readonly object _gate = new();

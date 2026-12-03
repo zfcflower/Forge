@@ -207,8 +207,8 @@ public sealed class SpawnAgentTool : ITool
                 context,
                 sessionEvents is null ? scope.Sink : new DetachedEventSink(scope.Sink, sessionEvents),
                 scope.AgentId,
-                ct,
-                model: model)
+                model: model,
+                ct: ct)
             .ConfigureAwait(false);
         if (started.Refusal is { } refusal)
         {

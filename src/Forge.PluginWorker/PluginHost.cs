@@ -15,6 +15,8 @@ internal sealed record PluginLoadout(PluginContributionSet Contributions, ToolDe
 
 /// <summary>Owns the one plugin this worker runs. Loading a second plugin unloads the first; the load
 /// context is reachable only from <see cref="LoadedPlugin"/>, so dropping that reference releases it.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "PluginHost lives inside one WorkerSession of one short-lived JIT process; the worker exits when the session ends, and mutation is waited on asynchronously only so it never allocates a kernel handle. A Dispose would have no caller before the process that owns it is gone.")]
 internal sealed class PluginHost
 {
     private static readonly JsonElement EmptyObject = ParseEmptyObject();
@@ -125,9 +127,9 @@ internal sealed class PluginHost
         {
             var result = await InvokeWithinBudgetAsync(
                 timeoutMilliseconds,
-                ct,
                 token => tool.InvokeAsync(invocation, token),
-                $"tool '{toolName}'").ConfigureAwait(false);
+                $"tool '{toolName}'",
+                ct).ConfigureAwait(false);
             return result ?? Error($"tool '{toolName}' returned no result");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -182,9 +184,9 @@ internal sealed class PluginHost
         {
             var output = await InvokeWithinBudgetAsync(
                 request.TimeoutMilliseconds,
-                ct,
                 token => command.ExecuteAsync(invocation, token),
-                $"command '{request.Command}'").ConfigureAwait(false);
+                $"command '{request.Command}'",
+                ct).ConfigureAwait(false);
             return output ?? new CommandOutput($"command '{request.Command}' returned no output", IsError: true);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -238,9 +240,9 @@ internal sealed class PluginHost
         {
             var text = await InvokeWithinBudgetAsync(
                 request.TimeoutMilliseconds,
-                ct,
                 token => contributor.GetTextAsync(invocation, token),
-                $"prompt contributor '{request.ContributorId}'").ConfigureAwait(false);
+                $"prompt contributor '{request.ContributorId}'",
+                ct).ConfigureAwait(false);
             return new PromptOutput(text);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -251,9 +253,9 @@ internal sealed class PluginHost
 
     private static async Task<T> InvokeWithinBudgetAsync<T>(
         int timeoutMilliseconds,
-        CancellationToken ct,
         Func<CancellationToken, Task<T>> body,
-        string description)
+        string description,
+        CancellationToken ct)
     {
         if (timeoutMilliseconds <= 0)
         {
@@ -371,7 +373,7 @@ internal sealed class PluginHost
         var candidates = FindEntryTypes(assembly);
         if (candidates.Count == 1)
         {
-            return context.CreatePlugin(candidates[0]);
+            return PluginLoadContext.CreatePlugin(candidates[0]);
         }
 
         var matches = new List<IPlugin>(candidates.Count);
@@ -381,7 +383,7 @@ internal sealed class PluginHost
             IPlugin instance;
             try
             {
-                instance = context.CreatePlugin(candidate);
+                instance = PluginLoadContext.CreatePlugin(candidate);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -495,6 +497,7 @@ internal sealed class PluginHost
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
         {
+            // Unloading is teardown; the plugin is going away regardless of how its unload task ended.
         }
     }
 

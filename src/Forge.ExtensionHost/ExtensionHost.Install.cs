@@ -280,7 +280,9 @@ public sealed partial class ExtensionHost
         {
             try
             {
-                approvals.Revoke(pluginId, previousVersion);
+                // None is explicit: the write is a durable decision this install flow has already made, and a request
+                // token that dies mid-install must not leave the replaced version's approval standing.
+                approvals.Revoke(pluginId, previousVersion, CancellationToken.None);
             }
             catch (Exception exception)
             {

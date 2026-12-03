@@ -205,6 +205,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// message would otherwise hand the previous turn's tokens to the new card.</summary>
     private TurnCardViewModel? turnCard;
 
+    /// <summary>
+    /// What this turn's message owes the sessions the user pointed at with the <c>@</c> picker: the note the model gets, the
+    /// marks a delivery leaves on the bubble and, at the turn's end, the targets nothing was sent to. Null for a turn whose
+    /// message pointed at nothing; replaced (and cleared) per turn.
+    /// </summary>
+    private MentionDelivery? mentionDelivery;
+
     private bool disposed;
 
     /// <summary>The thread the session was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -220,10 +227,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private volatile bool automationTurn;
 
     /// <summary>
-    /// The signal of the turn running here right now (see <see cref="TurnEndedSignal"/>); null while the tab is idle. Created on
-    /// demand, completed by the <see cref="IsRunning"/> setter.
+    /// The wake-up a delivery waiting for this tab holds (see <see cref="IdleSignal"/>); null while nobody waits. Created on
+    /// demand, completed by <see cref="PulseIdle"/>. UI thread only.
     /// </summary>
-    private TaskCompletionSource? turnEndedSignal;
+    private TaskCompletionSource? idleSignal;
 
     /// <summary>
     /// The model an automation's own turn runs on when its agent overrides the composer's pick, and null otherwise: the turn
@@ -764,6 +771,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime = null;
         OnPropertyChanged(nameof(IsReadOnlyView));
         RefreshCanSend();
+        // This tab can never take a delivered turn again: a delivery waiting on it must look now and see there is no view.
+        PulseIdle();
         BecameReadOnly?.Invoke(this);
     }
 
@@ -838,14 +847,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 CancelCommand.NotifyCanExecuteChanged();
                 // The window's prompt reload button follows the turn: it is refused while one runs.
                 RunningResourcesChanged?.Invoke(this, EventArgs.Empty);
-                // Every turn boundary goes through here, so this is the one place the waiters of this tab are released; a waiter
-                // re-reads IsRunning after waking, so releasing on the way out is safe.
-                if (!value)
-                {
-                    var signal = turnEndedSignal;
-                    turnEndedSignal = null;
-                    signal?.TrySetResult();
-                }
+                // A turn boundary is one of this tab's busy sources changing: a delivery waiting for this tab looks again
+                // (see IdleSignal) and re-reads the whole state after waking, so pulsing on the way in is as safe as on
+                // the way out.
+                PulseIdle();
 
                 // Either turn boundary drops what this agent left behind: at the end because a cancelled call never reports a
                 // finish of its own, at the start so a snapshot parked for the previous turn cannot seed a row of this one. A
@@ -856,14 +861,30 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// Completes when the turn this tab is running ends (already completed when it is idle), so a mailbox delivery waiting for
-    /// the user's own turn is woken by that turn instead of polling this tab. UI thread only - the delivery asks from the UI
-    /// thread and awaits the task off it.
+    /// Completes when this tab may have become able to run a delivered turn - already complete while the tab is idle (or
+    /// closed to deliveries for good, which the look that follows sees), otherwise woken by <see cref="PulseIdle"/>, which
+    /// every busy source calls: the tab's own turn, its queued messages, a compaction, the turn-start gate, a handover, the
+    /// sub-agent roster and each agent's status, and the read-only / disposed transitions. One signal and no timers: a
+    /// delivery waits as long as the target needs, so a busy source that raises nothing must not exist. UI thread only - the
+    /// delivery takes it on the UI thread, in the same stretch that read the busy state (so a transition cannot slip between
+    /// the two), and awaits the task off it.
     /// </summary>
-    internal Task TurnEndedSignal =>
-        !isRunning
+    internal Task IdleSignal =>
+        IsAutomationIdle || IsAutomationClosed
             ? Task.CompletedTask
-            : (turnEndedSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            : (idleSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
+    /// <summary>
+    /// Wakes every delivery waiting for this tab (see <see cref="IdleSignal"/>). Called wherever a busy source changed, busy
+    /// or not: the waiter re-reads the whole state after waking, so a pulse that arrives while still busy costs one extra
+    /// look, while a missing pulse would be a delivery that waits for good.
+    /// </summary>
+    private void PulseIdle()
+    {
+        var signal = idleSignal;
+        idleSignal = null;
+        signal?.TrySetResult();
+    }
 
     public bool IsIdle => !isRunning;
 
@@ -944,7 +965,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         agent.IsLive,
         false);
 
-    private void OnAgentStateChanged() => AgentTreeChanged?.Invoke();
+    private void OnAgentStateChanged()
+    {
+        AgentTreeChanged?.Invoke();
+        // The sub-agent roster and each agent's status are one of this tab's busy sources: a delivery waiting behind a
+        // running or queued child looks again when that changes.
+        PulseIdle();
+    }
 
     /// <summary>The chip's label: just the noun. The count is the badge's job, so the label never repeats a number.</summary>
     public string SubAgentLabel => SessionStrings.SubagentToggle;
@@ -1777,6 +1804,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             isHandingOver = value;
             OnPropertyChanged();
             RefreshCanSend();
+            // A handover is one of this tab's busy sources: a delivery waiting for it looks again when it starts or ends.
+            PulseIdle();
         }
     }
 
@@ -1911,6 +1940,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         compacting = true;
         RefreshCanSend();
+        // A compaction is one of this tab's busy sources: a delivery waiting for it looks again when it starts or ends.
+        PulseIdle();
         AgentContextMeasured? measured = null;
         try
         {
@@ -1953,6 +1984,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             compacting = false;
             RefreshCanSend();
+            PulseIdle();
             ScheduleNext();
         }
     }
@@ -2290,6 +2322,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         OnPropertyChanged(nameof(HasQueued));
         OnPropertyChanged(nameof(HasComposerStrip));
         RefreshCanSend();
+        // The queue is one of this tab's busy sources: a delivery waiting for it looks again when it grows or drains.
+        PulseIdle();
     }
 
     /// <summary>Removes and returns the first queued (not interjected) message.</summary>
@@ -2474,7 +2508,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
         Instruments.RefreshCounters();
-        Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
+        var userRow = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
+        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, text, userRow);
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
 
@@ -2525,7 +2560,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     deriveTitle: !automationTurn,
                     // The number this turn already owns - its checkpoint and metrics row are keyed by it, and the ledger
                     // row keys by the same one.
-                    turnSequence: turnNo)
+                    turnSequence: turnNo,
+                    // The mention directive, this turn only: the model delivers the user's words to the sessions they
+                    // pointed at and then stops, instead of answering for them.
+                    turnNote: mentionDelivery?.Note)
                 .ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -2555,6 +2593,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // would be a red line above a green checkmark. The metrics row keeps reading `error` itself, so what is
                 // stored stays the provider's own text.
                 Transcript.EndTurn(turnElapsed, error ?? TurnFailureFootnote());
+                FinishMentionDelivery();
 
                 // The turn's own numbers, handed over as one struct channel write: no await, no query, no formatting, and a
                 // recorder that is missing or has no table costs nothing. The denominator of the strip counts every turn,
@@ -2610,6 +2649,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         gating = true;
         RefreshCanSend();
+        // The gate is one of this tab's busy sources while it reads: a delivery waiting for it looks again when it opens
+        // and when it lets go.
+        PulseIdle();
         TurnRejection rejection;
         try
         {
@@ -2619,6 +2661,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             gating = false;
             RefreshCanSend();
+            PulseIdle();
         }
 
         if (disposed)
@@ -3094,6 +3137,25 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
+    /// <summary>
+    /// The turn is over: every target the user pointed at that got no delivery is said once, in the transcript, and nothing is
+    /// sent on the model's behalf (the user chose "tell me, do not send"). The bubble's mark already names what did go out.
+    /// </summary>
+    private void FinishMentionDelivery()
+    {
+        var delivery = mentionDelivery;
+        mentionDelivery = null;
+        if (delivery is null)
+        {
+            return;
+        }
+
+        foreach (var target in delivery.Undelivered())
+        {
+            Transcript.AddNotice(SessionStrings.MentionsNotDelivered(target), isError: true);
+        }
+    }
+
     private void HandleOnUi(AgentEvent value)
     {
         // Text that is still coalesced belongs above the row this event is about to add.
@@ -3176,6 +3238,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             case AgentToolFinished finishedTool:
                 FinishTool(finishedTool.AgentId, finishedTool.Call.Id);
                 Card(finishedTool.AgentId)?.CompleteTool(finishedTool.Call, finishedTool.Result);
+                // A successful delivery to a session this message pointed at marks the bubble with the number the receipt
+                // will open with; anything else leaves the target on the turn-end list.
+                mentionDelivery?.Delivered(finishedTool.Call, finishedTool.Result);
                 // The strip's numbers read the same result the row does: a spill note names its artifact, a read_artifact call
                 // names itself. A sub-agent without a strip of its own simply has none to tell.
                 InstrumentsOf(finishedTool.AgentId)?.NoteToolFinished(finishedTool.Call.Name, finishedTool.Result.Content);
@@ -3938,6 +4003,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         disposed = true;
+        // A delivery may be waiting on this tab (its busy state outlived the tab): it must look again and find no view.
+        PulseIdle();
         CancelAutoResume();
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         DetachRuntime(runtime);
@@ -3947,12 +4014,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Instruments.Dispose();
         foreach (var agent in subAgents)
         {
-            agent.DisposeInstruments();
+            agent.Dispose();
         }
 
         foreach (var agent in finished)
         {
-            agent.DisposeInstruments();
+            agent.Dispose();
         }
 
         if (sessionComposer is not null)
@@ -3966,6 +4033,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             NotifyWithdrawn(message);
         }
         coalescer.Dispose();
+        Transcript.ReleaseImages();
         Cancel();
         turn?.Dispose();
         turn = null;
@@ -4021,7 +4089,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 /// One sub-agent of a session: its status line, its elapsed time and tokens, and its read-only transcript. There is no
 /// input box - steering, queueing and stopping belong to the main agent (plus the user's single Stop button).
 /// </summary>
-internal sealed class SubAgentViewModel : NotifyingObject
+internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
 {
     private readonly Action<string>? stopRequested;
     private readonly string kind;
@@ -4298,7 +4366,16 @@ internal sealed class SubAgentViewModel : NotifyingObject
     internal bool InstrumentsBuilt => instruments is not null;
 
     /// <summary>Releases the child's instruments, and only if they were ever built.</summary>
-    internal void DisposeInstruments() => instruments?.Dispose();
+    /// <summary>
+    /// Ends this row's resources: its instruments and the pictures its transcript decoded. Called once, when the session
+    /// closes — not when the row retires into the finished menu, because a retired row can be resumed and its transcript
+    /// reused, and <see cref="ImageThumbnailViewModel.Release"/> is final.
+    /// </summary>
+    public void Dispose()
+    {
+        instruments?.Dispose();
+        Transcript.ReleaseImages();
+    }
 
     private SessionInstrumentsViewModel? instruments;
     private readonly SessionInfo instrumentsSession;

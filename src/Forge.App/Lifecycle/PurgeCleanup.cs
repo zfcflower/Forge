@@ -11,6 +11,8 @@ namespace Forge.App.Lifecycle;
 /// so this file is the only place such an id survives a restart. Every write replaces the file whole (temp file, then a
 /// move), so a crash leaves the old or the new list, never half of one. Lines that cannot be a session id are ignored.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The journal is owned by the purge flow's composition-lifetime holder, which has no disposal point; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
 internal sealed class PurgeCleanupJournal(string path)
 {
     private readonly SemaphoreSlim gate = new(1, 1);

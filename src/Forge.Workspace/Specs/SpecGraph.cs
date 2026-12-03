@@ -9,6 +9,8 @@ namespace Forge.Workspace;
 /// The index is scanned incrementally by file size and write time and swapped as an immutable snapshot, so
 /// queries read a consistent view without blocking on a scan.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "SpecGraph instances are created both per query (several call sites build one for a single ListAsync) and for the window's lifetime, so a Dispose would land on a mixture of owners that mostly cannot call it; mutex is waited on asynchronously only and never allocates a kernel handle.")]
 public sealed class SpecGraph
 {
     private const int MaxGraphDepth = 10;
@@ -382,7 +384,7 @@ public sealed class SpecGraph
     private static string Hex(string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-    private SpecNodeView? BuildView(Snapshot current, string id)
+    private static SpecNodeView? BuildView(Snapshot current, string id)
     {
         var entry = FindById(current, id);
         if (entry is null)

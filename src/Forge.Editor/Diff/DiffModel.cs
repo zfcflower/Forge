@@ -74,7 +74,7 @@ public sealed class DiffModel
     /// <summary>Index of the first row that differs, or -1.</summary>
     public int FirstChangedRow => IndexOfFirstChange();
 
-    public IEnumerable<(int OldLine, int NewLine)> Replacements(DiffHunk hunk) => LineDiff.PairReplacements(hunk.Lines);
+    public static IEnumerable<(int OldLine, int NewLine)> Replacements(DiffHunk hunk) => LineDiff.PairReplacements(hunk.Lines);
 
     private int IndexOfFirstChange()
     {

@@ -419,6 +419,7 @@ public sealed partial class GitCli
             }
             catch (Exception)
             {
+                // One broken progress listener must not fail the clone it is only observing.
             }
         }
 

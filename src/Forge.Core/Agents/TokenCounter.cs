@@ -111,7 +111,7 @@ public sealed class ApproximateTokenCounter : ITokenCounter
     /// without building the concatenation. A tool definition is three separately held strings (name, description, schema), and
     /// the resource window sizes every one of them on each refresh.
     /// </summary>
-    public int Count(string? first, string? second, string? third) =>
+    public static int Count(string? first, string? second, string? third) =>
         Saturate((Part(first) + Part(second) + Part(third) + UnitsPerToken - 1) / UnitsPerToken);
 
     private static long Part(string? text) => string.IsNullOrEmpty(text) ? 0 : Units(text);

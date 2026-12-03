@@ -189,6 +189,17 @@ public interface IBoundedOutputTool : ITool
 {
 }
 
+/// <summary>
+/// A tool whose call is a no-op the second time it is made in the same turn with byte-identical arguments. A turn's request
+/// carries the same instruction every time it is sent, so a model that has already answered it can send the same call again on
+/// the next request; for a tool that starts work elsewhere (a delivery) that repeat is a second execution, not a retry. The
+/// loop answers such a call from the first one's result and does not run it again; a different argument still runs, and the
+/// next turn starts clean.
+/// </summary>
+public interface ITurnRepeatableTool : ITool
+{
+}
+
 public interface IToolRegistry
 {
     IReadOnlyList<ITool> Tools { get; }

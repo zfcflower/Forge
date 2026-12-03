@@ -152,7 +152,7 @@ public sealed class GhCli
             // roots itself once read, so it is never finalized either: the caller disposes both.
             using var stdoutPipe = process.StandardOutput;
             using var stderrPipe = process.StandardError;
-            using var timeoutSource = CreateTimeoutSource(ct, timeout);
+            using var timeoutSource = CreateTimeoutSource(timeout, ct);
             using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
             try
             {
@@ -277,7 +277,7 @@ public sealed class GhCli
         return configured > TimeSpan.Zero || configured == Timeout.InfiniteTimeSpan ? configured : DefaultNetworkTimeout;
     }
 
-    private static CancellationTokenSource CreateTimeoutSource(CancellationToken ct, TimeSpan timeout)
+    private static CancellationTokenSource CreateTimeoutSource(TimeSpan timeout, CancellationToken ct)
     {
         var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (timeout >= TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
@@ -352,6 +352,7 @@ public sealed class GhCli
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
         {
+            // The process is being torn down either way; a stdin that will not close ends with its process.
         }
 
         error = string.Empty;
@@ -513,6 +514,7 @@ public sealed class GhCli
         }
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or Win32Exception or ObjectDisposedException or AggregateException)
         {
+            // The process died between the check and the kill; the caller's exit-code wait is the outcome.
         }
     }
 

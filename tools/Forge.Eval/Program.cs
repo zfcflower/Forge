@@ -72,12 +72,12 @@ var work = (from rep in Enumerable.Range(1, options.Reps) from task in tasks fro
 await Parallel.ForEachAsync(work, new ParallelOptions { MaxDegreeOfParallelism = options.Parallel }, async (item, _) =>
 {
     var result = await RunOneAsync(item.task, item.mode, item.rep);
-    await writeGate.WaitAsync();
+    await writeGate.WaitAsync(_);
     try
     {
         results.Add(result);
         await jsonl.WriteLineAsync(JsonSerializer.Serialize(result, EvalJson.Default.RunResult));
-        await jsonl.FlushAsync();
+        await jsonl.FlushAsync(_);
         Console.WriteLine(
             $"{result.Task} {result.Mode,-6} #{result.Rep} {(result.Ok ? "ok  " : "FAIL")} {result.Seconds,6:F0}s req={result.Requests,3} " +
             $"in={result.InputTokens,8} out={result.OutputTokens,6} tools={result.ToolCalls,3} inner={result.InnerCalls,3} {result.Detail}");

@@ -16,8 +16,8 @@ public sealed partial class GitCli
     public async Task<GitCommit> AmendAsync(
         string workingDirectory,
         IReadOnlyList<string>? paths = null,
-        CancellationToken ct = default,
-        IReadOnlyList<string>? alsoAmended = null)
+        IReadOnlyList<string>? alsoAmended = null,
+        CancellationToken ct = default)
     {
         if (paths is not { Count: > 0 })
         {

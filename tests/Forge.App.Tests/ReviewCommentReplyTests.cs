@@ -25,6 +25,7 @@ public sealed class ReviewCommentReplyTests : IDisposable
     private static Task<ToolResult> Resolve(PrCommentTools tools, string json) =>
         tools.ReviewResolve!.InvokeAsync(new ToolCall("c", "review_comment_resolve", json), new ToolContext("s1", Workspace), CancellationToken.None).AsTask();
 
+    // forge-workspace/R11
     [Fact]
     public async Task Clarify_stores_the_question_keeps_the_comment_open_and_a_later_apply_replaces_it()
     {
@@ -47,6 +48,7 @@ public sealed class ReviewCommentReplyTests : IDisposable
         Assert.Equal("renamed", stored.ReplyText);
     }
 
+    // forge-workspace/R11
     [Fact]
     public async Task Clarify_without_a_question_and_clarify_on_a_resolved_comment_are_refused()
     {

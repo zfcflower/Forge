@@ -32,7 +32,7 @@ internal sealed class ScriptedProcess(ScriptedServer server) : LanguageServerPro
 
     public override ValueTask StopAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
 
-    public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public override ValueTask DisposeAsync() => base.DisposeAsync();
 }
 
 /// <summary>A process that cannot be started: its executable does not exist.</summary>
@@ -42,7 +42,7 @@ internal sealed class MissingProcess(LanguageServerLaunch launch) : LanguageServ
 
     public override ValueTask StopAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
 
-    public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public override ValueTask DisposeAsync() => base.DisposeAsync();
 }
 
 /// <summary>

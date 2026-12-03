@@ -11,9 +11,11 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The signal a delivered message waits on (forge-app "@ 会话提及与授权"): a tab releases it at every turn boundary, which is the
-/// single place <c>IsRunning</c> changes - the invariant a delivery's wait depends on. Driven through the composer on a real
-/// runtime (scripted provider, real store, real loop), so what is asserted is the state a waiting delivery reads.
+/// The signal a delivered message waits on (forge-app "@ 会话提及与授权"): one idle signal per tab, completed by every busy
+/// source - the tab's own turn, its queued messages draining, the turn-start gate, a handover, a sub-agent finishing - because
+/// the delivery's wait is event-driven and never expires: a busy source that raises nothing would be a delivery that waits for
+/// good. Driven through the composer and the agent-event surface on a real runtime (scripted provider, real store, real
+/// loop), so what is asserted is the state a waiting delivery reads.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SessionTurnSignalTests : IDisposable
@@ -60,7 +62,7 @@ public sealed class SessionTurnSignalTests : IDisposable
             try
             {
                 // An idle tab asks for nothing: a delivery reads this and runs its turn at once.
-                Assert.True(tab.TurnEndedSignal.IsCompleted);
+                Assert.True(tab.IdleSignal.IsCompleted);
 
                 tab.Draft = "first message";
                 tab.SendCommand.Execute(null);
@@ -68,14 +70,14 @@ public sealed class SessionTurnSignalTests : IDisposable
                 Assert.True(tab.IsRunning);
 
                 // A delivery arriving now waits on this task; it must stay pending for exactly as long as the turn runs.
-                var signal = tab.TurnEndedSignal;
+                var signal = tab.IdleSignal;
                 Assert.False(signal.IsCompleted);
 
                 provider.Release();
                 await signal.WaitAsync(TimeSpan.FromMinutes(1));
 
                 Assert.False(tab.IsRunning);
-                Assert.True(tab.TurnEndedSignal.IsCompleted);
+                Assert.True(tab.IdleSignal.IsCompleted);
             }
             finally
             {
@@ -85,6 +87,180 @@ public sealed class SessionTurnSignalTests : IDisposable
                 store.Dispose();
             }
         });
+
+    [Fact]
+    public Task The_tabs_own_queue_drains_before_the_signal_a_delivery_waits_on_completes() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var (store, provider, tab) = await NewTabAsync();
+            try
+            {
+                // A turn runs and the tab's own queue holds a message behind it: both are busy sources, and neither is a
+                // turn-end signal on its own - the old wait polled for exactly this state.
+                tab.Draft = "first message";
+                tab.SendCommand.Execute(null);
+                await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                tab.Draft = "queued message";
+                tab.QueueCommand.Execute(null);
+                Assert.True(tab.HasQueued);
+
+                var signal = tab.IdleSignal;
+                Assert.False(signal.IsCompleted);
+
+                provider.Release();
+                await signal.WaitAsync(TimeSpan.FromMinutes(1));
+                // The drain pulses at every boundary on its way out - the queue emptying, the queued turn starting, that
+                // turn ending - and a delivery looks again after each one, reading the state and taking the next signal
+                // in the same UI-thread stretch. That loop is the seam's own wait, and it must reach the drained tab
+                // rather than get stuck behind its queue.
+                while (!tab.IsAutomationIdle)
+                {
+                    await tab.IdleSignal.WaitAsync(TimeSpan.FromMinutes(1));
+                }
+
+                Assert.False(tab.IsRunning);
+                Assert.False(tab.HasQueued);
+                Assert.True(tab.IdleSignal.IsCompleted);
+            }
+            finally
+            {
+                provider.Release();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    [Fact]
+    public Task A_handover_that_ends_completes_the_signal_a_delivery_waits_on() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var (store, provider, tab) = await NewTabAsync();
+            try
+            {
+                // A handover is a busy state that runs no turn and ends no turn: without the pulse a delivery would wait
+                // for good - the busy source the old timer re-check existed for.
+                tab.IsHandingOver = true;
+                var signal = tab.IdleSignal;
+                Assert.False(signal.IsCompleted);
+
+                tab.IsHandingOver = false;
+                await signal.WaitAsync(TimeSpan.FromMinutes(1));
+                Assert.True(tab.IsAutomationIdle);
+                Assert.True(tab.IdleSignal.IsCompleted);
+            }
+            finally
+            {
+                provider.Release();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    [Fact]
+    public Task The_turn_start_gate_completes_the_signal_a_delivery_waits_on() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var (store, provider, tab) = await NewTabAsync();
+            var gateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gateRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnGate = async _ =>
+            {
+                gateEntered.TrySetResult();
+                await gateRelease.Task;
+                return TurnRejection.None;
+            };
+            try
+            {
+                tab.Draft = "gated message";
+                tab.SendCommand.Execute(null);
+                await gateEntered.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+                // The gate is a busy source while it reads: no turn runs yet, so only its own pulse can wake a delivery.
+                var signal = tab.IdleSignal;
+                Assert.False(signal.IsCompleted);
+
+                gateRelease.TrySetResult();
+                await signal.WaitAsync(TimeSpan.FromMinutes(1));
+            }
+            finally
+            {
+                gateRelease.TrySetResult();
+                provider.Release();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    [Fact]
+    public Task A_sub_agent_that_finishes_completes_the_signal_a_delivery_waits_on() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var (store, provider, tab) = await NewTabAsync();
+            var at = DateTimeOffset.UtcNow;
+            try
+            {
+                // A running sub-agent is a busy state without a turn of this tab: the delivery waits on the same signal
+                // and is woken by the child's finish, not by a timer.
+                tab.OnAgentEvent(new AgentSubAgentStarted("root", "Worker-1", "Worker", "Do the thing.", "test-model", "Worker-1-session", at));
+                Pump();
+                var signal = tab.IdleSignal;
+                Assert.False(signal.IsCompleted);
+
+                tab.OnAgentEvent(new AgentSubAgentFinished("Worker-1", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromMinutes(1), null, at.AddMinutes(1)));
+                Pump();
+                await signal.WaitAsync(TimeSpan.FromMinutes(1));
+                Assert.True(tab.IsAutomationIdle);
+                Assert.True(tab.IdleSignal.IsCompleted);
+            }
+            finally
+            {
+                provider.Release();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    /// <summary>One live tab on a gated provider: the shape the first test builds, shared by the busy-source cases.</summary>
+    private async Task<(SqliteSessionStore Store, GatedProvider Provider, SessionWorkspaceViewModel Tab)> NewTabAsync()
+    {
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(
+            new SessionCreate(directory, "root session"),
+            CancellationToken.None);
+        var provider = new GatedProvider();
+        var runtime = new SessionRuntime(
+            new AgentRuntimeServices(
+                ProviderFactory: _ => provider,
+                HostClient: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model")),
+            root);
+        using var http = new HttpClient();
+        var tab = new SessionWorkspaceViewModel(
+            root with { Id = "draft-1", ParentSessionId = root.Id, ChildDriver = AgentSessionKinds.ChildDriverUser },
+            runtime,
+            checkpoints: null,
+            store,
+            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
+            agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: true, Forge.Core.Prompts.BuiltInAgents.Worker))
+        {
+            // Nothing fires behind an assertion unless the case asks for it.
+            AutoResumeDelay = TimeSpan.FromMinutes(5),
+        };
+
+        return (store, provider, tab);
+    }
+
+    /// <summary>Drains the dispatcher, which the coalescer posts the queued agent events to.</summary>
+    private static void Pump()
+    {
+        for (var pass = 0; pass < 3; pass++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        }
+    }
 
     /// <summary>Answers the first request only when the test lets it go, so the turn is genuinely in flight while it runs.</summary>
     private sealed class GatedProvider : IChatProvider

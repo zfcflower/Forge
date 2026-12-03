@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
+using Forge.Abstractions.Logging;
+
 namespace Forge.HostClient;
 
 /// <summary>The Extension Host process this client started, plus a bounded tail of its output for failure
@@ -174,6 +176,7 @@ internal sealed class HostProcess : IAsyncDisposable
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException)
                 {
+                    // The grace bound elapsed without a self-exit; the kill below takes over.
                 }
             }
 
@@ -185,6 +188,7 @@ internal sealed class HostProcess : IAsyncDisposable
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or Win32Exception or AggregateException)
                 {
+                    // The process died between the check and the kill; CaptureExitCode below records how it ended.
                 }
             }
 
@@ -195,6 +199,7 @@ internal sealed class HostProcess : IAsyncDisposable
             }
             catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException)
             {
+                // The bounded wait after the kill elapsed; CaptureExitCode below still records how the process ended.
             }
         }
         finally
@@ -215,6 +220,7 @@ internal sealed class HostProcess : IAsyncDisposable
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
         {
+            // The process is already gone; there is no exit code left to capture.
         }
     }
 
@@ -253,6 +259,8 @@ internal sealed class HostProcess : IAsyncDisposable
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException or ObjectDisposedException)
         {
+            // The drain bound elapsed; the stream close that follows ends the readers either way, and the tail above
+            // already carries every line that was read.
         }
     }
 
@@ -262,22 +270,30 @@ internal sealed class HostProcess : IAsyncDisposable
         var stderr = process.StandardError;
         lock (gate)
         {
-            readers.Add(Task.Run(() => DrainAsync(stdout)));
-            readers.Add(Task.Run(() => DrainAsync(stderr)));
+            readers.Add(Task.Run(() => DrainAsync(stdout, toLog: false)));
+            readers.Add(Task.Run(() => DrainAsync(stderr, toLog: true)));
         }
     }
 
-    private async Task DrainAsync(StreamReader reader)
+    private async Task DrainAsync(StreamReader reader, bool toLog)
     {
         try
         {
             while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 Append(line);
+                // The host speaks to the main program over its pipe, so its standard error is only ever the thing it could
+                // not say there: a plugin worker that died, a state directory it could not use, a line in its own log.
+                // Standard output is not: it is drained for the tail and never logged on its own.
+                if (toLog)
+                {
+                    ForgeLog.Warn("host", line);
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
+            // The pipe ends with the child; the tail above already carries every line that was read.
         }
     }
 

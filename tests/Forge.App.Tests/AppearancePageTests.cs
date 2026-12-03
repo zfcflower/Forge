@@ -25,6 +25,11 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class AppearancePageTests
 {
+
+    private static readonly string[] PickedFamilies = ["Consolas", "Segoe UI"];
+    private static readonly string[] KeptFamily = ["Consolas"];
+    private static readonly string[] FilteredFamilyOptions = ["Segoe UI"];
+
     [Fact]
     public Task The_theme_choice_is_one_capsule_with_a_brand_filled_segment() => SharedUi.RunAsync(() =>
     {
@@ -158,12 +163,12 @@ public sealed class AppearancePageTests
         Assert.Equal(new CornerRadius(5), card.CornerRadius);
 
         var rows = ((Control)popup.Child!).GetVisualDescendants().OfType<MenuRow>().ToArray();
-        Assert.Equal(new[] { "Consolas", "Segoe UI" }, rows.Select(row => ((FontFamilyItem)row.DataContext!).Name).ToArray());
+        Assert.Equal(PickedFamilies, rows.Select(row => ((FontFamilyItem)row.DataContext!).Name).ToArray());
 
         // Picking appends the family to the chain; the row the control was built for is the one that got added.
         rows[0].RaiseEvent(new RoutedEventArgs(MenuRow.ClickEvent));
         Assert.Equal("Consolas", preferences.UiFontFamily);
-        Assert.Equal(new[] { "Consolas" }, section.Ui.Tags.Select(tag => tag.Name).ToArray());
+        Assert.Equal(KeptFamily, section.Ui.Tags.Select(tag => tag.Name).ToArray());
 
         // The same row is the way back: a tag field's picker toggles (Views/TagField), so a chosen family is dropped by the
         // gesture that added it instead of only by the tag's ✕.
@@ -179,7 +184,7 @@ public sealed class AppearancePageTests
         // The search box filters the rows without touching the chain.
         section.Ui.Filter = "sego";
         SharedUi.Settle(window);
-        Assert.Equal(new[] { "Segoe UI" }, section.Ui.Options.Select(option => option.Name).ToArray());
+        Assert.Equal(FilteredFamilyOptions, section.Ui.Options.Select(option => option.Name).ToArray());
         Assert.Single(((Control)popup.Child!).GetVisualDescendants().OfType<MenuRow>());
 
         // Closing (a light dismiss in the app) drops the open state and the plate's filter.

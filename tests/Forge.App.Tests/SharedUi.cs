@@ -9,6 +9,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 [CollectionDefinition("forge-app-ui", DisableParallelization = true)]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "The xunit collection-definition convention names these classes after the collection they define; the suffix is the framework's vocabulary, not a type hierarchy.")]
 public sealed class ForgeAppUiCollection : ICollectionFixture<SharedHeadlessFixture>;
 
 // One headless session for the whole test process, owned by the forge-app-ui collection fixture.

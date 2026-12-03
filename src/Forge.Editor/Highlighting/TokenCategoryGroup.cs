@@ -4,6 +4,8 @@ namespace Forge.Editor.Highlighting;
 
 // The coarse group a UI paints a token with: several lexical categories share one colour, and there are fewer groups than
 // categories, so both the editor's text runs and the diff viewer's syntax spans resolve a group instead of a category.
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifiers should not contain type names",
+    Justification = "The group's name is the same highlighting vocabulary as TokenCategory.String (TextMate's 'string' scope); renaming one without the other would split a vocabulary that exists to be shared.")]
 public enum TokenCategoryGroup : byte
 {
     /// <summary>No colour of its own: the text keeps whatever its surroundings paint it with.</summary>

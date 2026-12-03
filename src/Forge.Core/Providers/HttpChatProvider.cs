@@ -119,7 +119,7 @@ public abstract class HttpChatProvider : IChatProvider
         {
             using var message = CreateRequest(body, request);
 #if DEBUG
-            // Debug builds with FORGE_WIRE_DIR set keep this attempt's bytes. Nothing of this survives into Release: the
+            // Debug builds always keep this attempt's bytes. Nothing of this survives into Release: the
             // type and every call below are compiled out, so a shipped binary has no capture call to skip.
             using var wire = WireDump.Start(message, body, Config.Id, degrades + 1, degrades > 0);
 #endif

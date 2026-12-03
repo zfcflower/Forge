@@ -432,14 +432,35 @@ internal sealed class TurnMetricsRecorder : IAsyncDisposable
         queue.Writer.TryComplete();
         try
         {
-            var drained = await Task.WhenAny(writer, Task.Delay(DrainBudget)).ConfigureAwait(false);
-            if (drained != writer)
+            // WaitAsync instead of WhenAny + Task.Delay: no timer is left running when the wait ends, so a drain that
+            // gives up on the writer leaves nothing behind. A writer that settles by failing is observed here (WhenAny
+            // left it unwatched) and changes nothing about the drain.
+            try
+            {
+                await writer.WaitAsync(DrainBudget).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
             {
                 // Abandoning is deliberate: queued rows are the app's least valuable data, and a shutdown must not wait on
                 // them. The writer stops at its next row boundary and whatever is still in the store write fails silently.
                 Volatile.Write(ref abandoned, 1);
                 Report($"closing with turn metrics still queued (capacity {Capacity}); the rest are abandoned");
-                await Task.WhenAny(writer, Task.Delay(InFlightGrace)).ConfigureAwait(false);
+                try
+                {
+                    await writer.WaitAsync(InFlightGrace).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // The grace ran out; the abandonment above is already reported.
+                }
+                catch (Exception)
+                {
+                    // The writer failed while draining; WhenAny left that unobserved, and this path stays silent.
+                }
+            }
+            catch (Exception)
+            {
+                // The writer failed on its own; the drain only asked whether it finished in time.
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

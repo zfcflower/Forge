@@ -312,7 +312,9 @@ public sealed partial class ExtensionHost
             {
                 // The replaced version is not on disk any more; revoking it keeps a restart from re-approving it if the
                 // old directory ever comes back. A Disabled/Uninstalled record stays blocked (Revoke never lifts a block).
-                approvals.Revoke(pluginId, previousVersion);
+                // None is explicit: the write is a durable decision this flow has already made, and a request token that
+                // dies mid-commit must not leave the replaced version's approval standing.
+                approvals.Revoke(pluginId, previousVersion, CancellationToken.None);
             }
             catch (Exception exception)
             {
@@ -418,7 +420,9 @@ public sealed partial class ExtensionHost
             RequireNotBuiltIn(entry);
             var version = RequireVersion(entry, request.Version);
             SyncRecord(entry);
-            approvals.Disable(entry.Id, version);
+            // None is explicit: the disable is a durable decision of this operation; the request token governs the
+            // plugin stop and the reload below, never whether the record itself is written.
+            approvals.Disable(entry.Id, version, CancellationToken.None);
             await StopPluginAsync(entry, state, ct).ConfigureAwait(false);
             EvictCompilation(entry);
             await ApplyCoreAsync(entry, ct).ConfigureAwait(false);
@@ -449,7 +453,9 @@ public sealed partial class ExtensionHost
                     $"No approval record for '{entry.Id}' {version}; the version has to be discovered and approved before it can be enabled.");
             }
 
-            approvals.Enable(entry.Id, version);
+            // None is explicit: the enable is a durable decision of this operation; the request token governs the
+            // reload below, never whether the record itself is written.
+            approvals.Enable(entry.Id, version, CancellationToken.None);
             await ApplyCoreAsync(entry, ct).ConfigureAwait(false);
         }
         finally
@@ -483,6 +489,8 @@ public sealed partial class ExtensionHost
                 record = approvals.Get(entry.Id, version);
             }
 
+            // The token argument is None, explicit at the call's end: this uninstall's record write is a durable
+            // decision the flow has already made, and the request token governs what follows, never this write.
             approvals.Upsert((record ?? new PluginRecord
             {
                 PluginId = entry.Id,
@@ -495,7 +503,7 @@ public sealed partial class ExtensionHost
                 // The approval is dropped with the content it covered; the status alone keeps the version blocked.
                 Status = PluginStatus.Uninstalled,
                 ApprovedHash = null,
-            });
+            }, CancellationToken.None);
 
             lock (sync)
             {

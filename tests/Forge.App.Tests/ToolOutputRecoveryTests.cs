@@ -64,7 +64,7 @@ public sealed class ToolOutputRecoveryTests
         return string.Join('\n', message.Content.OfType<ToolResultBlock>().SelectMany(block => block.Blocks).OfType<TextBlock>().Select(text => text.Text));
     }
 
-    private async Task<CapturingProvider> RunAsync(string workspace, IArtifactStore artifacts, ITool tool, AgentOptions options, string arguments = "{}")
+    private static async Task<CapturingProvider> RunAsync(string workspace, IArtifactStore artifacts, ITool tool, AgentOptions options, string arguments = "{}")
     {
         var provider = new CapturingProvider(index => index == 1
             ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", tool.Definition.Name, arguments)])
@@ -120,6 +120,7 @@ public sealed class ToolOutputRecoveryTests
         }
     }
 
+    // forge-core/R7
     [Fact]
     public async Task A_spilled_result_names_what_it_kept_and_the_call_that_reads_the_tail()
     {
@@ -279,6 +280,7 @@ public sealed class ToolOutputRecoveryTests
         }
     }
 
+    // forge-core/R7
     [Fact]
     public async Task By_default_a_long_result_of_a_tool_that_does_not_bound_itself_is_spilled_and_a_long_read_is_not()
     {

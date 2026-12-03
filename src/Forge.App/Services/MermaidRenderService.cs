@@ -135,6 +135,8 @@ internal sealed class MermaidPicture
 /// most <see cref="MaxConcurrentRenders"/> renders run at once: one reply can carry ten diagrams, and they must not all
 /// compile together on the thread pool.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The render service is owned by the composition root for the whole window lifetime, with no disposal point to hand it to; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
 internal sealed partial class MermaidRenderService
 {
     /// <summary>Sources longer than this are not rendered: they are a wall of text, not a diagram, and the timeout would be spent parsing it.</summary>

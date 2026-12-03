@@ -93,9 +93,9 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
 
     public string NewText => AutomationSettingsStrings.AutomationsSettingsListNew;
 
-    public string NextLabel => AutomationSettingsStrings.AutomationsSettingsListNext;
+    public static string NextLabel => AutomationSettingsStrings.AutomationsSettingsListNext;
 
-    public string LastLabel => AutomationSettingsStrings.AutomationsSettingsListLast;
+    public static string LastLabel => AutomationSettingsStrings.AutomationsSettingsListLast;
 
     public string RunsTitle => AutomationSettingsStrings.AutomationsSettingsRunsTitle;
 
@@ -103,7 +103,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
 
     public string RunsSelectHint => AutomationSettingsStrings.AutomationsSettingsRunsSelectHint;
 
-    public string OpenSessionText => AutomationSettingsStrings.AutomationsSettingsRunsOpen;
+    public static string OpenSessionText => AutomationSettingsStrings.AutomationsSettingsRunsOpen;
 
     /// <summary>The global switch: true = schedules fire, false = paused (<see cref="AutomationConfig.Paused"/>).</summary>
     public bool IsRunning

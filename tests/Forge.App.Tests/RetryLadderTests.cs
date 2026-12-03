@@ -127,6 +127,7 @@ public sealed class RetryLadderTests
         {
             var provider = new RetryingChatProvider(
                 inner,
+                rateLimiter: null,
                 delayAsync: (delay, _) =>
                 {
                     Delays.Add(delay);

@@ -11,21 +11,12 @@ public sealed record PrSectionEdit(string Heading, string Content);
 /// re-read, write, read back: the second read is taken immediately before the write, so a change somebody else made in
 /// the meantime is noticed (a section edit is then applied onto the newest body, a full replacement is refused with both
 /// versions shown), and the read back after the write proves the platform stored what was meant. A read back that
-/// differs is an error, never silently accepted. Used by <c>pr_edit</c> and by the screenshot step for the
-/// <c>## Screenshots</c> section. The platform has no compare-and-swap, so the window between the second read and the
+/// differs is an error, never silently accepted. Used by <c>pr_edit</c>. The platform has no compare-and-swap, so the window between the second read and the
 /// write is narrow but not zero; the read back is what closes it for the caller.
 /// </summary>
 public sealed class PrBodyEditor(IPrPlatform platform)
 {
     private const int ShownCharacters = 4000;
-
-    /// <summary>Replaces one <c>## heading</c> section of the current branch's pull request, leaving the rest of the body alone.</summary>
-    public Task<PrResult<PullRequestInfo>> ReplaceSectionAsync(
-        string workingDirectory,
-        string heading,
-        string content,
-        CancellationToken ct = default) =>
-        EditAsync(workingDirectory, null, null, new PrSectionEdit(heading, content), null, ct);
 
     /// <summary>Replaces the whole body; refused when the body changed on the platform while the edit was prepared.</summary>
     public Task<PrResult<PullRequestInfo>> ReplaceBodyAsync(
@@ -82,7 +73,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
         var newBody = body ?? (section is null ? null : PrBodyRenderer.ReplaceSection(first.Value.Body, section.Heading, section.Content));
         if (newBody is not null && newBody.Length > platform.MaxBodyLength)
         {
-            return PrResult<PullRequestInfo>.Fail(
+            return PrResult.Fail<PullRequestInfo>(
                 GitRemoteFailureKind.Other,
                 $"The new body is {newBody.Length.ToString(CultureInfo.InvariantCulture)} characters; the platform accepts at most " +
                 $"{platform.MaxBodyLength.ToString(CultureInfo.InvariantCulture)}. Shorten it and call pr_edit again.");
@@ -102,7 +93,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
         {
             if (body is not null && !SameText(body, current.Body))
             {
-                return PrResult<PullRequestInfo>.Fail(
+                return PrResult.Fail<PullRequestInfo>(
                     GitRemoteFailureKind.Other,
                     "The pull request body changed on the platform between reading it and writing, and replacing the whole body " +
                     "would discard that change. Nothing was written.\n" +
@@ -117,7 +108,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
                 merged = true;
                 if (newBody.Length > platform.MaxBodyLength)
                 {
-                    return PrResult<PullRequestInfo>.Fail(
+                    return PrResult.Fail<PullRequestInfo>(
                         GitRemoteFailureKind.Other,
                         "The body changed on the platform while you were editing, and the section edit no longer fits the " +
                         $"{platform.MaxBodyLength.ToString(CultureInfo.InvariantCulture)} character limit on top of it. Nothing was written.");
@@ -127,7 +118,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
 
         if (title is not null && !SameText(first.Value.Title, current.Title) && !SameText(title, current.Title))
         {
-            return PrResult<PullRequestInfo>.Fail(
+            return PrResult.Fail<PullRequestInfo>(
                 GitRemoteFailureKind.Other,
                 "The pull request title changed on the platform between reading it and writing. Nothing was written.\n" +
                 $"Current title: {current.Title}\nYour title: {title}\n" +
@@ -138,7 +129,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
         var bodyChanges = newBody is not null && !SameText(newBody, current.Body);
         if (!titleChanges && !bodyChanges)
         {
-            return PrResult<PullRequestInfo>.Ok(
+            return PrResult.Ok<PullRequestInfo>(
                 current,
                 $"PR #{numberText} already has that title and body; nothing was written.");
         }
@@ -151,7 +142,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
             ct).ConfigureAwait(false);
         if (!edited.Success)
         {
-            return PrResult<PullRequestInfo>.Fail(
+            return PrResult.Fail<PullRequestInfo>(
                 edited.Status.Failure,
                 edited.Status.Message,
                 edited.Status.StandardError,
@@ -162,7 +153,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
         var third = await platform.ViewPullRequestAsync(workingDirectory, numberText, ct).ConfigureAwait(false);
         if (!third.Success || third.Value is null)
         {
-            return PrResult<PullRequestInfo>.Fail(
+            return PrResult.Fail<PullRequestInfo>(
                 third.Status.Failure,
                 "The edit was sent, but reading the pull request back failed, so it is not verified: " + third.Status.Message,
                 third.Status.StandardError,
@@ -184,7 +175,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
 
         if (mismatches.Count > 0)
         {
-            return PrResult<PullRequestInfo>.Fail(
+            return PrResult.Fail<PullRequestInfo>(
                 GitRemoteFailureKind.Other,
                 $"Verification failed for PR #{numberText}: after the write the platform shows something else for the " +
                 string.Join(" and the ", mismatches) + ". Someone may have edited it again, or the platform altered the text. " +
@@ -210,7 +201,7 @@ public sealed class PrBodyEditor(IPrPlatform platform)
             done.Append(" The body had changed on the platform while you were editing; your section edit was applied onto the newest body.");
         }
 
-        return PrResult<PullRequestInfo>.Ok(third.Value, done.ToString());
+        return PrResult.Ok<PullRequestInfo>(third.Value, done.ToString());
     }
 
     /// <summary>Texts compare equal when they differ only in line endings and trailing whitespace.</summary>

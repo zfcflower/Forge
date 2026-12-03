@@ -166,7 +166,7 @@ internal sealed class ToastStackPanel : Panel
     }
 
     /// <summary>Animates a child's visual offset from <paramref name="from"/> to <paramref name="to"/>.</summary>
-    private void StartSlide(Control child, Child state, double from, double to, double top)
+    private static void StartSlide(Control child, Child state, double from, double to, double top)
     {
         state.Slide?.Cancel();
         state.Slide?.Dispose();

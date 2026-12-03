@@ -18,6 +18,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ShippedTextTests
 {
+    private static readonly string[] ShippedLanguages = ["zh-Hans", "en"];
+
     [Theory]
     [InlineData("zh-Hans")]
     [InlineData("en")]
@@ -63,7 +65,7 @@ public sealed class ShippedTextTests
     [Fact]
     public Task Every_plural_group_renders_its_count_and_leaves_no_placeholder_behind() => OnUiThread(() =>
     {
-        foreach (var tag in new[] { "zh-Hans", "en" })
+        foreach (var tag in ShippedLanguages)
         {
             Loc.Instance.Apply(tag);
             var hits = new List<string>();

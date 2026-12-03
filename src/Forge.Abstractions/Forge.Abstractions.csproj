@@ -2,4 +2,10 @@
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+  <!-- The shared logging implementation lives here so every process and every library uses one writer; see
+       architecture.md「诊断与吞异常」. ZLogger is the only output end, MEL is its abstraction. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="11.*" />
+    <PackageReference Include="ZLogger" Version="2.6.2" />
+  </ItemGroup>
 </Project>

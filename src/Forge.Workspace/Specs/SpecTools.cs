@@ -104,7 +104,7 @@ public sealed class SpecTools
         protected static ValueTask RefreshAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct) =>
             new(graph.RefreshAsync(SpecToolJson.Boolean(arguments, "refresh", false), ct));
 
-        protected ToolResult Success(object payload) => new(SpecToolJson.Serialize(payload));
+        protected static ToolResult Success(object payload) => new(SpecToolJson.Serialize(payload));
 
         protected static string? RequiredString(JsonElement root, string name) => SpecToolJson.RequiredString(root, name);
     }

@@ -50,6 +50,14 @@ public sealed class AgentInstance
     /// <summary>The lifetime the last request asked for, reported to the shell so the strip can show which one is in force.</summary>
     internal string? CacheTtlInUse => cacheTtlInUse;
 
+    /// <summary>
+    /// One instruction for the turn about to run - the app's mention directive, say, naming the session the user pointed at.
+    /// It rides every request of that turn as the last system message and is never persisted: the stored conversation, the
+    /// transcript and a replay know nothing of it. The loop clears it when the turn ends, so an instance reused by the next
+    /// turn (and one whose turn was cancelled) cannot inherit it.
+    /// </summary>
+    public string? TurnNote { get; set; }
+
     internal void NoteCacheTtl(string ttl) => cacheTtlInUse = ttl;
 
     internal AgentInstance(

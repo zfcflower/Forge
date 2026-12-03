@@ -1,3 +1,5 @@
+using Forge.Abstractions.Logging;
+
 namespace Forge.Workspace;
 
 /// <summary>How a worktree path is derived from the repository.</summary>
@@ -98,10 +100,12 @@ public sealed class WorktreeManager
         }
     }
 
-    private sealed class CreateGate
+    private sealed class CreateGate : IDisposable
     {
         internal readonly SemaphoreSlim Semaphore = new(1, 1);
         internal int Users;
+
+        public void Dispose() => Semaphore.Dispose();
     }
 
     private static CreateGate AcquireGate(string key)
@@ -126,7 +130,7 @@ public sealed class WorktreeManager
             if (--gate.Users == 0)
             {
                 CreateGates.Remove(key);
-                gate.Semaphore.Dispose();
+                gate.Dispose();
             }
         }
     }
@@ -153,8 +157,8 @@ public sealed class WorktreeManager
         string repositoryPath,
         string title,
         string? branchName,
-        CancellationToken ct = default,
-        SparseCheckout? sparse = null)
+        SparseCheckout? sparse = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(branchName))
         {
@@ -200,8 +204,8 @@ public sealed class WorktreeManager
         string title,
         string? branchName,
         string startPoint,
-        CancellationToken ct = default,
-        SparseCheckout? sparse = null)
+        SparseCheckout? sparse = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(branchName))
         {
@@ -282,7 +286,7 @@ public sealed class WorktreeManager
 
                 try
                 {
-                    var worktree = await git.AddWorktreeAsync(repositoryRoot, path, branch, startPoint, ct, noCheckout: sparse is not null).ConfigureAwait(false);
+                    var worktree = await git.AddWorktreeAsync(repositoryRoot, path, branch, startPoint, noCheckout: sparse is not null, ct).ConfigureAwait(false);
                     var session = new WorktreeSession(repositoryRoot, worktree.Path, branch, slug, baseCommit) { CreatedBranch = branch };
                     if (sparse is not null)
                     {
@@ -524,7 +528,7 @@ public sealed class WorktreeManager
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            System.Diagnostics.Trace.WriteLine($"[worktree] could not populate the unfinished sparse worktree '{session.Path}': {exception.Message}");
+            ForgeLog.Info("worktree", $"could not populate the unfinished sparse worktree '{session.Path}': {exception.Message}");
         }
 
         try
@@ -533,7 +537,7 @@ public sealed class WorktreeManager
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            System.Diagnostics.Trace.WriteLine($"[worktree] could not remove the unfinished sparse worktree '{session.Path}': {exception.Message}");
+            ForgeLog.Info("worktree", $"could not remove the unfinished sparse worktree '{session.Path}': {exception.Message}");
             return true;
         }
 
@@ -558,7 +562,7 @@ public sealed class WorktreeManager
         ArgumentNullException.ThrowIfNull(session);
         if (!string.Equals(session.CreatedBranch, session.Branch, StringComparison.Ordinal))
         {
-            System.Diagnostics.Trace.WriteLine($"[worktree] kept the branch '{session.Branch}': this manager did not create it.");
+            ForgeLog.Info("worktree", $"kept the branch '{session.Branch}': this manager did not create it.");
             return false;
         }
 
@@ -566,7 +570,7 @@ public sealed class WorktreeManager
         {
             if (session.BaseCommit is null)
             {
-                System.Diagnostics.Trace.WriteLine($"[worktree] kept the branch '{session.Branch}': its start commit is unknown.");
+                ForgeLog.Info("worktree", $"kept the branch '{session.Branch}': its start commit is unknown.");
                 return false;
             }
 
@@ -578,7 +582,7 @@ public sealed class WorktreeManager
 
             if (!string.Equals(tip, session.BaseCommit, StringComparison.OrdinalIgnoreCase))
             {
-                System.Diagnostics.Trace.WriteLine($"[worktree] kept the branch '{session.Branch}': it moved from {session.BaseCommit} to {tip} after it was created.");
+                ForgeLog.Info("worktree", $"kept the branch '{session.Branch}': it moved from {session.BaseCommit} to {tip} after it was created.");
                 return false;
             }
 
@@ -587,7 +591,7 @@ public sealed class WorktreeManager
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            System.Diagnostics.Trace.WriteLine($"[worktree] could not delete the branch '{session.Branch}': {exception.Message}");
+            ForgeLog.Info("worktree", $"could not delete the branch '{session.Branch}': {exception.Message}");
             return false;
         }
     }

@@ -18,7 +18,7 @@ namespace Forge.Scripting;
 /// name when it needs it, at no cost to every turn's prompt.
 /// </para>
 /// </summary>
-public sealed class ToolsFacade
+public sealed class ToolsFacade : IDisposable
 {
     /// <summary>The script's own tool on the main side; a script can never call it (no recursion).</summary>
     public const string ReservedToolName = "run_code";
@@ -197,9 +197,9 @@ public sealed class ToolsFacade
         }
     }
 
-    public JsonElement Json(string json) => Json<JsonElement>(json);
+    public static JsonElement Json(string json) => Json<JsonElement>(json);
 
-    public T Json<T>(string json)
+    public static T Json<T>(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
         try
@@ -283,4 +283,9 @@ public sealed class ToolsFacade
                 string.Create(CultureInfo.InvariantCulture, $"arguments for '{toolName}' cannot be serialized to JSON: {ex.Message}"));
         }
     }
+
+    /// <summary>Releases the tool-call concurrency slots. The harness owns one facade per run and disposes it once the
+    /// run has settled; a run abandoned to a still-running script is deliberately not disposed, exactly like its token
+    /// source, because that script still calls tools through this facade.</summary>
+    public void Dispose() => slots.Dispose();
 }

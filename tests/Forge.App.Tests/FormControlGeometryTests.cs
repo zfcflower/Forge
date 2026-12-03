@@ -24,12 +24,19 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class FormControlGeometryTests
 {
+    private static readonly string[] ComboChoices = ["a", "b"];
+    private static readonly string[] SingleChoice = ["a"];
+    private static readonly string[] AllTierNames = ["ghost", "outline", "flat", "tinted", "primary", "icon"];
+    private static readonly string[] TallTierNames = ["ghost", "primary"];
+    private static readonly string[] FlatTierNames = ["outline", "flat", "tinted"];
+    private static readonly string[] LabelledTierNames = ["ghost", "outline", "flat", "tinted", "primary"];
+
     [Fact]
     public Task A_field_is_one_geometry_with_forge_fills() => SharedUi.RunAsync(() =>
     {
         var box = new TextBox { Text = "abc", PlaceholderText = "输入…" };
         var multi = new TextBox { AcceptsReturn = true, Classes = { "multiline" } };
-        var combo = new ComboBox { ItemsSource = new[] { "a", "b" }, SelectedIndex = 0 };
+        var combo = new ComboBox { ItemsSource = ComboChoices, SelectedIndex = 0 };
         var spinner = new NumericUpDown { Value = 1 };
         var window = Pane(new StackPanel { Children = { box, multi, combo, spinner } });
 
@@ -127,7 +134,7 @@ public sealed class FormControlGeometryTests
         };
 
         var box = new TextBox { Text = "x" };
-        var combo = new ComboBox { ItemsSource = new[] { "a" }, SelectedIndex = 0 };
+        var combo = new ComboBox { ItemsSource = SingleChoice, SelectedIndex = 0 };
         var number = new NumericUpDown { Value = 1 };
         var inlineBox = new TextBox { Text = "y" };
         var window = Pane(new StackPanel
@@ -188,7 +195,7 @@ public sealed class FormControlGeometryTests
     [Fact]
     public Task A_dropdown_and_a_number_field_share_the_same_frame() => SharedUi.RunAsync(() =>
     {
-        var combo = new ComboBox { ItemsSource = new[] { "a", "b" }, SelectedIndex = 0, Width = 200 };
+        var combo = new ComboBox { ItemsSource = ComboChoices, SelectedIndex = 0, Width = 200 };
         var spinner = new NumericUpDown { Value = 10, Width = 200 };
         var window = Pane(new StackPanel { Children = { combo, spinner } });
 
@@ -235,7 +242,7 @@ public sealed class FormControlGeometryTests
     public Task A_button_has_two_geometries_and_four_palettes() => SharedUi.RunAsync(() =>
     {
         var buttons = new Dictionary<string, Button>();
-        foreach (var name in new[] { "ghost", "outline", "flat", "tinted", "primary", "icon" })
+        foreach (var name in AllTierNames)
         {
             // The icon tier carries a glyph, not a label: its box is the small tier's square (28), level with a text button.
             Control content = name == "icon" ? new Border { Width = 14, Height = 14 } : new TextBlock { Text = "按钮" };
@@ -252,7 +259,7 @@ public sealed class FormControlGeometryTests
 
         var window = Pane(stack);
 
-        foreach (var name in new[] { "ghost", "primary" })
+        foreach (var name in TallTierNames)
         {
             Assert.Equal(32, buttons[name].Bounds.Height);
             Assert.Equal(new Thickness(12, 4), buttons[name].Padding);
@@ -260,7 +267,7 @@ public sealed class FormControlGeometryTests
             Assert.Equal(new CornerRadius(5), buttons[name].CornerRadius);
         }
 
-        foreach (var name in new[] { "outline", "flat", "tinted" })
+        foreach (var name in FlatTierNames)
         {
             Assert.Equal(28, buttons[name].Bounds.Height);
             Assert.Equal(new Thickness(8, 2), buttons[name].Padding);
@@ -284,7 +291,7 @@ public sealed class FormControlGeometryTests
     public Task A_button_state_changes_only_its_fill() => SharedUi.RunAsync(() =>
     {
         var buttons = new Dictionary<string, Button>();
-        foreach (var name in new[] { "ghost", "outline", "flat", "tinted", "primary" })
+        foreach (var name in LabelledTierNames)
         {
             var button = new Button { Content = "按钮" };
             button.Classes.Add(name);
@@ -330,7 +337,7 @@ public sealed class FormControlGeometryTests
     public Task A_disabled_button_keeps_its_own_fill_edge_and_ink() => SharedUi.RunAsync(() =>
     {
         var buttons = new Dictionary<string, Button>();
-        foreach (var name in new[] { "ghost", "outline", "flat", "tinted", "primary" })
+        foreach (var name in LabelledTierNames)
         {
             var button = new Button { Content = "按钮" };
             button.Classes.Add(name);

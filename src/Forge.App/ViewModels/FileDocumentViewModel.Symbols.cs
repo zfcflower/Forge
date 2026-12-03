@@ -17,7 +17,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<IReadOnlyList<DocumentSymbol>?> RequestDocumentSymbolsAsync(CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(0, ct, silent: true).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(0, silent: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }

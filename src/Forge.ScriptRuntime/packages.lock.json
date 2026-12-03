@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "MessagePack": {
+        "type": "Direct",
+        "requested": "[4.0.0-rc.1, )",
+        "resolved": "4.0.0-rc.1",
+        "contentHash": "mc1yKzZ5otdkLVMUcVuZ9Vk4O1zviA0jmO8QJXxVboAZZjKTX9jCM3paKtdZwayZwfU2oIs0rQmaR50Y+bASBA==",
+        "dependencies": {
+          "SerializerFoundation": "1.4.1"
+        }
+      },
+      "SerializerFoundation": {
+        "type": "Transitive",
+        "resolved": "1.4.1",
+        "contentHash": "GNkJvi4x32yGPvhScUw869EuGRhf+roovJeB2kwDPZrSCG3TjZZputaDAHXQGu39IQi8hyg0ensxYS68leFiqA=="
+      },
+      "forge.plugin.sdk": {
+        "type": "Project",
+        "dependencies": {
+          "MessagePack": "[4.0.0-rc.1, )"
+        }
+      }
+    }
+  }
+}

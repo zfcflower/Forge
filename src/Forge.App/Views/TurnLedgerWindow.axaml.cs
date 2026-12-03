@@ -1,10 +1,11 @@
-using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Forge.App.ViewModels;
+
+using Forge.Abstractions.Logging;
 
 namespace Forge.App.Views;
 
@@ -193,7 +194,7 @@ internal sealed partial class TurnLedgerWindow : Window
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"turn ledger window: {exception.Message}");
+            ForgeLog.Warn("turn-ledger", $"the window could not load older entries: {exception.Message}");
         }
     }
 

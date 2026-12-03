@@ -72,7 +72,7 @@ internal sealed class ReviewChangeSetSource(GitCli git)
                 }
 
                 var commit = matches[0];
-                baseRevision = commit.ParentShas.FirstOrDefault();
+                baseRevision = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : null;
                 options = new GitDiffOptions
                 {
                     // A root commit has no parent; the empty tree is what it is reviewed against, and git resolves that object

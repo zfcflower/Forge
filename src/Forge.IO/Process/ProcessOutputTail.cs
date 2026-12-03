@@ -136,6 +136,7 @@ internal sealed class ProcessOutputTail : IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // A listener that threw here is the sink's own defect; the pump and the timer thread must survive it.
         }
     }
 

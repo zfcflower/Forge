@@ -99,6 +99,7 @@ public sealed class McpClient : IAsyncDisposable
             }
             catch (Exception ex) when (ex is McpException or HttpRequestException)
             {
+                // The server stream is optional: a server that rejects it simply has no stream capability, and initialization goes on.
             }
         }
         finally

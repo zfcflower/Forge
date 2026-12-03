@@ -16,6 +16,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class NumberFieldTests
 {
+    private static readonly string[] RefusedTexts = ["abc", "2000000x", "1.2.3", "1e5", "1,000"];
+
     [Fact]
     public Task Text_that_does_not_read_as_a_number_never_enters_the_field() => SharedUi.RunAsync(() =>
     {
@@ -25,7 +27,7 @@ public sealed class NumberFieldTests
             field.Value = 2000000m;
 
             // Letters, an appended letter, a second separator, an exponent and a grouped number are all refused.
-            foreach (var refused in new[] { "abc", "2000000x", "1.2.3", "1e5", "1,000" })
+            foreach (var refused in RefusedTexts)
             {
                 box.Text = refused;
                 Assert.Equal("2000000", box.Text);

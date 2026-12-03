@@ -29,7 +29,7 @@ public sealed class WorkflowEngine
     /// <param name="host">Facade used for every tool call.</param>
     /// <param name="options">Concurrency, timeout and clock.</param>
     /// <param name="ct">Stops scheduling new steps; already running steps receive it as well.</param>
-    public async Task<WorkflowRunResult> RunAsync(
+    public static async Task<WorkflowRunResult> RunAsync(
         WorkflowDefinition definition,
         IHostFacade host,
         RunOptions options,
@@ -116,6 +116,8 @@ public sealed class WorkflowEngine
     }
 
     /// <summary>State of one execution. A run is not reusable.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+        Justification = "Run is not disposable by design: _state is released synchronously when no step is in flight, and by a background continuation once late steps finish (DisposeStateAsync), because a step that outlives the drain timeout still reads it. An IDisposable Run would invite disposing state under a running step's feet.")]
     private sealed class Run(WorkflowPlan plan, IHostFacade host, RunOptions options)
     {
         private readonly WorkflowPlan _plan = plan;
@@ -223,7 +225,7 @@ public sealed class WorkflowEngine
                 drain?.Dispose();
             }
 
-            var result = BuildResult(ct, timeoutCts, inFlight, startedAt, startedTimestamp);
+            var result = BuildResult(timeoutCts, inFlight, startedAt, startedTimestamp, ct);
             if (inFlight.Count == 0)
             {
                 _state.Dispose();
@@ -260,11 +262,11 @@ public sealed class WorkflowEngine
         }
 
         private WorkflowRunResult BuildResult(
-            CancellationToken ct,
             CancellationTokenSource? timeoutCts,
             HashSet<int> inFlight,
             DateTimeOffset startedAt,
-            long startedTimestamp)
+            long startedTimestamp,
+            CancellationToken ct)
         {
             var steps = _plan.Steps;
             var results = new StepResult[steps.Length];

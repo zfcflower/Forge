@@ -915,7 +915,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         }
     }
 
-    public void ActivateTab(TabModel tab)
+    public static void ActivateTab(TabModel tab)
     {
         if (tab is null || tab.IsFloating || tab.Group is not { } group || group.ActiveTab == tab)
         {
@@ -1645,7 +1645,10 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
         for (int target = 0; target < order.Count; target++)
         {
-            TryParseRole(order[target], out RegionRole role);
+            // An entry that does not parse keeps the default role and is ordered like any other, exactly as before
+            // this line was made explicit.
+            var parsed = TryParseRole(order[target], out RegionRole role);
+            _ = parsed;
             int current = IndexOf(role);
             if (current >= 0 && current != target)
             {

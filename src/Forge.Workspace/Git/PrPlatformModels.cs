@@ -206,11 +206,16 @@ public sealed record PrResult<T>(GitRemoteResult Status, T? Value = default, PrF
     public bool Success => Status.Success;
 
     public bool PullRequestNotFound => Reason == PrFailureReason.PullRequestNotFound;
+}
 
-    public static PrResult<T> Ok(T value, string message = "") =>
+/// <summary>The constructors of <see cref="PrResult{T}"/>: a non-generic type carries them so a caller does not have to
+/// name the result's type argument just to call a factory on it.</summary>
+public static class PrResult
+{
+    public static PrResult<T> Ok<T>(T value, string message = "") =>
         new(GitRemoteResult.Ok(message), value);
 
-    public static PrResult<T> Fail(
+    public static PrResult<T> Fail<T>(
         GitRemoteFailureKind kind,
         string message,
         string standardError = "",
@@ -218,6 +223,6 @@ public sealed record PrResult<T>(GitRemoteResult Status, T? Value = default, PrF
         new(new GitRemoteResult(kind, message, standardError), default, reason);
 
     /// <summary>The platform cannot do <paramref name="what"/> at all; the wording is Forge's, the same on every platform.</summary>
-    public static PrResult<T> NotSupported(string what) =>
-        Fail(GitRemoteFailureKind.Other, $"The hosting platform of this project cannot {what}.", reason: PrFailureReason.NotSupported);
+    public static PrResult<T> NotSupported<T>(string what) =>
+        Fail<T>(GitRemoteFailureKind.Other, $"The hosting platform of this project cannot {what}.", reason: PrFailureReason.NotSupported);
 }

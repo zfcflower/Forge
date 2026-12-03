@@ -1,4 +1,6 @@
 using System.Globalization;
+using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.Ipc;
 
 namespace Forge.ScriptExecutor;
@@ -7,9 +9,12 @@ namespace Forge.ScriptExecutor;
 /// pipe. It accepts nothing else, so a stray argument can never widen what a spawned executor does.</summary>
 internal sealed record ExecutorOptions
 {
-    public const string Usage = "usage: forge-script-executor --pipe <name>";
+    public const string Usage = "usage: forge-script-executor --pipe <name> [--data <dir>]";
 
     public string PipeName { get; init; } = "";
+
+    /// <summary>The host state directory, which is where this process writes its log file. The host always passes it.</summary>
+    public string? DataDirectory { get; init; }
 
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -19,6 +24,7 @@ internal sealed record ExecutorOptions
         options = new ExecutorOptions();
         error = "";
         var pipeName = "";
+        string? dataDirectory = null;
 
         for (var index = 0; index < args.Count; index++)
         {
@@ -41,6 +47,18 @@ internal sealed record ExecutorOptions
                 continue;
             }
 
+            if (string.Equals(argument, "--data", StringComparison.Ordinal) && index + 1 < args.Count)
+            {
+                dataDirectory = args[++index];
+                continue;
+            }
+
+            if (argument.StartsWith("--data=", StringComparison.Ordinal))
+            {
+                dataDirectory = argument["--data=".Length..];
+                continue;
+            }
+
             error = string.Create(CultureInfo.InvariantCulture, $"Unrecognized argument '{argument}'. {Usage}");
             return false;
         }
@@ -53,7 +71,7 @@ internal sealed record ExecutorOptions
 
         try
         {
-            options = new ExecutorOptions { PipeName = IpcPipe.ValidatePipeName(pipeName) };
+            options = new ExecutorOptions { PipeName = IpcPipe.ValidatePipeName(pipeName), DataDirectory = dataDirectory };
         }
         catch (ArgumentException ex)
         {
@@ -82,6 +100,11 @@ public static class Program
             await Console.Error.WriteLineAsync(error).ConfigureAwait(false);
             return UsageError;
         }
+
+        // One file per executor process would be noise; this is the same shared sink as everywhere else, in the host's
+        // directory, so a failing run leaves a line even though the process is thrown away afterwards.
+        using var logging = ForgeLogStart.Start("executor", HostDataDirectory.Resolve(options.DataDirectory));
+        ForgeLogStart.CaptureCrashes(logging);
 
         try
         {

@@ -116,6 +116,7 @@ public sealed class ToolPermissionTests : IDisposable
 
     private static ToolCall Call(ITool tool, string arguments) => new("call", tool.Definition.Name, arguments);
 
+    // forge-core/R2
     [Theory]
     [InlineData(ToolSideEffect.ReadOnly, ToolCallScope.OutsideWorkspace, ToolPermissionMode.Workspace, ApprovalMode.Allow)]
     [InlineData(ToolSideEffect.Write, ToolCallScope.InsideWorkspace, ToolPermissionMode.Workspace, ApprovalMode.Allow)]
@@ -135,6 +136,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(expected, policy.Evaluate(request));
     }
 
+    // forge-core/R2
     [Fact]
     public void An_explicit_rule_beats_the_mode_and_the_boundary()
     {
@@ -212,6 +214,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(ToolCallScope.OutsideWorkspace, ToolScopes.Of(tool, Call("""{"src":"../x","dst":"out"}"""), workspace));
     }
 
+    // forge-io/R3
     [Fact]
     public async Task A_write_outside_the_workspace_runs_only_for_an_allowed_call()
     {
@@ -309,6 +312,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(outside ? 1 : 0, handler.Requests.Count);
     }
 
+    // forge-io/R3
     [Fact]
     public async Task The_read_tools_reach_outside_the_workspace_and_report_absolute_paths()
     {
@@ -647,6 +651,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(workspace, "~")));
     }
 
+    // forge-io/R7
     [Fact]
     public async Task An_allowed_outside_call_still_cannot_delete_a_version_control_directory()
     {

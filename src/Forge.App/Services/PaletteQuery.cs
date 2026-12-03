@@ -43,16 +43,6 @@ internal static class PaletteQuery
         return source is null ? (null, raw) : (source, raw[1..]);
     }
 
-    /// <summary>The prefix that switches to <paramref name="source"/>; '\0' for a source without one (files is the default).</summary>
-    public static char PrefixOf(PaletteSource source) => source switch
-    {
-        PaletteSource.Commands => CommandsPrefix,
-        PaletteSource.Content => ContentPrefix,
-        PaletteSource.Sessions => SessionsPrefix,
-        PaletteSource.Symbols => SymbolsPrefix,
-        _ => '\0',
-    };
-
     /// <summary>
     /// The rank of <paramref name="text"/> against <paramref name="query"/>: 0 exact, 1 prefix, 2 segment start, 3
     /// substring, 4 subsequence, -1 no match. An empty query matches everything with rank 0.

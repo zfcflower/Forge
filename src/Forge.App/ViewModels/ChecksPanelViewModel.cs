@@ -329,10 +329,10 @@ internal sealed class ChecksPanelViewModel : ObservableObject, IDisposable
         watchSource = source;
         var generation = ++watchGeneration;
         IsReading = true;
-        return WatchAsync(source.Token, generation);
+        return WatchAsync(generation, source.Token);
     }
 
-    private async Task WatchAsync(CancellationToken ct, int generation)
+    private async Task WatchAsync(int generation, CancellationToken ct)
     {
         try
         {

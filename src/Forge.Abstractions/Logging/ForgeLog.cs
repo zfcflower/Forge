@@ -1,0 +1,157 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Forge.Abstractions.Logging;
+
+/// <summary>
+/// The one logging implementation the whole product shares: every process installs a sink once (<see cref="Start"/>),
+/// every library writes through <see cref="Create"/>-derived loggers or the plain <see cref="Info"/>/<see cref="Warn"/>/
+/// <see cref="Error"/> helpers, and <see cref="Report"/> is the escape hatch for a failure caught inside a <c>catch</c>.
+/// <para>The factory defaults to <see cref="NullLoggerFactory"/> so a test host or a tool writes nothing until someone
+/// installs a sink; a logger obtained before that still reaches the right sink afterwards, because it resolves the
+/// factory at call time. Nothing here throws: a logging failure must never change the caller's outcome.</para>
+/// </summary>
+public static class ForgeLog
+{
+    private static readonly Lock Gate = new();
+    private static ILoggerFactory current = NullLoggerFactory.Instance;
+
+    /// <summary>The factory installed right now; tests capture lines by installing their own through <see cref="Use"/>.</summary>
+    public static ILoggerFactory Current => Volatile.Read(ref current);
+
+    /// <summary>A logger for <paramref name="category"/> that follows whichever factory is installed at call time.</summary>
+    public static ILogger Create(string category)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(category);
+        return new ForwardingLogger(category);
+    }
+
+    public static void Info(string area, string message) => Write(LogLevel.Information, area, message, null);
+
+    public static void Warn(string area, string message) => Write(LogLevel.Warning, area, message, null);
+
+    public static void Error(string area, string message, Exception? error = null) => Write(LogLevel.Error, area, message, error);
+
+    /// <summary>For a failure that ends the process — an unhandled exception — so the level alone says how bad it is.</summary>
+    public static void Critical(string area, string message, Exception? error = null) => Write(LogLevel.Critical, area, message, error);
+
+    /// <summary>
+    /// Reports <paramref name="error"/> under <paramref name="area"/> — a stable, greppable operation id such as
+    /// <c>mcp.start</c>, never a formatted sentence. Nothing here is validated by throwing: a blank area becomes
+    /// <c>diagnostics.invalid</c>, because the call site is inside a <c>catch</c> and has no way to recover from a guard
+    /// that fired there.
+    /// </summary>
+    public static void Report(string area, Exception error)
+        => Write(LogLevel.Error, string.IsNullOrWhiteSpace(area) ? InvalidArea : area, area, error);
+
+    /// <summary>
+    /// Installs <paramref name="factory"/> until the returned scope is disposed, then restores the previous one. The
+    /// caller keeps ownership of the factory and disposes it after the scope.
+    /// </summary>
+    public static IDisposable Use(ILoggerFactory factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        ILoggerFactory previous;
+        lock (Gate)
+        {
+            previous = current;
+            Volatile.Write(ref current, factory);
+        }
+
+        return new Restore(factory, previous);
+    }
+
+    /// <summary>The category a blank area collapses to; named here because the contract names it.</summary>
+    public const string InvalidArea = "diagnostics.invalid";
+
+    private static void Write(LogLevel level, string area, string message, Exception? error)
+    {
+        var category = string.IsNullOrWhiteSpace(area) ? InvalidArea : area;
+        try
+        {
+            var logger = Current.CreateLogger(category);
+            if (!logger.IsEnabled(level))
+            {
+                return;
+            }
+
+            logger.Log(level, default, message, error, static (text, _) => text);
+        }
+        catch (Exception)
+        {
+            // A disposed factory, a broken sink, a formatter that threw: none of it may turn into an exception on a
+            // caller that was already reporting a failure.
+        }
+    }
+
+    private sealed class Restore(ILoggerFactory installed, ILoggerFactory previous) : IDisposable
+    {
+        private int disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return;
+            }
+
+            lock (Gate)
+            {
+                // Only undo our own installation; a nested scope that already replaced it restores in its own order.
+                if (ReferenceEquals(Current, installed))
+                {
+                    Volatile.Write(ref current, previous);
+                }
+            }
+        }
+    }
+
+    private sealed class ForwardingLogger(string category) : ILogger
+    {
+        private Binding? binding;
+
+        private ILogger Inner()
+        {
+            var factory = Current;
+            var cached = Volatile.Read(ref binding);
+            if (cached is not null && ReferenceEquals(cached.Factory, factory))
+            {
+                return cached.Logger;
+            }
+
+            ILogger logger;
+            try
+            {
+                logger = factory.CreateLogger(category);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The factory was disposed at shutdown between reading Current and creating the logger.
+                return NullLogger.Instance;
+            }
+
+            var created = new Binding(factory, logger);
+            Volatile.Write(ref binding, created);
+            return created.Logger;
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => Inner().BeginScope(state);
+
+        public bool IsEnabled(LogLevel logLevel) => Inner().IsEnabled(logLevel);
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            try
+            {
+                Inner().Log(logLevel, eventId, state, exception, formatter);
+            }
+            catch (ObjectDisposedException)
+            {
+                // A factory disposed at shutdown while a background task still logs: drop the line.
+            }
+        }
+
+        private sealed record Binding(ILoggerFactory Factory, ILogger Logger);
+    }
+}

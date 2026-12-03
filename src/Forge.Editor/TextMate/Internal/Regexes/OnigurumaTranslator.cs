@@ -928,7 +928,7 @@ internal static partial class OnigurumaTranslator
             "Cn" or "Unassigned" => "Cn",
             "Co" or "Private_Use" => "Co",
             "Cs" or "Surrogate" => "Cs",
-            var block when block.StartsWith("Is", StringComparison.Ordinal) => "Is" + block.Substring(2),
+            var block when block.StartsWith("Is", StringComparison.Ordinal) => string.Concat("Is", block.AsSpan(2)),
             _ => string.Empty,
         };
 

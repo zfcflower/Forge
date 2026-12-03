@@ -24,8 +24,8 @@ public sealed class ReviewDispatcher
         long commentId,
         IReadOnlyList<FileDiff>? diff = null,
         int contextLines = 2,
-        CancellationToken ct = default,
-        Func<ReviewComment, string?>? liveQuote = null)
+        Func<ReviewComment, string?>? liveQuote = null,
+        CancellationToken ct = default)
     {
         var comment = await store.GetAsync(commentId, ct).ConfigureAwait(false);
         if (comment is null)
@@ -42,7 +42,7 @@ public sealed class ReviewDispatcher
         int contextLines = 2,
         CancellationToken ct = default)
     {
-        var dispatch = await BuildSingleAsync(commentId, diff, contextLines, ct).ConfigureAwait(false);
+        var dispatch = await BuildSingleAsync(commentId, diff, contextLines, ct: ct).ConfigureAwait(false);
         if (dispatch is null)
         {
             return null;
@@ -125,7 +125,7 @@ public sealed class ReviewDispatcher
         Func<ReviewComment, string?>? liveQuote = null)
     {
         var builder = new StringBuilder();
-        builder.Append("## ").Append(heading).Append("\n");
+        builder.Append("## ").Append(heading).Append('\n');
         for (var index = 0; index < comments.Count; index++)
         {
             var comment = comments[index];

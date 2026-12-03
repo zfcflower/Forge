@@ -98,7 +98,9 @@ public static class SessionReplies
 
     /// <summary>
     /// Builds the receipt the initiator's transcript gets once the target's turn ended — completed, failed or stopped alike.
-    /// Header, change line, then the report. Pass the <em>full</em> report: this method applies the caps, and a report that
+    /// Header, change line, then the report. The header names the sender, the dispatch number the initiator's own
+    /// <c>message_session</c> answer carried, and (<c>回你投递的:</c>) the first line of the message it sent: delivery is
+    /// asynchronous, so that is what ties this receipt to the one message it answers. Pass the <em>full</em> report: this method applies the caps, and a report that
     /// does not fit <b>requires</b> an <paramref name="artifactId"/> (throwing otherwise) so the part that was cut is never lost
     /// without a way to read it back. With an id the pointer is always appended, whether or not the cut lost anything.
     /// </summary>
@@ -119,7 +121,7 @@ public static class SessionReplies
         text.Append(Marker).Append(" #").Append(Label(dispatchId, 24))
             .Append(" · 来自 ").Append(Label(fromSession))
             .Append(" · 状态:").Append(StatusText(status, reason))
-            .Append(" · 任务:").Append(Label(taskLabel, 40))
+            .Append(" · 回你投递的:").Append(Label(taskLabel, 40))
             .Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);

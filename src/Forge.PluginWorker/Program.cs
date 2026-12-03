@@ -1,3 +1,6 @@
+using Forge.Abstractions;
+using Forge.Abstractions.Logging;
+
 namespace Forge.PluginWorker;
 
 /// <summary>Entry point of the JIT-side worker executable.</summary>
@@ -14,6 +17,10 @@ public static class Program
             return UsageError;
         }
 
+        // The worker logs into the host's state directory: one incident is four files side by side, named by role.
+        using var logging = ForgeLogStart.Start("worker", HostDataDirectory.Resolve(options.DataDirectory));
+        ForgeLogStart.CaptureCrashes(logging);
+
         try
         {
             return await new WorkerServer(options).RunAsync(CancellationToken.None).ConfigureAwait(false);
@@ -22,6 +29,7 @@ public static class Program
         {
             await Console.Error.WriteLineAsync(
                 $"forge-plugin-worker: {ex.GetType().Name}: {ex.Message}").ConfigureAwait(false);
+            ForgeLog.Error("worker.run", "the worker stopped on an unhandled exception", ex);
             return FatalError;
         }
     }

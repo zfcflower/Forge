@@ -180,7 +180,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
             string? Quote(ReviewComment comment) => quotes.TryGetValue(comment.Id, out var draft) ? draft.Quote : null;
             var dispatcher = new ReviewDispatcher(svc.Store);
             var dispatch = single
-                ? await dispatcher.BuildSingleAsync(targets[0].Id, null, 2, CancellationToken.None, Quote).ConfigureAwait(true)
+                ? await dispatcher.BuildSingleAsync(targets[0].Id, null, 2, Quote, CancellationToken.None).ConfigureAwait(true)
                 : await dispatcher.BuildFileAsync(scope.WorkspacePath, scope.SessionId, path, Quote).ConfigureAwait(true);
             if (dispatch is null)
             {

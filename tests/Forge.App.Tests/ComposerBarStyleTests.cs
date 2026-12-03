@@ -30,6 +30,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ComposerBarStyleTests : IDisposable
 {
+    private static readonly string[] ComposerButtonIds = ["composer-attach-images", "composer-history", "composer-model", "composer-orchestration"];
+
     private readonly string directory = TempDirectories.Create("forge-composer-bar-");
     private readonly HttpClient http = new();
 
@@ -51,7 +53,7 @@ public sealed class ComposerBarStyleTests : IDisposable
         var strip = view.GetVisualDescendants().OfType<Border>()
             .Single(border => border.Classes.Contains("instrument-strip"));
         var band = Assert.IsAssignableFrom<ISolidColorBrush>(strip.Background);
-        foreach (var id in new[] { "composer-attach-images", "composer-history", "composer-model", "composer-orchestration" })
+        foreach (var id in ComposerButtonIds)
         {
             var button = Button(view, id);
             Assert.Equal(band.Color, Assert.IsAssignableFrom<ISolidColorBrush>(button.Background).Color);
@@ -359,7 +361,7 @@ public sealed class ComposerBarStyleTests : IDisposable
         window.Close();
     });
 
-    private (Window Window, SessionView View) Show(SessionWorkspaceViewModel session)
+    private static (Window Window, SessionView View) Show(SessionWorkspaceViewModel session)
     {
         var view = new SessionView { DataContext = session };
         var window = new Window { Width = 900, Height = 640, Content = view };

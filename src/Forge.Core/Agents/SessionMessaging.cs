@@ -1,9 +1,10 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Storage;
+
+using Forge.Abstractions.Logging;
 
 namespace Forge.Core.Agents;
 
@@ -157,9 +158,12 @@ public interface ISessionMessageEndpoint
 
     /// <summary>
     /// Runs one turn of <paramref name="request"/>'s session through the app's live view of it - its transcript, its stop
-    /// button and its own checkpoint numbering - waiting until that session is free instead of refusing. Null means the app
+    /// button and its own checkpoint numbering - waiting until that session is free instead of refusing, however long it
+    /// stays busy: the wait is woken by the session's own idle signal (every busy source raises it), never by a timer, and it
+    /// never expires - the queue ceiling refused at send time, so only the delivery's stop token ends it. Null means the app
     /// has no live view of that session: for a root Core then has nowhere to run the turn (the root's turns are the app's
     /// alone), and for a user-driven session Core drives it itself with <see cref="AgentHost.RunUserChildTurnAsync"/>.
+    /// Whatever this returns - an outcome, or null for no view - the caller still owes the initiator a receipt.
     /// </summary>
     Task<SessionTurnOutcome?> RunSessionTurnAsync(SessionTurnRequest request, CancellationToken ct);
 
@@ -229,6 +233,8 @@ public readonly record struct SessionTurnChanges(int Files, long Added, long Rem
 /// <see cref="ISessionMessageEndpoint"/>'s for a root (the app starts those) and <see cref="AgentHost.RunUserChildTurnAsync"/>'s
 /// for a user-driven session (Core runs those on the same host, with the app's checkpoint numbering).</para>
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "SessionMessenger lives exactly as long as its AgentHost, which has no disposal lifetime to hand it to; stopGate is a token source without a timer (its previous instance is cancelled, not disposed, on replacement in CancelPending), so no kernel resource is held. A Dispose method would have no caller and would suggest a shutdown path that does not exist.")]
 public sealed class SessionMessenger
 {
     private const int TaskLabelLimit = 80;
@@ -236,17 +242,8 @@ public sealed class SessionMessenger
     /// <summary>Why a delivery ended when this root's sessions were stopped before its turn started.</summary>
     private const string StoppedReason = "会话已停止";
 
-    /// <summary>
-    /// Why a delivery ended when its target never went idle inside <see cref="IdleWaitLimit"/>. The wire text of the receipt, so
-    /// it stays fixed: the app's own wait for a target's tab ends with the same words (it holds the turn the mailbox waits for).
-    /// </summary>
-    public const string BusyTooLongReason = "目标长时间忙";
-
-    /// <summary>
-    /// How long a delivery waits for its target to go idle: far past any one turn, so only a stuck target reaches it. The app's
-    /// wait for a busy tab follows the same limit - the two waits are the same wait seen from either side of the seam.
-    /// </summary>
-    public static readonly TimeSpan IdleWaitLimit = TimeSpan.FromMinutes(30);
+    /// <summary>Why a delivery ended when its sender's row could not be read: a store failure, never a sender that left.</summary>
+    private const string UnreadableInitiatorReason = "发起会话无法读取";
 
     /// <summary>
     /// How many deliveries one target may have waiting. Each waiting delivery is a whole turn of that session - its own model
@@ -331,8 +328,8 @@ public sealed class SessionMessenger
     /// Stops every delivery this root's mailboxes still owe (forge-core "授权通信": the root's stop takes the sessions under it
     /// and the messages already handed to them together): the queued deliveries are dropped and the one a mailbox is running
     /// right now ends with it, each one answered by a <see cref="SessionReplyStatus.Stopped"/> receipt, and the turns in flight
-    /// get a stop token, so a mailbox whose target is busy returns to the next delivery instead of waiting out
-    /// <see cref="IdleWaitLimit"/>. A delivery whose turn already ended is left alone: <see cref="DeliverAsync"/> recorded its
+    /// get a stop token, so a mailbox whose target is busy returns to the next delivery instead of holding a wait the stop
+    /// has already answered. A delivery whose turn already ended is left alone: <see cref="DeliverAsync"/> recorded its
     /// outcome and is only assembling its receipt, which the stop must not replace. Thread-safe, and it may be called from the
     /// UI thread: it takes <see cref="gate"/> for a moment and never calls the seam while holding it.
     /// </summary>
@@ -722,6 +719,25 @@ public sealed class SessionMessenger
     /// </summary>
     private async Task DeliverAsync(PendingDelivery delivery, CancellationToken stop)
     {
+        switch (await InitiatorStateAsync(delivery).ConfigureAwait(false))
+        {
+            case InitiatorState.Gone:
+                // The sender left Active while this delivery sat in the queue (its tab closed, it was archived): a turn whose
+                // only reader is gone must not run, and a receipt nobody can read any more must not be written. Dropped exactly
+                // here, at the moment its turn came up - never eagerly, so the queue ahead of it kept its order and the dequeue
+                // itself released the slot. Still logged: an intended silence has to be findable.
+                ForgeLog.Warn("message-session", $"message_session: delivery dropped, initiator '{delivery.InitiatorSessionId}' is no longer active");
+                return;
+
+            case InitiatorState.Unreadable:
+                // The store failed, the sender did not leave: skip the turn (nothing proves a reader) but keep the promise
+                // that every delivery ends in a receipt unless its sender is gone.
+                var unreadable = new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, UnreadableInitiatorReason, 0);
+                MarkEnded(delivery, unreadable);
+                await AnswerAsync(delivery, Receipt(delivery, unreadable, null)).ConfigureAwait(false);
+                return;
+        }
+
         var outcome = await RunTurnAsync(delivery, stop).ConfigureAwait(false);
         MarkEnded(delivery, outcome);
         SessionTurnChanges? changes = null;
@@ -733,7 +749,7 @@ public sealed class SessionMessenger
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                Trace.TraceWarning($"message_session: change line of turn {outcome.Turn} not read: {exception.Message}");
+                ForgeLog.Warn("message-session", $"message_session: change line of turn {outcome.Turn} not read: {exception.Message}");
             }
         }
 
@@ -788,8 +804,8 @@ public sealed class SessionMessenger
 
         if (!await WaitUntilIdleAsync(child, stop).ConfigureAwait(false))
         {
-            var ended = stop.IsCancellationRequested ? StoppedReason : BusyTooLongReason;
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, ended, 0);
+            // False only for the root's stop: the wait itself never gives up - the queue ceiling refused at send time instead.
+            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, StoppedReason, 0);
         }
 
         if (await RefuseInactiveAsync(child).ConfigureAwait(false) is { } refused)
@@ -804,7 +820,7 @@ public sealed class SessionMessenger
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"message_session: checkpoint of '{child.SessionId}' not opened: {exception.Message}");
+            ForgeLog.Warn("message-session", $"message_session: checkpoint of '{child.SessionId}' not opened: {exception.Message}");
         }
 
         // The delivery's turn number is the one the app allocated (its checkpoint and metrics row are keyed by it); the
@@ -837,7 +853,7 @@ public sealed class SessionMessenger
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             finished ??= null;
-            Trace.TraceWarning($"message_session: the turn of '{child.SessionId}' failed: {exception.Message}");
+            ForgeLog.Warn("message-session", $"message_session: the turn of '{child.SessionId}' failed: {exception.Message}");
             if (turn > 0)
             {
                 await EndTurnAsync(seam, child, turn, SessionReplyStatus.Failed, exception.Message).ConfigureAwait(false);
@@ -891,7 +907,7 @@ public sealed class SessionMessenger
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"message_session: checkpoint {turn} of '{child.SessionId}' not closed: {exception.Message}");
+            ForgeLog.Warn("message-session", $"message_session: checkpoint {turn} of '{child.SessionId}' not closed: {exception.Message}");
         }
     }
 
@@ -924,26 +940,66 @@ public sealed class SessionMessenger
     }
 
     /// <summary>
-    /// Waits until the instance holds no run: a session the user is driving keeps its turn, and the delivery starts right
-    /// after it instead of failing ("目标忙则排队"). Bounded by <see cref="IdleWaitLimit"/> and by the root's stop, because a
-    /// mailbox that never gets there would leave the initiator without the receipt the state line owes it.
-    /// <para>The wait is woken by the end of that run (<see cref="AgentInstance.Idle"/>), not by a timer: looking again every pause
-    /// spent the whole <see cref="IdleWaitLimit"/> in wake-ups that learned nothing.</para>
+    /// Reads the sender's row again at the moment the delivery's turn comes up: the mailbox may have held the message for as
+    /// long as the target needed, and the session that asked for it may have closed or been archived meanwhile. Such a
+    /// delivery is dropped without a turn and without a receipt (forge-core "授权通信"): the asker is gone, so there is no
+    /// reader left for either — and the drop is logged, because an intentional silence is still something an operator has
+    /// to be able to see. A store that cannot answer is **not** a sender that left: that delivery keeps its receipt, so a
+    /// transient read failure can never make a message disappear. The sender's grants are left alone: the app clears a
+    /// root's pairs when it sees the root leave Active, and a refused send clears them again on the way in.
     /// </summary>
-    /// <returns>Whether the target went idle; false when the limit ran out or the root was stopped.</returns>
+    private async Task<InitiatorState> InitiatorStateAsync(PendingDelivery delivery)
+    {
+        if (store is null)
+        {
+            // Nothing to read the sender's state from: that is not a reason to drop the delivery.
+            return InitiatorState.Active;
+        }
+
+        try
+        {
+            var initiator = await store.GetSessionAsync(delivery.InitiatorSessionId, CancellationToken.None).ConfigureAwait(false);
+            return initiator is { Status: SessionStatus.Active } ? InitiatorState.Active : InitiatorState.Gone;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ForgeLog.Warn("message-session", $"message_session: the initiator '{delivery.InitiatorSessionId}' could not be read: {exception.Message}");
+            return InitiatorState.Unreadable;
+        }
+    }
+
+    /// <summary>Where the sender of a queued delivery stands when its turn comes up.</summary>
+    private enum InitiatorState
+    {
+        /// <summary>Still <see cref="SessionStatus.Active"/>: the turn runs and the receipt is owed.</summary>
+        Active,
+
+        /// <summary>Gone (archived, closed, removed): no turn, no receipt, one log line.</summary>
+        Gone,
+
+        /// <summary>The store could not answer. Not gone: the turn is skipped but the failure receipt is still written.</summary>
+        Unreadable,
+    }
+
+    /// <summary>
+    /// Waits until the instance holds no run: a session the user is driving keeps its turn, and the delivery starts right
+    /// after it instead of failing ("目标忙则排队"). Bounded only by the root's stop: a target that stays busy for as long
+    /// as it needs is a target this delivery simply waits behind - the queue ceiling (<see cref="MaxQueuedDeliveries"/>) is the
+    /// one bound and it refused at send time. The wait is woken by the end of that run (<see cref="AgentInstance.Idle"/>),
+    /// never by a timer.
+    /// </summary>
+    /// <returns>Whether the target went idle; false when the root was stopped while the delivery waited.</returns>
     private static async Task<bool> WaitUntilIdleAsync(AgentInstance child, CancellationToken stop)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        limit.CancelAfter(IdleWaitLimit);
         // The gate the instance holds, not the run control attached a moment later: a run between the two would be missed and
         // the delivery would drive a second one over it.
         while (child.IsAcquired)
         {
             try
             {
-                await child.Idle.WaitAsync(limit.Token).ConfigureAwait(false);
+                await child.Idle.WaitAsync(stop).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
                 return false;
             }
@@ -1020,7 +1076,7 @@ public sealed class SessionMessenger
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"the receipt for '{sessionId}' was not taken by the app: {exception.Message}");
+            ForgeLog.Warn("message-session", $"the receipt for '{sessionId}' was not taken by the app: {exception.Message}");
             return false;
         }
     }
@@ -1089,7 +1145,7 @@ public sealed class SessionMessenger
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"background sub-agent report could not be stored: {exception.Message}");
+            ForgeLog.Warn("message-session", $"background sub-agent report could not be stored: {exception.Message}");
             return null;
         }
     }
@@ -1114,7 +1170,7 @@ public sealed class SessionMessenger
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"message_session: the report of #{delivery.DispatchId} was not stored: {exception.Message}");
+            ForgeLog.Warn("message-session", $"message_session: the report of #{delivery.DispatchId} was not stored: {exception.Message}");
             return null;
         }
     }
@@ -1156,7 +1212,7 @@ public sealed class SessionMessenger
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"message_session: receipt of #{delivery.DispatchId} kept nowhere: {exception.Message}");
+            ForgeLog.Warn("message-session", $"message_session: receipt of #{delivery.DispatchId} kept nowhere: {exception.Message}");
         }
     }
 
@@ -1196,7 +1252,7 @@ public sealed class SessionMessenger
 /// it costs a constant number of prefix bytes and its answer depends on the user's grants, not on the array's shape - and it
 /// never runs the target inline: it enqueues, says "已投递"/"已排队" and the reply arrives as a receipt.
 /// </summary>
-public sealed class MessageSessionTool : ITool
+public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
 {
     public const string Name = SessionReplies.ToolName;
 
@@ -1206,7 +1262,14 @@ public sealed class MessageSessionTool : ITool
         + "returns as soon as the message is queued and never carries the answer. The target runs one turn with the message as its next user "
         + "message and then writes a receipt back to you (status, the files it changed and its full report), which you see at your next tool "
         + "batch or that lands in the transcript while you are idle. Only the sessions the user picked in the composer's @ picker may be "
-        + "addressed; a name without such an authorization is an error.";
+        + "addressed; a name without such an authorization is an error. Call it once per message: a second call with the same "
+        + "target and the same words in the same turn is answered from the first one and is not delivered again. "
+        + "When the user's own message names a session with @ - that token is how the picker writes a pick - deliver it before you "
+        + "answer: call this tool with that session's name as target and the user's words as message, verbatim except that the "
+        + "@name token naming the target is dropped. Do not paraphrase, summarise, shorten or add to their words. The answer "
+        + "carries the dispatch number and the receipt that follows opens with the same number. Then say one short line with that "
+        + "number and status and stop: the target session answers, not you. You may also call this tool on your own initiative "
+        + "for a session the user has picked before - the grant lasts until that session ends.";
 
     private readonly SessionMessenger messenger;
 

@@ -67,6 +67,7 @@ public static partial class ClaudeCliProbe
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                // A candidate that cannot even be looked at (permissions) is not the probe executable.
             }
         }
 
@@ -226,6 +227,7 @@ public static partial class ClaudeCliProbe
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
+            // The refusal reply is a courtesy so the CLI stops waiting; the probe kills it either way.
         }
 
         return build is null && betas is null ? null : new CliWireFacts(build, betas);
@@ -308,6 +310,7 @@ public static partial class ClaudeCliProbe
         }
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception or AggregateException)
         {
+            // Killing a probe that already exited, or that the OS refuses to let us signal, reaches the same outcome.
         }
     }
 

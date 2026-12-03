@@ -42,7 +42,7 @@ internal sealed class ProviderStore
     /// The options an empty or unreadable catalogue still carries: the model catalog layer when there is one, and the wire
     /// claim's default — an absent <c>claudeWire</c> section means "claim", so a missing file must not read as "off".
     /// </summary>
-    private ProviderCatalogOptions EmptyOptions(ModelCatalogStore? modelCatalog) =>
+    private static ProviderCatalogOptions EmptyOptions(ModelCatalogStore? modelCatalog) =>
         new(ModelCatalog: modelCatalog, Wire: ClaudeWireSettings.Resolve(null));
 
     /// <summary>

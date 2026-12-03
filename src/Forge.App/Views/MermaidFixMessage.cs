@@ -21,6 +21,9 @@ internal static class MermaidFixMessage
     private const string Request =
         "This Mermaid diagram failed to render locally; please fix it.\n\nError: {0}\n\nSource:\n{2}mermaid\n{1}\n{2}\n\nReply with the corrected, complete Mermaid code block only.";
 
+    /// <summary><see cref="Request"/> parsed once; every failure message formats through this instance.</summary>
+    private static readonly System.Text.CompositeFormat RequestFormat = System.Text.CompositeFormat.Parse(Request);
+
     /// <summary>Appended when the source had to be cut to fit the message. Fixed English - model-directed text.</summary>
     private const string Truncated = "… (the source was truncated)";
 
@@ -36,7 +39,7 @@ internal static class MermaidFixMessage
         var text = source.Length > MaxSourceCharacters
             ? source[..MaxSourceCharacters] + "\n" + Truncated
             : source;
-        return string.Format(CultureInfo.InvariantCulture, Request, error, text, Fence(text));
+        return string.Format(CultureInfo.InvariantCulture, RequestFormat, error, text, Fence(text));
     }
 
     /// <summary>The fence to wrap <paramref name="source"/> in: three backticks, or one more than its longest run.</summary>
