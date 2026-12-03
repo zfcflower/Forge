@@ -106,7 +106,7 @@ internal static partial class TranscriptScenarios
                     probe.Follower.StopFollowing();
                     var steps = new List<(double Ms, int Built, string Types, int Gcs)>();
                     var built = new List<string>();
-                    probe.List.ContainerPrepared += (_, e) => built.Add(probe.Transcript.FlatRows()[e.Index].GetType().Name.Replace("ViewModel", ""));
+                    probe.List.ContainerPrepared += (_, e) => built.Add(string.Join('+', ((TranscriptSegmentViewModel)probe.List.Items[e.Index]!).Rows.Select(row => row.GetType().Name.Replace("ViewModel", ""))));
                     var transcript = probe.Transcript;
                     switch (name)
                     {

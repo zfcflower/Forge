@@ -70,7 +70,7 @@
 
     <views:TranscriptListBox x:Name="Transcript"
              Grid.Row="1"
-             ItemsSource="{Binding Transcript.Rounds}"
+             ItemsSource="{Binding Transcript.Segments}"
              Padding="{DynamicResource ChatTranscriptPadding}"
              SelectionMode="Single"
              AutoScrollToSelectedItem="False"

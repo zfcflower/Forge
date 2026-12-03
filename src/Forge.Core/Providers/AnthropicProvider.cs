@@ -177,7 +177,7 @@ public sealed class AnthropicProvider : HttpChatProvider
         }
     }
 
-    protected override byte[] BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
+    private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
     {
         var budget = OutputCeiling.ThinkingBudget(request.Model.Thinking);
         var maxTokens = OutputCeiling.Wire(request.Model);

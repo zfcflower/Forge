@@ -164,10 +164,10 @@ internal sealed class TranscriptStackPanel : VirtualizingStackPanel
     }
 
     /// <summary>
-    /// What an unrealized item is worth. An item is a round, and a round is priced by its rows: every row already laid out
-    /// contributes its measured height, and a row nobody has seen yet the average of the rows of its type. That is the same
-    /// knowledge the flat row table had (one height per row), only summed over the round's own rows instead of averaged over
-    /// whatever happens to be on screen — so the thumb's place and length stay where the rows put them.
+    /// What an unrealized item is worth. An item is a segment of a round, and a segment is priced by its rows: every row
+    /// already laid out contributes its measured height, and a row nobody has seen yet the average of the rows of its type.
+    /// That is the same knowledge the flat row table had (one height per row), only summed over the segment's own rows instead
+    /// of averaged over whatever happens to be on screen — so the thumb's place and length stay where the rows put them.
     /// </summary>
     private double KnownHeight(object? item, double fallback)
     {
@@ -176,10 +176,10 @@ internal sealed class TranscriptStackPanel : VirtualizingStackPanel
             return fallback;
         }
 
-        if (item is TranscriptRoundViewModel round)
+        if (item is TranscriptSegmentViewModel segment)
         {
             var total = 0d;
-            foreach (var row in round.Rows)
+            foreach (var row in segment.Rows)
             {
                 total += KnownRowHeight(row, fallback);
             }
@@ -283,9 +283,9 @@ internal sealed class TranscriptStackPanel : VirtualizingStackPanel
                 continue;
             }
 
-            // A realized row reports its own height; a round also reports every row it hosts, which is what prices the rounds
-            // nobody has realized yet.
-            if (item is not TranscriptRoundViewModel round)
+            // A realized row reports its own height; a segment also reports every row it hosts, which is what prices the
+            // segments nobody has realized yet.
+            if (item is not TranscriptSegmentViewModel segment)
             {
                 Remember(item, container.DesiredSize.Height);
                 continue;
@@ -293,14 +293,14 @@ internal sealed class TranscriptStackPanel : VirtualizingStackPanel
 
             {
                 var rows = container.GetVisualDescendants().OfType<ItemsControl>()
-                    .FirstOrDefault(c => ReferenceEquals(c.ItemsSource, round.Rows));
+                    .FirstOrDefault(c => ReferenceEquals(c.ItemsSource, segment.Rows));
                 if (rows is not null)
                 {
-                    for (var r = 0; r < round.Rows.Count; r++)
+                    for (var r = 0; r < segment.Rows.Count; r++)
                     {
                         if (rows.ContainerFromIndex(r) is { IsMeasureValid: true } rowContainer)
                         {
-                            Remember(round.Rows[r], rowContainer.DesiredSize.Height);
+                            Remember(segment.Rows[r], rowContainer.DesiredSize.Height);
                         }
                     }
                 }

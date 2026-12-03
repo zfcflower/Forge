@@ -200,7 +200,7 @@ public class LanguageServerProcess : IAsyncDisposable
             if (_process is { } previous)
             {
                 _process = null;
-                previous.Dispose();
+                Release(previous);
             }
 
             var startInfo = CreateStartInfo(Launch);
@@ -287,7 +287,7 @@ public class LanguageServerProcess : IAsyncDisposable
                 _stderrPump = null;
             }
 
-            process.Dispose();
+            Release(process);
         }
     }
 
@@ -397,6 +397,17 @@ public class LanguageServerProcess : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
         }
+    }
+
+    /// <summary>
+    /// Disposes a started server process together with its output streams: Process.Dispose leaves a stream the caller has
+    /// read open, and on Windows its overlapped pipe handle roots itself once read, so it would never be finalized.
+    /// </summary>
+    private static void Release(Process process)
+    {
+        process.StandardOutput.Dispose();
+        process.StandardError.Dispose();
+        process.Dispose();
     }
 
     private static void TryKill(Process process)

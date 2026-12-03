@@ -1524,6 +1524,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var state = current;
         var workingDirectory = context.WorkingDirectory;
         changesGeneration++;
+        changesSince = System.Diagnostics.Stopwatch.GetTimestamp();
         state.Outcome = WriteOutcome.None;
         state.Writing = true;
         RefreshBusy();
@@ -1780,6 +1781,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         pullRequestBaseBranch = read.PullRequest.BaseBranch;
         defaultBranch = read.DefaultBranch;
         changesGeneration++;
+        changesSince = System.Diagnostics.Stopwatch.GetTimestamp();
         changes = read.Changes;
         if (changes.Count == 0)
         {

@@ -160,8 +160,12 @@ public sealed class WindowsRecycleBinTrash : ITrashService
                 return empty;
             }
 
-            var output = process.StandardOutput.ReadToEndAsync();
-            _ = process.StandardError.ReadToEndAsync();
+            // Disposed here, not by the process: Process.Dispose leaves a stream the caller has read open, and its overlapped
+            // pipe handle would then never be finalized.
+            using var stdoutPipe = process.StandardOutput;
+            using var stderrPipe = process.StandardError;
+            var output = stdoutPipe.ReadToEndAsync();
+            _ = stderrPipe.ReadToEndAsync();
             if (!process.WaitForExit(SubstTimeout))
             {
                 process.Kill();

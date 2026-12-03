@@ -306,6 +306,7 @@ originals: read_history(from_seq=1, to_seq=18640)
 ### 提供商、限速与元数据
 
 **提供商。** OpenAI 兼容、Anthropic 与 OpenAI Responses(`POST {baseUrl}/responses`,只在提供商模型只走 Responses 时使用:Meta 与 ChatGPT 订阅;请求用 `instructions` 承载系统提示、`input` 承载消息与工具调用、`reasoning.effort` 承载推理档、`store:false`;流按 `output_text.delta`/`function_call_arguments.delta`/`response.completed` 解析,七档里 `Max` 与 OpenAI 兼容一样夹到 `xhigh`)。
+  - **请求体分块写、不池化**(`Providers/ChunkedBuffer`):适配器把请求体写进 80 KiB 的块(低于大对象堆阈值),按序发出并带 `Content-Length`。长会话每个工具步都重发整段历史,请求体是一轮里最大的缓冲:写进一个倍增数组再拷出时每次请求分配约 3.6 倍体积且全在大对象堆,要等完整回收(`tools/Forge.Bench -- provider.request`,1 MiB 体:3.71 → 1.36 MB/次,二代回收 26 → 0)。块**不进数组池**:响应先于请求体发完时连接仍可能在读它,复用会把别的请求的字节发出去。
   - 重试只发生在首个事件之前,阶梯与可见性见 W15 一段;`HttpClient` 必须是无限超时,改由每次读取的空闲超时(默认 120 秒)判定停滞。
   - 每次模型调用的 `MessageCompleted` 必带 `StreamElapsed`(首个输出增量→流结束,适配器读循环里以注入的 `TimeProvider`(默认系统时钟,测试可换自己的时钟)取一对时间戳,零分配;零输出为 0;一次性降级重发同样产出——它仍走流式路径,被拒的那次没有任何增量也不产出完成;缺失即适配层缺陷,不存在「未知」,绝不回退墙钟)。
   - `AgentLoop` 把它逐次累加进 `AgentInstance.StreamElapsed`(与 `Usage` 同型实例累计,`AgentTurnCompleted` 带累计值,轮份额 = 起止快照差分),并把该轮的墙钟 `StartedAt`(取得运行槽之后起表,排队等待不进任何一轮的耗时)/`EndedAt` 一并带上——App 侧**子代理**每轮分隔行的耗时与子会话 `turn_metrics` 行的起止列来自它们(根仍用自己的发送墙钟);存储层落 `turn_metrics.stream_ms`。
@@ -381,7 +382,7 @@ originals: read_history(from_seq=1, to_seq=18640)
 - **预设(`ProviderPresets`)。** 纯数据:协议、base URL、环境变量、文档链接、种子模型、是否支持 `/models`。它是"便捷接入"的唯一来源,不参与运行时判断;某个预设被删后旧配置仍按自己的 URL 工作(降级为自定义)。
 
 **模型元数据与用量换算(`Providers/`)。** 没有内置的价格表:链是 **目录快照 → provider 上报的元数据 → 用户 `settings.json` 的 `providers[].modelMeta`**(`ModelMetadataResolver.Resolve`),逐字段合并(`ModelMetadata.With`),任何一半未知就保持未知,绝不补 0--离线时跑不了 agent,需要价格的时刻一定有网,而编译期的旧价只会悄悄错。
-  - 目录快照来自 models.dev 的 `api.json`:`ModelCatalogParser` 把它读成紧凑的 `ModelCatalogSnapshot`(`limit.context`/`limit.output`、四个价格、`modalities.input`、`reasoning` 与其 `effort` 档位),`ModelCatalogFetcher` 用存下的 `ETag` 发条件请求(304 即"无需更新")并在超时/状态/形状失败时返回消息而不是异常,`ModelCatalogJson` 负责 `model-catalog.json` 的读写(损坏或版本不同即当作没有快照)。
+  - 目录快照来自 models.dev 的 `api.json`:`ModelCatalogParser` 把它读成紧凑的 `ModelCatalogSnapshot`(`limit.context`/`limit.output`、四个价格、`modalities.input`、`reasoning` 与其 `effort` 档位),`ModelCatalogFetcher` 用存下的 `ETag` 发条件请求(304 即"无需更新")并在超时/状态/形状失败时返回消息而不是异常,`ModelCatalogJson` 负责 `model-catalog.json` 的读写(损坏或版本不同即当作没有快照)。两个读取都顺着 `Utf8JsonReader` 前向读(`CatalogReader`),不建 `JsonDocument`,与属性顺序无关;下载按块读进 `ChunkedBuffer` 再按分段序列解析,不拼成一个大数组;推理档位按位集合取共享列表。实测(`tools/Forge.Bench -- catalog.`,5.7 MB 上游、9.6K 模型):每次刷新 29.3 → 8.6 MB、每次启动读缓存 11.6 → 2.7 MB。
   - `ModelCatalogView` 负责查:`ModelIdRules.Normalize` 归一化 id(小写、去掉 `vendor/` 前缀与 `:free`/`-latest`),先按"预设 → 目录提供商"映射取该提供商自己的条目(同一模型各网关价格不同),映射不到预设的先试提供商**自己的名字**:id 或显示名 trim+小写后与某个目录提供商键相同的,直接用该家的条目——名字是用户对"我在跟哪家网关说话"的声明,聚合商转列的同名模型(推算值,如 openrouter 给 glm-5.3 的 943718)争不过网关自己上报的条目;名字也无人认领的自定义提供商才按模型 id 全局兜底(一方优先序,首方优先、网关先于聚合商),id 匹配是"精确 → 最长已知 id + 快照后缀(`-yyyyMMdd`/`-vN`/`-latest`)→ 包含",版本号递增(`gpt-4o` → `gpt-5`)不继承。
   - `SessionUsageMath` 全是纯算术:缓存命中率以 `InputTokens` 为分母(OpenAI 兼容的 `prompt_tokens` 与 Anthropic 的 `input + cacheRead + cacheWrite` 都把缓存折进输入)、计费输入先减去缓存、每个 token 数夹到 ≥ 0 后按每百万单价计费、窗口占比夹到 0..1。
   - 展示层(百分比、`9% / 1.0M`、`$0.041`)与它无关,见 forge-app 的会话输入框一节。

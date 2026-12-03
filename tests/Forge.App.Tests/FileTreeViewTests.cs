@@ -69,6 +69,34 @@ public sealed class FileTreeViewTests : IDisposable
         window.Close();
     });
 
+    /// <summary>
+    /// A rebuild reopens the folders the user left open on a pool thread; reopening through the user's own toggle told the
+    /// panel, whose notifications reach the drawn collapse-all button, so every refresh with a folder open threw and the tree
+    /// never took a change again.
+    /// </summary>
+    [Fact]
+    public Task A_drawn_tree_with_an_open_folder_takes_a_new_file_on_refresh() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        File.WriteAllText(Path.Combine(root, "src", "a.cs"), "content");
+        using var panel = new FilesPanelViewModel(new GitCli(), _ => { }, _ => { }, _ => { });
+        panel.Attach(new PanelContext("session", root, null));
+        await panel.RefreshAsync(TestContext.Current.CancellationToken);
+        var window = new Window { Width = 460, Height = 560, Content = new FilesToolView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+        panel.Rows.Single(row => row.RelativePath == "src").IsExpanded = true;
+
+        File.WriteAllText(Path.Combine(root, "src", "b.cs"), "content");
+        await panel.RefreshAsync(TestContext.Current.CancellationToken);
+
+        Assert.Null(panel.Error);
+        Assert.Equal(
+            [("src", true), ("src/a.cs", false), ("src/b.cs", false)],
+            panel.Rows.Select(static row => (row.RelativePath.Replace('\\', '/'), row.IsExpanded)));
+        window.Close();
+    });
+
     [Fact]
     public Task Both_pages_draw_the_same_rows_through_the_same_template() => SharedUi.RunAsync(async () =>
     {

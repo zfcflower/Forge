@@ -185,6 +185,16 @@ internal static class Program
             yield return scenario;
         }
 
+        foreach (var scenario in CatalogScenarios.Create(fixtures))
+        {
+            yield return scenario;
+        }
+
+        foreach (var scenario in ProviderScenarios.Create(fixtures))
+        {
+            yield return scenario;
+        }
+
         foreach (var scenario in UsageScenarios.Create(fixtures))
         {
             yield return scenario;

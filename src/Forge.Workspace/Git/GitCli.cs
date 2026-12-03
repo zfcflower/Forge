@@ -97,6 +97,10 @@ public sealed partial class GitCli
         var timeout = options.Timeout ?? DefaultTimeout;
 
         using var process = Start(workingDirectory, arguments, environment, redirectInput: standardInput is not null);
+        // Process.Dispose leaves a redirected stream the caller has read open, and on Windows its overlapped pipe handle
+        // roots itself once read, so it is never finalized either: the caller disposes both.
+        using var stdoutPipe = process.StandardOutput;
+        using var stderrPipe = process.StandardError;
         using var timeoutSource = CreateTimeoutSource(ct, timeout);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
 
@@ -192,6 +196,8 @@ public sealed partial class GitCli
 
         var timeout = options.Timeout ?? DefaultTimeout;
         using var process = Start(workingDirectory, arguments);
+        using var stdoutPipe = process.StandardOutput;
+        using var stderrPipe = process.StandardError;
         using var timeoutSource = CreateTimeoutSource(ct, timeout);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
         var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
@@ -229,6 +235,8 @@ public sealed partial class GitCli
 
         var timeout = options.Timeout ?? DefaultTimeout;
         using var process = Start(workingDirectory, arguments);
+        using var stdoutPipe = process.StandardOutput;
+        using var stderrPipe = process.StandardError;
         using var timeoutSource = CreateTimeoutSource(ct, timeout);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
         var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
@@ -1095,7 +1103,7 @@ public sealed partial class GitCli
         CancellationToken ct)
     {
         var limit = Math.Max(0, captureLimit);
-        var capture = new StringBuilder(Math.Min(limit, 64 * 1024));
+        var capture = new StringBuilder();
         var line = onLine is null ? null : new StringBuilder(256);
         var truncated = false;
 
