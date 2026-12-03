@@ -197,9 +197,18 @@ public sealed class ToolsFacade : IDisposable
         }
     }
 
-    public static JsonElement Json(string json) => Json<JsonElement>(json);
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
+        Justification = "Scripts call it as Tools.Json(...), where Tools is an instance property; static would not compile.")]
+    public JsonElement Json(string json) => Json<JsonElement>(json);
 
-    public static T Json<T>(string json)
+    /// <summary>
+    /// Parses JSON text into <typeparamref name="T"/>, exactly as <c>Tools.Json&lt;T&gt;(text)</c> in the tool description and
+    /// the built-in skills promise. It stays an instance member (CA1822 suppressed below): a script reaches the facade through
+    /// <see cref="ScriptGlobals.Tools"/>, so a static member would be CS0176 for every script that calls it the documented way.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
+        Justification = "Scripts call it as Tools.Json<T>(...), where Tools is an instance property; static would not compile.")]
+    public T Json<T>(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
         try

@@ -1647,8 +1647,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         {
             // An entry that does not parse keeps the default role and is ordered like any other, exactly as before
             // this line was made explicit.
-            var parsed = TryParseRole(order[target], out RegionRole role);
-            _ = parsed;
+            _ = TryParseRole(order[target], out RegionRole role);
             int current = IndexOf(role);
             if (current >= 0 && current != target)
             {

@@ -972,6 +972,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         string? turnNote = null,
         bool receiptTurn = false)
     {
+        ArgumentNullException.ThrowIfNull(child);
+
         // The run's session id is known before the run starts, so its whole flow — Core loop, tools, failures — logs under it.
         using var turnScope = ForgeLog.Scope(child.SessionId);
         ArgumentNullException.ThrowIfNull(child);

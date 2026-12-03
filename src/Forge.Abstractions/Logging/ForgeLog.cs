@@ -87,7 +87,9 @@ public static class ForgeLog
     /// the innermost wins (a nested <c>Scope("child")</c> hides an outer <c>Scope("parent")</c> until it is disposed), and both
     /// stay on the stack, so disposing the inner one falls back to the outer rather than to none. A scope belongs to the
     /// factory installed when it was opened; a later <see cref="Use"/> does not carry it into the new factory's lines.
-    /// Nothing here throws: a factory whose <c>BeginScope</c> fails yields a no-op handle and the lines carry no session.</para>
+    /// A blank id is the one thing that throws (<see cref="ArgumentException"/>): the id is caller-supplied and an
+    /// empty column would be worse than a loud mistake. Everything else is swallowed - a factory whose <c>BeginScope</c>
+    /// fails yields a no-op handle and the lines carry no session.</para>
     /// </summary>
     public static IDisposable Scope(string sessionId)
     {

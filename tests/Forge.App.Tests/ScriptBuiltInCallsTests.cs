@@ -32,6 +32,25 @@ public sealed class ScriptBuiltInCallsTests
 
     private static ToolDeclaration Declared(string name) => new(name, name, "{}", Forge.Plugin.Sdk.ToolSideEffect.Write);
 
+    // forge-script-runtime/R6: the facade's JSON helpers are reached as `Tools.Json<T>(...)`, i.e. through an *instance*
+    // property (`ScriptGlobals.Tools`). A static member there would be CS0176 for every script that follows the tool
+    // description, so this compiles and runs one of those scripts.
+    [Fact]
+    public async Task The_facades_json_helpers_are_reachable_as_Tools_Json_from_a_script()
+    {
+        var result = await RunAsync(
+            """
+            var parsed = Tools.Json<Dictionary<string, int>>("{\"a\":1,\"b\":2}");
+            var element = Tools.Json("{\"c\":3}");
+            return parsed["a"] + "|" + parsed["b"] + "|" + element.GetProperty("c").GetInt32();
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("1|2|3", result.Content);
+    }
+
     // forge-script-runtime/R6
     [Fact]
     public async Task Built_in_calls_reach_the_host_with_the_tools_own_argument_names()
