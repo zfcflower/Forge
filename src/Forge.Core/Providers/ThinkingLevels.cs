@@ -75,9 +75,8 @@ public static class ThinkingLevels
         [ThinkingEffort.Off, ThinkingEffort.Medium, ThinkingEffort.High, ThinkingEffort.XHigh];
 
     /// <summary>
-    /// Snapshot of the Pi model catalogue's <c>thinkingLevelMap</c> tables, taken from the bundled runtime
-    /// (<c>…/ai.thinkrail.app/stable/app/Resources/app/runtime/server-runtime.ts</c>) rather than from provider docs: Pi
-    /// derives the steps it offers from the same map, so a model that lists a step here is a model whose provider accepts
+    /// Snapshot of the Pi model catalogue's <c>thinkingLevelMap</c> tables, taken from the harness runtime's table rather
+    /// than from provider docs: Pi derives the steps it offers from the same map, so a model that lists a step here is a model whose provider accepts
     /// it. A map value of <c>null</c> drops that step and a string keeps it; an omitted
     /// <c>minimal</c>/<c>low</c>/<c>medium</c>/<c>high</c> keeps it and an omitted <c>xhigh</c>/<c>max</c> drops it, and a
     /// reasoning model with no map at all offers

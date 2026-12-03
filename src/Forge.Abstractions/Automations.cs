@@ -1,7 +1,7 @@
 namespace Forge.Abstractions;
 
-// Automations: scheduled and event-driven runs. Semantics live in .thinkrail/context/TASK-automations.md and the
-// forge-core / forge-app SPECs; these are the contracts between Core (engine, stores, quota) and App (runners, UI).
+// Automations: scheduled and event-driven runs. Semantics live in the forge-core / forge-app SPECs; these are the
+// contracts between Core (engine, stores, quota) and App (runners, UI).
 
 /// <summary>Trigger shapes of the first version; all evaluated on the local clock.</summary>
 public enum AutomationTriggerKind { Hourly, Daily, Weekly, Cron }

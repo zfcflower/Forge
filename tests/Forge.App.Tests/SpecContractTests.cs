@@ -201,9 +201,9 @@ public sealed class SpecContractTests
     /// <summary>The rules no test protects yet, by spec id and rule number.</summary>
     private static readonly Dictionary<string, int[]> UncoveredRules = new(StringComparer.Ordinal)
     {
-        ["forge-app"] = [2, 5, 11, 12],
+        ["forge-app"] = [2, 5, 12],
         ["forge-core"] = [1, 3, 5, 6, 10, 11, 13],
-        ["forge-io"] = [8, 10],
+        ["forge-io"] = [10],
         ["forge-workspace"] = [1, 2, 3, 5, 9, 10, 12],
     };
 
@@ -211,7 +211,6 @@ public sealed class SpecContractTests
     private static readonly Dictionary<string, int> OversizedSpecs = new(StringComparer.Ordinal)
     {
         ["forge-app"] = 1234,
-        ["forge-core"] = 449,
     };
 
     private static async Task<List<SpecNodeView>> DesignSpecsAsync()

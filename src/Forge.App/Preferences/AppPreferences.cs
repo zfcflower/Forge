@@ -117,8 +117,7 @@ internal sealed class AppPreferences : ObservableObject
     public const string EditorThemeDark = "dark";
     public const string DefaultEditorTheme = EditorThemeAuto;
 
-    // Settings the thinkrail-gap waves read. They all live here so no wave edits this file again; each wave only reads
-    // them and adds its settings page.
+    // Settings the settings pages read. They all live here so a new page only reads them and adds its own section.
     public const int MinAgentsMaxParallelSubAgents = 1;
     public const int MaxAgentsMaxParallelSubAgents = 16;
     public const int DefaultAgentsMaxParallelSubAgents = 4;
