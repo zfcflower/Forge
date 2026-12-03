@@ -1233,6 +1233,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         session.BecameReadOnly += OnSessionBecameReadOnly;
         session.TurnCompleted += OnTurnCompleted;
+        // A receipt still queued when the tab closes is written down, so the seam's "kept" stays true (forge-core "回程回执").
+        session.DroppedReceipt += text => KeepQueuedReceipt(session.SessionId, text);
         if (!readOnly)
         {
             HookAutomations(session);

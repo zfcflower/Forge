@@ -138,7 +138,7 @@ public sealed class ReceiptTurnTests : IDisposable
     }
 
     [Fact]
-    public void A_receipt_queued_behind_a_running_turn_keeps_its_flag_through_the_queue()
+    public void A_receipt_message_carries_its_flag_into_the_prompt_the_queue_runs()
     {
         // The receipt is marked where it arrives (the seam) and the mark has to survive the queue: it is what tells the turn it
         // starts that it answers, and no longer read off the text (a sub-agent report and a user message can start the same way).

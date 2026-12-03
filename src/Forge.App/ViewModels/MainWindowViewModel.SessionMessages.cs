@@ -436,11 +436,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
             // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work. The flag
             // marks the turn as the receipt's own: it answers, and cannot deliver back.
-            if (sessions.TryGetValue(initiatorSessionId, out var session)
-                && session.TryQueueMessage(
-                    text,
-                    receipt: true,
-                    discarded: () => KeepQueuedReceipt(initiatorSessionId, text)))
+            if (sessions.TryGetValue(initiatorSessionId, out var session) && session.TryQueueMessage(text, receipt: true))
             {
                 if (!ReferenceEquals(session, activeSession))
                 {
@@ -519,8 +515,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             "receipt-report:" + artifactId);
 
     /// <summary>
-    /// A queued receipt whose tab went away before running it: the row a later reopen replays. The seam answered "kept" when
-    /// it queued the message, so this is the half that keeps that answer true.
+    /// A receipt that sat in its tab's queue and never ran because the tab is closing: the row a later reopen replays. The seam
+    /// answered "kept" when it queued the message, so this is the half that keeps that answer true.
     /// </summary>
     private void KeepQueuedReceipt(string sessionId, string text) => _ = KeepQueuedReceiptAsync(sessionId, text);
 
@@ -533,7 +529,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            AppLogs.Session.ZLogError($"session receipt for '{sessionId}' not stored after its tab went away: {exception.Message}");
+            AppLogs.Session.ZLogError($"session receipt for '{sessionId}' not stored after its tab closed: {exception.Message}");
         }
     }
 
