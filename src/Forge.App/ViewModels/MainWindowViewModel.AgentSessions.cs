@@ -377,6 +377,8 @@ internal sealed partial class MainWindowViewModel
         }
 
         session.TurnCompleted += OnAgentSessionViewTurnCompleted;
+        // Same rule as the root's tab: a receipt still queued when the tab closes is written down instead of lost.
+        session.DroppedReceipt += text => KeepQueuedReceipt(session.SessionId, text);
         AttachAgentSessionView(session);
         return session;
     }

@@ -1223,7 +1223,7 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
         + "@name token naming the target is dropped. Do not paraphrase, summarise, shorten or add to their words. The answer "
         + "carries the dispatch number and the receipt that follows opens with the same number. Then say one short line with that "
         + "number and status and stop: the target session answers, not you. You may also call this tool on your own initiative "
-        + "for a session the user has picked before - the grant lasts until that session ends.";
+        + "for any active session of this tree - no pick is needed first, and nothing expires.";
 
     private readonly SessionMessenger messenger;
 
@@ -1238,7 +1238,7 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
 
     /// <summary>
     /// It makes another session work, so it is declared a write; the app's approval rules let the delivery itself pass without
-    /// a card (the user's @ pick is the authorization), while the target turn's own tool calls keep asking as usual.
+    /// a card (the user's @ pick only decided that this turn would deliver), while the target turn's own tool calls keep asking as usual.
     /// </summary>
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
 

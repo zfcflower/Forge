@@ -149,6 +149,13 @@ internal sealed partial class SessionWorkspaceViewModel
         sessionMentionSource = source;
         RefreshSessionMentions();
     }
+
+    /// <summary>
+    /// A receipt that sat in this tab's queue and never ran because the tab is closing: the shell writes the row a later reopen
+    /// replays (the payload is the receipt text). It is what keeps the seam's earlier "kept" true. A tab that is only taken
+    /// over does not fire it - its queue travels into the rebuilt live view instead.
+    /// </summary>
+    internal event Action<string>? DroppedReceipt;
 }
 
 /// <summary>

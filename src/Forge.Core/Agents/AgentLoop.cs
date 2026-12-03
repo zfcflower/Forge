@@ -621,8 +621,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // (added, then cleared) and cost a cache miss each time. A trailing user message sits after the breakpoint above on
         // every provider, so the note costs nothing but its own tokens. The markers keep it from reading as the person's words.
         // The carrier in front of it is what keeps the note out of the task message's own block: providers that merge consecutive
-        // same-role messages would otherwise fold the two into one, and clearing the note mid-turn (a successful delivery does)
-        // would rewrite that block.
+        // same-role messages would otherwise fold the two into one, and anything that changes the note inside the turn would then
+        // rewrite that block. The note is also the whole delivery directive - it lists every target with the user's own words - so
+        // it has to survive the whole turn anyway, not just until the first successful delivery.
         if (instance.TurnNote is { Length: > 0 } turnNote)
         {
             messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
