@@ -16,7 +16,7 @@ depends-on: [forge-goal]
 
 | 项目 | 职责 |
 |---|---|
-| `Forge.Abstractions` | 主程序内部共享契约(工具、审批、存储、提示词、Agent 事件);零外部依赖 |
+| `Forge.Abstractions` | 主程序内部共享契约(工具、审批、存储、提示词、Agent 事件),以及**全产品唯一一套日志实现**(`ForgeLog` 门面 + `ForgeLogStart` 写入器);零项目依赖,但带 `Microsoft.Extensions.Logging` + `ZLogger` 两个包,理由见「诊断与吞异常」 |
 | `Forge.IO` | 文件与进程原语 + Agent 的文件/搜索/shell 工具:`AtomicFile`、工作区路径守卫、有界文件读写、目录遍历、`.gitignore` 匹配、grep 引擎、`ProcessRunner`、10 个 `ITool`(`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`bash`);只依赖 BCL 与 `Abstractions` |
 | `Forge.Ipc` | 命名管道 + 4 字节长度前缀 MessagePack 帧的传输、帧编解码、请求关联、协议版本;主程序、宿主、Worker 共用;AOT 兼容 |
 | `Forge.Ipc.Protocol` | 宿主内部各操作的类型化负载(插件执行、Worker、`host.tool_call`、终端);依赖 `Ipc`、`Plugin.Sdk`,不属插件 SDK;AOT 兼容 |
@@ -29,14 +29,34 @@ depends-on: [forge-goal]
 | `Forge.Workflows` | 声明式工作流引擎(L0):JSON 步骤、`after` 依赖、并行、JSON 路径映射;工具调用经 `IHostFacade`,不持注册表、不审批、不落盘 |
 | `Forge.Scripting`(JIT) | Roslyn 编译/源码哈希缓存/版本化产物/可卸载 AssemblyLoadContext,以及 `run_code` 常驻编译服务;脚本执行面在 `ScriptRuntime` |
 | `Forge.ScriptRuntime` | `run_code` 的脚本执行面、运行回路与产物校验;只依赖 SDK 与 BCL,不含 Roslyn,供 Host、编译服务与一次性执行器共同引用 |
-| `Forge.ScriptExecutor`(JIT) | `run_code` 的一次性执行器:每次调用一个全新进程,装载一个已验证产物、运行一次,随后被 Host 杀掉并等待整棵进程树;不编译、不缓存 |
-| `Forge.ExtensionHost`(JIT) | 常驻进程:插件发现与注册、生命周期、审批把关、编译服务(经 `Scripting`)、声明式工作流执行、Worker 与执行器管理、进程归属、交互终端 PTY |
-| `Forge.PluginWorker`(JIT) | 独立进程:加载并执行一个动态 C# 插件;可被整体终止(run_code 脚本不在这里执行,走 `ScriptExecutor`) |
+| `Forge.ScriptExecutor`(JIT) | `run_code` 的一次性执行器:每次调用一个全新进程,装载一个已验证产物、运行一次,随后被 Host 杀掉并等待整棵进程树;不编译、不缓存;另引 `Abstractions` 只为日志 |
+| `Forge.ExtensionHost`(JIT) | 常驻进程:插件发现与注册、生命周期、审批把关、编译服务(经 `Scripting`)、声明式工作流执行、Worker 与执行器管理、进程归属、交互终端 PTY;另引 `Abstractions` 只为日志 |
+| `Forge.PluginWorker`(JIT) | 独立进程:加载并执行一个动态 C# 插件;可被整体终止(run_code 脚本不在这里执行,走 `ScriptExecutor`);另引 `Abstractions` 只为日志 |
 | `Forge.HostClient`(AOT) | 主程序侧的 `ExtensionHostClient`:启动/连接 Host、`ITool` 代理、`host.tool_call` 回传(审批在主程序)、Host 崩溃保留工具快照;只依赖 Abstractions、Ipc、Ipc.Protocol、Plugin.Sdk |
 | `Forge.App` | Avalonia 桌面 UI 与组合根(含 `ExtensionHostClient`);唯一知道所有主程序项目的层 |
 | `Forge.Localization.Generator` | 构建期分析器:把 `Localization/*.resx` 编成文案稠密表;`ReferenceOutputAssembly=false`,不进任何产物 |
 
-主程序侧(Native AOT)依赖闭包:`Abstractions`、`IO`、`Ipc`、`Ipc.Protocol`、`Plugin.Sdk`、`Approval` ← `Core`、`Workspace`、`Mcp`、`Editor`、`HostClient` ← `App`。JIT 侧:`Plugin.Sdk`、`Ipc`、`Ipc.Protocol`、`ScriptRuntime` ← `Scripting` ← `ExtensionHost`(另引用 `Workflows`、`Approval`);`PluginWorker` 引用 `Scripting`;`ScriptExecutor` 引用 `ScriptRuntime`(不引用 `Scripting`,部署闭包不含 Roslyn)。主程序不引用 Roslyn;`ExtensionHost` 不引用 `Core`。
+主程序侧(Native AOT)依赖闭包:`Abstractions`、`IO`、`Ipc`、`Ipc.Protocol`、`Plugin.Sdk`、`Approval` ← `Core`、`Workspace`、`Mcp`、`Editor`、`HostClient` ← `App`。JIT 侧:`Plugin.Sdk`、`Ipc`、`Ipc.Protocol`、`ScriptRuntime` ← `Scripting` ← `ExtensionHost`(另引用 `Workflows`、`Approval`);`PluginWorker` 引用 `Scripting`;`ScriptExecutor` 引用 `ScriptRuntime`(不引用 `Scripting`,部署闭包不含 Roslyn)。**四个入口进程(App / ExtensionHost / PluginWorker / ScriptExecutor)都引用 `Abstractions`**,唯一理由是日志;`Abstractions` 因此带上 `Microsoft.Extensions.Logging` 与 `ZLogger`,两者本来就在主程序与 JIT 侧的闭包里,不新增第三方。主程序不引用 Roslyn;`ExtensionHost` 不引用 `Core`。主程序对这三个 JIT 侧入口进程的引用只管构建顺序，因此 `Forge.App.csproj` 关掉了 `ValidateExecutableReferencesMatchSelfContained`(NETSDK1150)，真正的闭包不变量改由契约测试 `The_app_closure_carries_no_jit_side_executable` 机械把守。
+
+## 诊断与吞异常
+
+捕获了就必须留下痕迹,**全产品只有一套日志实现**:`Forge.Abstractions` 的 `ForgeLog`(`Create`/`Info`/`Warn`/`Error`/`Report`/`Use`)是唯一门面,`ForgeLogStart.Start(role, dataRoot, workspace)` 是唯一写入器。四个进程各调一次(角色 `app`/`host`/`worker`/`executor`),各写一个文件:App 在 `<数据根>/logs/`,Host 与它拉起的 Worker/执行器在 `<数据根>/extension-host/logs/`(`--data` 就是那个目录);文件名 `forge-<role>-<yyyyMMdd>_<pid>_<序号>.log` 带 pid,因为一个角色不是一个进程 —— 同一个插件可以并行跑多个 Worker,`--script-workers` 默认也是 4 个执行器。
+
+- 一行一条 `本地时间(毫秒) 级别缩写 类别 消息`,异常按 ZLogger 默认格式接在后面(本地调试带 `file:line`,发布产物不带 `.pdb` 就没有行号);
+- 类别就是 `area`/领域名(`mcp.start`、`usage`、`worktree`、`host`),不再是自由文本;
+- **同类别+同级别+同文本+同异常在 1 分钟内只写一行,下一次出现时带 `(xN)`**——一个渲染器警告刷 200 行和一个连接每分钟重试都压成一条,计数照常兑现。唯一的例外是极端情况:一分钟内互异行超过 512 条时只丢折叠计数,行本身照写;
+- 启动时写一行横幅:`forge <版本> role=<角色> pid=… data=<数据根> workspace=… level=… runtime=… os=…`,这份日志是哪一版、哪个工作区写的从此可查(级别高于 Information 时按设计没有横幅);
+- 保留期 14 天、按天滚动、单文件 10 MB;日志目录不可写时整个写入器退化成空操作,进程照常启动。
+
+库不直接依赖写入器:它们调门面,MEL 与 ZLogger 只由 `Forge.Abstractions` 引用。`Trace` 仍由 `ForgeLogStart` 里的桥接接管(每个进程都装),所以历史调用点不会因为换了实现而失声。门面永不抛、永不入队、永不重试——参数也不靠抛错校验:空白 `area` 折成 `diagnostics.invalid` 照常上报,因为调用点就在 `catch` 里,守卫一抛就把“吞掉的错误”变成了“抛出的错误”。
+
+`catch (Exception)` / 裸 `catch` 的空 body 一律不允许:要么收窄成具体异常类型,要么调 `ForgeLog.Report`,要么在 body 里写一行说明这一种吞为什么不需要回报(清理/关闭路径、事件订阅者隔离、或另有失败通道)。该禁令由 `tests/Forge.App.Tests/SpecContractTests.cs` 对**整个 `src/`**(`bin/`、`obj/` 除外)机械检查——禁令针对的是形状,不是哪个程序集。
+
+出口不是每个项目都能用:`Forge.Ipc`、`Forge.Editor`、`Forge.Approval` 不引用 `Forge.Abstractions`(它们的依赖闭包是刻意的),所以那里的空 catch 只能是清理/隔离或另有一个失败通道,不能报给日志;要报就得先改依赖图,而那不是一行注释能决定的事。
+
+## 静态分析
+
+构建在 `Directory.Build.props` 同时开 `TreatWarningsAsErrors` 与 `AnalysisMode=Recommended`:整个解决方案对 Recommended 规则集零警告是入仓门槛,静态分析例行执行、不留给 CI 兜底。例外全部集中在 `.editorconfig`,理由也写在旁边:两条会改写本仓自定词汇的命名规则按规则关闭——CA1716(VB 关键字不得为方法名:`Stop`/`Resume`/`call`/`step`/`error` 是域词汇)与 CA1707(测试方法名刻意用下划线句子式命名);CA1859 只降为 suggestion,它是纯性能提示,遵守它会翻转大量公共签名(`IReadOnlyList<T>` → `List<T>`),无行为收益。另有 App 视图模型层的 CA1822 在 50 个指定文件内降为 suggestion:Avalonia 的 `{Binding}` 只能绑定数据上下文的实例属性,把绑定面成员改成 static 会静默清空 UI 而构建不报错。与契约词汇冲突的个别命名诊断(CA1711 的 `NetworkStack`/`INetworkStack`、CA1720 的 LSP `SymbolKind.String`)与 CA5351(Anthropic 会话 uuid 用 MD5 派生标识,非安全原语)在各自站点用带理由的 `[SuppressMessage]` 压制。
 
 ## 关键决策
 
@@ -51,7 +71,7 @@ depends-on: [forge-goal]
 
 **Native AOT 主程序(已确认要求;可行性已由 Stage 0 实测确认)。** 主程序不可变、Native AOT 发布;不在其中使用 Roslyn 动态编译或 `AssemblyLoadContext` 加载插件。主程序侧全部项目(`Abstractions`/`IO`/`Ipc`/`Ipc.Protocol`/`Plugin.Sdk`/`Approval`/`Core`/`Workspace`/`Mcp`/`Editor`/`HostClient`/`App`)已开启 `IsAotCompatible` 且 AOT 分析器 0 警告;Workspace 的 JSON 输出改走反射无关的 `JsonPayload`,持久化类型走 `WorkspaceJsonContext` 源生成。
 
-- **体积按实测记录,不给估算。** 当前基线(2026-11-23,win-x64,.NET 11 / Avalonia 12.2.0 + Svg.Skia 5.2.3):`Forge.App.exe` **79.12 MiB**,发布目录去掉 `.pdb` 后 **100.26 MiB**(含 libSkiaSharp、av_libglesv2、e_sqlite3、libHarfBuzzSharp、libonigwrap;`.pdb` 另占约 350 MiB、不随产品分发,该数字属 12.1.6 那次实测)。`25.3 MiB` 是 Stage 0 可行性探针(**只含一个最小 Avalonia 窗口**)的数,不是产品基线;早先的 49.7 / 72.92 / 75.99 MiB 记录、mstat 逐项归因(方法/类型/嵌入资源等)与复现命令都在 `Docs/13` §13.7,本文不复制。
+- **体积按实测记录,不给估算。** 当前基线(win-x64,.NET 11 / Avalonia 12.2.0 + Svg.Skia 5.2.5):`Forge.App.exe` **79.12 MiB**,发布目录去掉 `.pdb` 后 **100.26 MiB**(含 libSkiaSharp、av_libglesv2、e_sqlite3、libHarfBuzzSharp、libonigwrap;`.pdb` 另占约 350 MiB、不随产品分发,该数字属 12.1.6 那次实测)。`25.3 MiB` 是 Stage 0 可行性探针(**只含一个最小 Avalonia 窗口**)的数,不是产品基线;早先的 49.7 / 72.92 / 75.99 MiB 记录、mstat 逐项归因(方法/类型/嵌入资源等)与复现命令都在 `Docs/13` §13.7,本文不复制。
 - **构建开关。** `OptimizationPreference=Size` 与 `StackTraceSupport=false` 都能减小体积,但都不建议默认开:前者牺牲速度,后者丢掉插件与 Agent 链路最需要的托管堆栈。实测值见同节。
 - 启动延迟:headless 对话 81-84ms、GUI 到窗口句柄 166ms 来自 Stage 0 探针,产品化后未重测。
 - 49.7 MiB 与 72.92 MiB 之间的逐项差值未核对,不得据此宣称体积回归或优化。
@@ -64,7 +84,7 @@ depends-on: [forge-goal]
 
 **三种扩展形态,不混为一套。** Markdown 技能描述 Agent 行为与知识;声明式 Workflow(JSON,第一阶段只含顺序、并行、JSON 路径映射)组合已有工具,每一步直接调用底层工具,不嵌套 `run_code`;C# 插件实现新逻辑。保存下来的 run_code 脚本也可作为持久化扩展。
 
-**Extension Host 与 Worker。** `ExtensionHost` 是常驻的普通 .NET JIT 进程,需要 **.NET 11 或更高**的运行时(`net11.0`;`PluginWorker` 每插件一个、`ScriptExecutor` 每次调用一个,都由 Host 用同一运行时拉起,主程序本身不需要运行时)。把 CoreCLR 托管进 AOT 进程这条路不成立:`nethost`/`hostfxr` 的托管 API 只支持 framework-dependent 部署,CLR 也不能与 NativeAOT 运行时同进程共存——进程外 JIT 是 AOT 不可变边界的前提。**运行时的来源与版本(2026-12-02 用户批准,取代此前"要求用户已装 .NET 11"的单一写法)**:用户自装,或由应用按需安装到数据根 `deps/dotnet/<版本>/`(`deps/git/<版本>/` 同理),**不随包分发**;应用只在启动探测后以**显式 `RuntimePath`**(并同时把同一路径作为 `--dotnet` 传给 Host)拉起,Worker 与执行器因此复用同一份运行时。探测与滚动策略同义:接受 **11 或更高** major(11.x 优先,缺失时取更高的最低 major),由三个 JIT csproj 的 `RollForward=Major` 与 Host 子进程的 `DOTNET_ROLL_FORWARD=Major` 共同保证;所有修复动作只改**本进程**环境(必要时把 git 目录前插到进程 PATH),**不写系统 PATH/注册表、不要求管理员、不要求重启**(已开的终端除外)。自检结论在 `Docs/13` §13.9 与 `src/Forge.App/SPEC.md`「环境自检与依赖解析」。新创建和已批准的 C# 插件默认都在独立 `PluginWorker` 进程执行;共享 Host 仅为高信任低风险插件的可选性能优化。批准只代表允许执行,不代表可进入共享进程。`AssemblyLoadContext` 只负责加载卸载,不提供隔离。取消令牌无法停止不合作的代码,必要时终止整个 Worker(含进程树)。
+**Extension Host 与 Worker。** `ExtensionHost` 是常驻的普通 .NET JIT 进程,需要 **.NET 11 或更高**的运行时(`net11.0`;`PluginWorker` 每插件一个、`ScriptExecutor` 每次调用一个,都由 Host 用同一运行时拉起,主程序本身不需要运行时)。把 CoreCLR 托管进 AOT 进程这条路不成立:`nethost`/`hostfxr` 的托管 API 只支持 framework-dependent 部署,CLR 也不能与 NativeAOT 运行时同进程共存——进程外 JIT 是 AOT 不可变边界的前提。**运行时的来源与版本(用户批准)**:用户自装,或由应用按需安装到数据根 `deps/dotnet/<版本>/`(`deps/git/<版本>/` 同理),**不随包分发**;应用只在启动探测后以**显式 `RuntimePath`**(并同时把同一路径作为 `--dotnet` 传给 Host)拉起,Worker 与执行器因此复用同一份运行时。探测与滚动策略同义:接受 **11 或更高** major(11.x 优先,缺失时取更高的最低 major),由三个 JIT csproj 的 `RollForward=Major` 与 Host 子进程的 `DOTNET_ROLL_FORWARD=Major` 共同保证;所有修复动作只改**本进程**环境(必要时把 git 目录前插到进程 PATH),**不写系统 PATH/注册表、不要求管理员、不要求重启**(已开的终端除外)。自检结论在 `Docs/13` §13.9 与 `src/Forge.App/SPEC.md`「环境自检与依赖解析」。新创建和已批准的 C# 插件默认都在独立 `PluginWorker` 进程执行;共享 Host 仅为高信任低风险插件的可选性能优化。批准只代表允许执行,不代表可进入共享进程。`AssemblyLoadContext` 只负责加载卸载,不提供隔离。取消令牌无法停止不合作的代码,必要时终止整个 Worker(含进程树)。
 
 **审批与哈希。** 新插件默认未批准,展示源码差异与权限需求,用户批准后才可启用。每个插件记录 SourceHash、ApprovedHash、DependencyHash、SDKVersion 等;重启只恢复哈希匹配的已批准版本;源码或依赖变化使批准失效;不能通过改 manifest 或缓存状态绕过。插件调用主程序能力一律经 IPC,由主程序的权限引擎判断、审批与审计。
 
@@ -100,23 +120,25 @@ depends-on: [forge-goal]
 
 agent-framework、MCP、编辑器/Git 及其他成熟三方包,均只取有用源码并改命名空间内化;署名按许可证要求保留,不要求则不保留(见 `forge-goal`)。
 
-**NuGet 引用规则:** 仅针对 Forge 主程序的开发。官方 .NET 库(`Microsoft.*`、`System.*`,即 dotnet 组织发布的包)一律在白名单内,无需逐个批准(2026-11-14 用户确认),版本仍钉在引用处,仍须服从 Native AOT 与依赖方向约束;下表列的是三方(非 dotnet 官方)库,新增任何三方包须先经用户同意。
+**NuGet 引用规则:** 仅针对 Forge 主程序的开发。官方 .NET 库(`Microsoft.*`、`System.*`,即 dotnet 组织发布的包)一律在白名单内,无需逐个批准;三方(非 dotnet 官方)库以**包**为单位批准,下表列的是已批准的包与它们的使用约束,新增任何三方包仍须先经用户同意。**批准的是包、不是版本:下表的「当前版本」只是写作时的基线,可以浮动、直接取最新可用版(如 `11.*`、`5.*`),不逐个钉死**。浮动不免验收、也跨不过既有边界:仍须服从 Native AOT(本地 `publish` 0 警告 + CI 三平台 AOT 冒烟)与依赖方向约束;主版本被 SPEC 钉住的(如 `forge-ipc` 的 MessagePack-CSharp v4 线格式,故该行记作 `4.0.0-rc.1`)只允许在同一主版本内浮动,跨主版本属改 SPEC;某个包确实不能跟着走的(如生成器里的 Roslyn 受 SDK 自带编译器上限约束),就在该行写明理由钉住。
 
-| 库 | 版本 | 用在 | 约束 |
+| 库 | 当前版本 | 用在 | 约束 |
 |---|---|---|---|
-| Avalonia、Avalonia.Desktop、Avalonia.Themes.Fluent | 12.2.0 | `Forge.App` | UI;12.2 是功能版(Fluent2 主题为独立包、未引入),本仓仍用 `FluentTheme`;字体一律取自系统(不引 `Avalonia.Fonts.Inter`) |
+| Avalonia、Avalonia.Desktop、Avalonia.Themes.Fluent | 12.2.1 | `Forge.App` | UI;12.2 是功能版(Fluent2 主题为独立包、未引入),本仓仍用 `FluentTheme`;字体一律取自系统(不引 `Avalonia.Fonts.Inter`) |
 | Avalonia.AvaloniaEdit、AvaloniaEdit.TextMate(含其传递的 TextMateSharp 语法包) | 12.0.0 | `Forge.App` | 编辑器与 diff |
 | Microsoft.Data.Sqlite | 11.* | 会话存储 | 含原生二进制,AOT 靠实测背书 |
 | Microsoft.CodeAnalysis.CSharp(.Scripting) | 5.* | `ExtensionHost`、`PluginWorker` 等 JIT 侧 | 不进入主程序 |
 | Microsoft.CodeAnalysis.CSharp | 5.12.0(固定) | `Forge.Localization.Generator` | 只作分析器用(`PrivateAssets=all`);版本钉在 SDK 自带编译器不高于的那一档 |
-| Microsoft.Extensions.Logging | 11.* | `Forge.App` | 日志抽象 |
-| ZLogger | 2.6.2 | `Forge.App` | 诊断日志输出端,见 `forge-app` 诊断日志 |
+| Microsoft.Extensions.Logging | 11.* | `Forge.Abstractions`(唯一引用点)、`Forge.App` | 日志抽象;写入器与门面都在 `Abstractions`,其它库不直接引 MEL |
+| ZLogger | 2.6.2 | `Forge.Abstractions`(唯一引用点)、`Forge.App` | 诊断日志输出端:写入器在 `Forge.Abstractions`,App 沿用它,见 `architecture.md`「诊断与吞异常」 |
 | ZLinq | 1.6.1 | `Forge.App` | 只用在实测有分配的热路径,不启用 DropInGenerator |
 | MessagePack | 4.0.0-rc.1 | `Forge.Ipc`、`Forge.Ipc.Protocol`、`Forge.Plugin.Sdk`、`Forge.ScriptRuntime` | IPC 线格式,只用源生成格式化器,见 `forge-ipc` |
-| Mermaider | 0.18.0(2026-11-23 发布;用户当日选择直接取最新,不再等“发布满两周”) | `Forge.App` 渲染层 | 2026-11-14 有条件批准、W11 已落地:仅用于把聊天/diff 里的 ```mermaid 块本地解析、布局并输出 SVG(ASCII 退路未启用);不引 JS、不联网;图类型白名单可配 |
-| Svg.Skia | 5.2.3(2026-11-23 用户决定取最新,覆盖此前“5.x 不取”的记录) | `Forge.App` 渲染层 | 2026-11-14 有条件批准、W11 已落地;**AOT 验证口径(2026-11-15 用户接受)**:Windows 本地 `publish` AOT 0 警告 + CI 的三平台 AOT `publish` 冒烟为门(只断言各平台产物存在,不启动产物),CI 测试矩阵(三 OS、JIT)里的真实渲染用例为运行时验证,AOT 产物里的实际渲染不单独起测试宿主。**它把 SkiaSharp 抬到 4.148.0、HarfBuzzSharp 抬到 14.2.0**:Avalonia.Skia 12.2.0 的程序集引用仍是 SkiaSharp 3.119.0.0,运行时按更高版本统一绑定。2026-11-23 实测:AOT `publish` 0 警告、570 例全绿、`transcript.guard.panel-fields` 起真实窗口渲染通过(win-x64);**Linux/WebAssembly 的原生资产仍解析到旧版**(`SkiaSharp.NativeAssets.Linux` 3.119.4、`SkiaSharp.NativeAssets.WebAssembly` 3.119.4、`HarfBuzzSharp.NativeAssets.WebAssembly` 8.3.1.3,与 4.148.0/14.2.0 的托管程序集不同版),Linux 桌面渲染**未验证**。`Forge.App.csproj` 不显式引用 SkiaSharp(由 Avalonia.Skia 传递)。**传递依赖(2026-11-15 用户追认批准范围:批准根包即批准其传递闭包,不单独引用、版本由还原锁定)**:Mermaider → Sugiyama 0.18.0、Microsoft.Extensions.ObjectPool 11.0.0(官方 .NET 库,白名单内);Svg.Skia → ExCSS 4.3.1、ShimSkiaSharp / Svg.Model / Svg.Custom / Svg.Animation / Svg.SceneGraph 5.2.3、SkiaSharp 4.148.0 与 HarfBuzzSharp 14.2.0(Win32/macOS/Linux 原生资产同版)。仅用于 Mermaider 输出的 SVG 解析成 `SKPicture`(矢量回放,不栅格化) |
-| Avalonia.Headless | 12.2.0 | `tests/Forge.App.Tests` | 仅测试;2026-11-18 用户批准恢复测试项目,现仅有 `tests/Forge.App.Tests`;仓内 `artifacts/app-tests-run.log` 为一次失败运行,当前全量结果以新测试输出为准,入仓门槛见 `AGENTS.md` §4 |
-| xunit.v3 | 4.0.3 | `tests/Forge.App.Tests` | 仅测试;xunit 2.9.3 已被 NuGet 标为弃用(Legacy,替代包 xunit.v3),2026-11-24 迁到 xunit.v3 + Microsoft.Testing.Platform:测试项目 `OutputType=Exe`,不再引 `Microsoft.NET.Test.Sdk` 与 `xunit.runner.visualstudio`(SDK 11 上 MTP 拒绝 VSTest),`global.json` 钉 `test.runner` |
+| Mermaider | 0.19.0(发布;用户当日选择直接取最新,不再等“发布满两周”) | `Forge.App` 渲染层 | 有条件批准、 已落地:仅用于把聊天/diff 里的 ```mermaid 块本地解析、布局并输出 SVG(ASCII 退路未启用);不引 JS、不联网;图类型白名单可配 |
+| Svg.Skia | 5.2.5 | `Forge.App` 渲染层 | 有条件批准、 已落地;**AOT 验证口径(用户接受)**:Windows 本地 `publish` AOT 0 警告 + CI 的三平台 AOT `publish` 冒烟为门(只断言各平台产物存在,不启动产物),CI 测试矩阵(三 OS、JIT)里的真实渲染用例为运行时验证,AOT 产物里的实际渲染不单独起测试宿主。**它把 SkiaSharp 抬到 4.148.0、HarfBuzzSharp 抬到 14.2.0**:Avalonia.Skia 12.2.x 的程序集引用仍是 SkiaSharp 3.119.0.0,运行时按更高版本统一绑定。实测:AOT `publish` 0 警告、570 例全绿、`transcript.guard.panel-fields` 起真实窗口渲染通过(win-x64);**Linux/WebAssembly 的原生资产仍解析到旧版**(`SkiaSharp.NativeAssets.Linux` 3.119.4、`SkiaSharp.NativeAssets.WebAssembly` 3.119.4、`HarfBuzzSharp.NativeAssets.WebAssembly` 8.3.1.3,与 4.148.0/14.2.0 的托管程序集不同版),Linux 桌面渲染**未验证**。`Forge.App.csproj` 不显式引用 SkiaSharp(由 Avalonia.Skia 传递)。**传递依赖(用户追认批准范围:批准根包即批准其传递闭包,不单独引用、版本由还原锁定)**:Mermaider → Sugiyama 0.18.0、Microsoft.Extensions.ObjectPool 11.0.0(官方 .NET 库,白名单内);Svg.Skia → ExCSS 4.3.1、ShimSkiaSharp / Svg.Model / Svg.Custom / Svg.Animation / Svg.SceneGraph 5.2.3、SkiaSharp 4.148.0 与 HarfBuzzSharp 14.2.0(Win32/macOS/Linux 原生资产同版)。仅用于 Mermaider 输出的 SVG 解析成 `SKPicture`(矢量回放,不栅格化) |
+| Avalonia.Headless | 12.2.1 | `tests/Forge.App.Tests` | 仅测试用户批准恢复测试项目,现仅有 `tests/Forge.App.Tests`;仓内 `artifacts/app-tests-run.log` 为一次失败运行,当前全量结果以新测试输出为准,入仓门槛见 `AGENTS.md` §4 |
+| xunit.v3 | 4.0.3 | `tests/Forge.App.Tests` | 仅测试;xunit 2.9.3 已被 NuGet 标为弃用(Legacy,替代包 xunit.v3)迁到 xunit.v3 + Microsoft.Testing.Platform:测试项目 `OutputType=Exe`,不再引 `Microsoft.NET.Test.Sdk` 与 `xunit.runner.visualstudio`(SDK 11 上 MTP 拒绝 VSTest),`global.json` 钉 `test.runner` |
+
+**可重复性由 lock 文件兜底。** 版本允许浮动,所以每个项目提交 `packages.lock.json`(`RestorePackagesWithLockFile`),CI 用 `--locked-mode` 还原:AOT 作业与测试作业拿到的是同一批包,升级是一次会进 diff 的显式还原。没有引入中央包管理(CPM)——版本仍写在各自 csproj 里,lock 只钉“实际解析到什么”。
 
 **插件的 NuGet 依赖不受上述白名单限制,由使用者控制(已确认)。** 默认只用 BCL 与 Plugin SDK;新增依赖须经用户审批并计入 DependencyHash;支持离线 NuGet 缓存;编译缓存键包含 SDK、Contracts、依赖与编译配置版本。
 
