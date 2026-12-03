@@ -23,11 +23,12 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 - **R10** `pr_create` 的五道闸门固定、不可配置,推送钉死到被审阅的提交。
 - **R11** 本地评审意见的 `clarify` 必须带 note、不解决意见,已解决的意见不接受 `clarify`。
 - **R12** `reviews.db` 的 `outcome` 整数只在末尾追加新值。
+- **R13** `spec_validate` 在图结构之外还校验 module/submodule 的 `## Rules`:缺失、不是首个二级节、行不是 `- **R<n>** `、编号重复、整节超过 1500 字符,都作为问题报出。
 
 ## 边界
 
 - 规格树文件写入被限制在所属工作区内;创建/更新/删除前解析符号链接与 junction 的真实目标,越界即拒绝。评审意见不入仓库,另存应用数据目录 SQLite(见「评审意见存储」),不受此工作区守卫约束。
-- 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。按代码路径找规格与按节读取见「规格按需读取」,修改走 `edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。
+- 经 `Forge.Abstractions` 暴露 3 个只读规格工具:`spec_get`/`spec_graph`/`spec_validate`;仅当编排开启或工作区已有带 `id` 的规格时由 App 注册(会话启动时一次性决定)。按代码路径找规格与按节读取见「规格按需读取」,修改走 `edit`。`spec_graph` 的 `direction`/`edge` 为空白时按缺省值(subtree / depends-on)走,见 forge-core 的工具参数约定。`spec_validate` 除重复 id、悬挂 parent/链接与环之外,还按 R13 校验 `## Rules` 的形状——那一节正是 `spec_get` 交给 Agent 的东西。
 - 另有 6 个 git 工具(实现于 `Git/`,由 App 组合根构造、经 `AgentRuntimeServices.Git` 注入,不走 `Forge.Abstractions` 契约):`git_status`/`git_log`/`git_diff`/`git_fetch` 只读,`git_branch`/`git_sync` 写;`git_log` 可带 `paths` 与 `patch`(逐提交附 diff,只含这些路径)——解决冲突前读两边来历就靠它,PR syncing 指引与 `git_sync` 描述都指向它,而 `bash` 的 `git log` 一律转给它;副作用按工具名固定划分(`git_fetch` 只读、`git_sync` 含写),拉取策略与网络超时仅来自用户设置,不接受工具参数。`GitCli.GetDiffSnapshotAsync` 返回 `GitDiffSnapshot(Text, Files)`:一次 git 调用同时给出 diff 文本与解析后的文件,给“既要文本又要文件清单”的调用方(评审变更集)用,`GetDiffAsync` 改为它的 `.Files`,所以解析/补未跟踪的逻辑只有一份;`GitCli.EmptyTreeSha` 是 `public`(根提交的评审要与空树对比,常量只能有一份定义)。
 - **评审变更集的 git 侧(`Git/ReviewChangeSetSource.cs`)属于 App,不在这里。** 它只调本模块的公开 API,不把 git 叶子能力拉到 Core(见 forge-app / forge-core)。
 - PR 工具同理(经 `AgentRuntimeServices.PullRequestTools` 注入):`pr_view`/`pr_workflow`/`pr_checks`/`pr_ci_log`/`pr_comments`/`review_comments` 只读,`pr_create`/`pr_sync`/`pr_edit`/`pr_comment_reply`/`pr_comment_resolve`/`review_comment_resolve` 写。工具与 UI 只依赖 `IPrPlatform` 接口(契约见「PR 托管平台契约」);`GitHubPlatform`(基于 `GhCli`)是目前唯一的适配器。**没有工具会合并 PR 或把它标记为可评审**:`MergePullRequestAsync` 与 `MarkPullRequestReadyAsync` 只由 UI 在用户点击后调用,接口给两者的默认实现都直接拒绝,所以平台不支持时调用方拿到的是一句明确答复而不是空实现。`pr_create` 的 `body` 为空白时按“没给”处理,描述由计划摘要渲染(见 forge-core 的工具参数约定)。

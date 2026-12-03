@@ -22,7 +22,28 @@ public sealed record SpecNodeView(
     public bool HasDanglingTargets => ForwardLinks.Any(static link => link.Target is null);
 }
 
-public enum SpecIssueCode { DuplicateId, DanglingParent, DanglingLink, ParentCycle }
+public enum SpecIssueCode
+{
+    DuplicateId,
+    DanglingParent,
+    DanglingLink,
+    ParentCycle,
+
+    /// <summary>A module or submodule spec has no <c>## Rules</c> section, so <c>spec_get</c> hands out nothing.</summary>
+    MissingRules,
+
+    /// <summary><c>## Rules</c> is not the first level-2 section of a module or submodule spec.</summary>
+    RulesNotFirst,
+
+    /// <summary>A line under <c>## Rules</c> is not <c>- **R&lt;n&gt;** …</c>.</summary>
+    MalformedRuleLine,
+
+    /// <summary>Two rules carry the same number, so <c>/R&lt;n&gt;</c> cannot name one of them.</summary>
+    DuplicateRuleNumber,
+
+    /// <summary>The <c>## Rules</c> section is longer than the budget <c>spec_get</c> hands out.</summary>
+    RulesTooLong,
+}
 
 public sealed record SpecIssue(SpecIssueCode Code, string Message, string? SpecId, string? Path);
 
@@ -53,11 +74,7 @@ public sealed record SpecRefreshResult(int FilesScanned, int SpecsIndexed, int A
 
 public sealed record SpecGraphOptions
 {
-    /// <summary>
-    /// Directory names the scan never enters, at any depth. <c>.thinkrail</c> is deliberately not one of them: the
-    /// scanner skips that name itself (SpecGraph.EnumerateSpecFiles), so a caller building its own options cannot
-    /// index the agents' artifacts folder back in.
-    /// </summary>
+    /// <summary>Directory names the scan never enters, at any depth.</summary>
     public IReadOnlyList<string> SkippedDirectories { get; init; } =
         [".git", "bin", "obj", "node_modules", ".forge-worktrees", ".vs", ".idea", "dist", "target"];
 
