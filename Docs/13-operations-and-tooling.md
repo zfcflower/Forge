@@ -107,7 +107,7 @@
 ### 本地反向代理
 
 1. `mitmdump --mode reverse:https://api.anthropic.com@9000 -w artifacts/run/wire/flows.mitm`。
-2. 新建一个**自定义提供商**指向 `http://127.0.0.1:9000`；自定义只有 OpenAI 兼容协议（`ProviderPresets.Custom`），Anthropic 线路需手改 `settings.json` 里该条目的 `protocol: "anthropic"` 与 `baseUrl`——`FromDocument` 按存下来的值读，而编辑框对非自定义提供商不允许改基址（`Docs/03` §3.9）。
+2. 新建一个**自定义提供商**指向 `http://127.0.0.1:9000`，在编辑器的“协议”里选 Anthropic（自定义条目可选 OpenAI 兼容 / Anthropic / OpenAI Responses，默认 OpenAI 兼容；内置预设的协议由厂商固定、不可改）——存储上就是 `settings.json` 里该条目的 `protocol` 与 `baseUrl`，`FromDocument` 按存下来的值读（`Docs/03` §3.9）。
 3. 不需要装 CA：这一跳是明文，代理自己与真主机建 TLS。
 
 ### 读回与边界
