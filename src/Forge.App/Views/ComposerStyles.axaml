@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:wc="using:Forge.App.Workbench.Controls">
+        xmlns:wc="using:Forge.App.Workbench.Controls"
+        xmlns:views="using:Forge.App.Views">
 
   <!-- The composer's chips and the model picker's own content. Shared by the toolbar and the suggestion list, so they live here
        instead of in either view. The menu card, its rows and their states are the app-wide menu sheet's (Resources/MenuStyles);
@@ -8,156 +9,165 @@
        the composer's own header band (`SidebarBackgroundBrush`, the instrument strip above the input) at rest and two deeper
        greys under the pointer, so a chip reads as a button without drawing a second outline inside the card's own and without
        a second surface inside a card that already has one. -->
-    <Style Selector="Button.composer-chip">
-      <Setter Property="MinHeight" Value="24" />
-      <Setter Property="Padding" Value="7,2" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    <!-- The chips live only in the composer toolbar. Scoped by type, not by class: a class rule is "sometimes" for every element of its type in the window, and each one carries an idle instance of it. -->
+    <Style Selector="views|ComposerToolbar">
+      <Style Selector="^ Button.composer-chip">
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="7,2" />
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+        <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      </Style>
+      <Style Selector="^ Button.composer-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      </Style>
+      <Style Selector="^ Button.composer-chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      </Style>
+      <Style Selector="^ Button.composer-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+        <Setter Property="Opacity" Value="0.45" />
+      </Style>
     </Style>
-    <Style Selector="Button.composer-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style Selector="Button.composer-chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style Selector="Button.composer-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-      <Setter Property="Opacity" Value="0.45" />
-    </Style>
-    <!-- The composer bar's icon buttons (attach, history) are the same light tier in an icon's box: 26px square, the small
-         radius, no border - the geometry `Button.icon` has, with the fill the chip carries. -->
-    <Style Selector="Button.composer-tool">
-      <Setter Property="MinWidth" Value="26" />
-      <Setter Property="MinHeight" Value="26" />
-      <Setter Property="Padding" Value="4" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.composer-tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style Selector="Button.composer-tool:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style Selector="Button.composer-tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-      <Setter Property="Opacity" Value="0.45" />
+    <!-- The composer bar's icon buttons live only in a session view's composer. -->
+    <Style Selector="views|SessionView">
+      <!-- The composer bar's icon buttons (attach, history) are the same light tier in an icon's box: 26px square, the small
+           radius, no border - the geometry `Button.icon` has, with the fill the chip carries. -->
+      <Style Selector="^ Button.composer-tool">
+        <Setter Property="MinWidth" Value="26" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="4" />
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+        <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+      </Style>
+      <Style Selector="^ Button.composer-tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      </Style>
+      <Style Selector="^ Button.composer-tool:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      </Style>
+      <Style Selector="^ Button.composer-tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+        <Setter Property="Opacity" Value="0.45" />
+      </Style>
+      <Style Selector="^ Button.composer-mini">
+        <Setter Property="MinWidth" Value="20" />
+        <Setter Property="MinHeight" Value="20" />
+        <Setter Property="Padding" Value="4" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+      </Style>
     </Style>
     <Style Selector="Rectangle.effort-bar">
       <Setter Property="Width" Value="2.5" />
       <Setter Property="VerticalAlignment" Value="Bottom" />
       <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <Style Selector="Button.composer-mini">
-      <Setter Property="MinWidth" Value="20" />
-      <Setter Property="MinHeight" Value="20" />
-      <Setter Property="Padding" Value="4" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
 
-    <!-- Rows of the model picker: the card and the rows come from Resources/MenuStyles, so what is left here is what the list
-         owns apart from the standard row - the fill the whole row (pin included) shares, its radius, and the mark at its left
-         edge. The 1 px below is the gap that keeps two options apart; the hover is the light step under a group's band, so a
-         row never lights up to the colour of a provider header. -->
-    <Style Selector="Border.model-row">
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Margin" Value="0,0,0,1" />
-    </Style>
-    <Style Selector="Border.model-row:pointerover">
-      <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
-    </Style>
-    <!-- The 2 px mark before a model: its option's own identifying band, inset from the rounded corners of the row.
-         The model that is in use takes the action colour, so the picker answers "which one am I on" without a word. -->
-    <Style Selector="Border.model-row-mark">
-      <Setter Property="Width" Value="2" />
-      <Setter Property="CornerRadius" Value="1" />
-      <Setter Property="Margin" Value="0,5" />
-      <Setter Property="HorizontalAlignment" Value="Left" />
-      <Setter Property="VerticalAlignment" Value="Stretch" />
-      <Setter Property="IsHitTestVisible" Value="False" />
-      <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
-    </Style>
-    <Style Selector="Border.model-row-mark.selected">
-      <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-    <!-- The row's quiet actions: the copy glyph sits beside the pin and takes the same muted ink the pin has at rest, so the
-         two read as one pair of row actions rather than as one marker and one button. -->
-    <Style Selector="wc|FluentIcon.model-action-icon">
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    </Style>
-    <!-- The provider group's name: the row's heading, so it is the one bold text in the list and it starts at the row's own
-         left edge - the chevron sits at the far end, where it can open the block without pushing the name aside. -->
-    <Style Selector="TextBlock.provider-name">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="FontWeight" Value="Bold" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <!-- The pin: hollow while the model is not pinned, filled while it is. Icons rather than glyphs, like every other mark in the
-         app; the state is told twice, by shape and by colour. -->
-    <Style Selector="wc|FluentIcon.pin-icon">
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="Opacity" Value="0.6" />
-    </Style>
-    <Style Selector="wc|FluentIcon.pin-icon.pinned">
-      <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-      <Setter Property="Opacity" Value="1" />
-    </Style>
-    <Style Selector="Border.effort-track">
-      <!-- The gradient is the scale, not a progress read: it always spans the whole track, so the low end stays light and
-           the high end stays deep wherever the thumb sits. -->
-      <Setter Property="Height" Value="6" />
-      <Setter Property="CornerRadius" Value="3" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Background">
-        <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
-          <GradientStop Offset="0" Color="{DynamicResource SystemAccentColorLight3}" />
-          <GradientStop Offset="1" Color="{DynamicResource SystemAccentColorDark2}" />
-        </LinearGradientBrush>
-      </Setter>
-    </Style>
-    <!-- The picker's two block titles (the pinned caption, the effort block) are plain `label`s, like the orchestration
-         panel's - one heading vocabulary, and the effort block's own left edge is the track's. -->
-    <!-- The step labels under the track: one per accepted step, placed by EffortTickPanel on the thumb's own stops (the row is
-         inset by the thumb's radius in Views/ComposerToolbar). The chosen step is inked as a chip - the thumb alone is too small
-         to read the value off. -->
-    <Style Selector="Border.effort-tick">
-      <Setter Property="Padding" Value="3,1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    </Style>
-    <Style Selector="Border.effort-tick > TextBlock">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-      <!-- One line each, and never shortened: the panel pushes a label that would collide instead of trimming it, so at a full
-           seven-step dial the row may reach a few pixels into the popup's padding at the ends. -->
-      <Setter Property="TextWrapping" Value="NoWrap" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    </Style>
-    <!-- The stop mark on the track: a slice of the surface colour, so a pixel row of the bar reads as a position without
-         needing a second colour slot. The thumb, which carries the same surface tint, covers the chosen stop's notch. -->
-    <Style Selector="Border.effort-notch">
-      <Setter Property="Width" Value="2" />
-      <Setter Property="Height" Value="6" />
-      <Setter Property="CornerRadius" Value="1" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="Opacity" Value="0.55" />
-    </Style>
-    <Style Selector="Border.effort-tick.selected">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-    </Style>
-    <Style Selector="Border.effort-tick.selected > TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <!-- The model picker's rows and effort dial: the picker's content lives in a FlyoutPresenter, a flyout's or the overlay one PickerPopup moves it into. -->
+    <Style Selector="FlyoutPresenter">
+      <!-- Rows of the model picker: the card and the rows come from Resources/MenuStyles, so what is left here is what the list
+           owns apart from the standard row - the fill the whole row (pin included) shares, its radius, and the mark at its left
+           edge. The 1 px below is the gap that keeps two options apart; the hover is the light step under a group's band, so a
+           row never lights up to the colour of a provider header. -->
+      <Style Selector="^ Border.model-row">
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+        <Setter Property="Margin" Value="0,0,0,1" />
+      </Style>
+      <Style Selector="^ Border.model-row:pointerover">
+        <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
+      </Style>
+      <!-- The 2 px mark before a model: its option's own identifying band, inset from the rounded corners of the row.
+           The model that is in use takes the action colour, so the picker answers "which one am I on" without a word. -->
+      <Style Selector="^ Border.model-row-mark">
+        <Setter Property="Width" Value="2" />
+        <Setter Property="CornerRadius" Value="1" />
+        <Setter Property="Margin" Value="0,5" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+      </Style>
+      <Style Selector="^ Border.model-row-mark.selected">
+        <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+      </Style>
+      <!-- The row's quiet actions: the copy glyph sits beside the pin and takes the same muted ink the pin has at rest, so the
+           two read as one pair of row actions rather than as one marker and one button. -->
+      <Style Selector="^ wc|FluentIcon.model-action-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      </Style>
+      <!-- The provider group's name: the row's heading, so it is the one bold text in the list and it starts at the row's own
+           left edge - the chevron sits at the far end, where it can open the block without pushing the name aside. -->
+      <Style Selector="^ TextBlock.provider-name">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+      </Style>
+      <!-- The pin: hollow while the model is not pinned, filled while it is. Icons rather than glyphs, like every other mark in the
+           app; the state is told twice, by shape and by colour. -->
+      <Style Selector="^ wc|FluentIcon.pin-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Setter Property="Opacity" Value="0.6" />
+      </Style>
+      <Style Selector="^ wc|FluentIcon.pin-icon.pinned">
+        <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+        <Setter Property="Opacity" Value="1" />
+      </Style>
+      <Style Selector="^ Border.effort-track">
+        <!-- The gradient is the scale, not a progress read: it always spans the whole track, so the low end stays light and
+             the high end stays deep wherever the thumb sits. -->
+        <Setter Property="Height" Value="6" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background">
+          <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+            <GradientStop Offset="0" Color="{DynamicResource SystemAccentColorLight3}" />
+            <GradientStop Offset="1" Color="{DynamicResource SystemAccentColorDark2}" />
+          </LinearGradientBrush>
+        </Setter>
+      </Style>
+      <!-- The picker's two block titles (the pinned caption, the effort block) are plain `label`s, like the orchestration
+           panel's - one heading vocabulary, and the effort block's own left edge is the track's. -->
+      <!-- The step labels under the track: one per accepted step, placed by EffortTickPanel on the thumb's own stops (the row is
+           inset by the thumb's radius in Views/ComposerToolbar). The chosen step is inked as a chip - the thumb alone is too small
+           to read the value off. -->
+      <Style Selector="^ Border.effort-tick">
+        <Setter Property="Padding" Value="3,1" />
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      </Style>
+      <Style Selector="^ Border.effort-tick > TextBlock">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+        <!-- One line each, and never shortened: the panel pushes a label that would collide instead of trimming it, so at a full
+             seven-step dial the row may reach a few pixels into the popup's padding at the ends. -->
+        <Setter Property="TextWrapping" Value="NoWrap" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      </Style>
+      <!-- The stop mark on the track: a slice of the surface colour, so a pixel row of the bar reads as a position without
+           needing a second colour slot. The thumb, which carries the same surface tint, covers the chosen stop's notch. -->
+      <Style Selector="^ Border.effort-notch">
+        <Setter Property="Width" Value="2" />
+        <Setter Property="Height" Value="6" />
+        <Setter Property="CornerRadius" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+        <Setter Property="Opacity" Value="0.55" />
+      </Style>
+      <Style Selector="^ Border.effort-tick.selected">
+        <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+      </Style>
+      <Style Selector="^ Border.effort-tick.selected > TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      </Style>
     </Style>
     <!-- Fluent's own slider keeps the behaviour; only its geometry and the colours that would draw a second, straight track
          over the gradient are redirected. The thumb is a circle wearing the same brand tint and outline as the picker's
@@ -203,83 +213,86 @@
     <Style Selector="Slider.effort:disabled /template/ Thumb#thumb">
       <Setter Property="Opacity" Value="0.5" />
     </Style>
-    <!-- The Chat History flyout: one block per round - the user's message, then the answer it got. The row itself is the
-         standard menu row (Resources/MenuStyles) and is the hover surface, so the block's own button is bare chrome and takes
-         no fill of its own: a tint under the words would read as selection, and the two icon buttons beside them are separate
-         targets with their own. -->
-    <Style Selector="Button.composer-history-block">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="MinWidth" Value="0" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <!-- Stretch, not Left: the block's lines must be measured against the row's width, otherwise a long message lays out at
-           its full length and never trims. -->
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.composer-history-block:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.composer-history-block:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <!-- The block's two lines: the user's own words in the body ink on one line (the whole message is its tooltip), the
-         answer a step quieter and allowed two lines. -->
-    <Style Selector="TextBlock.composer-history-text">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
-      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style Selector="TextBlock.composer-history-text.user">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="MaxLines" Value="1" />
-    </Style>
-    <Style Selector="TextBlock.composer-history-text.agent">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="MaxLines" Value="2" />
-      <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="MaxWidth" Value="240" />
-    </Style>
-    <!-- The answer is quoted under the message it answers: the divider's colour as a 2 px rule on its left edge and 9 px of
-         indent (2 + 7), no fill of its own - the row already owns the hover tint, and a second surface would read as a card
-         inside a card. -->
-    <Style Selector="Border.composer-history-quote">
-      <Setter Property="BorderThickness" Value="2,0,0,0" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="Padding" Value="7,0,0,0" />
-      <Setter Property="Margin" Value="0,1,0,0" />
-      <Setter Property="HorizontalAlignment" Value="Left" />
-    </Style>
-    <Style Selector="TextBlock.composer-history-time">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Margin" Value="8,0,4,0" />
-    </Style>
-    <!-- The two row actions: one 22px box each, the small radius, nothing until the pointer is on them. -->
-    <Style Selector="Button.composer-history-action">
-      <Setter Property="MinWidth" Value="22" />
-      <Setter Property="MinHeight" Value="22" />
-      <Setter Property="Padding" Value="3" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.composer-history-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    </Style>
-    <Style Selector="Button.composer-history-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-      <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+    <!-- The Chat History flyout's rows. -->
+    <Style Selector="FlyoutPresenter">
+      <!-- The Chat History flyout: one block per round - the user's message, then the answer it got. The row itself is the
+           standard menu row (Resources/MenuStyles) and is the hover surface, so the block's own button is bare chrome and takes
+           no fill of its own: a tint under the words would read as selection, and the two icon buttons beside them are separate
+           targets with their own. -->
+      <Style Selector="^ Button.composer-history-block">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <!-- Stretch, not Left: the block's lines must be measured against the row's width, otherwise a long message lays out at
+             its full length and never trims. -->
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+      </Style>
+      <Style Selector="^ Button.composer-history-block:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+      </Style>
+      <Style Selector="^ Button.composer-history-block:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+      </Style>
+      <!-- The block's two lines: the user's own words in the body ink on one line (the whole message is its tooltip), the
+           answer a step quieter and allowed two lines. -->
+      <Style Selector="^ TextBlock.composer-history-text">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+      </Style>
+      <Style Selector="^ TextBlock.composer-history-text.user">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="MaxLines" Value="1" />
+      </Style>
+      <Style Selector="^ TextBlock.composer-history-text.agent">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Setter Property="MaxLines" Value="2" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="MaxWidth" Value="240" />
+      </Style>
+      <!-- The answer is quoted under the message it answers: the divider's colour as a 2 px rule on its left edge and 9 px of
+           indent (2 + 7), no fill of its own - the row already owns the hover tint, and a second surface would read as a card
+           inside a card. -->
+      <Style Selector="^ Border.composer-history-quote">
+        <Setter Property="BorderThickness" Value="2,0,0,0" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        <Setter Property="Padding" Value="7,0,0,0" />
+        <Setter Property="Margin" Value="0,1,0,0" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+      </Style>
+      <Style Selector="^ TextBlock.composer-history-time">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="8,0,4,0" />
+      </Style>
+      <!-- The two row actions: one 22px box each, the small radius, nothing until the pointer is on them. -->
+      <Style Selector="^ Button.composer-history-action">
+        <Setter Property="MinWidth" Value="22" />
+        <Setter Property="MinHeight" Value="22" />
+        <Setter Property="Padding" Value="3" />
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+      </Style>
+      <Style Selector="^ Button.composer-history-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      </Style>
+      <Style Selector="^ Button.composer-history-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+      </Style>
     </Style>
 </Styles>

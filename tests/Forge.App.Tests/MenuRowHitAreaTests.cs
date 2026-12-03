@@ -33,15 +33,16 @@ public sealed class MenuRowHitAreaTests
         Assert.NotNull(button);
         var flyout = Assert.IsType<Flyout>(button.Flyout);
 
-        // The flyout's own popup needs a top level that hosts popups; hosting the menu content directly lays the rows out the
-        // same way and keeps the assertion on the one relationship that matters. The content is bound to the menu the button's
-        // own DataContext is, so the item template renders as it does in the app.
+        // The flyout's own popup needs a top level that hosts popups; hosting the menu content in the presenter a flyout puts
+        // around it lays the rows out the same way (and inside the scope the menu sheet is written for) and keeps the assertion
+        // on the one relationship that matters. The content is bound to the menu the button's own DataContext is, so the item
+        // template renders as it does in the app.
         var window = new Window
         {
             DataContext = menu,
             Width = 400,
             Height = 240,
-            Content = Assert.IsAssignableFrom<Control>(flyout.Content),
+            Content = new FlyoutPresenter { Content = Assert.IsAssignableFrom<Control>(flyout.Content) },
         };
         window.Show();
         SharedUi.Settle(window);
@@ -60,19 +61,21 @@ public sealed class MenuRowHitAreaTests
     [Fact]
     public Task A_change_scope_row_spans_the_width_of_its_menu() => SharedUi.RunAsync(() =>
     {
-        // No style include: the row is the standard one, and the sheet that shapes it is the application's.
+        // No style include: the row is the standard one, and the sheet that shapes it is the application's. The row sits in
+        // the flyout's own presenter, as the change-scope picker's rows do.
         var row = new MenuRow { Child = new TextBlock { Text = "全部改动" } };
+        var card = new StackPanel { Children = { row } };
         var window = new Window
         {
             Width = 360,
             Height = 120,
-            Content = new StackPanel { Children = { row } },
+            Content = new FlyoutPresenter { Content = card },
         };
         window.Show();
         SharedUi.Settle(window);
 
-        // The stack offers the whole client width; a row that spans it is the whole hit area.
-        Assert.Equal(window.ClientSize.Width, row.Bounds.Width);
+        // The card offers its whole width; a row that spans it is the whole hit area.
+        Assert.Equal(card.Bounds.Width, row.Bounds.Width);
 
         window.Close();
         return Task.CompletedTask;
@@ -116,7 +119,7 @@ public sealed class MenuRowHitAreaTests
             Command = new CountingCommand(() => runs++),
             Child = new TextBlock { Classes = { "menu-label" }, Text = "追加到上次提交" },
         };
-        var window = new Window { Width = 240, Height = 120, Content = new StackPanel { Children = { row } } };
+        var window = new Window { Width = 240, Height = 120, Content = new FlyoutPresenter { Content = new StackPanel { Children = { row } } } };
         window.Show();
         SharedUi.Settle(window);
 

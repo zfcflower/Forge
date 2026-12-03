@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
@@ -89,12 +91,45 @@ public sealed class ToolStatusTests
         var busy = Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>());
         Assert.True(busy.IsVisible);
 
-        var painted = Assert.Single(busy.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>());
-        Assert.Same(busy.Data, painted.Data);
-        Assert.True(painted.IsEffectivelyVisible, "the glyph's path is not visible");
-        Assert.True(painted.Bounds.Width > 0 && painted.Bounds.Height > 0, $"the glyph has nothing to paint: {painted.Bounds}");
+        Assert.True(busy.IsEffectivelyVisible, "the glyph is not visible");
+        Assert.True(busy.Bounds.Width > 0 && busy.Bounds.Height > 0, $"the glyph has nothing to paint: {busy.Bounds}");
+
+        // What the glyph's own render records: its icon geometry, filled with a brush, with the whole 24-unit grid scaled onto
+        // the glyph's box (the grid's far corner lands on the box's).
+        var recorded = new DrawingGroup();
+        using (var context = recorded.Open())
+        {
+            busy.Render(context);
+        }
+
+        var (painted, place) = Assert.Single(
+            Painted(recorded, Matrix.Identity),
+            item => item.Drawing.Geometry?.Bounds == busy.Data!.Bounds);
+        Assert.NotNull(painted.Brush);
+        var corner = place.Transform(new Point(24, 24));
+        Assert.Equal(busy.Bounds.Width, corner.X, 6);
+        Assert.Equal(busy.Bounds.Height, corner.Y, 6);
         return Task.CompletedTask;
     });
+
+    private static IEnumerable<(GeometryDrawing Drawing, Matrix Place)> Painted(DrawingGroup group, Matrix outer)
+    {
+        var place = (group.Transform?.Value ?? Matrix.Identity) * outer;
+        foreach (var child in group.Children)
+        {
+            if (child is DrawingGroup inner)
+            {
+                foreach (var item in Painted(inner, place))
+                {
+                    yield return item;
+                }
+            }
+            else if (child is GeometryDrawing drawing)
+            {
+                yield return (drawing, place);
+            }
+        }
+    }
 
     /// <summary>Shows the item through the app's own transcript template, exactly as the transcript renders that row.</summary>
     private static Window Show(object item)

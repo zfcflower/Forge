@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Forge.App.Workbench.Controls;
 
 namespace Forge.App.Views;
 
@@ -13,7 +14,7 @@ namespace Forge.App.Views;
 /// inside those windows therefore drive their own transform. The timer only runs while the control is attached and visible,
 /// so a transcript that stops waiting stops spending frames.
 /// </summary>
-public sealed class WaitingGlyph : PathIcon
+internal sealed class WaitingGlyph : FluentIcon
 {
     /// <summary>A full turn takes 1.8 s: 7.5° every 16 ms, smooth at the frame rate a timer can promise.</summary>
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(16);

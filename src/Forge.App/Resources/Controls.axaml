@@ -1,7 +1,10 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wc="using:Forge.App.Workbench.Controls"
-        xmlns:ac="using:AvaloniaEdit.CodeCompletion">
+        xmlns:ac="using:AvaloniaEdit.CodeCompletion"
+        xmlns:views="using:Forge.App.Views"
+        xmlns:approval="using:Forge.App.Approval"
+        xmlns:terminal="using:Forge.App.Terminal">
 
   <!-- Text ramp. -->
   <Style Selector="TextBlock">
@@ -36,9 +39,11 @@
 
   <!-- The thinking row: one step up from the caption it replaces (12 px, weight 500), still quieter than the reply. The ink is
        the secondary grey, set on the two titles below (the opened block names it itself). -->
-  <Style Selector="TextBlock.thinking-line">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-    <Setter Property="FontWeight" Value="Medium" />
+  <Style Selector="views|SessionView, views|SubAgentView">
+    <Style Selector="^ TextBlock.thinking-line">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
   </Style>
 
   <!-- A nested scroll area inside a tool body never takes focus: focusing it made the transcript bring-into-view the row,
@@ -49,19 +54,21 @@
 
   <!-- The round-end numbers: one step up from the caption it grew out of, coloured like the node they sit beside and
        centred on the wavy rule that closes the round. -->
-  <Style Selector="TextBlock.round-end-line">
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
-    <Setter Property="TextAlignment" Value="Center" />
-    <Setter Property="TextWrapping" Value="Wrap" />
-  </Style>
+  <Style Selector="views|TimelineTurnDividerView">
+    <Style Selector="^ TextBlock.round-end-line">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+      <Setter Property="TextAlignment" Value="Center" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
 
-  <Style Selector="TextBlock.round-end-line.failed">
-    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+    <Style Selector="^ TextBlock.round-end-line.failed">
+      <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+    </Style>
   </Style>
 
   <!-- The opened reasoning: one quiet inset block instead of loose text, so it reads as an aside beside the answer. -->
-  <Style Selector="Border.thinking-block">
+  <Style Selector="views|SelectableCard.thinking-block">
     <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="Padding" Value="8,6" />
@@ -151,8 +158,10 @@
   <!-- The thinking row's title is not a link's ink: it is a quiet heading that says what the block below holds, and the brand
        colour made the transcript's one word of chrome read as something to follow. Declared after the link rule because that
        rule reaches the same TextBlock and the later of two equal selectors wins. -->
-  <Style Selector="Button.link TextBlock.thinking-line">
-    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+  <Style Selector="views|SessionView, views|SubAgentView">
+    <Style Selector="^ Button.link TextBlock.thinking-line">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
   </Style>
 
 
@@ -208,7 +217,7 @@
        one place a template-child TextBox (inside a spinner or an auto-complete box) picks them up. -->
 
   <!-- Transcript. -->
-  <Style Selector="Border.user-bubble">
+  <Style Selector="views|SelectableCard.user-bubble">
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="10,8" />
     <Setter Property="BorderThickness" Value="1" />
@@ -217,19 +226,21 @@
     <Setter Property="HorizontalAlignment" Value="Left" />
   </Style>
 
-  <Style Selector="Border.turn-card">
-    <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="10,8" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  <Style Selector="views|ToolRowView, approval|ApprovalQueueOverlay, views|McpSettingsView">
+    <Style Selector="^ Border.turn-card">
+      <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
   </Style>
 
   <!-- The reply's own surface: a card on the text column's left edge, matching the user bubble opposite it. A neutral near-white
        rather than the page white, so a long answer reads as one surface instead of having to outshine the row beside it; the
        outline is the same hairline the regions and panels divide on, so a card never draws a second, tinted edge of its own. -->
-  <Style Selector="Border.assistant-card">
+  <Style Selector="views|SelectableCard.assistant-card">
     <Setter Property="Background" Value="{DynamicResource AssistantCardBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
@@ -268,87 +279,95 @@
     <Setter Property="Opacity" Value="0.7" />
   </Style>
 
-  <Style Selector="Border.tool-row">
-    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="Padding" Value="6,3" />
-    <Setter Property="Margin" Value="0,2" />
-  </Style>
+  <Style Selector="views|ToolRowView">
+    <Style Selector="^ Border.tool-row">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="6,3" />
+      <Setter Property="Margin" Value="0,2" />
+    </Style>
 
-  <Style Selector="Border.tool-row.expanded">
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Style Selector="^ Border.tool-row.expanded">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    </Style>
   </Style>
 
   <!-- A tool card: the reply card's face (white, 1px outline, 8px corner), with only the surface moving under the pointer. -->
-  <Style Selector="Button.tool-card">
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="7,6,8,7" />
-    <Setter Property="MinHeight" Value="0" />
-    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-    <Setter Property="FontWeight" Value="Normal" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="VerticalContentAlignment" Value="Top" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
+  <Style Selector="views|ToolGroupView">
+    <Style Selector="^ Button.tool-card">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+      <Setter Property="Padding" Value="7,6,8,7" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
 
-  <Style Selector="Button.tool-card /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-  </Style>
+    <Style Selector="^ Button.tool-card /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    </Style>
 
-  <Style Selector="Button.tool-card:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-  </Style>
+    <Style Selector="^ Button.tool-card:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+    </Style>
 
-  <Style Selector="Button.tool-card:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-  </Style>
+    <Style Selector="^ Button.tool-card:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+    </Style>
 
-  <Style Selector="Button.tool-card.open /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
+    <Style Selector="^ Button.tool-card.open /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    </Style>
 
-  <Style Selector="Border.tool-open">
-    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    <Setter Property="Padding" Value="8,6" />
+    <Style Selector="^ Border.tool-open">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+      <Setter Property="Padding" Value="8,6" />
+    </Style>
   </Style>
 
   <!-- One option of an ask_user question: an inset row, marked when the user picked it. -->
-  <Style Selector="Border.question-option">
-    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    <Setter Property="Padding" Value="6,4" />
+  <Style Selector="views|QuestionCardView">
+    <Style Selector="^ Border.question-option">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="6,4" />
+    </Style>
+
+    <Style Selector="^ Border.question-option.chosen">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+    </Style>
   </Style>
 
-  <Style Selector="Border.question-option.chosen">
-    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
-  </Style>
+  <Style Selector="views|SessionView, views|SubAgentView, approval|ApprovalQueueOverlay, approval|ExtensionsSettingsView, terminal|TerminalView">
+    <Style Selector="^ Border.notice">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      <Setter Property="BorderThickness" Value="2,0,0,0" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="Margin" Value="0,3" />
+    </Style>
 
-  <Style Selector="Border.notice">
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
-    <Setter Property="BorderThickness" Value="2,0,0,0" />
-    <Setter Property="Padding" Value="8,3" />
-    <Setter Property="Margin" Value="0,3" />
-  </Style>
-
-  <Style Selector="Border.notice.error">
-    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
+    <Style Selector="^ Border.notice.error">
+      <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorBrush}" />
+    </Style>
   </Style>
 
   <!-- 树行箭头:一枚 Fluent chevron_right。展开时的那 90° 由控件自己画(`FluentIcon.Rotated`),样式只上色和居中:

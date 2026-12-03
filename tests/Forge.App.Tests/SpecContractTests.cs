@@ -797,6 +797,57 @@ public sealed class SpecContractTests
     }
 
     /// <summary>
+    /// forge-app 「应用级样式表里的类规则按类型收窄作用域」: a selector that names one of the app's own types matches by style key,
+    /// exactly. A type that hands its key to another type (<c>StyleKeyOverride</c>, as <c>MenuRow</c> → <c>Border</c> or every
+    /// <c>Window</c> subclass → <c>Window</c>) is never matched by its own name, so a type-scoped group or a
+    /// <c>views|SelectableCard.user-bubble</c> rule naming it would silently style nothing.
+    /// </summary>
+    [Fact]
+    public void A_selector_names_only_types_that_keep_their_own_style_key()
+    {
+        var forge = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(static assembly => assembly.GetName().Name?.StartsWith("Forge.", StringComparison.Ordinal) == true)
+            .Append(typeof(Forge.App.App).Assembly)
+            .Distinct()
+            .ToArray();
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            var namespaces = document.Root!.Attributes()
+                .Where(static attribute => attribute.IsNamespaceDeclaration && attribute.Value.StartsWith("using:Forge.", StringComparison.Ordinal))
+                .ToDictionary(static attribute => attribute.Name.LocalName, static attribute => attribute.Value["using:".Length..]);
+            foreach (var style in document.Descendants().Where(static element => element.Name.LocalName == "Style"))
+            {
+                var selector = (string?)style.Attribute("Selector") ?? string.Empty;
+                foreach (Match named in Regex.Matches(selector, @"(\w+)\|(\w+)"))
+                {
+                    if (!namespaces.TryGetValue(named.Groups[1].Value, out var space))
+                    {
+                        continue;
+                    }
+
+                    var where = $"{relative}:{((IXmlLineInfo)style).LineNumber}: {named.Value}";
+                    var type = forge.Select(assembly => assembly.GetType($"{space}.{named.Groups[2].Value}")).FirstOrDefault(static found => found is not null);
+                    if (type is null)
+                    {
+                        hits.Add($"{where} - no such type");
+                        continue;
+                    }
+
+                    var key = type.GetProperty("StyleKeyOverride", BindingFlags.Instance | BindingFlags.NonPublic)!.GetMethod!.DeclaringType;
+                    if (key != typeof(Avalonia.StyledElement))
+                    {
+                        hits.Add($"{where} - {key!.Name} overrides the style key, so this name never matches");
+                    }
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>
     /// forge-app 「弹层一个样」: a menu row is a <c>MenuItem</c> or a <c>MenuRow</c>, never a button. A full-width button inside a
     /// flyout is the shape that produced the MCP preset list's 26 px rows and the font picker's 28 px ones; a button that is
     /// only as wide as its own glyph (a row's inline action) is not a row and stays allowed.
