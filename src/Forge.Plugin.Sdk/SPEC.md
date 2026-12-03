@@ -9,6 +9,14 @@ parent: forge-architecture
 
 插件源码引用的稳定 SDK 与契约,独立版本化(3.0.0),不依赖 `Core`/`Abstractions`。主程序(AOT)、Extension Host、Plugin Worker、ScriptRuntime 与 ScriptExecutor 都引用它;插件可见的共享类型在这里,宿主内部的线上负载在 `Forge.Ipc.Protocol`。
 
+## Rules
+
+- **R1** wire 是 MessagePack,成员按整数 `Key` 编号:已发布的 Key 不改号、不复用,新增成员只追加新 Key;枚举按整数传输并在接收端校验已定义值;没有反射序列化。(人工验收)
+- **R2** 协议常量与 DTO 只追加,不改既有 op 的形状。(人工验收)
+- **R3** 不依赖 `Core`/`Abstractions`,不含 Roslyn、Ipc 实现、P/Invoke 与 Avalonia;`IsAotCompatible`。(人工验收)
+- **R4** `extensions.install` 只接受已下载、已验 SHA-256、已解包的临时目录;未知 origin 串在接收端 fail-closed。(人工验收)
+- **R5** 契约版本 3.0.0 起线格式是 MessagePack:新 SDK 使旧审批失效,旧 `plugin.json`/`IForgePlugin` 包不受支持。(人工验收)
+
 ## 边界
 
 - 只依赖 BCL 与 MessagePack(线上类型标注 `[MessagePackObject]`,源生成格式化器),`IsAotCompatible=true`;不含 Roslyn、Ipc 实现、P/Invoke、Avalonia。

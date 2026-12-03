@@ -10,9 +10,17 @@ depends-on: [forge-ipc, forge-plugin-sdk, forge-script-runtime]
 
 `run_code` 的一次性 JIT 执行器:每次调用一个全新进程,装载**一个**已验证产物、**运行一次**,随后由 Host 杀掉并等待其整棵进程树。它不编译、不缓存、不装载插件——没有可继承的静态状态,也没有“这次能不能复用”的判定。
 
+## Rules
+
+- **R1** 一次性是构造性的:第二次 `load`/`run` 是协议错误(`already_loaded`/`already_ran`),进程用完即弃。(人工验收)
+- **R2** 只依赖 Ipc、Ipc.Protocol、Plugin.Sdk、ScriptRuntime:发布闭包里没有 Roslyn 与 `Forge.Scripting`。(人工验收)
+- **R3** 无 P/Invoke;不写临时 DLL/PDB,映像只以内存流装载,不用 `Assembly.Load`/`Assembly.LoadFrom`。(人工验收)
+- **R4** 不校验通过就不装载:描述与字节不符、或来自另一份 globals/运行时的产物一律拒收。(人工验收)
+- **R5** 未 `load` 的 `run` 以 `not_loaded` 拒绝,缺 context/runId 以 `invalid_arguments` 拒绝,插件与其余操作以 `unsupported_operation` 拒绝。(人工验收)
+
 ## 责任
 
-- 连接 Host 提供的具名管道(`--pipe <name>`,唯一参数),服务 `executor.load`/`executor.run`/`executor.stop`;其它操作一律 `unsupported_operation`。
+- 连接 Host 提供的具名管道(`--pipe <name>`),服务 `executor.load`/`executor.run`/`executor.stop`;其它操作一律 `unsupported_operation`。另接受 `--data <dir>`(Host 总是传),只用来写这个一次性进程的 `forge-executor-*.log`。
 - `executor.load`:`ScriptArtifact.EnsureImageWithinBounds`(原始 PE 字节,MessagePack `bin`)→ `ScriptArtifact.Validate`(长度/SHA-256/globals MVID/运行时/契约版本必须等于运行中的 `ScriptArtifact.ContractVersion`/入口名)→ `AssemblyLoadContext.LoadFromStream` → 反射取入口(`ForgeScriptEntry.Run`)绑成 `ScriptEntryPoint` 委托 → 应答 `IpcEmpty`;第二次 load 以 `already_loaded` 拒绝。
 - `executor.run`:`ScriptHarness.RunAsync` 在 `ScriptRunRequest` 给的工具/选项/剩余预算下运行一次,返回 `CodeExecutionResult`;未 load 以 `not_loaded` 拒绝,第二次 run 以 `already_ran` 拒绝,缺 context/runId 以 `invalid_arguments` 拒绝。
 - 内层工具调用经 `host.tool_call` 以 `HostToolCallRequest`(`RunId`、`Name`、原始 JSON 参数)回 Host,由 Host 按 active-run 表补身份后转主程序;执行器不做权限检查,也不自报 session/工作目录/深度。

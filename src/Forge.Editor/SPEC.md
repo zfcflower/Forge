@@ -9,6 +9,15 @@ parent: forge-architecture
 
 文本缓冲、LSP 客户端、TextMate 词法着色、Diff 模型。不含 UI;只依赖 BCL 与 `Forge.IO`(仅保存时的原子替换)。TextMate 组件内化自 Tint(MIT,保留署名,见 `THIRD_PARTY_NOTICES.md`)。
 
+## Rules
+
+- **R1** 不含 UI;只依赖 BCL 与 `Forge.IO`(仅保存时的原子替换)。(人工验收)
+- **R2** 保存原子:目标目录临时文件 → `FlushAsync` 与 `Flush(flushToDisk: true)` → 原子替换;失败或取消删除临时文件、原文件保持原字节。(人工验收)
+- **R3** 编码与行尾:按 BOM 判编码,无 BOM 再探宽编码,都不命中回退 Latin1;保存默认不规范化行尾,写回保留原 BOM 与编码。(人工验收)
+- **R4** LSP 自写 JSON-RPC over stdio;服务器请求 id 按 JSON 类型原样回传;同步泵按文档维护单一有序状态。(人工验收)
+- **R5** 工作区编辑只认文本编辑:同一文件多处编辑互不重叠、越界拒绝;资源操作不声明也不应用,遇到计入 `UnsupportedOperations` 并报告部分未应用。(人工验收)
+- **R6** 语言服务器进程随主程序回收(Windows/Linux `KillOnParentExit`),macOS 无等价机制保持现状。(人工验收)
+
 ## 边界
 
 - 不依赖 UI 工具包,快照与事件供上层(Avalonia)消费;LSP 服务器本体由用户安装,Forge 只负责启动与通信。

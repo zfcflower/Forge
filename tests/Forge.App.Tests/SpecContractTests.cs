@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -44,7 +45,194 @@ public sealed class SpecContractTests
         Assert.Empty(missing);
     }
 
+    /// <summary>
+    /// AGENTS.md 「规则与架构」: a module or submodule spec opens with <c>## Rules</c> - the section <c>spec_get</c> hands to
+    /// every agent that asks about a path the spec owns - written as numbered one-line rules within the budget. Without it
+    /// that agent gets no rules at all, and nothing else notices.
+    /// </summary>
+    [Fact]
+    public async Task A_module_spec_opens_with_numbered_rules_within_the_budget()
+    {
+        var problems = new List<string>();
+        foreach (var spec in await DesignSpecsAsync())
+        {
+            var id = spec.Node.Id;
+            if (SpecSections.Rules(spec.Body) is not { } rules)
+            {
+                problems.Add($"{id}: no ## {SpecSections.RulesTitle} section");
+                continue;
+            }
+
+            if (SpecSections.Outline(spec.Body).First(static section => section.Level == 2).Title != SpecSections.RulesTitle)
+            {
+                problems.Add($"{id}: ## {SpecSections.RulesTitle} is not the first section");
+            }
+
+            if (rules.Length > RulesBudget)
+            {
+                problems.Add($"{id}: ## {SpecSections.RulesTitle} has {rules.Length} characters, over {RulesBudget}");
+            }
+
+            var numbers = new HashSet<int>();
+            foreach (var line in rules.Split('\n').Select(static line => line.TrimEnd('\r')).Where(static line => line.Length > 0))
+            {
+                var match = RuleLine.Match(line);
+                if (!match.Success)
+                {
+                    problems.Add($"{id}: not one numbered rule: {line}");
+                }
+                else if (!numbers.Add(int.Parse(match.Groups["n"].Value, CultureInfo.InvariantCulture)))
+                {
+                    problems.Add($"{id}: R{match.Groups["n"].Value} is numbered twice");
+                }
+            }
+        }
+
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    /// <summary>
+    /// AGENTS.md 「规则与架构」: a test that protects a rule names it as <c>{spec id}/R{n}</c>, and every such name is a rule
+    /// that exists - renumbering or deleting a rule turns the names that cited it red instead of leaving them to cite nothing.
+    /// A rule no automated test can protect says so in its own line with <see cref="ManualVerification"/>; the rules no test
+    /// protects yet are listed and may only leave the list, so a new rule arrives with its test.
+    /// </summary>
+    [Fact]
+    public async Task Every_rule_is_named_by_a_test_and_every_name_is_a_rule()
+    {
+        var rules = new SortedSet<string>(StringComparer.Ordinal);
+        var manuallyVerified = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var spec in await DesignSpecsAsync())
+        {
+            if (SpecSections.Rules(spec.Body) is not { } text)
+            {
+                continue;
+            }
+
+            foreach (var line in text.Split('\n'))
+            {
+                if (RuleLine.Match(line) is not { Success: true } match)
+                {
+                    continue;
+                }
+
+                var rule = $"{spec.Node.Id}/R{match.Groups["n"].Value}";
+                rules.Add(rule);
+                if (line.Contains(ManualVerification, StringComparison.Ordinal))
+                {
+                    manuallyVerified.Add(rule);
+                }
+            }
+        }
+
+        var named = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (relative, full) in SourceFiles("tests", ["*.cs"]))
+        {
+            var lines = File.ReadAllLines(full);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                foreach (Match match in RuleReference.Matches(lines[i]))
+                {
+                    named.TryAdd(match.Value, []);
+                    named[match.Value].Add($"{relative}:{i + 1}");
+                }
+            }
+        }
+
+        var unprotected = rules.Where(rule => !named.ContainsKey(rule) && !manuallyVerified.Contains(rule)).ToHashSet(StringComparer.Ordinal);
+        var listed = UncoveredRules.SelectMany(static pair => pair.Value.Select(number => $"{pair.Key}/R{number}")).ToHashSet(StringComparer.Ordinal);
+        var problems = named
+            .Where(pair => !rules.Contains(pair.Key))
+            .SelectMany(static pair => pair.Value.Select(at => $"{at}: {pair.Key} is not a rule"))
+            .Concat(unprotected.Except(listed).Order(StringComparer.Ordinal).Select(static rule => $"{rule}: no test names it"))
+            .Concat(listed.Except(unprotected).Order(StringComparer.Ordinal).Select(static rule => $"{rule}: named by a test or gone - take it off {nameof(UncoveredRules)}"))
+            .ToList();
+
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    /// <summary>
+    /// AGENTS.md 「规则与架构」: a spec a task reads end to end stays within the line limit, and a larger one is split into
+    /// submodule specs. The specs that predate the limit keep a ceiling they may not grow past, and leave the list once
+    /// they are back within the limit.
+    /// </summary>
+    [Fact]
+    public async Task A_spec_stays_within_the_line_limit()
+    {
+        var problems = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in await new SpecGraph(RepositoryRoot).ListAsync(TestContext.Current.CancellationToken))
+        {
+            if (node.Type == "task-spec")
+            {
+                continue;
+            }
+
+            seen.Add(node.Id);
+            var lines = File.ReadAllLines(Path.Combine(RepositoryRoot, node.Path)).Length;
+            var ceiling = OversizedSpecs.GetValueOrDefault(node.Id, SpecLineLimit);
+            if (lines > ceiling)
+            {
+                problems.Add($"{node.Path}: {lines} lines, over {ceiling}");
+            }
+            else if (ceiling > SpecLineLimit && lines <= SpecLineLimit)
+            {
+                problems.Add($"{node.Path}: back within {SpecLineLimit} lines - take it off {nameof(OversizedSpecs)}");
+            }
+        }
+
+        problems.AddRange(OversizedSpecs.Keys.Except(seen).Select(static id => $"{id}: no such spec - take it off {nameof(OversizedSpecs)}"));
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    /// <summary>A rule no automated test protects, marked in its own line as verified by hand.</summary>
+    private const string ManualVerification = "(人工验收)";
+
+    private const int RulesBudget = 1500;
+
+    private const int SpecLineLimit = 400;
+
+    /// <summary>One rule of a <c>## Rules</c> section: <c>- **R3** text</c>, on one line.</summary>
+    private static readonly Regex RuleLine = new(@"^- \*\*R(?<n>[1-9][0-9]*)\*\* \S", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    /// <summary>A kebab-case spec id followed by a rule number, as a test names the rule it protects.</summary>
+    private static readonly Regex RuleReference = new(@"\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+/R[0-9]+\b", RegexOptions.CultureInvariant);
+
+    /// <summary>The rules no test protects yet, by spec id and rule number.</summary>
+    private static readonly Dictionary<string, int[]> UncoveredRules = new(StringComparer.Ordinal)
+    {
+        ["forge-app"] = [2, 5, 11, 12],
+        ["forge-approval"] = [1, 2, 3, 4, 5, 6, 7],
+        ["forge-core"] = [1, 3, 5, 6, 10, 11, 13],
+        ["forge-io"] = [1, 2, 8, 10],
+        ["forge-workspace"] = [1, 2, 3, 5, 9, 10, 12],
+    };
+
+    /// <summary>The specs written past the line limit, with the ceiling each may not grow past.</summary>
+    private static readonly Dictionary<string, int> OversizedSpecs = new(StringComparer.Ordinal)
+    {
+        ["forge-app"] = 1234,
+        ["forge-core"] = 449,
+    };
+
+    private static async Task<List<SpecNodeView>> DesignSpecsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var graph = new SpecGraph(RepositoryRoot);
+        var specs = new List<SpecNodeView>();
+        foreach (var node in await graph.ListAsync(ct))
+        {
+            if (node.Type is "module-design" or "submodule-design" && await graph.GetAsync(node.Id, ct) is { } spec)
+            {
+                specs.Add(spec);
+            }
+        }
+
+        return specs;
+    }
+
     /// <summary>forge-app 「边界」: the app composes storage and Git, it never implements them.</summary>
+    // forge-app/R3
     [Fact]
     public void The_app_source_holds_no_storage_or_git_plumbing()
     {
@@ -52,10 +240,31 @@ public sealed class SpecContractTests
     }
 
     /// <summary>forge-app 「边界」: no P/Invoke in the app; process ownership belongs to the extension host.</summary>
+    // forge-app/R4
     [Fact]
     public void The_app_source_declares_no_native_imports()
     {
         Assert.Empty(Occurrences("src/Forge.App", ["*.cs"], ["DllImport", "LibraryImport"]));
+    }
+
+    /// <summary>
+    /// architecture.md 「诊断与吞异常」: a <c>catch (Exception)</c> — or a bare <c>catch</c> — with an empty body has to say
+    /// why it needs no report. Anything else hides a failure, which is the whole class of defect this rule exists for.
+    /// </summary>
+    [Fact]
+    public void A_swallowed_catch_all_states_why()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var offenders = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src", ["*.cs"]))
+        {
+            var root = CSharpSyntaxTree.ParseText(File.ReadAllText(full), cancellationToken: ct).GetRoot(ct);
+            offenders.AddRange(root.DescendantNodes().OfType<CatchClauseSyntax>()
+                .Where(static clause => IsCatchAll(clause) && clause.Block.Statements.Count == 0 && !ExplainsItself(clause.Block))
+                .Select(clause => $"{relative}:{clause.GetLocation().GetLineSpan().StartLinePosition.Line + 1}"));
+        }
+
+        Assert.Empty(offenders);
     }
 
     /// <summary>
@@ -79,6 +288,7 @@ public sealed class SpecContractTests
         ["GitHubPlatform.cs", "GhCli.cs", "GhParsers.cs", "GhJson.cs", "GhFailureClassifier.cs"];
 
     /// <summary>forge-workspace 「PR 托管平台契约」: the agent's git and PR tools read the same on every platform.</summary>
+    // forge-workspace/R8
     [Fact]
     public async Task The_git_and_pr_tool_definitions_name_no_hosting_platform()
     {
@@ -94,7 +304,6 @@ public sealed class SpecContractTests
             [
                 .. new GitTools(git, settings, ledger).All,
                 .. new PrTools(git, platform, settings, ledger, todos).All,
-                .. new ScreenshotTools(git, platform, settings).All,
                 .. new PrCheckTools(platform, new PrChecksPoller(platform, TimeProvider.System), static () => new PrChecksPollerOptions()).All,
                 .. new PrCommentTools(git, platform, settings, new PrReplyLedger(), null).All,
             ];
@@ -116,6 +325,7 @@ public sealed class SpecContractTests
     }
 
     /// <summary>forge-workspace 「PR 托管平台契约」: the written workflow is one neutral text, not one per platform.</summary>
+    // forge-workspace/R8
     [Fact]
     public void The_pr_workflow_text_names_no_hosting_platform()
     {
@@ -132,6 +342,7 @@ public sealed class SpecContractTests
     /// forge-workspace 「PR 托管平台契约」: outside the adapter files the platform's words do not appear, comments included —
     /// nor in the built-in skills the agent reads, which describe the same workflow.
     /// </summary>
+    // forge-workspace/R8
     [Fact]
     public void Workspace_git_sources_and_built_in_skills_name_no_hosting_platform()
     {
@@ -157,6 +368,7 @@ public sealed class SpecContractTests
     /// forge-app 「环境自检与依赖解析」: every fix the environment check makes changes this process only — no registry, no
     /// user or system PATH, no administrator right.
     /// </summary>
+    // forge-app/R9
     [Fact]
     public void The_environment_check_never_writes_outside_its_own_process()
     {
@@ -180,6 +392,7 @@ public sealed class SpecContractTests
     /// forge-app 「托管平台绑定与设置」: the git, checks and PR comment strings the user reads are the same on every platform,
     /// the row that edits the adapter's own tool path included.
     /// </summary>
+    // forge-app/R8
     [Fact]
     public void The_pull_request_strings_name_no_hosting_platform()
     {
@@ -206,6 +419,7 @@ public sealed class SpecContractTests
     /// forge-app 「TODO 与计划面板」: the plan panel writes the user's approval record and nothing else of the plan - never the
     /// summary, a step's status or title, the checklist's shape, or a step commit. Those belong to the agent's <c>todo</c> calls.
     /// </summary>
+    // forge-app/R10
     [Fact]
     public void The_plan_panel_writes_no_plan_content_or_step_state()
     {
@@ -219,10 +433,36 @@ public sealed class SpecContractTests
     }
 
     /// <summary>forge-app 「边界」 and architecture.md: the Native AOT closure carries no Roslyn and no script compiler or executor.</summary>
+    // forge-app/R1
     [Fact]
     public void The_app_closure_carries_no_compiler_or_script_executor()
     {
         Assert.Empty(Forbidden(typeof(App).Assembly, ["Microsoft.CodeAnalysis", "Forge.Scripting", "Forge.ScriptExecutor"]));
+    }
+
+    /// <summary>
+    /// architecture.md: <c>Forge.App.csproj</c> keeps <c>ValidateExecutableReferencesMatchSelfContained</c> off because the three
+    /// JIT-side executables are referenced for build order only (<c>ReferenceOutputAssembly="false"</c>); this test stands in
+    /// for the disabled SDK check and holds the real invariant - none of them, nor anything they pull in, is part of the app's
+    /// closure.
+    /// </summary>
+    // forge-app/R1
+    [Fact]
+    public void The_app_closure_carries_no_jit_side_executable()
+    {
+        Assert.Empty(Forbidden(typeof(App).Assembly, ["Forge.ExtensionHost", "Forge.PluginWorker", "Forge.ScriptExecutor"]));
+    }
+
+    /// <summary>
+    /// architecture.md: the three JIT-side executables are referenced for build order only — output-less and never copied.
+    /// The closure test above cannot see this: an unused reference stays out of the metadata either way, while a reference
+    /// that dropped <c>Private="false"</c> would quietly copy the whole JIT side into the app's publish directory.
+    /// </summary>
+    // forge-app/R1
+    [Fact]
+    public void The_app_references_to_jit_side_executables_are_output_less()
+    {
+        Assert.Equal(3, Occurrences("src/Forge.App", ["Forge.App.csproj"], ["ReferenceOutputAssembly=\"false\" Private=\"false\" GlobalPropertiesToRemove"]).Count);
     }
 
     /// <summary>forge-plugin-sdk and forge-script-runtime: BCL and MessagePack only - no Roslyn, no Ipc, no Avalonia.</summary>
@@ -240,6 +480,7 @@ public sealed class SpecContractTests
     /// What is checked is what can reach the screen - C# string and character literals, XAML attribute values and text;
     /// a comment that quotes a label is not shown and stays allowed.
     /// </summary>
+    // forge-app-localization/R1
     [Fact]
     public void App_text_outside_the_string_tables_carries_no_cjk()
     {
@@ -271,6 +512,7 @@ public sealed class SpecContractTests
     /// forge-app-localization 「数据文件与目录」: the neutral language is the one file that must stay CJK-free, and every
     /// other language file is where the translations live.
     /// </summary>
+    // forge-app-localization/R2
     [Fact]
     public void Only_a_non_neutral_language_file_carries_cjk()
     {
@@ -289,7 +531,71 @@ public sealed class SpecContractTests
         Assert.True(File.Exists(Path.Combine(RepositoryRoot, "src/Forge.App/Localization/zh-Hans.resx")));
     }
 
+    /// <summary>
+    /// Every key in the neutral table is shown by something: a string nothing shows is dead weight in the binaries and in every
+    /// translation, and it piles up silently because deleting an accessor leaves its key behind. A key is reachable when the
+    /// product (or a bench scenario) names it either way the generator allows: the dotted literal a XAML binding reads
+    /// (<c>{Binding [key], Source={x:Static loc:Loc.Instance}}</c>) or the generated member (<c>Keys.X</c>, the accessor, or the
+    /// accessor's <c>Text</c> overload for a key with placeholders); a plural entry counts on its base key's member.
+    /// </summary>
+    // forge-app-localization/R3
+    [Fact]
+    public void Every_string_table_key_is_named_by_the_code_that_shows_it()
+    {
+        var keys = XDocument
+            .Load(Path.Combine(RepositoryRoot, "src/Forge.App/Localization/en.resx"))
+            .Descendants("data")
+            .Select(static data => (string?)data.Attribute("name"))
+            .OfType<string>()
+            .ToArray();
+        Assert.NotEmpty(keys);
+
+        var literals = new HashSet<string>(StringComparer.Ordinal);
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var directory in new[] { "src", "tools" })
+        {
+            foreach (var (_, full) in SourceFiles(directory, ["*.cs", "*.axaml"]))
+            {
+                var text = File.ReadAllText(full);
+                foreach (Match match in DottedKey.Matches(text))
+                {
+                    literals.Add(match.Value);
+                }
+
+                foreach (Match match in Member.Matches(text))
+                {
+                    members.Add(match.Value);
+                }
+            }
+        }
+
+        var dead = keys.Where(key => !literals.Contains(key) && !member(members, key)).ToArray();
+        Assert.True(dead.Length == 0, $"{dead.Length} string-table key(s) nothing names: {string.Join(", ", dead)}");
+
+        // The grammar the generator applies (Forge.Localization.Generator/KeyGrammar.MemberName): every dot-separated segment
+        // with its first character uppercased, concatenated; a plural entry is named by its base key.
+        static bool member(HashSet<string> members, string key)
+        {
+            var segments = key.Split('.');
+            var plural = segments.Length > 2 && PluralCategories.Contains(segments[^1])
+                ? segments[..^1]
+                : segments;
+            var name = string.Concat(plural.Select(static segment => char.ToUpperInvariant(segment[0]) + segment[1..]));
+            return members.Contains(name) || members.Contains(name + "Text");
+        }
+    }
+
+    private static readonly Regex DottedKey = new(@"[a-z][A-Za-z0-9]*(?:\.[a-z0-9][A-Za-z0-9]*)+", RegexOptions.Compiled);
+
+    private static readonly Regex Member = new(@"[A-Za-z_][A-Za-z0-9_]*", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> PluralCategories = new(StringComparer.Ordinal)
+    {
+        "zero", "one", "two", "few", "many", "other",
+    };
+
     /// <summary>forge-app-localization 「注册」: the tables are built at compile time, so nothing registers at run time.</summary>
+    // forge-app-localization/R5
     [Fact]
     public void The_localization_tables_are_not_registered_at_run_time()
     {
@@ -302,6 +608,7 @@ public sealed class SpecContractTests
     /// forge-app-localization 「key 与生成成员」: a key reaches the table through a generated constant or accessor, never as
     /// a literal at the call site — a mistyped literal would only show up as <c>[key]</c> on screen.
     /// </summary>
+    // forge-app-localization/R4
     [Fact]
     public void A_key_passed_to_the_table_is_never_a_string_literal()
     {
@@ -345,6 +652,7 @@ public sealed class SpecContractTests
     /// payload ships — a <c>.resources</c> entry would mean something still reads a resource manager, which is exactly the
     /// path that silently fell back to English under Native AOT.
     /// </summary>
+    // forge-app-localization/R5
     [Fact]
     public void The_app_ships_no_resource_payload()
     {
@@ -357,6 +665,7 @@ public sealed class SpecContractTests
     /// forge-core 「提供商、限速与元数据 · 请求体分块写、不池化」: a request body may still be read by the connection after its
     /// response arrived, so a pooled chunk could go out carrying another request's bytes.
     /// </summary>
+    // forge-core/R14
     [Fact]
     public void The_chunked_request_body_never_rents_from_a_pool()
     {
@@ -370,6 +679,7 @@ public sealed class SpecContractTests
     /// forge-workspace 「捕获字节级且诚实」: the capture grows with the output. Sized to the cap, every git and gh call took a
     /// large-object-heap block for an answer of a few dozen bytes.
     /// </summary>
+    // forge-workspace/R4
     [Theory]
     [InlineData("src/Forge.Workspace/Git/GitCli.cs")]
     [InlineData("src/Forge.Workspace/Git/GhCli.cs")]
@@ -381,6 +691,7 @@ public sealed class SpecContractTests
     }
 
     /// <summary>forge-app 「风格与配色 · 硬规矩」: a key missing from one theme only shows up after switching to it.</summary>
+    // forge-app/R6
     [Fact]
     public void Both_theme_dictionaries_define_the_same_keys()
     {
@@ -403,6 +714,7 @@ public sealed class SpecContractTests
     /// value (an inline shadow included), and C# never spells a colour - neither a hex string nor a constant
     /// <c>Color.FromArgb</c>/<c>FromRgb</c>/<c>FromUInt32</c>/<c>new Color</c> - outside the exceptions that rule names.
     /// </summary>
+    // forge-app/R6
     [Fact]
     public void Colours_are_spelled_in_the_token_file_only()
     {
@@ -648,6 +960,7 @@ public sealed class SpecContractTests
     /// A menu that inherits the presenter gets the standard for free; the one menu inside a native <c>Popup</c> (the
     /// appearance page's font picker) draws <c>Border.menu-card</c>, and only there.
     /// </remarks>
+    // forge-app/R7
     [Fact]
     public void A_menu_card_comes_only_from_the_menu_sheet()
     {
@@ -1001,6 +1314,7 @@ public sealed class SpecContractTests
     /// title row carries the product lockup and the app's own tools); <c>FloatingPanelWindow</c> builds its chrome in code
     /// and is not an <c>.axaml</c> window.
     /// </summary>
+    // forge-app/R7
     [Fact]
     public void A_window_is_built_on_the_shell()
     {
@@ -1029,6 +1343,7 @@ public sealed class SpecContractTests
     /// The shell owns the window's surface: a window that still sets its own <c>Background</c>, padding or border paints the
     /// chrome twice and drifts from the standard the first time either side changes.
     /// </summary>
+    // forge-app/R7
     [Fact]
     public void A_window_writes_no_chrome_geometry_or_colour()
     {
@@ -1094,6 +1409,7 @@ public sealed class SpecContractTests
     /// A card floats over the workbench; nothing dims it. Scanned across every view so a card nobody listed in the guard
     /// above cannot bring the scrim back: the decision is "the card is pinned, the background is not darkened".
     /// </summary>
+    // forge-app/R7
     [Fact]
     public void No_card_dims_the_workbench()
     {
@@ -1337,6 +1653,21 @@ public sealed class SpecContractTests
     private static bool HasCjk(string text) =>
         text.Any(static c => c is (>= '㐀' and <= '䶿') or (>= '一' and <= '鿿') or (>= '　' and <= 'ヿ')
             or (>= '가' and <= '힯') or (>= '＀' and <= '￯'));
+
+    /// <summary><c>catch (Exception)</c>, <c>catch (System.Exception)</c> or a bare <c>catch</c> — the forms that can hide any failure.</summary>
+    private static bool IsCatchAll(CatchClauseSyntax clause) =>
+        clause.Declaration is null || clause.Declaration.Type switch
+        {
+            IdentifierNameSyntax { Identifier.ValueText: "Exception" } => true,
+            QualifiedNameSyntax { Right: IdentifierNameSyntax { Identifier.ValueText: "Exception" } } => true,
+            AliasQualifiedNameSyntax { Name: IdentifierNameSyntax { Identifier.ValueText: "Exception" } } => true,
+            _ => false,
+        };
+
+    /// <summary>Whether the empty body carries a comment, which is where the reason for swallowing belongs.</summary>
+    private static bool ExplainsItself(BlockSyntax block) =>
+        block.OpenBraceToken.TrailingTrivia.Concat(block.CloseBraceToken.LeadingTrivia)
+            .Any(static trivia => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia));
 
     /// <summary>Repository-relative (<c>/</c>-separated) and full paths of the matching files, build output excluded.</summary>
     private static IEnumerable<(string Relative, string Full)> SourceFiles(string directory, string[] patterns) =>

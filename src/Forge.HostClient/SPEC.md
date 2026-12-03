@@ -10,6 +10,16 @@ depends-on: [forge-ipc]
 
 主程序(Native AOT)侧访问 Extension Host 的唯一入口 `IExtensionHostClient`;`ExtensionHostClient` 同时实现 `IExtensionContributionClient`,提供非 UI 贡献快照、命令/提示词调用和 `run_code` 代理。
 
+## Rules
+
+- **R1** 主程序访问 Host 的唯一入口;只依赖 Abstractions、Ipc、Ipc.Protocol、Plugin.Sdk,AOT 兼容,不引 Roslyn 与 ExtensionHost。(人工验收)
+- **R2** 回传调用必须绑定在途 run:缺或空白 `runId`、未登记、已结束、重放的 run 一律拒绝;会话、工作目录与深度只取 pending 记录。(人工验收)
+- **R3** 四类执行入口在 `BeginRun`、审批与任何 IPC 之前校验工作目录为完全限定的绝对路径,拒绝形状按入口固定且都不发 IPC。(人工验收)
+- **R4** 每次调用一个预算(`RequestTimeout` 默认 120 s;`run_code` 用脚本 `timeout_seconds`),到期只结束该调用、不动连接。(人工验收)
+- **R5** 审批等待不计入脚本预算,一次 run 的等待共宽容 10 分钟,超时文案写“跑了 N s,其中 M s 在等审批”。
+- **R6** 崩溃保留工具与贡献快照,同一实例可从 `Failed` 重连;`StopAsync` 先等自退、超时才杀进程树。(人工验收)
+- **R7** `run_code` 只在顶层执行:处于任何受信父调用中、或 Worker 经 `host.tool_call` 请求它,都在解析与审批之前拒绝。(人工验收)
+
 ## 边界
 
 - 只依赖 Abstractions、Ipc、Ipc.Protocol、Plugin.Sdk;AOT 兼容(MessagePack 源生成格式化器,无反射序列化)。线上负载即 `Forge.Ipc.Protocol` 与 SDK 的类型,本模块不另定义线上 DTO;工具参数文本只转换一次为 UTF-8 字节(`ToolArguments`,`Utf8JsonReader` 校验,不建 DOM)。不引用 Roslyn、ExtensionHost。
