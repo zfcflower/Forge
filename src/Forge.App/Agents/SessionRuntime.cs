@@ -704,7 +704,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// Null when the caller allocated none, and the loop then takes the store's own next number.</param>
     /// <param name="turnNote">
     /// One instruction for this turn only - the mention directive of a message that pointed at another session. It rides the
-    /// turn's requests as a system note and is never stored; the loop clears it when the turn ends.
+    /// turn's requests as the last user message (out of the provider's cached prefix) and is never stored; the loop clears it
+    /// when the turn ends.
     /// </param>
     public async Task RunTurnAsync(
         string userText,

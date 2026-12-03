@@ -19,7 +19,7 @@
 | `todo` | 会话 | R/W | * | 7 种操作：清单、分组、计划摘要 |
 | `set_title` | 会话 | W | * | 命名本会话（只写 `sessions.title_source`，只在第一轮生效、名字截成 24 字符标签，用户改名永久优先，不动分支与目录） |
 | `ask_user` | 会话 | R | * | 问题卡（选项/自由文本/多选） |
-| `message_session` | 会话 | W | * † | 根会话与 Agent 会话间的用户授权异步投递（见 02 §2.3） |
+| `message_session` | 会话 | W | * † | 根会话与 Agent 会话间的纯异步投递（无授权表，见 02 §2.3） |
 | `skill` | 会话 | R | — | 按名取技能全文（≤64000 字符） |
 | `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan/Reviewer 或用户 Agent；可带这一次的模型与档位 |
 | `models` | Agent | R | * | 列已连接模型与接受档位，隐藏模型不列，内置子 Agent 不持有 |

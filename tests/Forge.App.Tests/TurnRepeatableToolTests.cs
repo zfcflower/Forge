@@ -77,7 +77,7 @@ public sealed class TurnRepeatableToolTests
     }
 
     [Fact]
-    public async Task The_turn_note_leaves_the_turn_once_its_tool_succeeded()
+    public async Task The_turn_note_rides_every_request_of_its_turn_and_leaves_only_at_the_end()
     {
         var tool = new CountingTool();
         var provider = new SameCallProvider();
@@ -94,14 +94,17 @@ public sealed class TurnRepeatableToolTests
         {
         }
 
-        // The note is what made the model act; once the call succeeded it must not ride another request of the same turn, or
-        // every later request would instruct the model to deliver again. The tool surface stays - dropping it would break the
-        // provider's cached prefix - so the note is the one thing that changes.
+        // The note names every target with the user's own words, so it has to keep riding the turn: one successful delivery is
+        // not the other targets done - clearing it here made a multi-target mention silently drop everything after the first.
+        // What stops the repeats is the same-argument dedupe below, not a disappearing instruction; the note sits after the
+        // cache breakpoint and is byte-identical across the turn, so keeping it costs its own tokens and no prefix.
         Assert.Equal(1, tool.Calls);
-        Assert.Contains("deliver the user's words", provider.NoteOf(0), StringComparison.Ordinal);
-        Assert.DoesNotContain(provider.Requests.Skip(1), request =>
-            request.Messages.Any(message =>
-                message.Content.OfType<Forge.Abstractions.TextBlock>().Any(block => block.Text.Contains("deliver the user's words", StringComparison.Ordinal))));
+        for (var request = 0; request < provider.Requests.Count; request++)
+        {
+            Assert.Contains("deliver the user's words", provider.NoteOf(request), StringComparison.Ordinal);
+        }
+
+        // The loop still owns the note's lifetime: the end of the turn takes it, so the next turn cannot inherit it.
         Assert.Null(root.TurnNote);
     }
 

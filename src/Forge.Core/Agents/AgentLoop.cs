@@ -2098,14 +2098,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     repeats.TryAdd(repeatKey, result);
                 }
 
-                if (!result.IsError && instance.TurnNote is not null)
-                {
-                    // The note exists to make the model do this once (the mention directive does). Done, so it leaves the turn:
-                    // every later request of this turn carries no instruction to do it again, which is what stops the repeats at
-                    // their source - the dedupe above is only the belt for a repeat already emitted in this same batch. The tool
-                    // surface itself stays: adding or dropping a tool changes the cached prefix.
-                    instance.TurnNote = null;
-                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

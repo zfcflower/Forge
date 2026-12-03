@@ -113,6 +113,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private bool queuePaused;
     private readonly ConditionalWeakTable<QueuedMessageViewModel, Action> reviewWithdrawn = new();
 
+    /// <summary>
+    /// What to do with a queued message whose tab goes away before running it. A receipt uses it to write its row: the seam
+    /// already answered "kept" when it queued the message, so dropping it here would lose an answer Core believes delivered.
+    /// </summary>
+    private readonly ConditionalWeakTable<QueuedMessageViewModel, Action> discardedOnClose = new();
+
     /// <summary>The root agent is rebuilt for the next turn, so its accumulated usage starts again from zero.</summary>
     private bool rootRebuilt;
     private bool subAgentsCollapsed;
@@ -763,6 +769,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime = null;
         OnPropertyChanged(nameof(IsReadOnlyView));
         RefreshCanSend();
+        // A tab that can no longer run turns keeps no queued work: a receipt waiting here is written down instead, so the
+        // "kept" its sender was told stays true.
+        foreach (var waiting in queued.ToArray())
+        {
+            NotifyDiscarded(waiting);
+        }
+
         // This tab can never take a delivered turn again: a delivery waiting on it must look now and see there is no view.
         PulseIdle();
         BecameReadOnly?.Invoke(this);
@@ -1996,7 +2009,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// Queues one prepared message - the checks panel's fix request, a receipt that arrived while this tab was busy - and
     /// starts it when the tab is idle. Returns false for a session that may not take messages any more.
     /// </summary>
-    public bool TryQueueMessage(string text, Action? withdrawn = null, bool receipt = false)
+    public bool TryQueueMessage(string text, Action? withdrawn = null, bool receipt = false, Action? discarded = null)
     {
         // A tab that can no longer run a turn (closed, read-only, taken over) must say so: the caller's fallback is the store,
         // where the message waits for the next resume instead of sitting in a queue nothing will ever drain.
@@ -2013,6 +2026,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             reviewWithdrawn.Add(message, withdrawn);
         }
+
+        if (discarded is not null)
+        {
+            discardedOnClose.Add(message, discarded);
+        }
+
         AddQueued(message, queued.Count);
         if (!isRunning)
         {
@@ -2314,6 +2333,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             NotificationsStrings.NotificationsTitleWithdrawRefusedText(),
             reason,
             key + ":" + SessionId);
+
+    /// <summary>Fires the discard hook of one queued message once, whoever drops the queue (a closing tab, a taken-over one).</summary>
+    private void NotifyDiscarded(QueuedMessageViewModel message)
+    {
+        if (!discardedOnClose.TryGetValue(message, out var discarded))
+        {
+            return;
+        }
+
+        discardedOnClose.Remove(message);
+        discarded();
+    }
 
     private void NotifyWithdrawn(QueuedMessageViewModel message)
     {
@@ -4026,6 +4057,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         foreach (var message in queued.ToArray())
         {
             NotifyWithdrawn(message);
+            NotifyDiscarded(message);
         }
         coalescer.Dispose();
         Transcript.ReleaseImages();

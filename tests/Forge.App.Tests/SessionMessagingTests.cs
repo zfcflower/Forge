@@ -315,6 +315,15 @@ public sealed class SessionMessagingTests
     private static string Header(string receipt) => receipt.Split('\n')[0];
 
     [Fact]
+    public void A_closed_session_names_which_side_closed()
+    {
+        // The receipt's reason is wire text the initiator's model reads: "closed" means the stored row left Active (archived,
+        // deleted, gone) - never "this host has no view" - and it says which side ended.
+        Assert.Equal("会话已归档或不存在（根会话）", SessionMessenger.ClosedReason(isRoot: true));
+        Assert.Equal("会话已归档或不存在（目标会话）", SessionMessenger.ClosedReason(isRoot: false));
+    }
+
+    [Fact]
     public async Task A_receipt_turn_declares_the_tool_and_refuses_its_call()
     {
         await using var harness = await Harness.CreateAsync();
