@@ -10,17 +10,6 @@ public partial class ToolRowView : UserControl
     public ToolRowView()
     {
         InitializeComponent();
-        // The open part of the row is built from a template when the row opens (see ToolRowViewModel.ExpandedBody), and a
-        // template cannot name a handler of this class: its "open the file" button is recognised here, as its click bubbles up.
-        AddHandler(Button.ClickEvent, OnBodyClick);
-    }
-
-    private void OnBodyClick(object? sender, RoutedEventArgs e)
-    {
-        if (e.Source is Button button && Avalonia.Automation.AutomationProperties.GetAutomationId(button) == "tool-open-file")
-        {
-            OnOpenTarget(button, e);
-        }
     }
 
     /// <summary>Opens the file the call worked on: source in the editor, PDF/HTML/pictures in the system's application.</summary>
