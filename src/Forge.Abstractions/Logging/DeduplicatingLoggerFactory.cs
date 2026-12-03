@@ -158,10 +158,12 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
                 text = state?.ToString() ?? string.Empty;
             }
 
-            // Identity, not just the rendered message: two different exceptions reported under the same area are two
-            // different findings, and folding them would keep the first stack and drop the second.
-            var identity = exception is null ? text : $"{text} [{exception.GetType().FullName}: {exception.Message}]";
-            if (!owner.Admit(category, logLevel, identity, out var folded))
+            // A line carrying an exception is never folded: two different failures reported under the same area are two
+            // different findings, and a type+message identity cannot tell them apart (every NullReferenceException has the
+            // same message), so the second stack would be dropped exactly when a bug storm makes stacks matter most. The
+            // floods this class exists for - a renderer warning, a retry - carry no exception.
+            var folded = 0;
+            if (exception is null && !owner.Admit(category, logLevel, text, out folded))
             {
                 return;
             }

@@ -1194,7 +1194,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     // ---------------------------------------------------------------- session messaging / reply receipts
 
-    /// <summary>The host's mailboxes and grants; null until the host is built, which is when the first turn needs it.</summary>
+    /// <summary>The host's mailboxes; null until the host is built, which is when the first turn needs it.</summary>
     internal SessionMessenger? SessionMessaging
     {
         get
@@ -1205,111 +1205,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
     }
-
-    /// <summary>
-    /// The user picked <paramref name="targetSessionId"/> in the composer's <c>@</c> picker of
-    /// <paramref name="initiatorSessionId"/>: record the pair in the host's grant table (forge-core "session messaging").
-    /// <para>The host may not exist yet - the very first message of a session is composed before its first turn builds one -
-    /// so a grant that cannot be written now is kept and applied the moment the host exists. The grant is never dropped:
-    /// the user's pick is the authorization, and the message that carries it is already on its way.</para>
-    /// </summary>
-    internal void GrantSessionMessage(string initiatorSessionId, string targetSessionId, string targetName)
-    {
-        if (string.IsNullOrEmpty(initiatorSessionId) || string.IsNullOrEmpty(targetSessionId))
-        {
-            return;
-        }
-
-        AgentHost? built;
-        lock (gate)
-        {
-            built = host;
-        }
-
-        if (built is null || !TryGrant(built, initiatorSessionId, targetSessionId, targetName))
-        {
-            lock (gate)
-            {
-                pendingGrants.Add((initiatorSessionId, targetSessionId, targetName ?? string.Empty));
-            }
-        }
-    }
-
-    /// <summary>Grants waiting for this session's host to be built; applied in <see cref="ResolveAsync"/> right after it is.</summary>
-    private readonly List<(string Initiator, string Target, string Name)> pendingGrants = [];
-
-    /// <summary>Raised after grants moved (a queued grant applied, a revoke): the tabs refresh their input marks.</summary>
-    internal event Action? SessionGrantsChanged;
-
-    private static bool TryGrant(AgentHost host, string initiator, string target, string name)
-    {
-        try
-        {
-            return host.SessionMessaging.Grant(initiator, target, name) is not null;
-        }
-        catch (InvalidOperationException)
-        {
-            // The host exists but has no root yet: the grant waits like the ones taken before the build.
-            return false;
-        }
-    }
-
-    /// <summary>Applies the grants taken before this session's host existed. Caller does not hold <see cref="gate"/>.</summary>
-    private void ApplyPendingGrants(AgentHost built)
-    {
-        (string Initiator, string Target, string Name)[] waiting;
-        lock (gate)
-        {
-            if (pendingGrants.Count == 0)
-            {
-                return;
-            }
-
-            waiting = [.. pendingGrants];
-            pendingGrants.Clear();
-        }
-
-        foreach (var grant in waiting)
-        {
-            if (!TryGrant(built, grant.Initiator, grant.Target, grant.Name))
-            {
-                // Still no root: keep it for the next boundary instead of losing the user's pick.
-                lock (gate)
-                {
-                    pendingGrants.Add(grant);
-                }
-            }
-        }
-
-        SessionGrantsChanged?.Invoke();
-    }
-
-    /// <summary>The pairs <paramref name="initiatorSessionId"/> holds, for the input area's revocable marks.</summary>
-    internal IReadOnlyList<SessionGrant> SessionMessageGrants(string initiatorSessionId) =>
-        SessionMessaging?.Authorizations.GrantsOf(initiatorSessionId) ?? [];
-
-    /// <summary>
-    /// The user pressed the revoke button of one mark: that one pair goes (the same target may still be granted to another
-    /// session of the tree). False when the host is not built or the pair was never granted.
-    /// </summary>
-    internal bool RevokeSessionMessage(string initiatorSessionId, string targetSessionId)
-    {
-        var revoked = SessionMessaging?.Authorizations.Revoke(initiatorSessionId, targetSessionId) ?? false;
-        if (revoked)
-        {
-            SessionGrantsChanged?.Invoke();
-        }
-
-        return revoked;
-    }
-
-    /// <summary>Withdraws every grant that names <paramref name="targetSessionId"/> as its target (it was archived or closed).</summary>
-    internal int RevokeTargetSessionMessages(string targetSessionId) =>
-        SessionMessaging?.Authorizations.RevokeTarget(targetSessionId) ?? 0;
-
-    /// <summary>Withdraws every grant of this root's tree (it left <see cref="SessionStatus.Active"/>).</summary>
-    internal int RevokeRootSessionMessages() =>
-        SessionMessaging?.Authorizations.RevokeRoot(SessionId) ?? 0;
 
     /// <summary>
     /// Adds one message to a session's history without running a turn (a receipt that arrived while it was idle). The
@@ -1742,9 +1637,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        // The host now has its root, so the grants the user picked before it existed can be written.
-        ApplyPendingGrants(built);
-
         // Once per runtime: the children a previous process left continuable come back as instances, so the first turn of a
         // restarted session can hand its task to the child that already did it (forge-core "子 Agent 复用").
         await RestoreSubAgentsOnceAsync(built).ConfigureAwait(false);
@@ -1784,7 +1676,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             RefreshMcpTools(host);
             RefreshPlacement(host);
             ApplyCompaction(host);
-            ApplyPendingGrants(host);
             if (subAgentsRestore is null)
             {
                 return (host, root);
@@ -2348,9 +2239,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         // A reload rebuilds the host for the same session: the kinds and the prompt layers are new, but the sub-agents that
         // are still alive belong to the conversation, not to the host that spawned them (forge-core "子 Agent 复用").
-        // A reload never happens while a run of the old host is still alive (HotReloadPrompts refuses then), so the host
-        // being replaced is released here, after the take-over - its approval gate and its stop gate stop outliving the
-        // session's runtime instead of waiting for the GC.
+        // The host being replaced is released here, after the take-over: its approval gate and its stop gate stop outliving
+        // the session's runtime instead of waiting for the GC. A receipt turn or a user-child turn may still be unwinding on
+        // the old host - HotReloadPrompts refuses a running root turn, not those - which is why AgentHost.Dispose releases
+        // only its two silently-closing gates and must not grow a resource that needs the old host to be idle.
         if (host is not null)
         {
             var replaced = host;

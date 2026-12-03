@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -196,8 +197,20 @@ public static class ForgeLogStart
             $"forge {Version()} role={role} pid={Environment.ProcessId} data={dataRoot} workspace={workspace ?? "-"} " +
             $"level={level} runtime={Environment.Version} os={RuntimeInformation.OSDescription}"));
 
-    /// <summary>The assembly's own version; no attribute reflection, so trimming has nothing to keep alive for it.</summary>
-    private static string Version() => typeof(ForgeLog).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+    /// <summary>
+    /// The build's own version string. The informational version is the one the release pipeline stamps (a tag version,
+    /// or <c>0.0.0-ci.&lt;run&gt;</c> on the rolling channel), and it is what a log has to name for a report to be traced back
+    /// to a build: the assembly version is the same <c>0.0.0</c> for every CI build. The attribute is assembly-level, so it
+    /// survives trimming without keeping anything alive.
+    /// </summary>
+    private static string Version()
+    {
+        var assembly = typeof(ForgeLog).Assembly;
+        var informational = assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return string.IsNullOrWhiteSpace(informational)
+            ? assembly.GetName().Version?.ToString() ?? "unknown"
+            : informational;
+    }
 
     private static void StartPrune(string directory)
     {
@@ -262,7 +275,7 @@ public static class ForgeLogStart
         }
     }
 
-    private sealed class Teardown(ILoggerFactory factory, IDisposable installed, TraceListener bridge) : IDisposable
+    private sealed class Teardown(ILoggerFactory factory, IDisposable installed, TraceBridge bridge) : IDisposable
     {
         private int disposed;
 
@@ -275,6 +288,7 @@ public static class ForgeLogStart
                 return;
             }
 
+            bridge.Drain();
             Trace.Listeners.Remove(bridge);
             installed.Dispose();
             factory.Dispose();

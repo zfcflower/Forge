@@ -1210,6 +1210,9 @@ internal sealed class AppComposition : IAsyncDisposable
         Prerequisites.Dispose();
 
         modelCatalogRefresh?.Dispose();
+
+        // The web tools own their clients when they built them; nothing else releases those two handlers.
+        webServices?.Dispose();
         httpClient.Dispose();
         Updates?.Dispose();
         Network?.Dispose();

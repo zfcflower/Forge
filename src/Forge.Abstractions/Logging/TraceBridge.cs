@@ -139,6 +139,34 @@ internal sealed class TraceBridge : TraceListener
         }
     }
 
+    /// <summary>
+    /// Writes whatever a caller left in the pending buffer without a newline. Called once while the process tears the sink
+    /// down: the alternative is losing the tail of a message that was already being emitted.
+    /// </summary>
+    public void Drain()
+    {
+        try
+        {
+            string? ready = null;
+            lock (gate)
+            {
+                if (pending.Length > 0)
+                {
+                    ready = TakePending();
+                }
+            }
+
+            if (ready is not null)
+            {
+                Emit(LogLevel.Information, ready);
+            }
+        }
+        catch (Exception)
+        {
+            // A diagnostics bridge must never fail the caller - and this one runs while the process is going down.
+        }
+    }
+
     private string TakePending()
     {
         var text = pending.ToString();
