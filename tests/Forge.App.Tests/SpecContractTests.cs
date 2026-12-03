@@ -94,8 +94,8 @@ public sealed class SpecContractTests
     /// <summary>
     /// AGENTS.md 「规则与架构」: a test that protects a rule names it as <c>{spec id}/R{n}</c>, and every such name is a rule
     /// that exists - renumbering or deleting a rule turns the names that cited it red instead of leaving them to cite nothing.
-    /// A rule no automated test can protect says so in its own line with <see cref="ManualVerification"/>; the rules no test
-    /// protects yet are listed and may only leave the list, so a new rule arrives with its test.
+    /// A rule no automated test can protect says so in its own line with <see cref="ManualVerification"/>, so a new rule
+    /// arrives with either its test or that acknowledgement.
     /// </summary>
     [Fact]
     public async Task Every_rule_is_named_by_a_test_and_every_name_is_a_rule()
@@ -140,12 +140,10 @@ public sealed class SpecContractTests
         }
 
         var unprotected = rules.Where(rule => !named.ContainsKey(rule) && !manuallyVerified.Contains(rule)).ToHashSet(StringComparer.Ordinal);
-        var listed = UncoveredRules.SelectMany(static pair => pair.Value.Select(number => $"{pair.Key}/R{number}")).ToHashSet(StringComparer.Ordinal);
         var problems = named
             .Where(pair => !rules.Contains(pair.Key))
             .SelectMany(static pair => pair.Value.Select(at => $"{at}: {pair.Key} is not a rule"))
-            .Concat(unprotected.Except(listed).Order(StringComparer.Ordinal).Select(static rule => $"{rule}: no test names it"))
-            .Concat(listed.Except(unprotected).Order(StringComparer.Ordinal).Select(static rule => $"{rule}: named by a test or gone - take it off {nameof(UncoveredRules)}"))
+            .Concat(unprotected.Order(StringComparer.Ordinal).Select(static rule => $"{rule}: no test names it and it is not marked {ManualVerification}"))
             .ToList();
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
@@ -197,11 +195,6 @@ public sealed class SpecContractTests
 
     /// <summary>A kebab-case spec id followed by a rule number, as a test names the rule it protects.</summary>
     private static readonly Regex RuleReference = new(@"\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+/R[0-9]+\b", RegexOptions.CultureInvariant);
-
-    /// <summary>The rules no test protects yet, by spec id and rule number.</summary>
-    private static readonly Dictionary<string, int[]> UncoveredRules = new(StringComparer.Ordinal)
-    {
-    };
 
     /// <summary>The specs written past the line limit, with the ceiling each may not grow past.</summary>
     private static readonly Dictionary<string, int> OversizedSpecs = new(StringComparer.Ordinal)
