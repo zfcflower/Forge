@@ -130,6 +130,20 @@ public sealed class BashOutputTests : IDisposable
     }
 
     [Fact]
+    public async Task A_glob_goes_through_the_shell_even_though_the_read_only_judgment_accepts_one()
+    {
+        // The read-only line judgment reads a glob as a literal argument (`-Include *.axaml`); running the command may not:
+        // only a shell expands a glob, so direct mode must still refuse the vector for the line.
+        var shell = ShellResolver.Resolve(ToolOptions.Default.ShellPath);
+
+        var (result, runner) = await RunAsync("cat *.txt", Result("a\n"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(shell.FileName, Assert.Single(runner.Requests).FileName);
+        Assert.Contains($"mode: script ({shell.DialectName})", result.Content);
+    }
+
+    [Fact]
     public async Task A_direct_command_that_exited_with_minus_one_is_reported_and_never_run_again()
     {
         var exited = new ProcessResult(-1, "half done\n", string.Empty, 10, 0, false, false, ProcessEndReason.Exited, TimeSpan.Zero);

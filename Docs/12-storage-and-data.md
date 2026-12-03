@@ -20,7 +20,6 @@
 ├── provider-models.json     # 各提供商 /models 上报的窗口与价格
 ├── model-catalog.json       # models.dev 紧凑快照
 ├── mcp-secrets.json         # MCP OAuth token（同一套加密旁车件）
-├── approval-rules.json      # 记住的审批规则（项目级与永久）
 ├── automations.json         # 自动化定义
 ├── forge.instance.lock      # 单实例锁（独占打开，进程死亡由 OS 释放）
 ├── builtin-skills/<hash>/   # 产品内置技能的物化目录
@@ -94,7 +93,6 @@
 |---|---|---|
 | `provider-secrets.json` + `.key` | 提供商密钥与设备码 token bundle | AES-GCM，原子写；损坏明确报 `Problem`，不当“没有密钥”覆盖 |
 | `mcp-secrets.json` | MCP OAuth token | 与提供商同一套加密旁车件，文件名与引用空间不同 |
-| `approval-rules.json` | 记住的审批规则（项目/全局） | 源生成 JSON、`AtomicFile`、后台线程、写入串行；损坏当作无规则并备份 `.bak`；`rules: null` 视为损坏 |
 | `automations.json` | 自动化定义 | 校验错误带本地化键与参数；定义行按当前语言显示 |
 | `provider-models.json` | 各提供商 `/models` 的窗口与价格 | 一次刷新只写一次（在池上写，写完才算完成） |
 | `model-catalog.json` | models.dev 紧凑快照 | 损坏或版本不同即当作没有快照；304 只更新 `checkedAt` |

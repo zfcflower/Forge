@@ -260,15 +260,21 @@ internal static class BashPolicy
     /// <summary>
     /// Programs that only print what they read, as a bare name run directly: none of them writes a file, runs another
     /// program, loads configuration from where it runs, or reaches the network through its options, except the <c>find</c>
-    /// actions <see cref="ActingOptions"/> rules out. <c>git</c> and <c>dotnet</c> are deliberately absent: a repository's
-    /// config runs programs (<c>core.fsmonitor</c>, diff drivers, filters), <c>status</c> rewrites the index, and the dotnet
-    /// host runs the SDK a <c>global.json</c> picks.
+    /// actions <see cref="ActingOptions"/> rules out. The PowerShell read cmdlets are here too: on Windows the model writes
+    /// <c>Get-ChildItem</c>/<c>Select-String</c>, not <c>ls</c>/<c>grep</c>, and a read of a path outside the workspace must not
+    /// ask. Their transforming neighbours (<c>ForEach-Object</c>, <c>Where-Object</c>) are deliberately absent: a script block
+    /// runs whatever it names. <c>git</c> and <c>dotnet</c> are deliberately absent too: a repository's config runs programs
+    /// (<c>core.fsmonitor</c>, diff drivers, filters), <c>status</c> rewrites the index, and the dotnet host runs the SDK a
+    /// <c>global.json</c> picks. Compared lower-cased, so every entry is lower case.
     /// </summary>
     private static readonly HashSet<string> Readers = new(StringComparer.Ordinal)
     {
         "cat", "head", "tail", "ls", "wc", "stat", "du", "df", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "realpath",
         "readlink", "basename", "dirname", "grep", "egrep", "fgrep", "find", "findstr", "echo", "pwd", "whoami", "which", "where",
         "printenv",
+        "get-childitem", "get-content", "get-item", "get-itemproperty", "get-member", "get-command", "get-psdrive", "resolve-path",
+        "test-path", "select-string", "measure-object", "sort-object", "select-object", "format-table", "format-list", "format-wide",
+        "out-string", "compare-object",
     };
 
     /// <summary>The <c>find</c> actions that delete, write or run a program.</summary>
@@ -276,8 +282,9 @@ internal static class BashPolicy
 
     /// <summary>
     /// True when the call only reads, judged as strictly as it can be: every <c>|</c>-separated stage of the line is a simple
-    /// command (<see cref="CommandLine.TryParseSimple"/> - no other shell syntax at all: no redirection, substitution, glob,
-    /// <c>~</c>, <c>;</c>/<c>&amp;</c>, braces or leading assignment, so nothing but the programs themselves acts), each program
+    /// command (<see cref="CommandLine.TryParseSimple"/> - no other shell syntax at all: no redirection, substitution,
+    /// <c>~</c>, <c>;</c>/<c>&amp;</c>, braces or leading assignment; a glob word is allowed, because a pattern is how a reader
+    /// names its files and expanding one only picks names), each program
     /// is a bare name on <see cref="Readers"/> (no path, no extension: a file named <c>cat.ps1</c> is not <c>cat</c>), no
     /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\\</c> anywhere in
     /// the text (inside an option too, and as the shell sees it - a pipeline is not parsed by <see cref="CommandLine"/>) and a
@@ -290,7 +297,7 @@ internal static class BashPolicy
         ArgumentNullException.ThrowIfNull(commandText);
         return !IsShare(workdir) && commandText.Split('|').All(static stage =>
             !stage.Contains("//", StringComparison.Ordinal) && !stage.Contains("\\\\", StringComparison.Ordinal)
-            && CommandLine.TryParseSimple(stage, out var argv)
+            && CommandLine.TryParseSimple(stage, out var argv, allowGlobs: true)
             && argv[0].IndexOfAny(['/', '\\', '.']) < 0
             && Readers.Contains(argv[0].ToLowerInvariant())
             && !argv.Skip(1).Any(static argument => ActingOptions.Any(option => argument.StartsWith(option, StringComparison.Ordinal))));

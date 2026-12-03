@@ -343,45 +343,74 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(shown, find.Content);
     }
 
-    [Fact]
-    public async Task A_remembered_rule_never_answers_a_call_that_leaves_the_workspace()
+    [Theory]
+    [InlineData("Get-ChildItem -Path ../outside -Directory", true)]
+    [InlineData("Select-String -Path ../outside/notes.md -Pattern todo", true)]
+    [InlineData("cp ../outside/a.txt in.txt", true)]
+    [InlineData("pwsh -Command Get-ChildItem ../outside", true)]
+    [InlineData("dotnet run --file ../outside/app.cs", false)]
+    [InlineData("pwsh -File ../outside/build.ps1", false)]
+    [InlineData("bash ../outside/build.sh", false)]
+    [InlineData("python ../outside/tool.py", false)]
+    [InlineData("python3.12 -c \"print(1)\"", false)]
+    [InlineData("py ../outside/tool.py", false)]
+    [InlineData("node ../outside/tool.js", false)]
+    [InlineData("ruby ../outside/tool.rb", false)]
+    [InlineData("Get-ChildItem ../outside > ../outside/list.txt", false)]
+    [InlineData("Get-ChildItem ../outside 2>&1", false)]
+    public void A_shell_line_offers_its_directories_only_when_its_text_names_every_place_it_touches(string command, bool offered)
     {
-        var session = new SessionInfo("session-rules", workspace, "Rules", DateTimeOffset.UnixEpoch);
-        var queue = new ApprovalQueue(new InlineDispatcher());
-        await using var rules = new ApprovalRules(Path.Combine(root, "approval-rules.json"), debounceMilliseconds: 0);
-        Assert.True(rules.Allow(ApprovalRuleKey.Global("write", ToolSideEffect.Write)));
-        using var handler = new SessionApprovalHandler(queue, rules, session);
+        var request = new ApprovalRequest(
+            "bash",
+            JsonSerializer.Serialize(new { command }),
+            ToolSideEffect.Execute,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
 
-        var inside = new ApprovalRequest("write", "{}", ToolSideEffect.Write, workspace, ToolCallScope.InsideWorkspace);
-        Assert.Equal(ApprovalDecision.Allow, await handler.RequestAsync(inside, CancellationToken.None));
-
-        // The same call outside must reach the card path. A token that is already cancelled makes that observable: the rule
-        // answers before the token is ever looked at, the queue does not.
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        var outside = new ApprovalRequest("write", "{}", ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            async () => await handler.RequestAsync(outside, cancelled.Token));
-        Assert.Empty(queue.Items);
+        Assert.Equal(offered, OutsideDirectoryGrants.Offer(request) is { Count: > 0 });
     }
 
     [Fact]
-    public void A_card_for_an_outside_call_offers_neither_a_remembered_rule_nor_a_run_grant()
+    public async Task Allowing_a_directory_answers_the_next_outside_call_that_stays_inside_it()
     {
-        var dispatcher = new InlineDispatcher();
-        using var outside = new ToolApprovalCardViewModel(
-            new ToolApprovalCardRequest(
-                "session", "Title", null, "write", ToolSideEffect.Write, workspace, "{}", RunKey: "run", OutsideWorkspace: true),
-            dispatcher);
-        using var inside = new ToolApprovalCardViewModel(
-            new ToolApprovalCardRequest(
-                "session", "Title", null, "write", ToolSideEffect.Write, workspace, "{}", RunKey: "run"),
-            dispatcher);
+        var session = new SessionInfo("session-directories", workspace, "Directories", DateTimeOffset.UnixEpoch);
+        var queue = new ApprovalQueue(new InlineDispatcher());
+        using var handler = new SessionApprovalHandler(queue, session);
+        var outside = Path.Combine(root, "outside");
+        var request = new ApprovalRequest(
+            "write",
+            JsonSerializer.Serialize(new { path = Path.Combine(outside, "notes.md"), content = "x" }),
+            ToolSideEffect.Write,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
 
-        Assert.False(outside.CanRemember);
-        Assert.False(outside.HasRunScope);
-        Assert.True(inside.CanRemember);
-        Assert.True(inside.HasRunScope);
+        ToolApprovalCardViewModel? shown = null;
+        queue.CardAdded += card => shown = card as ToolApprovalCardViewModel;
+
+        var first = handler.RequestAsync(request, TestContext.Current.CancellationToken).AsTask();
+        Assert.NotNull(shown);
+        Assert.True(shown.CanAllowDirectories);
+        shown.AllowDirectoriesCommand.Execute(null);
+        Assert.Equal(ApprovalDecision.Allow, await first);
+
+        // The same places, named again: the directory is allowed for this session, so no second card is shown.
+        shown = null;
+        Assert.Equal(
+            ApprovalDecision.Allow,
+            await handler.RequestAsync(request, TestContext.Current.CancellationToken));
+        Assert.Null(shown);
+
+        // A different place outside is not covered by the grant and still asks.
+        var elsewhere = new ApprovalRequest(
+            "write",
+            JsonSerializer.Serialize(new { path = Path.Combine(root, "elsewhere", "notes.md"), content = "x" }),
+            ToolSideEffect.Write,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
+        var second = handler.RequestAsync(elsewhere, TestContext.Current.CancellationToken).AsTask();
+        Assert.NotNull(shown);
+        shown.DenyCommand.Execute(null);
+        Assert.Equal(ApprovalDecision.Deny, await second);
     }
 
     [Fact]
@@ -390,12 +419,12 @@ public sealed class ToolPermissionTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(workspace, "a.cs"), "Console.WriteLine(\"hi\");\n", TestContext.Current.CancellationToken);
         using var app = new ToolApprovalCardViewModel(
             new ToolApprovalCardRequest(
-                "session", "Title", null, "bash", ToolSideEffect.Execute, workspace,
+                "session", "Title", "bash", ToolSideEffect.Execute, workspace,
                 JsonSerializer.Serialize(new { command = "dotnet run --file a.cs" }), OutsideWorkspace: true),
             new InlineDispatcher());
         using var build = new ToolApprovalCardViewModel(
             new ToolApprovalCardRequest(
-                "session", "Title", null, "bash", ToolSideEffect.Execute, workspace,
+                "session", "Title", "bash", ToolSideEffect.Execute, workspace,
                 JsonSerializer.Serialize(new { command = "dotnet build" })),
             new InlineDispatcher());
         var shown = new TaskCompletionSource();

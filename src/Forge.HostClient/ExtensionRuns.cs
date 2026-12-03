@@ -91,7 +91,18 @@ internal sealed class ExtensionRun
     /// construction, so a caller never reads a token source that may already be disposed.</summary>
     internal CancellationToken Token { get; }
 
+    /// <summary>The script's wall-clock budget, which pauses while an approval card waits; null for a plugin run.</summary>
+    internal RunBudget? Budget { get; set; }
+
     internal bool IsActive => Volatile.Read(ref ended) == 0 && !Token.IsCancellationRequested;
+
+    /// <summary>Starts this script's budget and returns it; a run gets one (the code-execute path is its only caller).</summary>
+    internal RunBudget AttachBudget(TimeSpan budget)
+    {
+        var attached = new RunBudget(budget, Token);
+        Budget = attached;
+        return attached;
+    }
 
     /// <summary>
     /// Takes one in-flight lease for a callback of this run. While any lease is held the token source and
@@ -178,6 +189,7 @@ internal sealed class ExtensionRun
             disposed = true;
         }
 
+        Budget?.Dispose();
         source.Dispose();
         Gate.Dispose();
     }

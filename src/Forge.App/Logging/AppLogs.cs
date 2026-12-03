@@ -9,8 +9,6 @@ internal static class AppLogs
 
     public static readonly ILogger Approval = AppLog.Create("approval");
 
-    public static readonly ILogger ApprovalRules = AppLog.Create("approval-rules");
-
     public static readonly ILogger Crash = AppLog.Create("crash");
 
     public static readonly ILogger Automation = AppLog.Create("automation");

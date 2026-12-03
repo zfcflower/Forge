@@ -11,15 +11,14 @@ namespace Forge.App.Approval;
 /// <summary>
 /// The <c>extensions</c> settings section (<see cref="Preferences.SettingsSectionIds.Extensions"/>): the installed
 /// extensions with their state and the enable/disable/delete actions, the staged drafts that can be opened as an approval
-/// card, and the remembered rules grouped by scope with a revoke button each. Everything the host answers is read in the
-/// background - the section is built from a snapshot on the UI thread - and a host that is missing or not running is shown
-/// as exactly that, never as "no extensions".
+/// card, and the repository browser. Everything the host answers is read in the background - the section is built from a
+/// snapshot on the UI thread - and a host that is missing or not running is shown as exactly that, never as "no
+/// extensions".
 /// </summary>
 internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDisposable
 {
     private readonly IExtensionsAdmin? admin;
     private readonly IExtensionHostState host;
-    private readonly ApprovalRules rules;
     private readonly Func<string, CancellationToken, Task<bool>> openPendingCard;
     private readonly IApprovalDispatcher dispatcher;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -38,7 +37,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     public ExtensionsSettingsSectionViewModel(
         IExtensionsAdmin? admin,
         IExtensionHostState host,
-        ApprovalRules rules,
         Func<string, CancellationToken, Task<bool>> openPendingCard,
         IApprovalDispatcher dispatcher,
         AppPreferences? preferences = null,
@@ -46,7 +44,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     {
         this.admin = admin;
         this.host = host ?? throw new ArgumentNullException(nameof(host));
-        this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
         this.openPendingCard = openPendingCard ?? throw new ArgumentNullException(nameof(openPendingCard));
         this.dispatcher = dispatcher ?? UiThreadDispatcher.Instance;
         this.preferences = preferences;
@@ -60,18 +57,13 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !isRefreshing, OnCommandFailed);
         BrowseRepositoryCommand = new AsyncRelayCommand(BrowseRepositoryAsync, () => !IsBrowsingRepository && admin is not null, OnCommandFailed);
 
-        rules.Changed += OnRulesChanged;
         host.Changed += OnHostChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-
-        RebuildRules();
     }
 
     public RangeObservableCollection<InstalledExtensionViewModel> Installed { get; } = [];
 
     public RangeObservableCollection<PendingExtensionViewModel> Pending { get; } = [];
-
-    public RangeObservableCollection<RememberedRuleGroupViewModel> RuleGroups { get; } = [];
 
     public RangeObservableCollection<RepositoryPackageViewModel> Repository { get; } = [];
 
@@ -82,8 +74,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     public string InstalledTitle => ExtensionsStrings.ExtensionsSettingsInstalled;
 
     public string PendingTitle => ExtensionsStrings.ExtensionsSettingsPending;
-
-    public string RulesTitle => ExtensionsStrings.ExtensionsSettingsRules;
 
     public string RepositoryTitle => ExtensionsStrings.ExtensionsSettingsRepository;
 
@@ -188,32 +178,12 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     public bool ShowPendingEmpty => ShowExtensions && !IsRefreshing && Pending.Count == 0;
 
-    public bool ShowRulesEmpty => RuleGroups.Count == 0;
-
-    /// <summary>The reason the rules file could not be read or written, if any.</summary>
-    public string? RulesProblemText
-    {
-        get
-        {
-            if (rules.LoadProblem is { Length: > 0 } loadProblem)
-            {
-                return ExtensionsStrings.ExtensionsSettingsLoadProblem(loadProblem);
-            }
-
-            return rules.SaveProblem is { Length: > 0 } saveProblem
-                ? ExtensionsStrings.ExtensionsSettingsLoadProblem(saveProblem)
-                : null;
-        }
-    }
-
-    public bool HasRulesProblem => RulesProblemText is not null;
-
     public string? ActionProblem => actionProblem;
 
     public bool HasActionProblem => actionProblem is not null;
 
     /// <summary>
-    /// Re-reads the registry, the staged drafts and the rules. Runs from the settings view when the section becomes
+    /// Re-reads the registry and the staged drafts. Runs from the settings view when the section becomes
     /// visible, from the refresh button and after every action; the host calls are asynchronous and the collections are
     /// replaced on the UI thread only.
     /// </summary>
@@ -228,16 +198,13 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         await dispatcher.InvokeAsync(() => IsRefreshing = true).ConfigureAwait(false);
         try
         {
-            var load = rules.LoadAsync(ct);
             if (admin is null)
             {
-                await load.ConfigureAwait(false);
                 await dispatcher.InvokeAsync(() => Apply(null, null, current)).ConfigureAwait(false);
                 return;
             }
 
             var read = await admin.ReadAsync(ct).ConfigureAwait(false);
-            await load.ConfigureAwait(false);
             await dispatcher.InvokeAsync(() => Apply(read, read.Problem, current)).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -441,7 +408,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
 
         disposed = true;
-        rules.Changed -= OnRulesChanged;
         host.Changed -= OnHostChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         foreach (var row in Repository)
@@ -470,17 +436,13 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         problem = readProblem;
         RebuildInstalled();
         RebuildPending();
-        RebuildRules();
         NotifyComputedState();
     }
 
-    /// <summary>Raises every binding derived from the snapshot, the rules and the last action, in that order.</summary>
+    /// <summary>Raises every binding derived from the snapshot and the last action, in that order.</summary>
     private void NotifyComputedState()
     {
         NotifyAvailability();
-        OnPropertyChanged(nameof(ShowRulesEmpty));
-        OnPropertyChanged(nameof(RulesProblemText));
-        OnPropertyChanged(nameof(HasRulesProblem));
         OnPropertyChanged(nameof(ActionProblem));
         OnPropertyChanged(nameof(HasActionProblem));
     }
@@ -519,42 +481,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
 
         Pending.ReplaceAll(items);
-    }
-
-    private void RebuildRules()
-    {
-        var all = rules.Rules;
-        var groups = new List<RememberedRuleGroupViewModel>();
-        foreach (var scope in new[] { ApprovalScope.Session, ApprovalScope.Project, ApprovalScope.Global })
-        {
-            var entries = new List<ApprovalRule>();
-            foreach (var rule in all)
-            {
-                if (rule.Key.Scope == scope)
-                {
-                    entries.Add(rule);
-                }
-            }
-
-            if (entries.Count == 0)
-            {
-                continue;
-            }
-
-            entries.Sort(static (left, right) => string.CompareOrdinal(left.Key.ToolName, right.Key.ToolName));
-            var rows = new List<RememberedRuleViewModel>(entries.Count);
-            foreach (var entry in entries)
-            {
-                rows.Add(new RememberedRuleViewModel(entry, Revoke));
-            }
-
-            groups.Add(new RememberedRuleGroupViewModel(ApprovalText.Scope(scope), rows));
-        }
-
-        RuleGroups.ReplaceAll(groups);
-        OnPropertyChanged(nameof(ShowRulesEmpty));
-        OnPropertyChanged(nameof(RulesProblemText));
-        OnPropertyChanged(nameof(HasRulesProblem));
     }
 
     /// <summary>One "open the approval card" click; a draft the host no longer has is reported instead of opening nothing.</summary>
@@ -614,14 +540,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
     }
 
-    private void Revoke(ApprovalRule rule)
-    {
-        if (rules.Revoke(rule.Key))
-        {
-            RebuildRules();
-        }
-    }
-
     private void SetActionProblem(string message)
     {
         actionProblem = ExtensionsStrings.ExtensionsSettingsActionFailed(message);
@@ -630,24 +548,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     }
 
     private void OnCommandFailed(Exception exception) => SetActionProblem(exception.Message);
-
-    /// <summary>A rule was added or revoked (here, on the card, or in the agent loop): rebuild the groups on the UI thread.</summary>
-    private void OnRulesChanged()
-    {
-        if (disposed)
-        {
-            return;
-        }
-
-        _ = dispatcher.InvokeAsync(
-            () =>
-            {
-                if (!disposed)
-                {
-                    RebuildRules();
-                }
-            });
-    }
 
     private void OnHostChanged()
     {
@@ -691,14 +591,12 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
                 OnPropertyChanged(nameof(InstalledTitle));
                 OnPropertyChanged(nameof(PendingTitle));
-                OnPropertyChanged(nameof(RulesTitle));
                 OnPropertyChanged(nameof(RepositoryTitle));
                 OnPropertyChanged(nameof(RefreshText));
                 OnPropertyChanged(nameof(RepositoryBrowseText));
                 OnPropertyChanged(nameof(UnavailableText));
                 RebuildInstalled();
                 RebuildPending();
-                RebuildRules();
             });
     }
 }
@@ -826,36 +724,6 @@ internal sealed class PendingExtensionViewModel : ObservableObject
     public string DiagnosticsText => string.Join(Environment.NewLine, staged.Diagnostics);
 
     public AsyncRelayCommand OpenCommand { get; }
-}
-
-/// <summary>One scope's remembered rules.</summary>
-internal sealed class RememberedRuleGroupViewModel(string title, IReadOnlyList<RememberedRuleViewModel> rules)
-{
-    public string Title { get; } = title;
-
-    public IReadOnlyList<RememberedRuleViewModel> Rules { get; } = rules;
-}
-
-/// <summary>One remembered allow: the tool, its side effect and the revoke button.</summary>
-internal sealed class RememberedRuleViewModel
-{
-    public RememberedRuleViewModel(ApprovalRule rule, Action<ApprovalRule> revoke)
-    {
-        ArgumentNullException.ThrowIfNull(rule);
-        ArgumentNullException.ThrowIfNull(revoke);
-        Rule = rule;
-        RevokeCommand = new RelayCommand(() => revoke(rule));
-        var head = ExtensionsStrings.ExtensionsSettingsRuleLine(            rule.Key.ToolName,             ApprovalText.SideEffect(rule.Key.SideEffect));
-        Text = rule.Key.Scope == ApprovalScope.Global ? head : head + " · " + ShortScope(rule.Key.ScopeId);
-    }
-
-    public ApprovalRule Rule { get; }
-
-    public string Text { get; }
-
-    public RelayCommand RevokeCommand { get; }
-
-    private static string ShortScope(string scopeId) => scopeId.Length <= 8 ? scopeId : scopeId[..8];
 }
 
 /// <summary>One package of the browsed repository index, compared against the installed version. The row owns the

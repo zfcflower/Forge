@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.IO.Tools;
 
 namespace Forge.App.Approval;
 
@@ -14,13 +15,15 @@ internal sealed class OutsideDirectoryGrants
 
     /// <summary>
     /// The directories a card may offer to allow for this call, or null when none can be offered: nothing outside was found, a
-    /// path is home-relative (<c>~</c> is not expanded here), or a directory is a filesystem root (one click must not open a drive).
+    /// path is home-relative (<c>~</c> is not expanded here), a directory is a filesystem root (one click must not open a drive),
+    /// or the call is a shell line whose behaviour lives outside its own text (<see cref="BashReach"/>).
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {
-        // A shell line names places only in its text, and what a one-file C# app run does is not in the text: a directory the
-        // user allowed for a path in a command must never answer the next run that merely names it. A bash call asks every time.
-        if (request.ToolName == "bash")
+        // A shell line names places in its text, so the directories it names are what a later call of the session has to stay
+        // inside - except for the shapes whose behaviour is another text's (a one-file C# app, an interpreter's payload, a
+        // script file, a redirection): a directory allowed for a name in the line must never answer what that text does.
+        if (request.ToolName == "bash" && !BashReach.NamesEverythingItTouches(BashReach.CommandOf(request.ArgumentsJson)))
         {
             return null;
         }

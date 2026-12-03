@@ -1673,27 +1673,6 @@
   <data name="extensions.tool.allowDirectories" feature="extensions" xml:space="preserve">
     <value>Allow this directory for this session</value>
   </data>
-  <data name="extensions.tool.rememberSession" feature="extensions" xml:space="preserve">
-    <value>Remember for this session</value>
-  </data>
-  <data name="extensions.tool.rememberProject" feature="extensions" xml:space="preserve">
-    <value>Remember for this project</value>
-  </data>
-  <data name="extensions.tool.rememberGlobal" feature="extensions" xml:space="preserve">
-    <value>Always allow</value>
-  </data>
-  <data name="extensions.tool.runScopeAllow" feature="extensions" xml:space="preserve">
-    <value>Allow the rest of this run</value>
-  </data>
-  <data name="extensions.tool.runPending.one" feature="extensions" xml:space="preserve">
-    <value>{0} more call of this tool from this script is waiting</value>
-  </data>
-  <data name="extensions.tool.runPending.other" feature="extensions" xml:space="preserve">
-    <value>{0} more calls of this tool from this script are waiting</value>
-  </data>
-  <data name="extensions.tool.noProject" feature="extensions" xml:space="preserve">
-    <value>There is no project, so this cannot be remembered for one.</value>
-  </data>
   <data name="extensions.tool.mcpServer" feature="extensions" xml:space="preserve">
     <value>Server</value>
   </data>
@@ -1723,12 +1702,6 @@
   </data>
   <data name="extensions.tool.mcpKeysOnly" feature="extensions" xml:space="preserve">
     <value>Only key names are shown; values are never displayed.</value>
-  </data>
-  <data name="extensions.tool.mcpRevokeRemembered.one" feature="extensions" xml:space="preserve">
-    <value>Revoke {0} remembered rule</value>
-  </data>
-  <data name="extensions.tool.mcpRevokeRemembered.other" feature="extensions" xml:space="preserve">
-    <value>Revoke {0} remembered rules</value>
   </data>
   <data name="extensions.sideEffect.readOnly" feature="extensions" xml:space="preserve">
     <value>Read-only</value>
@@ -1847,9 +1820,6 @@
   <data name="extensions.settings.pending" feature="extensions" xml:space="preserve">
     <value>Drafts awaiting approval</value>
   </data>
-  <data name="extensions.settings.rules" feature="extensions" xml:space="preserve">
-    <value>Remembered rules</value>
-  </data>
   <data name="extensions.settings.refresh" feature="extensions" xml:space="preserve">
     <value>Refresh</value>
   </data>
@@ -1867,9 +1837,6 @@
   </data>
   <data name="extensions.settings.noPending" feature="extensions" xml:space="preserve">
     <value>No draft is awaiting approval.</value>
-  </data>
-  <data name="extensions.settings.noRules" feature="extensions" xml:space="preserve">
-    <value>No rule has been remembered yet.</value>
   </data>
   <data name="extensions.settings.enable" feature="extensions" xml:space="preserve">
     <value>Enable</value>
@@ -1892,26 +1859,8 @@
   <data name="extensions.settings.openCardFailed" feature="extensions" xml:space="preserve">
     <value>That draft is no longer waiting for approval.</value>
   </data>
-  <data name="extensions.settings.revoke" feature="extensions" xml:space="preserve">
-    <value>Revoke</value>
-  </data>
   <data name="extensions.settings.toolsLine" feature="extensions" xml:space="preserve">
     <value>Tools: {0}</value>
-  </data>
-  <data name="extensions.settings.scopeSession" feature="extensions" xml:space="preserve">
-    <value>This session</value>
-  </data>
-  <data name="extensions.settings.scopeProject" feature="extensions" xml:space="preserve">
-    <value>This project</value>
-  </data>
-  <data name="extensions.settings.scopeGlobal" feature="extensions" xml:space="preserve">
-    <value>Always</value>
-  </data>
-  <data name="extensions.settings.ruleLine" feature="extensions" xml:space="preserve">
-    <value>{0} · {1}</value>
-  </data>
-  <data name="extensions.settings.loadProblem" feature="extensions" xml:space="preserve">
-    <value>The approval rules file has a problem and was treated as empty: {0}</value>
   </data>
   <data name="extensions.settings.actionFailed" feature="extensions" xml:space="preserve">
     <value>The action failed: {0}</value>
@@ -1963,27 +1912,6 @@
   </data>
   <data name="extensions.settings.originBuiltIn" feature="extensions" xml:space="preserve">
     <value>Built-in</value>
-  </data>
-  <data name="extensions.rules.unreadable" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json could not be read: {0}</value>
-  </data>
-  <data name="extensions.rules.readFailed" feature="extensions" xml:space="preserve">
-    <value>Reading approval-rules.json failed: {0}</value>
-  </data>
-  <data name="extensions.rules.invalid" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json is not a valid approval rules file: {0}</value>
-  </data>
-  <data name="extensions.rules.empty" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json is empty.</value>
-  </data>
-  <data name="extensions.rules.version" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json has an unrecognized version: {0}.</value>
-  </data>
-  <data name="extensions.rules.noList" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json has no rule list.</value>
-  </data>
-  <data name="extensions.rules.writeFailed" feature="extensions" xml:space="preserve">
-    <value>Writing approval-rules.json failed: {0}</value>
   </data>
   <data name="extensions.status.draft" feature="extensions" xml:space="preserve">
     <value>Draft</value>
@@ -6794,7 +6722,7 @@ Try again once it is idle.</value>
     <value>Workspace AGENTS.md</value>
   </data>
   <data name="resources.prompts.skills" feature="resourceInspector" xml:space="preserve">
-    <value>Skill index and routing</value>
+    <value>Skill index</value>
   </data>
   <data name="resources.prompts.rendering" feature="resourceInspector" xml:space="preserve">
     <value>Rendering notes</value>
@@ -6833,7 +6761,10 @@ Try again once it is idle.</value>
     <value>{0} skills</value>
   </data>
   <data name="resources.prompts.framework" feature="resourceInspector" xml:space="preserve">
-    <value>Routing rule</value>
+    <value>Index frame and routing</value>
+  </data>
+  <data name="resources.prompts.indexFrame" feature="resourceInspector" xml:space="preserve">
+    <value>Index frame</value>
   </data>
   <data name="resources.prompts.builtinTooltip" feature="resourceInspector" xml:space="preserve">
     <value>Built-in prompt; no file overrides it</value>

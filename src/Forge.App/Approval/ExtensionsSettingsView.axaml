@@ -34,9 +34,6 @@
     <Border Classes="notice error" IsVisible="{Binding HasActionProblem}">
       <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ActionProblem}" />
     </Border>
-    <Border Classes="notice error" IsVisible="{Binding HasRulesProblem}">
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding RulesProblemText}" />
-    </Border>
 
     <!-- Installed extensions: state, tools, enable/disable, delete with a second confirmation. -->
     <StackPanel Spacing="4" IsVisible="{Binding ShowExtensions}">
@@ -211,38 +208,5 @@
                  Text="{Binding [extensions.settings.noPending], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
-    <!-- Remembered rules, grouped by scope, each one revocable. -->
-    <StackPanel Spacing="4">
-      <TextBlock Classes="h2" Text="{Binding RulesTitle}" AutomationProperties.AutomationId="extensions-rules-title" />
-      <ItemsControl ItemsSource="{Binding RuleGroups}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="ap:RememberedRuleGroupViewModel">
-            <StackPanel Spacing="2" Margin="0,0,0,6">
-              <TextBlock Classes="caption" Text="{Binding Title}" />
-              <ItemsControl ItemsSource="{Binding Rules}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="ap:RememberedRuleViewModel">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <SelectableTextBlock Classes="mono"
-                                           VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis"
-                                           Text="{Binding Text}" />
-                      <Button Grid.Column="1"
-                              Classes="link"
-                              Command="{Binding RevokeCommand}"
-                              Content="{Binding [extensions.settings.revoke], Source={x:Static loc:Loc.Instance}}"
-                              AutomationProperties.AutomationId="extensions-revoke" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-      <TextBlock Classes="caption"
-                 IsVisible="{Binding ShowRulesEmpty}"
-                 Text="{Binding [extensions.settings.noRules], Source={x:Static loc:Loc.Instance}}" />
-    </StackPanel>
   </StackPanel>
 </UserControl>

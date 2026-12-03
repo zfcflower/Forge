@@ -1672,25 +1672,7 @@
   <data name="extensions.tool.allowDirectories" feature="extensions" xml:space="preserve">
     <value>本会话允许此目录</value>
   </data>
-  <data name="extensions.tool.rememberSession" feature="extensions" xml:space="preserve">
-    <value>本会话记住</value>
-  </data>
-  <data name="extensions.tool.rememberProject" feature="extensions" xml:space="preserve">
-    <value>本项目记住</value>
-  </data>
-  <data name="extensions.tool.rememberGlobal" feature="extensions" xml:space="preserve">
-    <value>永久记住</value>
-  </data>
-  <data name="extensions.tool.runScopeAllow" feature="extensions" xml:space="preserve">
-    <value>允许本次运行剩余同类调用</value>
-  </data>
 
-  <data name="extensions.tool.runPending.other" feature="extensions" xml:space="preserve">
-    <value>本脚本还有 {0} 个同类调用在等待</value>
-  </data>
-  <data name="extensions.tool.noProject" feature="extensions" xml:space="preserve">
-    <value>没有项目，无法记住本项目。</value>
-  </data>
 
 
   <data name="extensions.tool.mcpServer" feature="extensions" xml:space="preserve">
@@ -1724,9 +1706,6 @@
     <value>只显示键名；值永远不会显示。</value>
   </data>
 
-  <data name="extensions.tool.mcpRevokeRemembered.other" feature="extensions" xml:space="preserve">
-    <value>撤销 {0} 条已记住的规则</value>
-  </data>
   <data name="extensions.sideEffect.readOnly" feature="extensions" xml:space="preserve">
     <value>只读</value>
   </data>
@@ -1848,9 +1827,6 @@
   <data name="extensions.settings.pending" feature="extensions" xml:space="preserve">
     <value>待审批草稿</value>
   </data>
-  <data name="extensions.settings.rules" feature="extensions" xml:space="preserve">
-    <value>记住的规则</value>
-  </data>
   <data name="extensions.settings.refresh" feature="extensions" xml:space="preserve">
     <value>刷新</value>
   </data>
@@ -1868,9 +1844,6 @@
   </data>
   <data name="extensions.settings.noPending" feature="extensions" xml:space="preserve">
     <value>没有待审批的草稿。</value>
-  </data>
-  <data name="extensions.settings.noRules" feature="extensions" xml:space="preserve">
-    <value>还没有记住任何规则。</value>
   </data>
   <data name="extensions.settings.enable" feature="extensions" xml:space="preserve">
     <value>启用</value>
@@ -1893,26 +1866,8 @@
   <data name="extensions.settings.openCardFailed" feature="extensions" xml:space="preserve">
     <value>这个草稿已经不在待审批列表里了。</value>
   </data>
-  <data name="extensions.settings.revoke" feature="extensions" xml:space="preserve">
-    <value>撤销</value>
-  </data>
   <data name="extensions.settings.toolsLine" feature="extensions" xml:space="preserve">
     <value>工具：{0}</value>
-  </data>
-  <data name="extensions.settings.scopeSession" feature="extensions" xml:space="preserve">
-    <value>本会话</value>
-  </data>
-  <data name="extensions.settings.scopeProject" feature="extensions" xml:space="preserve">
-    <value>本项目</value>
-  </data>
-  <data name="extensions.settings.scopeGlobal" feature="extensions" xml:space="preserve">
-    <value>永久</value>
-  </data>
-  <data name="extensions.settings.ruleLine" feature="extensions" xml:space="preserve">
-    <value>{0} · {1}</value>
-  </data>
-  <data name="extensions.settings.loadProblem" feature="extensions" xml:space="preserve">
-    <value>审批规则文件有问题，已按没有记住处理：{0}</value>
   </data>
   <data name="extensions.settings.actionFailed" feature="extensions" xml:space="preserve">
     <value>操作失败：{0}</value>
@@ -1964,27 +1919,6 @@
   </data>
   <data name="extensions.settings.originBuiltIn" feature="extensions" xml:space="preserve">
     <value>内置</value>
-  </data>
-  <data name="extensions.rules.unreadable" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json 无法读取：{0}</value>
-  </data>
-  <data name="extensions.rules.readFailed" feature="extensions" xml:space="preserve">
-    <value>读取 approval-rules.json 失败：{0}</value>
-  </data>
-  <data name="extensions.rules.invalid" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json 不是有效的审批规则文件：{0}</value>
-  </data>
-  <data name="extensions.rules.empty" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json 为空。</value>
-  </data>
-  <data name="extensions.rules.version" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json 的版本 {0} 无法识别。</value>
-  </data>
-  <data name="extensions.rules.noList" feature="extensions" xml:space="preserve">
-    <value>approval-rules.json 缺少规则列表。</value>
-  </data>
-  <data name="extensions.rules.writeFailed" feature="extensions" xml:space="preserve">
-    <value>写入 approval-rules.json 失败：{0}</value>
   </data>
   <data name="extensions.status.draft" feature="extensions" xml:space="preserve">
     <value>草稿</value>
@@ -6821,7 +6755,7 @@
     <value>工作区 AGENTS.md</value>
   </data>
   <data name="resources.prompts.skills" feature="resourceInspector" xml:space="preserve">
-    <value>技能索引与路由</value>
+    <value>技能索引</value>
   </data>
   <data name="resources.prompts.rendering" feature="resourceInspector" xml:space="preserve">
     <value>渲染说明</value>
@@ -6857,7 +6791,10 @@
     <value>{0} 个技能</value>
   </data>
   <data name="resources.prompts.framework" feature="resourceInspector" xml:space="preserve">
-    <value>路由规则</value>
+    <value>索引框架与路由</value>
+  </data>
+  <data name="resources.prompts.indexFrame" feature="resourceInspector" xml:space="preserve">
+    <value>索引框架</value>
   </data>
   <data name="resources.prompts.builtinTooltip" feature="resourceInspector" xml:space="preserve">
     <value>内置提示词,没有被文件覆盖</value>
