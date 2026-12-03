@@ -82,7 +82,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     /// One delivered turn, run inside the session's own tab. Null means the tab is not open (Core then either drives a user
     /// session itself or reports that the root cannot run), so this returns null at once when there is no view and never
     /// looks again.
-    /// <para>The wait never expires and never polls (forge-core "授权通信"): the queue ceiling refused at send time, so a busy
+    /// <para>The wait never expires and never polls (forge-core "会话间投递"): the queue ceiling refused at send time, so a busy
     /// target is waited out however long it takes, woken by the tab's idle signal - the turn it runs, its own queue draining,
     /// a compaction, the turn-start gate, a handover, a sub-agent finishing, the tab turning read-only or closing. Only the
     /// delivery's stop token (the root's stop) ends it early. This is the path a root's delivery takes, since the app holds the
@@ -100,7 +100,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             }
 
             var step = await DispatcherUiThread.Instance
-                .InvokeAsync(() => TryRunDeliveredTurnAsync(request))
+                .InvokeAsync(() => TryRunDeliveredTurnAsync(request, ct))
                 .ConfigureAwait(false);
             if (!step.HasView)
             {
@@ -133,7 +133,9 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     /// was not - the signal that completes when the tab's busy state changed. Opening the tab never takes the user away from the
     /// session they are in.
     /// </summary>
-    private async Task<(bool HasView, SessionTurnOutcome? Outcome, Task? Idle)> TryRunDeliveredTurnAsync(SessionTurnRequest request)
+    private async Task<(bool HasView, SessionTurnOutcome? Outcome, Task? Idle)> TryRunDeliveredTurnAsync(
+        SessionTurnRequest request,
+        CancellationToken stop)
     {
         var session = await FindOrOpenSessionForDeliveryAsync(request.SessionId).ConfigureAwait(true);
         // A closed view is no view: a disposed or read-only tab can never run this delivery, and waiting on it would be a
@@ -147,7 +149,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         // From here to the signal grab below, nothing yields the UI thread (a busy tab is found in the dictionary and the
         // busy look returns before its first await), and every busy source runs on this same thread: a transition between
         // the look and the grab cannot slip past unobserved, which is what keeps the wake-up from getting lost.
-        var outcome = await session.RunDeliveredTurnAsync(request.Message, request.FromName).ConfigureAwait(true);
+        var outcome = await session.RunDeliveredTurnAsync(request.Message, request.FromName, stop).ConfigureAwait(true);
         return (true, outcome, outcome is null ? session.IdleSignal : null);
     }
 
@@ -413,55 +415,44 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     }
 
     /// <summary>
-    /// One receipt for the session that asked (forge-core "reply receipt"): a session running a turn takes it at the next
-    /// tool-batch boundary of that very turn (the loop hands it to the model there and the transcript draws the card), and an
-    /// idle one gets it as an unread message in the transcript - written to its history, so the next turn reads it, and never
-    /// turned into a turn of its own.
+    /// One receipt for the session that asked (forge-core "reply receipt"): the receipt is that session's next task, so an idle
+    /// tab runs it at once and a busy one queues it behind the turn in flight. True once it is queued or written down; false when
+    /// nothing kept it, so the messenger keeps it itself instead of believing it landed.
     /// </summary>
-    public bool AcceptsReceipts => !disposed && !closing;
+    public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text) =>
+        string.IsNullOrEmpty(initiatorSessionId) || string.IsNullOrWhiteSpace(text)
+            ? Task.FromResult(false)
+            : Dispatcher.UIThread.CheckAccess()
+                ? DeliverReceiptOnUiThreadAsync(initiatorSessionId, text)
+                : Dispatcher.UIThread.InvokeAsync(() => DeliverReceiptOnUiThreadAsync(initiatorSessionId, text));
 
-    public void DeliverReceipt(string initiatorSessionId, string text)
+    /// <summary>The hand-over itself; UI thread only (<see cref="DeliverReceiptAsync"/> is its only caller).</summary>
+    private async Task<bool> DeliverReceiptOnUiThreadAsync(string initiatorSessionId, string text)
     {
-        if (string.IsNullOrEmpty(initiatorSessionId) || string.IsNullOrWhiteSpace(text))
+        if (!disposed && !closing)
         {
-            return;
-        }
-
-        Dispatcher.UIThread.Post(() => _ = DeliverReceiptAsync(initiatorSessionId, text));
-    }
-
-    private async Task DeliverReceiptAsync(string initiatorSessionId, string text)
-    {
-        if (disposed || closing)
-        {
-            // The seam said it takes receipts, so Core handed this one over; the window began closing before this post ran.
-            // Dropping it here would leave the initiator's question unanswered for good, so it goes straight into the store -
-            // the one write a closing window can still make, and the row that makes the next reopen replay the card.
-            await AppendReceiptRowAsync(initiatorSessionId, text).ConfigureAwait(true);
-            return;
-        }
-
-        if (!sessions.TryGetValue(initiatorSessionId, out var session))
-        {
-            // No tab of that session is open here: the receipt still has to reach the model, so it goes into the store and a
-            // later reopen replays it as the card it is.
             NoteReceiptArrived(initiatorSessionId);
 
-            return;
+            // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
+            // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work. The flag
+            // marks the turn as the receipt's own: it answers, and cannot deliver back.
+            if (sessions.TryGetValue(initiatorSessionId, out var session) && session.TryQueueMessage(text, receipt: true))
+            {
+                if (!ReferenceEquals(session, activeSession))
+                {
+                    RefreshTreeAgents();
+                }
+
+                return true;
+            }
         }
 
-        // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
-        // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work.
-        NoteReceiptArrived(initiatorSessionId);
-        if (!session.TryQueueMessage(text))
-        {
-            return;
-        }
-
-        if (!ReferenceEquals(session, activeSession))
-        {
-            RefreshTreeAgents();
-        }
+        // No tab here, a tab that cannot take a turn any more, or a window already closing: the row in the store is what a later
+        // reopen replays as the receipt it is. A store that refuses it throws, and the messenger keeps the receipt itself - that
+        // is the one outcome where answering "kept" would lose it for good.
+        await composition.Sessions.AppendAsync(initiatorSessionId, ChatMessage.User(text), null, CancellationToken.None)
+            .ConfigureAwait(true);
+        return true;
     }
 
     /// <summary>
@@ -522,28 +513,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             NotificationsStrings.NotificationsTitleArtifactMissingText(),
             LocText.Literal(artifactId),
             "receipt-report:" + artifactId);
-
-    /// <summary>
-    /// Writes a receipt into the session's history without a turn. With the session's tab open its runtime also appends it to
-    /// the live instance, so the next turn reads it exactly like a message the user typed; without one the store row is the
-    /// whole write (the next resume loads it).
-    /// </summary>
-    /// <summary>
-    /// The store row of one receipt, without its runtime: the only route left when no live instance can take it (no tab, or a
-    /// window already closing). The next resume loads it like any other user message, so the receipt card is replayed there.
-    /// </summary>
-    private async Task AppendReceiptRowAsync(string sessionId, string text)
-    {
-        try
-        {
-            await composition.Sessions.AppendAsync(sessionId, ChatMessage.User(text), null, CancellationToken.None)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Session.ZLogWarning($"session receipt for '{sessionId}' not stored: {exception.Message}");
-        }
-    }
 
     /// <summary>
     /// The runtime that owns <paramref name="sessionId"/> - its own for a root, its root's for an agent session - loading it
@@ -718,8 +687,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     }
 
     /// <summary>
-    /// One agent session is gone or was archived: every grant that named it as its target is dead with it, so the marks of the
-    /// sessions that held one go (forge-core: a grant lives until the target session ends).
+    /// One agent session is gone or was archived: the <c>@</c> picker's list is stale now (it only offers active sessions).
     /// </summary>
     private void OnMessageTargetClosed(string targetSessionId)
     {
@@ -728,33 +696,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             return;
         }
 
-        foreach (var session in sessions.Values)
-        {
-            session.ForgetMessageTarget(targetSessionId);
-        }
-
         // The stored list is stale now: the next open of the picker reads it again.
         mentionTargets.Clear();
     }
 
-    /// <summary>
-    /// The root of <paramref name="session"/> left <see cref="SessionStatus.Active"/> (taken over or archived): every grant of
-    /// its tree goes, and the marks of all its tabs with it.
-    /// </summary>
-    private void RevokeSessionMessagesOf(SessionWorkspaceViewModel session)
-    {
-        if (disposed)
-        {
-            return;
-        }
-
-        var rootId = session.AgentSessionRoot?.Id ?? session.SessionId;
-        foreach (var view in sessions.Values)
-        {
-            if (string.Equals(view.AgentSessionRoot?.Id ?? view.SessionId, rootId, StringComparison.Ordinal))
-            {
-                view.RevokeSessionMessages();
-            }
-        }
-    }
 }

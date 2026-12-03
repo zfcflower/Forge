@@ -269,44 +269,14 @@
 
           <Border Grid.Row="1" Classes="composer-body">
             <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,10,0,0">
-              <!-- The one strip above the input: the session-messaging grants of this session (one revocable mark per target,
-                   "Authorized: X") and then the queued and interjected messages. They share one strip so both hug the card's
-                   top edge at the same offset - the card's top border is drawn 10px above this grid (the body's
-                   Margin="0,-10,0,0" plus this grid's 10px is the shared-outline trick), so -8 puts a chip's own top 2px
-                   below that border. A row of its own with a +8 margin instead put the same kind of chip 16px lower. -->
+              <!-- The one strip above the input: the queued and interjected messages. They share the strip so they hug the
+                   card's top edge - the card's top border is drawn 10px above this grid (the body's Margin="0,-10,0,0" plus this
+                   grid's 10px is the shared-outline trick), so -8 puts a chip's own top 2px below that border. A row of its own
+                   with a +8 margin instead put the same kind of chip 16px lower. -->
               <StackPanel Grid.Row="0"
                           Spacing="4"
                           Margin="8,-8,8,0"
                           IsVisible="{Binding HasComposerStrip}">
-                <ItemsControl ItemsSource="{Binding SessionAuthorizations}"
-                              IsVisible="{Binding HasSessionAuthorizations}"
-                              AutomationProperties.AutomationId="composer-authorizations">
-                  <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <WrapPanel />
-                    </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:SessionAuthorizationMarkViewModel">
-                      <Border Classes="queued-chip"
-                              Margin="0,0,6,4"
-                              ToolTip.Tip="{Binding RevokeTip}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                          <wc:FluentIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" VerticalAlignment="Center" />
-                          <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
-                          <Button Classes="icon composer-mini"
-                                  Command="{Binding RevokeCommand}"
-                                  AutomationProperties.AutomationId="composer-authorization-revoke"
-                                  AutomationProperties.Name="{Binding RevokeText}"
-                                  ToolTip.Tip="{Binding RevokeTip}">
-                            <wc:FluentIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
-                          </Button>
-                        </StackPanel>
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
                 <ItemsControl ItemsSource="{Binding Queued}"
                               IsVisible="{Binding HasQueued}"
                               AutomationProperties.AutomationId="composer-queue">

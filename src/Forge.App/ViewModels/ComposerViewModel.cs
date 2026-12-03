@@ -248,6 +248,7 @@ internal sealed class QueuedMessageViewModel : ObservableObject
     {
         Orchestration = prompt.Orchestration;
         Mentions = prompt.Mentions;
+        Receipt = prompt.Receipt;
     }
 
     public string Text { get; }
@@ -268,7 +269,13 @@ internal sealed class QueuedMessageViewModel : ObservableObject
     public bool HasFiles => Files.Count > 0;
 
     /// <summary>The message as it will be sent, its session mentions included.</summary>
-    public ComposerPrompt Prompt => new(Text, Attachments, Orchestration) { Mentions = Mentions };
+    public ComposerPrompt Prompt => new(Text, Attachments, Orchestration) { Mentions = Mentions, Receipt = Receipt };
+
+    /// <summary>
+    /// The message is a receipt another session left here: the turn it starts answers it and never delivers further (the
+    /// flag travels with the message through the queue instead of being guessed from its text).
+    /// </summary>
+    public bool Receipt { get; init; }
 
     /// <summary>The session mentions the message carries (see <see cref="ComposerPrompt.Mentions"/>).</summary>
     public IReadOnlyList<SessionMention> Mentions { get; } = [];
@@ -311,10 +318,13 @@ internal sealed record ComposerPrompt(string Text, IReadOnlyList<ContentBlock> A
 
     /// <summary>
     /// The session mentions the user picked in the <c>@</c> picker and that are still in <see cref="Text"/>. They are what
-    /// authorizes delivery (forge-core "session messaging"), so they travel with the message through the queue, an interjection and a
-    /// redirect exactly like its attachments do.
+    /// becomes this turn's delivery note (forge-core "会话间投递"), so they travel with the message through the queue, an
+    /// interjection and a redirect exactly like its attachments do.
     /// </summary>
     public IReadOnlyList<SessionMention> Mentions { get; init; } = [];
+
+    /// <summary>Whether this message is a receipt another session left here (see <see cref="QueuedMessageViewModel.Receipt"/>).</summary>
+    public bool Receipt { get; init; }
 }
 
 /// <summary>
@@ -1020,8 +1030,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         var result = ComposerSuggestions.Apply(lastText, token, item.Value);
         if (item.SessionId is { Length: > 0 } sessionId)
         {
-            // Picking a session is the whole authorization ritual: the token it inserts is what the send carries, and the
-            // mention record is what the session turns into a grant when the message goes out.
+            // Only a row picked here becomes a mention: the token it inserts is plain text, and the record is what the session
+            // turns into the turn's delivery note.
             pickedMentions.RemoveAll(mention => string.Equals(mention.SessionId, sessionId, StringComparison.Ordinal));
             pickedMentions.Add(new SessionMention(sessionId, item.Title, "@" + item.Value));
             OnPropertyChanged(nameof(PickedMentionCount));

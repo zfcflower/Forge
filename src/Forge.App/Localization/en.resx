@@ -34,15 +34,6 @@
   <data name="agentSession.mention.badge" feature="agentSession" xml:space="preserve">
     <value>Session</value>
   </data>
-  <data name="agentSession.authorization.granted" feature="agentSession" xml:space="preserve">
-    <value>Authorized: {0}</value>
-  </data>
-  <data name="agentSession.authorization.revoke" feature="agentSession" xml:space="preserve">
-    <value>Revoke</value>
-  </data>
-  <data name="agentSession.authorization.revokeTip" feature="agentSession" xml:space="preserve">
-    <value>Revoke the delivery authorization for "{0}"</value>
-  </data>
   <data name="agentSession.delivery.from" feature="agentSession" xml:space="preserve">
     <value>Delivered by "{0}" (its receipt arrives later)</value>
   </data>
@@ -7253,7 +7244,7 @@ Try again once it is idle.</value>
     <value>→ Delivered to "{0}" #{1}</value>
   </data>
   <data name="session.mentions.notDelivered" feature="session" xml:space="preserve">
-    <value>Not delivered: nothing was sent to "{0}" in this turn (the mention authorized it — ask the agent to retry).</value>
+    <value>Not delivered: nothing was sent to "{0}" in this turn (ask the agent to retry).</value>
   </data>
   <data name="session.mentions.row" feature="session" xml:space="preserve">
     <value>Delivered to "{0}" #{1} · {2}</value>

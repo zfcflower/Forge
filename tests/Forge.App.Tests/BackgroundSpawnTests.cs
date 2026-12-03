@@ -346,9 +346,7 @@ public sealed class BackgroundSpawnTests : IDisposable
         public Task<SessionTurnChanges?> ReadChangesAsync(string sessionId, int turn, CancellationToken ct) =>
             Task.FromResult<SessionTurnChanges?>(null);
 
-        public bool AcceptsReceipts => true;
-
-        public void DeliverReceipt(string initiatorSessionId, string text)
+        public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text)
         {
             lock (Delivered)
             {
@@ -356,6 +354,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             }
 
             first.TrySetResult((initiatorSessionId, text));
+            return Task.FromResult(true);
         }
     }
 

@@ -375,8 +375,9 @@ internal sealed partial class SessionWorkspaceViewModel
             && await store.LastSeqAsync(childId, CancellationToken.None).ConfigureAwait(true) == 0;
     }
 
-    /// <summary>One more message of this tab: the first creates the row, every later one is a turn of the same child.</summary>
-    private async Task RunAgentSessionTurnAsync(ComposerPrompt prompt)
+    /// <summary>One more message of this tab: the first creates the row, every later one is a turn of the same child.
+    /// <paramref name="stop"/> is an outer stop the turn shares (a delivered turn's own token), linked like the root path does.</summary>
+    private async Task RunAgentSessionTurnAsync(ComposerPrompt prompt, CancellationToken stop = default)
     {
         if (AgentSessionDefinition() is not { } definition)
         {
@@ -430,7 +431,7 @@ internal sealed partial class SessionWorkspaceViewModel
         turnNumber = card.Round;
         IsRunning = true;
 
-        turn = new CancellationTokenSource();
+        turn = stop.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(stop) : new CancellationTokenSource();
         var token = turn.Token;
         LocText? error = null;
 
@@ -483,7 +484,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 // The child's own turn number, the one its checkpoint and metrics row are keyed by; the ledger row keys by
                 // the same one, set here before the run so the loop never has to guess.
                 child.TurnSequence = turnNo;
-                await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note, SessionReplyViewModel.IsReply(text)).ConfigureAwait(true);
+                await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note, prompt.Receipt).ConfigureAwait(true);
             }
         }
         catch (OperationCanceledException)
@@ -884,7 +885,6 @@ internal sealed partial class SessionWorkspaceViewModel
         // The row exists from now on, so it is the id the picker's mentions are granted under and the one the instance the
         // run just created is held by (a receipt that arrives before the next turn has to find it).
         agentInstance ??= runtime?.FindUserChild(childSessionId);
-        FlushDeferredMentions();
         OnPropertyChanged(nameof(SessionId));
         OnPropertyChanged(nameof(TabTitle));
         TabTitleChanged?.Invoke(this, EventArgs.Empty);

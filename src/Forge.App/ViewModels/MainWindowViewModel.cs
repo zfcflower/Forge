@@ -1161,8 +1161,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var wasActive = ReferenceEquals(activeSession, view);
         if (view.IsAgentSession && agentViews.TryGetValue(view, out var agentTab))
         {
-            // The tab stays; the shell's agent bookkeeping, the grants naming it and (when nothing else of that root needs
-            // it) the root's runtime all go with the view, exactly as a closed tab takes them.
+            // The tab stays; the shell's agent bookkeeping and (when nothing else of that root needs it) the root's runtime
+            // all go with the view, exactly as a closed tab takes them.
             DetachAgentSessionTab(agentTab);
             if (wasActive)
             {
@@ -1430,9 +1430,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// <summary>A live tab found taken over at turn start: its runtime goes, the tab stays as a read-only view.</summary>
     private void OnSessionBecameReadOnly(SessionWorkspaceViewModel session)
     {
-        // The root left Active: every authorization of its tree dies with that (forge-core "session messaging"). Revoked before the
-        // runtime is released, while the host that holds the table is still there.
-        RevokeSessionMessagesOf(session);
         composition.Runtimes.Release(session.SessionId);
         _ = RefreshTreesAfterLifecycleAsync();
     }
@@ -2462,7 +2459,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private void OnSessionArchived(string sessionId)
     {
-        // A target that was archived takes its grants with it (forge-core "session messaging": a grant lives until the target session ends).
+        // A target that was archived leaves the @ picker's list, which only offers active sessions.
         OnMessageTargetClosed(sessionId);
         terminals.OnSessionArchived(sessionId);
         CloseAgentSessionTabs(sessionId);
@@ -2586,13 +2583,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         if (keepDemotedTab)
         {
             // The old root keeps its tab as the read-only view of the row it is now (an archived agent session of the new
-            // root): its grants die with the role, its runtime goes, and the view is rebuilt below.
+            // root): its runtime goes, and the view is rebuilt below.
             sessions.TryGetValue(demotedRootId, out var demoted);
-            if (demoted is not null)
-            {
-                RevokeSessionMessagesOf(demoted);
-            }
-
             OnMessageTargetClosed(demotedRootId);
             terminals.OnSessionArchived(demotedRootId);
             CloseAgentSessionTabs(demotedRootId);

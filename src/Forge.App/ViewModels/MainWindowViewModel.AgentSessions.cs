@@ -776,8 +776,8 @@ internal sealed partial class MainWindowViewModel
             openTabs.Remove(childId);
             sessions.Remove(childId);
             session.TabTitleChanged -= OnSessionTitleChanged;
-            // A closed agent session takes every grant that named it as its target with it (forge-core "session messaging": a grant lives
-            // until the target session ends): closing the tab is how the user ends that session here.
+            // A closed agent session leaves the @ picker's list (it only offers active sessions): closing the tab is how the
+            // user ends that session here.
             OnMessageTargetClosed(childId);
             RefreshSessionMentionsOf(root?.Id ?? childId);
         }
