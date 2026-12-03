@@ -44,7 +44,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         this.services = services;
         this.preferences = preferences;
         Compaction = new CompactionSettingsViewModel(compaction ?? new CompactionSettingsStore(services.Store.SettingsPath), preferences);
-        Usage = new UsageLogSettingsViewModel(services.UsageLog, () => services.UsageRecorder.Directory);
         this.agentDefaults = agentDefaults ?? new AgentDefaultsStore(services.Store.SettingsPath);
         this.modelCatalogRefresh = modelCatalogRefresh;
         // The settings page is global, so it lists the user agents of ~/.forge/agents; project agents belong to a session.
@@ -80,9 +79,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
     /// <summary>The compaction block under the default context window: thresholds relative to each model's effective window.</summary>
     public CompactionSettingsViewModel Compaction { get; }
-
-    /// <summary>The usage-log switch: on writes one JSONL line per model request under the data root.</summary>
-    public UsageLogSettingsViewModel Usage { get; }
 
     /// <summary>The connected providers, in stored order.</summary>
     public ObservableCollection<ProviderRowViewModel> Rows { get; } = [];
@@ -344,7 +340,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         await services.ReloadAsync(cancellationToken).ConfigureAwait(true);
         agentDefaults.Reload();
         Compaction.Reload();
-        Usage.Reload();
         Reload();
     }
 
@@ -464,7 +459,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         Compaction.Dispose();
-        Usage.Dispose();
     }
 
     /// <summary>The catalog or a refresh changed (from either thread): re-read the row through the injected post.</summary>

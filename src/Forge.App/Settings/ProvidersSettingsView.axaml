@@ -155,22 +155,6 @@
                  Text="{Binding Hint}" />
     </StackPanel>
 
-    <!-- The usage log: off by default, and the only place a user turns it on. One JSONL line per model request under the data root. -->
-    <StackPanel Spacing="3" DataContext="{Binding Usage}" x:DataType="settings:UsageLogSettingsViewModel">
-      <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}"
-                Content="{Binding Label}"
-                VerticalAlignment="Center"
-                AutomationProperties.AutomationId="providers-usage-log-enabled" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding Hint}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasSaveError}"
-                 Text="{Binding SaveError}" />
-    </StackPanel>
-
     <!-- The fetched catalog: the layer between the compiled table and what a provider reports. -->
     <StackPanel Spacing="3">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">

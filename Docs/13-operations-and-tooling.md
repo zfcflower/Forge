@@ -84,7 +84,7 @@
 
 ## 13.8 开发期抓取模型请求原文（代理）
 
-§13.2 的诊断日志与 `Docs/03` §3.8 的用量日志按既定边界**不写提示词、消息正文与请求头值**，所以排查“我们究竟发了什么”时不要指望调高日志级别——原文得另外抓：常规情况把出站流量引到本地代理（零代码），Debug 构建另有逐请求的原样落盘到工作目录的 `.log/`（见“Debug 构建的逐请求原文”）。代理的两种形态分工不同，不是替代关系：
+§13.2 的诊断日志按既定边界**不写提示词、消息正文与请求头值**，所以排查“我们究竟发了什么”时不要指望调高日志级别——原文得另外抓：常规情况把出站流量引到本地代理（零代码），Debug 构建另有逐请求的原样落盘到工作目录的 `.log/`（见“Debug 构建的逐请求原文”）。代理的两种形态分工不同，不是替代关系：
 
 | | 透明 MITM（正向代理） | 本地反向代理（改基址） |
 |---|---|---|
@@ -104,7 +104,7 @@
 ### 本地反向代理
 
 1. `mitmdump --mode reverse:https://api.anthropic.com@9000 -w artifacts/run/wire/flows.mitm`。
-2. 新建一个**自定义提供商**指向 `http://127.0.0.1:9000`；自定义只有 OpenAI 兼容协议（`ProviderPresets.Custom`），Anthropic 线路需手改 `settings.json` 里该条目的 `protocol: "anthropic"` 与 `baseUrl`——`FromDocument` 按存下来的值读，而编辑框对非自定义提供商不允许改基址（`Docs/03` §3.10）。
+2. 新建一个**自定义提供商**指向 `http://127.0.0.1:9000`；自定义只有 OpenAI 兼容协议（`ProviderPresets.Custom`），Anthropic 线路需手改 `settings.json` 里该条目的 `protocol: "anthropic"` 与 `baseUrl`——`FromDocument` 按存下来的值读，而编辑框对非自定义提供商不允许改基址（`Docs/03` §3.9）。
 3. 不需要装 CA：这一跳是明文，代理自己与真主机建 TLS。
 
 ### 读回与边界
@@ -142,4 +142,4 @@ Debug 构建把每个模型请求（每次 attempt，降级重发各算一次）
 - **发布管线已接线（待首次 tag 运行）。** `.github/workflows/release.yml`：tag 触发 → 预生成依赖快照（`scripts/make-deps-snapshot.ps1`）→ 三平台 AOT `publish`（`-p:Version` 盖章）→ `scripts/pack-release.ps1` 打包（去 `.pdb`、带 `LICENSE.txt` 与第三方声明、macOS 组 `.app`、产物名严格 `Forge-<版本>-<rid>`，未签名只写在发布说明里）→ 上传 Release → 用 `scripts/make-update-manifest.ps1` 生成 `updates.json`（macOS 包暂不登记，理由见 `forge-app`「环境自检与依赖解析」）、连同 `deps.json` 推到滚动 `manifest` tag。
 - **仍未做。** L2 代跑 winget/brew（按设计排最后）、安装器（Inno / DMG / `install.sh`）、签名与公证、更新器「保留安装器自有文件」与 macOS `.app` 整体替换：见 `14-limitations.md` 14.2。macOS 数据根本来就在 `~/Library/Application Support/Forge`（`LocalApplicationData`），无需迁移。
 
-相关文档：[03-providers-and-network.md](03-providers-and-network.md)（网络与用量日志）、[12-storage-and-data.md](12-storage-and-data.md)（数据目录）、[14-limitations.md](14-limitations.md)（未接线项）。
+相关文档：[03-providers-and-network.md](03-providers-and-network.md)（网络与提供商设置）、[12-storage-and-data.md](12-storage-and-data.md)（数据目录）、[14-limitations.md](14-limitations.md)（未接线项）。

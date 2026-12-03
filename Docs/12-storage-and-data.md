@@ -13,7 +13,7 @@
 ├── forge.db                 # 会话、消息、摘要、TODO、项目、ui_state、检查点、自动化、artifact 索引
 ├── reviews.db               # 评审评论、标记、结论
 ├── approvals.db             # 插件审批记录（Host 所有，App 只读）
-├── settings.json            # 偏好、提供商、Agent 默认、web/network/compaction/modelCatalog/usageLog/claudeWire
+├── settings.json            # 偏好、提供商、Agent 默认、web/network/compaction/modelCatalog/claudeWire
 ├── settings.json.bak        # 首次写入损坏的 settings.json 前的备份（只备份一次）
 ├── provider-secrets.json    # 提供商密钥库（AES-GCM）
 ├── provider-secrets.key     # 密钥库旁钥（32 字节，非 Windows 上 0600）
@@ -25,7 +25,6 @@
 ├── builtin-skills/<hash>/   # 产品内置技能的物化目录
 ├── artifacts/<会话 id>/      # 超长工具输出
 ├── logs/forge-YYYYMMDD_N.log
-├── usage/usage-YYYYMMDD.jsonl
 ├── updates/<version>/       # 下载暂存、app/、install.log、ok-<version>
 └── purge-pending.txt        # 移除会话后待重试的附属文件清理 id
 ```
@@ -80,7 +79,7 @@
 
 ## 12.5 `settings.json` 与三个写者
 
-- 段：`preferences`、`providers`、`agents`、`web`、`network`、`compaction`、`modelCatalog`、`usageLog`、`claudeWire`（以及迁移期只读的旧 `provider` 段）。
+- 段：`preferences`、`providers`、`agents`、`web`、`network`、`compaction`、`modelCatalog`、`claudeWire`（以及迁移期只读的旧 `provider` 段）。
 - 三个写者（`preferences`、`providers`、`agents`）都会把整份文件读—合并—原子写；`SettingsFileMutex` 按路径互斥，否则后写者会把先写者的分区合并丢。`AtomicFile` 只保证文件完整、不保证合并正确，所以互斥是必需的。
 - 文件根不是对象或 JSON 无效时拒绝保存，原文件保持不动；未知段与未知字段原样保留。
 - 偏好加载：文件损坏或 `preferences` 段无效时用默认值并填 `LoadProblem`，绝不因加载覆盖文件；第一次写入前先把损坏原文件复制成 `settings.json.bak`（只备份一次）。源生成 `PreferencesJsonContext`。
@@ -100,7 +99,6 @@
 | `purge-pending.txt` | 移除会话后待清理的附属文件所属会话 id | 整文件临时替换写入；只接受合法 id；`ui_state` 的会话草稿也在这条清理里 |
 | `builtin-skills/<hash>/<name>/SKILL.md` | 五份内置编排技能 | 启动时物化、幂等、best-effort 清旧版本；写不出只记日志 |
 | `logs/forge-YYYYMMDD_N.log` | 诊断日志 | 见 13.2 |
-| `usage/usage-YYYYMMDD.jsonl` | 逐请求用量日志（默认关，opt-in 取证：延迟、失败、请求形状指纹、限流快照） | best-effort，绝不因日志让回合失败；轮级指标已常开进 `forge.db.turn_metrics`（两种会话都有），此文件只做请求级取证，默认关是既定隐私立场 |
 | `forge.instance.lock` | 单实例锁 | 独占打开、不删文件；进程崩溃由 OS 释放 |
 
 相关文档：[01-sessions-and-workspaces.md](01-sessions-and-workspaces.md)（会话状态与事务）、[11-extensions-and-codemode.md](11-extensions-and-codemode.md)（审批库）、[13-operations-and-tooling.md](13-operations-and-tooling.md)（日志与更新）。
