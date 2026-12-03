@@ -199,7 +199,6 @@ public sealed class SpecContractTests
     /// <summary>The specs written past the line limit, with the ceiling each may not grow past.</summary>
     private static readonly Dictionary<string, int> OversizedSpecs = new(StringComparer.Ordinal)
     {
-        ["forge-app"] = 1234,
     };
 
     private static async Task<List<SpecNodeView>> DesignSpecsAsync()
