@@ -25,18 +25,26 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
     /// </summary>
     private readonly IAgentSessionScope? childSessions;
 
+    /// <summary>
+    /// True while the turn running now was started by an automation: nobody is in front of the window, so a question card
+    /// would wait for a person who is not there. Null (a handler built without a runtime) is "someone may be looking".
+    /// </summary>
+    private readonly Func<bool>? isUnattended;
+
     private bool disposed;
 
     public SessionQuestionHandler(
         ApprovalQueue queue,
         SessionInfo session,
         INotifications? notifications = null,
-        IAgentSessionScope? childSessions = null)
+        IAgentSessionScope? childSessions = null,
+        Func<bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
         this.notifications = notifications;
         this.childSessions = childSessions;
+        this.isUnattended = isUnattended;
         SessionId = session.Id;
         SessionTitle = string.IsNullOrWhiteSpace(session.Title) ? session.Id : session.Title;
     }
@@ -51,6 +59,13 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         if (disposed || ct.IsCancellationRequested)
         {
             return UserQuestionResponse.Cancelled;
+        }
+
+        // The same rule the tool cards follow: an automation turn has nobody to answer, so the question is declined instead
+        // of queued - the automation reports a reason rather than stalling on a card nobody opens.
+        if (isUnattended?.Invoke() == true)
+        {
+            return UserQuestionResponse.Declined;
         }
 
         // The question stays with the session that asked: a user-driven child session keeps its own id (the card is docked in

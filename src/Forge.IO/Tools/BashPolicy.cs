@@ -281,24 +281,24 @@ internal static class BashPolicy
     private static readonly string[] ActingOptions = ["-exec", "-ok", "-delete", "-fprint", "-fls"];
 
     /// <summary>
-    /// True when the call only reads, judged as strictly as it can be: every <c>|</c>-separated stage of the line is a simple
-    /// command (<see cref="CommandLine.TryParseSimple"/> - no other shell syntax at all: no redirection, substitution,
-    /// <c>~</c>, <c>;</c>/<c>&amp;</c>, braces or leading assignment; a glob word is allowed, because a pattern is how a reader
-    /// names its files and expanding one only picks names), each program
-    /// is a bare name on <see cref="Readers"/> (no path, no extension: a file named <c>cat.ps1</c> is not <c>cat</c>), no
-    /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\\</c> anywhere in
-    /// the text (inside an option too, and as the shell sees it - a pipeline is not parsed by <see cref="CommandLine"/>) and a
-    /// <paramref name="workdir"/> that is not one. Opening a share is a connection, on Windows an authenticated one. Such a call is
-    /// approved like the read tools (forge-io "<c>bash</c> 的只读行"); anything else is an execution and keeps its boundary
-    /// check, so the judgment can only err towards asking.
-    /// </summary>
-    /// <summary>
     /// Readers whose options act on files, so an unquoted wildcard could expand into one: <c>find . -delete</c> deletes
     /// because a file named <c>-delete</c> exists in the directory the glob covers. A line of these keeps asking while it
     /// carries a wildcard (Claude Code reaches the same conclusion for find, sort, sed and git).
     /// </summary>
     private static readonly HashSet<string> GlobRiskyReaders = new(StringComparer.Ordinal) { "find" };
 
+    /// <summary>
+    /// True when the call only reads, judged as strictly as it can be: every <c>|</c>-separated stage of the line is a simple
+    /// command (<see cref="CommandLine.TryParseSimple"/> - no other shell syntax at all: no redirection, substitution,
+    /// <c>~</c>, <c>;</c>/<c>&amp;</c>, braces or leading assignment; a glob word is allowed, because a pattern is how a reader
+    /// names its files and expanding one only picks names, except on a <see cref="GlobRiskyReaders"/> program), each program
+    /// is a bare name on <see cref="Readers"/> (no path, no extension: a file named <c>cat.ps1</c> is not <c>cat</c>), no
+    /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\</c> anywhere in
+    /// the text (inside an option too, and as the shell sees it - a pipeline is not parsed by <see cref="CommandLine"/>) and a
+    /// <paramref name="workdir"/> that is not one. Opening a share is a connection, on Windows an authenticated one. Such a call is
+    /// approved like the read tools (forge-io "<c>bash</c> 的只读行"); anything else is an execution and keeps its boundary
+    /// check, so the judgment can only err towards asking.
+    /// </summary>
     public static bool IsReadOnly(string commandText, string? workdir = null)
     {
         ArgumentNullException.ThrowIfNull(commandText);

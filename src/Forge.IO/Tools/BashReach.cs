@@ -6,8 +6,11 @@ namespace Forge.IO.Tools;
 /// Whether a shell line may be answered by a directory grant. The question is not "which shapes are dangerous" (that list
 /// can never be finished) but "does this line only do what it names": a program that copies, moves, removes or writes a
 /// path is bounded by the paths in its arguments, so a later call whose outside places all lie inside an allowed directory
-/// can run without a card. Anything else - an interpreter, a build tool fed a project file, a script or binary run by name,
-/// <c>git -C</c>, <c>source</c> - puts the behaviour in another text, so it keeps asking every time.
+/// can run without a card.
+/// <para>The judgment is made on the words as written, never on what a shell or the command analyzer would make of them: a
+/// wrapper (<c>sudo</c>, <c>env -S</c>, <c>xargs</c>, <c>timeout</c>) runs something else, an interpreter runs a payload, and
+/// <c>$NAME</c>/<c>`…`</c> names a place the line does not show. Each of those keeps asking, because one click here becomes
+/// "anything in this directory" for the rest of the session.</para>
 /// </summary>
 public static class BashReach
 {
@@ -26,6 +29,9 @@ public static class BashReach
         "copy-item", "move-item", "remove-item", "new-item", "set-content", "add-content", "clear-content", "out-file",
         "rename-item",
     };
+
+    /// <summary>What a shell would split a line into commands on.</summary>
+    private static readonly char[] SegmentSeparators = [';', '|', '&', '\n', '\r', '(', ')', '{', '}'];
 
     /// <summary>
     /// The command line of a <c>bash</c> call's arguments, empty when the JSON carries none (the same reading
@@ -54,30 +60,67 @@ public static class BashReach
     }
 
     /// <summary>
-    /// True when every program this line runs is a file operation, so the line's reach is the places it names: no file app
-    /// and no redirection (both move the target out of the named arguments). A line with nothing runnable is not bounded.
+    /// True when every program this line runs is a file operation, so the line's reach is the places it names. False when
+    /// the line hides a place or a program: <c>$NAME</c> and <c>`…`</c> (a target the line does not show), <c>&lt;</c> and
+    /// <c>&gt;</c> (a redirection to one), any program that is not on the list - which covers wrappers and interpreters,
+    /// because neither is - and a one-file C# app, whose behaviour is the file's.
     /// </summary>
     public static bool NamesEverythingItTouches(string commandText)
     {
-        if (string.IsNullOrWhiteSpace(commandText) || commandText.AsSpan().IndexOfAny('<', '>') >= 0)
+        if (string.IsNullOrWhiteSpace(commandText) || commandText.AsSpan().IndexOfAny("$`<>") >= 0)
         {
             return false;
         }
 
-        var commands = BashCommandAnalyzer.Analyze(commandText);
-        if (commands.Count == 0 || BashPolicy.FileAppPath(commands) is not null)
+        var analyzed = BashCommandAnalyzer.Analyze(commandText);
+        if (analyzed.Count == 0 || BashPolicy.FileAppPath(analyzed) is not null)
         {
             return false;
         }
 
-        foreach (var command in commands)
+        var segments = 0;
+        foreach (var segment in commandText.Split(SegmentSeparators, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (!FileOperations.Contains(command.Name))
+            var program = FirstWord(segment);
+            if (program.Length == 0)
+            {
+                continue;
+            }
+
+            segments++;
+            if (!FileOperations.Contains(program.ToLowerInvariant()))
             {
                 return false;
             }
         }
 
-        return true;
+        return segments > 0;
+    }
+
+    /// <summary>
+    /// The first word of one segment with its quotes removed: the program as the line spells it. A quoted program keeps the
+    /// text between its quotes; an unquoted one ends at whitespace.
+    /// </summary>
+    private static string FirstWord(string segment)
+    {
+        var text = segment.AsSpan().TrimStart();
+        if (text.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        var quoted = text[0] is '"' or '\'';
+        if (quoted)
+        {
+            text = text[1..];
+        }
+
+        var end = 0;
+        while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not ('"' or '\''))
+        {
+            end++;
+        }
+
+        return text[..end].ToString();
     }
 }

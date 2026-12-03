@@ -387,6 +387,16 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("tool.ps1", false)]
     [InlineData("source env.sh", false)]
     [InlineData("cp a.txt b.txt > log.txt", false)]
+    [InlineData("cp $SRC b.txt", false)]
+    [InlineData("rm $TARGET", false)]
+    [InlineData("pwsh -Command Remove-Item b.txt", false)]
+    [InlineData("pwsh -Command Copy-Item a.txt b.txt", false)]
+    [InlineData("env -S bash -c rm b.txt", false)]
+    [InlineData("xargs -a list.txt rm", false)]
+    [InlineData("sudo rm b.txt", false)]
+    [InlineData("timeout 30 rm b.txt", false)]
+    [InlineData("mkdir build; cp a.txt build/", true)]
+    [InlineData("'/usr/bin/cp' a.txt b.txt", false)]
     public void Only_a_line_made_of_file_operations_is_bounded_by_the_places_it_names(string command, bool bounded)
     {
         Assert.Equal(bounded, BashReach.NamesEverythingItTouches(command));
