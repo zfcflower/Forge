@@ -201,9 +201,7 @@ public sealed class SpecContractTests
     /// <summary>The rules no test protects yet, by spec id and rule number.</summary>
     private static readonly Dictionary<string, int[]> UncoveredRules = new(StringComparer.Ordinal)
     {
-        ["forge-app"] = [2, 5, 12],
         ["forge-core"] = [1, 3, 5, 6, 10, 11, 13],
-        ["forge-io"] = [10],
         ["forge-workspace"] = [1, 2, 3, 5, 9, 10, 12],
     };
 
@@ -1742,5 +1740,47 @@ public sealed class SpecContractTests
         }
 
         throw new InvalidOperationException($"No Forge.slnx above {AppContext.BaseDirectory}.");
+    }
+
+    /// <summary>forge-app R2: every JSON call goes through a source-generated context, and no DI/MVVM package is referenced.</summary>
+    // forge-app/R2
+    [Fact]
+    public void App_json_goes_through_source_generated_contexts_and_no_di_or_mvvm_package()
+    {
+        var offenders = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.cs"]))
+        {
+            var root = CSharpSyntaxTree.ParseText(File.ReadAllText(full), cancellationToken: TestContext.Current.CancellationToken)
+                .GetRoot(TestContext.Current.CancellationToken);
+            foreach (var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (call.Expression is not MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "JsonSerializer" } } member)
+                {
+                    continue;
+                }
+
+                if (member.Name.Identifier.Text is not ("Serialize" or "Deserialize" or "SerializeAsync" or "DeserializeAsync"
+                    or "SerializeToUtf8Bytes" or "SerializeToNode" or "DeserializeAsyncEnumerable"))
+                {
+                    continue;
+                }
+
+                var arguments = call.ArgumentList.ToString();
+                var context = arguments.Contains("JsonContext.Default.", StringComparison.Ordinal);
+                var typed = arguments.Contains("typeInfo", StringComparison.Ordinal) &&
+                    File.ReadAllText(full).Contains("JsonTypeInfo<", StringComparison.Ordinal);
+                if (!context && !typed)
+                {
+                    offenders.Add($"{relative}:{call.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {arguments}");
+                }
+            }
+        }
+
+        Assert.Empty(offenders);
+
+        var project = File.ReadAllText(Path.Combine(RepositoryRoot, "src/Forge.App/Forge.App.csproj"));
+        Assert.DoesNotContain("Microsoft.Extensions.DependencyInjection", project, StringComparison.Ordinal);
+        Assert.DoesNotContain("CommunityToolkit.Mvvm", project, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReactiveUI", project, StringComparison.Ordinal);
     }
 }
