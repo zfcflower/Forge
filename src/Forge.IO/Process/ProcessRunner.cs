@@ -19,7 +19,7 @@ namespace Forge.IO;
 /// <para>Standard input is redirected and closed as soon as the process starts: a command that waits for input ends at
 /// once instead of hanging until the timeout, which is what an agent's non-interactive call must do.</para>
 /// </summary>
-public sealed class ProcessRunner : IProcessRunner
+public sealed class ProcessRunner : IProcessRunner, IDisposable
 {
     /// <summary>The exit code of a run that never started (<see cref="ProcessEndReason.NotStarted"/>) or whose exit code could
     /// not be read. Only the end reason tells a start failure apart from a process that really exited with <c>-1</c>.</summary>
@@ -84,6 +84,11 @@ public sealed class ProcessRunner : IProcessRunner
             gate.Release();
         }
     }
+
+    /// <summary>Releases the concurrency gate. The gate is waited on asynchronously only, so this frees no kernel
+    /// resource by itself; it exists so an owner with a discrete lifetime (a test fixture, a tool set built per run) can
+    /// close the runner explicitly instead of relying on the process outliving it.</summary>
+    public void Dispose() => gate.Dispose();
 
     private static async Task<ProcessResult> RunAsync(ProcessRequest request, Stopwatch stopwatch, CancellationToken cancellationToken)
     {
@@ -239,6 +244,7 @@ public sealed class ProcessRunner : IProcessRunner
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException or NotSupportedException)
         {
+            // The child is ending; a stdin that will not close ends with its process.
         }
     }
 
@@ -357,6 +363,7 @@ public sealed class ProcessRunner : IProcessRunner
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException
             or Win32Exception or ObjectDisposedException or AggregateException)
         {
+            // The process died between the check and the kill; the caller's exit-code wait is the outcome.
         }
     }
 

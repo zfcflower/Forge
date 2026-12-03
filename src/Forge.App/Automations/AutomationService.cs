@@ -254,6 +254,7 @@ internal sealed class AutomationService : IAsyncDisposable
         }
         catch (Exception exception) when (exception is OperationCanceledException or TimeoutException)
         {
+            // Waiting for the running automations to unwind on shutdown: the 5 s budget expiring is the expected outcome.
         }
 
         await Engine.DisposeAsync().ConfigureAwait(false);

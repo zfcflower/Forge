@@ -15,11 +15,10 @@ public static class PrWorkflowText
     public const string BodyPhase = "body";
     public const string ChecksPhase = "checks";
     public const string ReviewCommentsPhase = "review-comments";
-    public const string ScreenshotsPhase = "screenshots";
 
     /// <summary>Every phase name, in the order a pull request goes through them.</summary>
     public static IReadOnlyList<string> Phases { get; } =
-        [CreatingPhase, SyncingPhase, BodyPhase, ChecksPhase, ReviewCommentsPhase, ScreenshotsPhase];
+        [CreatingPhase, SyncingPhase, BodyPhase, ChecksPhase, ReviewCommentsPhase];
 
     public const string Creating = """
         # Creating a pull request (tool: pr_create)
@@ -41,7 +40,7 @@ public static class PrWorkflowText
         After the gates it reads the state once more (HEAD unchanged, still clean), refuses if a pull request for the branch already exists (and returns its URL), pushes with -u and a lease taken from a fresh ls-remote, then creates the pull request. The push names the reviewed HEAD itself: a commit that lands after the gates is refused as a gate-to-push race instead of being published, and you read git_diff again. It never merges.
 
         ## After it is created
-        Read phase "checks" to watch CI and understand the merge readiness. For a change users can see, read phase "screenshots". Use phase "body" to adjust the description.
+        Read phase "checks" to watch CI and understand the merge readiness. Use phase "body" to adjust the description.
         """;
 
     public const string Syncing = """
@@ -73,7 +72,6 @@ public static class PrWorkflowText
         - pr_edit reads the current title and body, computes your change, reads again right before writing, writes, and reads back to check it took effect. If someone changed the body in between, a section edit is applied onto the newest body; a full replacement is refused and both versions are shown, so decide how to combine them and call again. A read-back that differs from what was written is reported as an error: do not assume it worked.
         - Keep the description true. After re-running tests or changing the approach, update "## Testing" and "## Changes". The "## Plan" section lists the steps with their commits; update it when steps change.
         - Say what changed and why it matters, not a diff of the diff. Do not put secrets, tokens or local paths in a body. A body longer than the platform accepts is refused before anything is written; shorten it.
-        - Screenshots live in the "## Screenshots" section; phase "screenshots" explains how they get there.
         """;
 
     public const string Checks = """
@@ -122,15 +120,6 @@ public static class PrWorkflowText
         After pushing, watch the checks again (phase "checks"); changes made for a review can break CI.
         """;
 
-    public const string Screenshots = """
-        # Screenshots for user-visible changes (tool: pr_screenshots)
-
-        1. The project declares how to take them in .forge/screenshots.json on the session branch: {"command": "...", "output": "dir", "timeoutSeconds": 300}. The command writes PNG files into the output directory (a headless or end-to-end test, for example). It runs once in the session worktree for the "after" images and once in a temporary worktree of origin/<base> for the "before" images; images are paired by file name, and an image that exists on one side only is kept and marked as such.
-        2. If the project declares nothing, write a one-off capture script and pass its command to pr_screenshots as an argument. The script is temporary: do not commit it unless the user wants it, and it is removed once the description has been updated.
-        3. If neither exists, report "cannot screenshot" and say why. Do not guess how to start the application and never fabricate an image.
-
-        pr_screenshots runs commands from the repository, so it needs the user's approval. The images are pushed to an assets branch (they never become part of the pull request's files) and the "## Screenshots" section of the description is updated through the same read, edit, verify steps as pr_edit.
-        """;
 
     /// <summary>The text for <paramref name="phase"/> (case-insensitive), or false for an unknown phase.</summary>
     public static bool TryGet(string? phase, out string text)
@@ -142,7 +131,6 @@ public static class PrWorkflowText
             BodyPhase => PrWorkflowText.Body,
             ChecksPhase => Checks,
             ReviewCommentsPhase => ReviewComments,
-            ScreenshotsPhase => Screenshots,
             _ => string.Empty,
         };
 
@@ -156,11 +144,10 @@ internal sealed class PrWorkflowTool(GitCli git, Func<string, string, string?>? 
     PrTools.WorkflowName,
     "Read the written guidance for one phase of working with pull requests. Read the phase before using the matching " +
     "tool: 'creating' before pr_create, 'syncing' before pr_sync, 'body' before pr_edit, 'checks' before pr_view or " +
-    "waiting for CI, 'review-comments' before answering review comments (pull request threads and local comments), " +
-    "'screenshots' before capturing screenshots. The tools enforce the gates in code; this text is how to do the parts " +
-    "code cannot judge.",
+    "waiting for CI, 'review-comments' before answering review comments (pull request threads and local comments). " +
+    "The tools enforce the gates in code; this text is how to do the parts code cannot judge.",
     """
-    {"type":"object","properties":{"phase":{"type":"string","enum":["creating","syncing","body","checks","review-comments","screenshots"],"description":"Which phase to read."}},"required":["phase"],"additionalProperties":false}
+    {"type":"object","properties":{"phase":{"type":"string","enum":["creating","syncing","body","checks","review-comments"],"description":"Which phase to read."}},"required":["phase"],"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

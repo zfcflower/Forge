@@ -7,6 +7,9 @@ namespace Forge.App.Tests;
 
 public sealed class FileOperationToolsTests : IDisposable
 {
+    private static readonly string[] DeepDeleteGlobs = ["logs/**/*.log", "keep.{txt,md}"];
+    private static readonly string[] CopyGlobs = ["*.txt", "dir"];
+
     private readonly string workspace = TempDirectories.Create("forge-fileops-");
 
     public void Dispose() => TempDirectories.Delete(workspace);
@@ -77,6 +80,7 @@ public sealed class FileOperationToolsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(workspace, "moved", "deeper", "c.txt")));
     }
 
+    // forge-io/R7
     [Fact]
     public async Task Delete_needs_recursive_for_a_full_directory_and_never_touches_root_or_git()
     {
@@ -168,7 +172,7 @@ public sealed class FileOperationToolsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(workspace, "logs", "deep", "c.log")));
         Assert.True(File.Exists(Path.Combine(workspace, "logs", ".hidden.log")));
 
-        var deep = await RunAsync(new DeleteTool(), ("path", new[] { "logs/**/*.log", "keep.{txt,md}" }));
+        var deep = await RunAsync(new DeleteTool(), ("path", DeepDeleteGlobs));
         Assert.False(deep.IsError, deep.Content);
         Assert.False(File.Exists(Path.Combine(workspace, "logs", "deep", "c.log")));
         Assert.False(File.Exists(Path.Combine(workspace, "keep.txt")));
@@ -184,7 +188,7 @@ public sealed class FileOperationToolsTests : IDisposable
 
         Assert.True((await RunAsync(new CopyTool(), ("from", "*.txt"), ("to", "out"))).IsError);
 
-        var copied = await RunAsync(new CopyTool(), ("from", new[] { "*.txt", "dir" }), ("to", "out/"));
+        var copied = await RunAsync(new CopyTool(), ("from", CopyGlobs), ("to", "out/"));
         Assert.False(copied.IsError, copied.Content);
         Assert.Equal("b", File.ReadAllText(Path.Combine(workspace, "out", "b.txt")));
         Assert.Equal("x", File.ReadAllText(Path.Combine(workspace, "out", "dir", "x.txt")));

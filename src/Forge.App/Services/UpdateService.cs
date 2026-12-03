@@ -241,7 +241,7 @@ internal sealed class UpdateService : IDisposable
 
         try
         {
-            return await CheckAndRecordAsync(manual, ct, progress).ConfigureAwait(false);
+            return await CheckAndRecordAsync(manual, progress, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -251,8 +251,8 @@ internal sealed class UpdateService : IDisposable
 
     private async Task<UpdateCheckOutcome> CheckAndRecordAsync(
         bool manual,
-        CancellationToken ct,
-        Action<UpdateDownloadProgress>? progress)
+        Action<UpdateDownloadProgress>? progress,
+        CancellationToken ct)
     {
         if (!manual && UpdateVersion.IsDevBuild(currentVersion))
         {
@@ -273,7 +273,7 @@ internal sealed class UpdateService : IDisposable
         UpdateCheckOutcome outcome;
         try
         {
-            outcome = await CheckAsync(url, channel(), currentVersion, ct, progress).ConfigureAwait(false);
+            outcome = await CheckAsync(url, channel(), currentVersion, progress, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsUnusableAddress(exception))
         {
@@ -325,7 +325,7 @@ internal sealed class UpdateService : IDisposable
                 return;
             }
 
-            await CheckAndRecordAsync(manual: false, ct, progress: null).ConfigureAwait(false);
+            await CheckAndRecordAsync(manual: false, progress: null, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -369,8 +369,8 @@ internal sealed class UpdateService : IDisposable
         string url,
         string channelToken,
         string current,
-        CancellationToken ct,
-        Action<UpdateDownloadProgress>? progress)
+        Action<UpdateDownloadProgress>? progress,
+        CancellationToken ct)
     {
         UpdateManifest? manifest;
         using (var request = new HttpRequestMessage(HttpMethod.Get, url))
@@ -453,7 +453,7 @@ internal sealed class UpdateService : IDisposable
 
         try
         {
-            var offer = await DownloadAndStageAsync(selected, package, ct, progress).ConfigureAwait(false);
+            var offer = await DownloadAndStageAsync(selected, package, progress, ct).ConfigureAwait(false);
             return UpdateCheckOutcome.Available(offer, UpdatesStrings.ResultAvailable(offer.Version, offer.SizeBytes));
         }
         catch (UpdateCheckFailureException failure)
@@ -465,8 +465,8 @@ internal sealed class UpdateService : IDisposable
     private async Task<UpdateOffer> DownloadAndStageAsync(
         UpdateChannel channel,
         UpdatePackage package,
-        CancellationToken ct,
-        Action<UpdateDownloadProgress>? progress)
+        Action<UpdateDownloadProgress>? progress,
+        CancellationToken ct)
     {
         var versionDirectory = VersionDirectory(channel.Version);
         var targetDirectory = Path.Combine(updatesRoot, versionDirectory);

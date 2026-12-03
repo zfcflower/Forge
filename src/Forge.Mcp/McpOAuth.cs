@@ -729,6 +729,7 @@ public sealed class McpOAuth
             }
             catch (Exception exception) when (exception is IOException or HttpListenerException or ObjectDisposedException)
             {
+                // The loopback page is already answered; a browser that hung up first has nobody left to tell.
             }
         }
     }

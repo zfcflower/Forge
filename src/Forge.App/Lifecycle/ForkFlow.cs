@@ -58,7 +58,7 @@ internal sealed class ForkGit(GitCli git, StepCommitter committer, WorktreeServi
         string startPoint,
         SparseCheckout? sparse,
         CancellationToken ct) =>
-        worktrees.Manager.CreateAsync(repositoryRoot, title, branchName, startPoint, ct, sparse);
+        worktrees.Manager.CreateAsync(repositoryRoot, title, branchName, startPoint, sparse, ct);
 
 }
 

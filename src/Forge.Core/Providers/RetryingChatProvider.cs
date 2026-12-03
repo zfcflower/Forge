@@ -71,11 +71,13 @@ public sealed class RetryingChatProvider : IChatProvider
     /// The clock for backoff, for the quota reading of a failure, and for budget waits. A caller may move it instead of waiting.
     /// </param>
     /// <param name="rateLimiter">
-    /// The budget to acquire from before each attempt. Null (the default) charges nothing: a caller that has no shell
-    /// wiring — an embedded host — must not inherit a process-wide ceiling it never asked for.
+    /// The budget to acquire from before each attempt. Null charges nothing — a caller with no shell wiring (an
+    /// embedded host) says so here instead of inheriting a process-wide ceiling it never asked for — but it is not a
+    /// default: a limiter that was simply forgotten used to mean requests nobody charged and nothing said so.
     /// </param>
     public RetryingChatProvider(
         IChatProvider inner,
+        ProviderRateLimiter? rateLimiter,
         int maxAttempts = 3,
         TimeSpan? baseDelay = null,
         TimeSpan? maxDelay = null,
@@ -83,7 +85,6 @@ public sealed class RetryingChatProvider : IChatProvider
         Func<TimeSpan, TimeSpan>? jitter = null,
         TimeSpan? maxRetryAfter = null,
         TimeProvider? timeProvider = null,
-        ProviderRateLimiter? rateLimiter = null,
         ITokenCounter? tokenCounter = null)
     {
         ArgumentNullException.ThrowIfNull(inner);

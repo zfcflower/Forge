@@ -486,7 +486,7 @@ internal sealed partial class MainWindowViewModel
 
         if (activate)
         {
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
         }
 
         ScheduleLayoutSave();
@@ -527,7 +527,7 @@ internal sealed partial class MainWindowViewModel
     {
         if (agentTabs.TryGetValue(sessionId, out var tab))
         {
-            Workbench.ActivateTab(tab);
+            WorkbenchLayout.ActivateTab(tab);
         }
     }
 

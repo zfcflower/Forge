@@ -80,7 +80,7 @@ depends-on: [forge-goal]
 
 **扩展点统一为契约,执行在进程外。** 工具、命令、提示词、Agent、工作流经 `Forge.Plugin.Sdk` 注册,由 `ExtensionHost` 通过 IPC 向主程序报告;主程序侧以代理 `ITool` 暴露。模型提供商内置,仅在设置中配置,不开放插件注册。
 
-**插件 UI 为声明式。** 插件不能返回进程内控件,改由 IPC 返回 UI Schema(第一阶段 Form、Table、Markdown、Text、Button、Status)。当前仅定义并传递 `UiSchema`,App 尚未注册或渲染插件面板;原 `PanelDefinition(Func<object>)` 契约已移除。
+**插件 UI 为声明式。** 插件不能返回进程内控件,改由 IPC 返回 UI Schema(第一阶段 Form、Table、Markdown、Text、Button、Status)。当前仅定义并传递 `UiSchema`,App 尚未注册或渲染插件面板。
 
 **三种扩展形态,不混为一套。** Markdown 技能描述 Agent 行为与知识;声明式 Workflow(JSON,第一阶段只含顺序、并行、JSON 路径映射)组合已有工具,每一步直接调用底层工具,不嵌套 `run_code`;C# 插件实现新逻辑。保存下来的 run_code 脚本也可作为持久化扩展。
 
@@ -114,7 +114,7 @@ depends-on: [forge-goal]
 
 **默认编排随产品发布,承载是嵌入式技能文件。** 产品自带五份编排技能(`choosing-a-workflow`/`brainstorming`/`todos`/`shipping-a-pr`/`hardening-tests`,范式取 ThinkRail),作为 `Forge.App` 的嵌入资源发布,启动时物化到 `<UserData>/builtin-skills/<内容哈希>/`,成为技能发现的**第四个、优先级最低**的来源——工作区与用户目录的同名技能覆盖它,所以「默认编排可改」不需要第二套机制。技能正文按设计经 `skill` 工具按名送达模型,不走 `read`:物化目录在工作区之外,但 `read` 当前允许工作区外的绝对路径,所以这不是路径守卫强制边界。路由是 **per-task** 的,索引与路由文本只注入**根 Agent 的 role 层**,不进 system 层——system 层整棵 Agent 树共享,注入它会让被派活的子 Agent 也去选工作流、访谈用户。开关 `preferences.orchestrationEnabled`(默认开)。
 
-**编排的约束力:关键 gate 机械,其余提示。** 路由、头脑风暴、计划都是提示引导(Agent 可以不遵守,这是技能范式的固有代价);两个节点由代码强制:改了代码的 TODO 步骤要标 done,必须先有 `request_review` 的 approve 结论与真实 `verification`(见 forge-core「步骤完成门禁」);`pr_create` 要求本会话计划的分组步骤全部 done(见 forge-workspace)。步骤门禁与自动修复由 `preferences.reviewToolEnabled`、`preferences.stepReviewRequired`、`preferences.reviewAutoFix`/`reviewAutoFixMaxRounds` 分别控制;旧总开关 `workflowGatesEnabled` 已删除,仅读取旧文件并把 `false` 迁移为 `stepReviewRequired=false`。`pr_create` 的五道闸门固定不可关。产品**不认任何仓库特定的测试收据文件**:`forge-test.ps1`/`artifacts/testruns/` 是本仓的开发约定,不是产品能力,通用仓库没有它;证据来源是 Core 声明的窄接口,项目要接真收据源时实现它,不改契约。
+**编排的约束力:关键 gate 机械,其余提示。** 路由、头脑风暴、计划都是提示引导(Agent 可以不遵守,这是技能范式的固有代价);两个节点由代码强制:改了代码的 TODO 步骤要标 done,必须先有 `request_review` 的 approve 结论与真实 `verification`(见 forge-core「步骤完成门禁」);`pr_create` 要求本会话计划的分组步骤全部 done(见 forge-workspace)。步骤门禁与自动修复由 `preferences.reviewToolEnabled`、`preferences.stepReviewRequired`、`preferences.reviewAutoFix`/`reviewAutoFixMaxRounds` 分别控制;没有 `workflowGatesEnabled` 这个总开关:读到旧文件里的 `false` 迁移为 `stepReviewRequired=false`。`pr_create` 的五道闸门固定不可关。产品**不认任何仓库特定的测试收据文件**:`forge-test.ps1`/`artifacts/testruns/` 是本仓的开发约定,不是产品能力,通用仓库没有它;证据来源是 Core 声明的窄接口,项目要接真收据源时实现它,不改契约。
 
 ## 开源代码内化
 

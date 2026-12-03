@@ -101,7 +101,7 @@ public sealed partial class GitCli
         // roots itself once read, so it is never finalized either: the caller disposes both.
         using var stdoutPipe = process.StandardOutput;
         using var stderrPipe = process.StandardError;
-        using var timeoutSource = CreateTimeoutSource(ct, timeout);
+        using var timeoutSource = CreateTimeoutSource(timeout, ct);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
 
         var stdoutTask = PumpAsync(process.StandardOutput.BaseStream, options.OnStandardOutputLine, captureLimit, keepTail: false, options.CarriageReturnEndsLine, timeoutSource.Token);
@@ -165,6 +165,7 @@ public sealed partial class GitCli
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException or NotSupportedException)
         {
+            // The git run's own exit code and cancellation already say what happened; a broken stdin pipe is not extra news.
         }
         finally
         {
@@ -174,6 +175,7 @@ public sealed partial class GitCli
             }
             catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
             {
+                // The git process is ending; a stdin that will not close ends with its process.
             }
         }
     }
@@ -198,7 +200,7 @@ public sealed partial class GitCli
         using var process = Start(workingDirectory, arguments);
         using var stdoutPipe = process.StandardOutput;
         using var stderrPipe = process.StandardError;
-        using var timeoutSource = CreateTimeoutSource(ct, timeout);
+        using var timeoutSource = CreateTimeoutSource(timeout, ct);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
         var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
 
@@ -209,7 +211,7 @@ public sealed partial class GitCli
                 yield return line;
             }
 
-            await FinishStreamAsync(process, arguments, timeout, ct, timeoutSource.Token, stderrTask).ConfigureAwait(false);
+            await FinishStreamAsync(process, arguments, timeout, stderrTask, ct, timeoutSource.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -237,7 +239,7 @@ public sealed partial class GitCli
         using var process = Start(workingDirectory, arguments);
         using var stdoutPipe = process.StandardOutput;
         using var stderrPipe = process.StandardError;
-        using var timeoutSource = CreateTimeoutSource(ct, timeout);
+        using var timeoutSource = CreateTimeoutSource(timeout, ct);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
         var stderrTask = PumpAsync(process.StandardError.BaseStream, options.OnStandardErrorLine, ErrorCaptureCharacters, keepTail: true, carriageReturnEndsLine: false, timeoutSource.Token);
 
@@ -248,7 +250,7 @@ public sealed partial class GitCli
                 yield return record;
             }
 
-            await FinishStreamAsync(process, arguments, timeout, ct, timeoutSource.Token, stderrTask).ConfigureAwait(false);
+            await FinishStreamAsync(process, arguments, timeout, stderrTask, ct, timeoutSource.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -710,6 +712,7 @@ public sealed partial class GitCli
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // A leftover temp file; the git run it served already reported its own outcome.
         }
     }
 
@@ -821,8 +824,8 @@ public sealed partial class GitCli
         string worktreePath,
         string branch,
         string? startPoint = null,
-        CancellationToken ct = default,
-        bool noCheckout = false)
+        bool noCheckout = false,
+        CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(worktreePath);
         Reference(branch, nameof(branch));
@@ -997,7 +1000,7 @@ public sealed partial class GitCli
         return value;
     }
 
-    private static CancellationTokenSource CreateTimeoutSource(CancellationToken ct, TimeSpan timeout)
+    private static CancellationTokenSource CreateTimeoutSource(TimeSpan timeout, CancellationToken ct)
     {
         var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (timeout >= TimeSpan.Zero && timeout != InfiniteTimeout)
@@ -1381,9 +1384,9 @@ public sealed partial class GitCli
         Process process,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
+        Task<PumpResult> stderrTask,
         CancellationToken ct,
-        CancellationToken exitToken,
-        Task<PumpResult> stderrTask)
+        CancellationToken exitToken)
     {
         var timedOut = false;
         try
@@ -1453,6 +1456,7 @@ public sealed partial class GitCli
         }
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception or ObjectDisposedException or AggregateException)
         {
+            // The process died between the check and the kill; the caller's exit-code wait is the outcome.
         }
     }
 

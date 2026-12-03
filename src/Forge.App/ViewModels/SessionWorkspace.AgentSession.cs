@@ -413,7 +413,8 @@ internal sealed partial class SessionWorkspaceViewModel
         Interlocked.Exchange(ref agentRunEnded, null);
         Interlocked.Exchange(ref agentTurnCompleted, 0);
         turnToolCalls = 0;
-        Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
+        var userRow = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
+        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, text, userRow);
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
 
@@ -454,7 +455,8 @@ internal sealed partial class SessionWorkspaceViewModel
                     prompt.Attachments,
                     AgentSessionName,
                     OnAgentSessionEvent,
-                    token);
+                    token,
+                    mentionDelivery?.Note);
                 await Task.WhenAny(created.Task, running).ConfigureAwait(true);
                 if (created.Task.IsCompletedSuccessfully)
                 {
@@ -481,7 +483,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 // The child's own turn number, the one its checkpoint and metrics row are keyed by; the ledger row keys by
                 // the same one, set here before the run so the loop never has to guess.
                 child.TurnSequence = turnNo;
-                await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token).ConfigureAwait(true);
+                await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note).ConfigureAwait(true);
             }
         }
         catch (OperationCanceledException)
@@ -513,6 +515,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 lastTurnError = error;
                 var turnElapsed = DateTimeOffset.Now - turnStartedAt;
                 Transcript.EndTurn(turnElapsed, error);
+                FinishMentionDelivery();
                 AgentSessionTurnEnded?.Invoke(this);
 
                 // The turn's own numbers, keyed by the child's session id: one metrics row and one closed checkpoint per turn,

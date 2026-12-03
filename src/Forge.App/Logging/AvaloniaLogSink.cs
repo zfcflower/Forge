@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Text;
 using Avalonia.Logging;
+using Forge.Abstractions.Logging;
 using Microsoft.Extensions.Logging;
 
 namespace Forge.App.Logging;
 
 /// <summary>
-/// Avalonia's log into <see cref="AppLog"/> with its level intact. <c>LogToTrace</c> writes plain
+/// Avalonia's log into <see cref="ForgeLog"/> with its level intact. <c>LogToTrace</c> writes plain
 /// <c>Trace.WriteLine</c> lines, so every binding or layout warning would arrive as Information and vanish under
 /// <c>FORGE_LOG_LEVEL=Warning</c>. The area (<c>Binding</c>, <c>Layout</c>, ...) becomes the category; like
 /// <c>LogToTrace</c> it reports Warning and above only.
@@ -95,6 +96,6 @@ internal sealed class AvaloniaLogSink(LogEventLevel minimum = LogEventLevel.Warn
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ILogger> map = new(StringComparer.Ordinal);
 
         public ILogger For(string area)
-            => map.GetOrAdd(string.IsNullOrEmpty(area) ? "avalonia" : area, static name => AppLog.Create(name));
+            => map.GetOrAdd(string.IsNullOrEmpty(area) ? "avalonia" : area, static name => ForgeLog.Create(name));
     }
 }

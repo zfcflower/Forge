@@ -69,6 +69,8 @@ public sealed record NetworkHandlerOptions
 /// proxy), so a settings change applies without rebuilding clients: a change that alters the route swaps the handler's
 /// inner connection pool, new requests open fresh connections at once, and requests already in flight finish on the old one.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "The stack is what the specs call it (forge-core 「网络栈」); renaming it would churn every reference for a suffix rule.")]
 public interface INetworkStack
 {
     NetworkSettings Settings { get; }

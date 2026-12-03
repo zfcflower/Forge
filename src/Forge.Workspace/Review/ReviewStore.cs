@@ -10,6 +10,8 @@ namespace Forge.Workspace;
 /// writer. The schema is one idempotent script (<c>CREATE TABLE IF NOT EXISTS</c>), so a table added by a later wave appears
 /// on the next open of an existing database and no version number has to be bumped; nothing here drops or rewrites a column.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "ReviewStore's owner is the composition root, which holds it for the whole window and has no disposal point to hand it to; initGate is waited on asynchronously only and never allocates a kernel handle, so a Dispose method would have no caller and release nothing.")]
 public sealed partial class ReviewStore
 {
     public const string DatabaseFileName = "reviews.db";

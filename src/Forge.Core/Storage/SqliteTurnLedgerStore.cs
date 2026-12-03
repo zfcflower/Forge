@@ -571,7 +571,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                 row));
     }
 
-    private long ReadLong(SqliteDataReader reader, int ordinal) => reader.GetInt64(ordinal);
+    private static long ReadLong(SqliteDataReader reader, int ordinal) => reader.GetInt64(ordinal);
 
     /// <summary>The newline-separated text columns read back as the lists they were written from; no empty lines.</summary>
     private static IReadOnlyList<string> Lines(string text)

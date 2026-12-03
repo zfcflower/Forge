@@ -27,14 +27,6 @@ internal static partial class InspectorStrings
     public static string TodoProgress(int done, int total) =>
         TodoGroupProgress(TextFormat.Id(done), TextFormat.Id(total));
 
-    /// <summary>"4 个步骤" / "4 steps": the step count of a folded group in the done section.</summary>
-    public static LocText TodoGroupSteps(int count) =>
-        TodoGroupStepsText(TextFormat.Number(count));
-
-    /// <summary>"1 条意见" / "1 comment", "3 条意见" / "3 comments".</summary>
-    public static LocText ReviewSummary(int comments) =>
-        ReviewSummaryText(comments);
-
     /// <summary>"L12" or "L12–14": line numbers are identifiers, never grouped.</summary>
     public static string ReviewLine(int start, int end) =>
         start == end
@@ -63,19 +55,12 @@ internal static partial class InspectorStrings
         return ReviewReply(name, text ?? string.Empty);
     }
 
-    /// <summary>"12 份规格" / "12 specs".</summary>
-    public static LocText SpecCount(int count) => SpecCountText(count);
-
     /// <summary>"3 处引用" / "3 references".</summary>
     public static LocText EditorLspReferences(int count) =>
         FilesEditorLspReferencesCountText(count);
 
     /// <summary>"只显示前 2000 条" / "Only the first 2,000 are shown".</summary>
     public static LocText ProblemsTruncatedRows(int rows) => ProblemsTruncatedText(TextFormat.Number(rows));
-
-    /// <summary>"修复所选 3 条" / "Fix 3 problems": the hand-off button carries its own scope.</summary>
-    public static LocText ProblemsFixSelectedCount(int count) =>
-        ProblemsFixSelectedCountText(count);
 
     /// <summary>"新建 Worker 会话，修复所选 3 条": what the enabled hand-off button will do.</summary>
     public static LocText ProblemsFixStart(int count) =>
@@ -110,9 +95,6 @@ internal static partial class InspectorStrings
 
     /// <summary>"文件过大，无法显示：<c>bytes</c> 字节" / "File too large to display: <c>bytes</c> bytes".</summary>
     public static LocText FileTooLarge(long bytes) => FilesTooLargeText(TextFormat.Number(bytes));
-
-    /// <summary>"只显示前 <c>lines</c> 行。" / "Only the first <c>lines</c> lines are shown.".</summary>
-    public static LocText LinesTruncated(int lines) => FilesTruncatedText(TextFormat.Number(lines));
 
     /// <summary>"文件监视不可用：<c>message</c>" — the OS message is inserted as is.</summary>
     public static LocText WatchUnavailable(string message) => FilesWatchUnavailableText(LocText.Literal(message));

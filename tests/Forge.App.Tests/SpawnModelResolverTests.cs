@@ -16,7 +16,7 @@ public sealed class SpawnModelResolverTests : IDisposable
 
     public void Dispose() => fixture.Dispose();
 
-    private SpawnModelResolver Resolver(ProviderCatalog catalog) => new(() => catalog);
+    private static SpawnModelResolver Resolver(ProviderCatalog catalog) => new(() => catalog);
 
     private static SpawnModelRequest Request(string? model, string? provider, string? thinking, ModelSettings current) =>
         new(model, provider, thinking, current);

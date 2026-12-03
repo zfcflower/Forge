@@ -104,6 +104,7 @@ public sealed class GitHeadReadTests : IDisposable
         Assert.Equal(GitOperationKind.Merge, operation);
     }
 
+    // forge-workspace/R6
     [Fact]
     public async Task A_bare_repository_is_not_a_checkout()
     {
@@ -118,6 +119,7 @@ public sealed class GitHeadReadTests : IDisposable
         Assert.Equal(GitHeadKind.NotRepository, (await new GitCli().GetHeadAsync(directory, CancellationToken.None)).Kind);
     }
 
+    // forge-workspace/R6
     [Fact]
     public async Task A_plain_folder_and_a_missing_one_are_not_repositories()
     {

@@ -92,7 +92,7 @@ internal sealed class AutomationRowViewModel : NotifyingObject
 
     public string EnabledText => AutomationSettingsStrings.AutomationsSettingsListEnabled;
 
-    public string CiTitle => AutomationSettingsStrings.AutomationsSettingsCiTitle;
+    public static string CiTitle => AutomationSettingsStrings.AutomationsSettingsCiTitle;
 
     public string CiHint => AutomationSettingsStrings.AutomationsSettingsCiHint;
 

@@ -5,8 +5,15 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <!-- The SDK default set is small; Recommended is the set the repo holds itself to. The two naming rules that
+         would rename contract vocabulary are turned off in .editorconfig, with the reason there. -->
     <InvariantGlobalization>true</InvariantGlobalization>
     <Deterministic>true</Deterministic>
+    <!-- Floating versions (Microsoft.* 11.*, Roslyn 5.*) are allowed, so the resolved graph is pinned by the committed
+         packages.lock.json instead: two machines restore the same bits, and an upgrade becomes a diff. CI restores in
+         locked mode (see the restore step) so a stale lock fails the build instead of silently re-resolving. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <!-- FORGE_RUN=1 puts Forge.App's output in the single, git-ignored artifacts/run/ so a running app never locks src/Forge.App/bin/. -->
   <PropertyGroup Condition="'$(FORGE_RUN)' == '1' And '$(MSBuildProjectName)' == 'Forge.App'">

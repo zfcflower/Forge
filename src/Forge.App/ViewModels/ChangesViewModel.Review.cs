@@ -565,7 +565,7 @@ internal sealed partial class ChangesViewModel
                 return;
             }
 
-            await LoadAsync(CancellationToken.None, reloadChoices: false).ConfigureAwait(true);
+            await LoadAsync(reloadChoices: false, ct: CancellationToken.None).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

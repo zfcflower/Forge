@@ -163,6 +163,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
         catch (Exception)
         {
+            // The pump ends as part of the dispose that is already running: whatever it reports is the reason we are here.
         }
 
         lifetime.Dispose();
@@ -275,6 +276,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
         catch (Exception)
         {
+            // A subscriber handler is isolated: a throwing callback must not stop the peer from dispatching the next one.
         }
         finally
         {
@@ -330,6 +332,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
         catch (Exception)
         {
+            // Nothing left to send: the reply channel just failed, and the request that expected it ends by close or timeout.
         }
         finally
         {
@@ -345,6 +348,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
         catch (Exception)
         {
+            // Best-effort error reply: a peer whose transport refuses the error has already failed the request.
         }
     }
 
@@ -370,6 +374,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
             }
             catch (Exception)
             {
+                // The cancel notification is fire-and-forget; a transport that cannot carry it is already broken and the cancellation stands.
             }
         });
     }
@@ -387,6 +392,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
         catch (Exception)
         {
+            // The Closed event is raised on a peer that is already going away; a subscriber failing inside it is its own business.
         }
 
         foreach (var id in pending.Keys)

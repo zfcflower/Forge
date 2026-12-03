@@ -194,7 +194,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var info = GhParsers.ParsePullRequest(result.StandardOutput);
         return info is null
             ? Malformed<PullRequestInfo>(result, "Could not read the pull request.")
-            : PrResult<PullRequestInfo>.Ok(info);
+            : PrResult.Ok<PullRequestInfo>(info);
     }
 
     public async Task<PrResult<PrReference>> CreatePullRequestAsync(
@@ -330,7 +330,7 @@ public sealed class GitHubPlatform : IPrPlatform
                 var checks = GhParsers.ParseChecks(text);
                 if (checks is not null)
                 {
-                    return PrResult<PrChecksSnapshot>.Ok(new PrChecksSnapshot(checks));
+                    return PrResult.Ok<PrChecksSnapshot>(new PrChecksSnapshot(checks));
                 }
             }
 
@@ -338,13 +338,13 @@ public sealed class GitHubPlatform : IPrPlatform
             // message with a non-zero exit code or as an empty result.
             if (text.Length == 0 && result.StandardError.Contains("no checks reported", StringComparison.OrdinalIgnoreCase))
             {
-                return PrResult<PrChecksSnapshot>.Ok(new PrChecksSnapshot([]));
+                return PrResult.Ok<PrChecksSnapshot>(new PrChecksSnapshot([]));
             }
 
             if (result.Success)
             {
                 return text.Length == 0
-                    ? PrResult<PrChecksSnapshot>.Ok(new PrChecksSnapshot([]))
+                    ? PrResult.Ok<PrChecksSnapshot>(new PrChecksSnapshot([]))
                     : Malformed<PrChecksSnapshot>(result, "Could not read the checks.");
             }
         }
@@ -369,7 +369,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var state = GhParsers.ParseMergeState(result.StandardOutput);
         return state is null
             ? Malformed<PrMergeState>(result, "Could not read the merge state.")
-            : PrResult<PrMergeState>.Ok(state);
+            : PrResult.Ok<PrMergeState>(state);
     }
 
     public async Task<PrResult<PrReference>> MergePullRequestAsync(
@@ -399,7 +399,7 @@ public sealed class GitHubPlatform : IPrPlatform
 
         var result = await gh.RunAsync(workingDirectory, arguments, null, ct).ConfigureAwait(false);
         return result.Success
-            ? PrResult<PrReference>.Ok(new PrReference(number, string.Empty), result.StandardOutput.Trim())
+            ? PrResult.Ok<PrReference>(new PrReference(number, string.Empty), result.StandardOutput.Trim())
             : Failure<PrReference>(result, "Could not merge the pull request.");
     }
 
@@ -425,7 +425,7 @@ public sealed class GitHubPlatform : IPrPlatform
         }
 
         return IsAlreadyReady(result)
-            ? PrResult<PrReference>.Ok(new PrReference(number, string.Empty), result.StandardOutput.Trim())
+            ? PrResult.Ok<PrReference>(new PrReference(number, string.Empty), result.StandardOutput.Trim())
             : Failure<PrReference>(result, "Could not mark the pull request ready.");
     }
 
@@ -447,7 +447,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var options = new GhRunOptions { MaxCapturedCharacters = MaxLogCharacters, KeepTail = true };
         var result = await gh.RunAsync(workingDirectory, arguments, options, ct).ConfigureAwait(false);
         return result.Success
-            ? PrResult<PrText>.Ok(new PrText(result.StandardOutput, result.IsTruncated))
+            ? PrResult.Ok<PrText>(new PrText(result.StandardOutput, result.IsTruncated))
             : Failure<PrText>(result, "Could not read the job log.");
     }
 
@@ -462,7 +462,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var options = new GhRunOptions { MaxCapturedCharacters = MaxDiffCharacters };
         var result = await gh.RunAsync(workingDirectory, arguments, options, ct).ConfigureAwait(false);
         return result.Success
-            ? PrResult<PrText>.Ok(new PrText(result.StandardOutput, result.IsTruncated))
+            ? PrResult.Ok<PrText>(new PrText(result.StandardOutput, result.IsTruncated))
             : Failure<PrText>(result, "Could not read the pull request diff.");
     }
 
@@ -485,7 +485,7 @@ public sealed class GitHubPlatform : IPrPlatform
         {
             if (page >= MaxThreadPages)
             {
-                return PrResult<IReadOnlyList<PrReviewThread>>.Fail(
+                return PrResult.Fail<IReadOnlyList<PrReviewThread>>(
                     GitRemoteFailureKind.Other,
                     $"The pull request has more than {MaxThreadPages * 100} review threads; refusing to return a partial list.");
             }
@@ -533,7 +533,7 @@ public sealed class GitHubPlatform : IPrPlatform
 
             if (string.IsNullOrEmpty(parsed.EndCursor) || string.Equals(parsed.EndCursor, cursor, StringComparison.Ordinal))
             {
-                return PrResult<IReadOnlyList<PrReviewThread>>.Fail(
+                return PrResult.Fail<IReadOnlyList<PrReviewThread>>(
                     GitRemoteFailureKind.Other,
                     "Could not read the review threads: the platform reported more pages but gave no usable cursor.");
             }
@@ -541,7 +541,7 @@ public sealed class GitHubPlatform : IPrPlatform
             cursor = parsed.EndCursor;
         }
 
-        return PrResult<IReadOnlyList<PrReviewThread>>.Ok(threads);
+        return PrResult.Ok<IReadOnlyList<PrReviewThread>>(threads);
     }
 
     public async Task<PrResult<PrReviewComment>> ReplyToReviewThreadAsync(string workingDirectory, string threadId, string body, CancellationToken ct = default)
@@ -589,7 +589,7 @@ public sealed class GitHubPlatform : IPrPlatform
             var comment = GhParsers.ParseReplyComment(response.StandardOutput);
             return comment is null
                 ? FromGraphQlErrors<PrReviewComment>(response, "Could not post the reply.")
-                : PrResult<PrReviewComment>.Ok(comment);
+                : PrResult.Ok<PrReviewComment>(comment);
         }
         finally
         {
@@ -620,7 +620,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var resolution = GhParsers.ParseThreadResolution(response.StandardOutput);
         return resolution is null
             ? FromGraphQlErrors<PrThreadResolution>(response, "Could not resolve the review thread.")
-            : PrResult<PrThreadResolution>.Ok(resolution);
+            : PrResult.Ok<PrThreadResolution>(resolution);
     }
 
     /// <summary>Fetches the remaining comment pages of one thread and returns the thread with all of them.</summary>
@@ -636,14 +636,14 @@ public sealed class GitHubPlatform : IPrPlatform
         {
             if (page >= MaxCommentPages)
             {
-                return PrResult<PrReviewThread>.Fail(
+                return PrResult.Fail<PrReviewThread>(
                     GitRemoteFailureKind.Other,
                     $"A review thread has more than {MaxCommentPages * 100} comments; refusing to return a partial thread.");
             }
 
             if (string.IsNullOrEmpty(cursor))
             {
-                return PrResult<PrReviewThread>.Fail(
+                return PrResult.Fail<PrReviewThread>(
                     GitRemoteFailureKind.Other,
                     "Could not read all comments of a review thread: the platform reported more pages but gave no usable cursor.");
             }
@@ -664,12 +664,12 @@ public sealed class GitHubPlatform : IPrPlatform
             comments.AddRange(parsed.Comments);
             if (!parsed.HasNextPage)
             {
-                return PrResult<PrReviewThread>.Ok(item.Thread with { Comments = comments });
+                return PrResult.Ok<PrReviewThread>(item.Thread with { Comments = comments });
             }
 
             if (string.IsNullOrEmpty(parsed.EndCursor) || string.Equals(parsed.EndCursor, cursor, StringComparison.Ordinal))
             {
-                return PrResult<PrReviewThread>.Fail(
+                return PrResult.Fail<PrReviewThread>(
                     GitRemoteFailureKind.Other,
                     "Could not read all comments of a review thread: the platform reported more pages but gave no usable cursor.");
             }
@@ -691,7 +691,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var repository = GhParsers.ParseRepository(result.StandardOutput);
         return repository is null
             ? Malformed<GhRepository>(result, "Could not determine the GitHub repository of this directory.")
-            : PrResult<GhRepository>.Ok(repository);
+            : PrResult.Ok<GhRepository>(repository);
     }
 
     private Task<GhCommandResult> RunGraphQlAsync(
@@ -739,25 +739,25 @@ public sealed class GitHubPlatform : IPrPlatform
             var number = GhParsers.ParsePullRequestNumber(url) ?? fallbackNumber;
             if (number is { } known)
             {
-                return PrResult<PrReference>.Ok(new PrReference(known, url));
+                return PrResult.Ok<PrReference>(new PrReference(known, url));
             }
         }
 
         if (fallbackNumber is { } expected)
         {
             // An edit succeeded (exit code 0) but printed no address; the number the caller gave is still right.
-            return PrResult<PrReference>.Ok(new PrReference(expected, string.Empty));
+            return PrResult.Ok<PrReference>(new PrReference(expected, string.Empty));
         }
 
         return Malformed<PrReference>(result, action);
     }
 
     private static PrResult<T> Invalid<T>(string message) =>
-        PrResult<T>.Fail(GitRemoteFailureKind.Other, message);
+        PrResult.Fail<T>(GitRemoteFailureKind.Other, message);
 
     /// <summary>Re-reports a failed intermediate step (repository lookup, comment page) as a failure of the whole call.</summary>
     private static PrResult<TOut> Forward<TIn, TOut>(PrResult<TIn> failed) =>
-        PrResult<TOut>.Fail(failed.Status.Failure, failed.Status.Message, failed.Status.StandardError, failed.Reason);
+        PrResult.Fail<TOut>(failed.Status.Failure, failed.Status.Message, failed.Status.StandardError, failed.Reason);
 
     /// <summary>Turns a failed gh invocation into a result: classified kind, the stderr text in the message, the raw stderr attached.</summary>
     private static PrResult<T> Failure<T>(GhCommandResult result, string action)
@@ -765,7 +765,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var rawError = result.StandardError.Trim();
         if (result.StartFailed)
         {
-            return PrResult<T>.Fail(
+            return PrResult.Fail<T>(
                 GitRemoteFailureKind.Other,
                 $"{action} The GitHub CLI (gh) could not be started: {rawError} Install it from https://cli.github.com/ and make sure it is on PATH.",
                 string.Empty,
@@ -774,7 +774,7 @@ public sealed class GitHubPlatform : IPrPlatform
 
         if (result.TimedOut)
         {
-            return PrResult<T>.Fail(GitRemoteFailureKind.TimedOut, $"{action} The GitHub CLI timed out.", rawError);
+            return PrResult.Fail<T>(GitRemoteFailureKind.TimedOut, $"{action} The GitHub CLI timed out.", rawError);
         }
 
         var kind = GhFailureClassifier.Classify(result);
@@ -788,7 +788,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var message = detail.Length == 0
             ? $"{action} gh exited with code {result.ExitCode.ToString(CultureInfo.InvariantCulture)}."
             : $"{action} {detail}";
-        return PrResult<T>.Fail(kind == GitRemoteFailureKind.None ? GitRemoteFailureKind.Other : kind, message, rawError, reason);
+        return PrResult.Fail<T>(kind == GitRemoteFailureKind.None ? GitRemoteFailureKind.Other : kind, message, rawError, reason);
     }
 
     /// <summary>The call exited 0 but its output was not what was asked for (or carried GraphQL errors instead of data).</summary>
@@ -801,7 +801,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var errors = GhParsers.ParseGraphQlErrors(result.StandardOutput);
         if (errors.Count == 0)
         {
-            return PrResult<T>.Fail(
+            return PrResult.Fail<T>(
                 GitRemoteFailureKind.Other,
                 $"{action} The GitHub CLI returned output in an unexpected format.",
                 rawError);
@@ -810,7 +810,7 @@ public sealed class GitHubPlatform : IPrPlatform
         var text = string.Join(' ', errors);
         var kind = GhFailureClassifier.ClassifyText(text);
         var reason = GhFailureClassifier.IsPullRequestNotFoundText(text) ? PrFailureReason.PullRequestNotFound : PrFailureReason.None;
-        return PrResult<T>.Fail(kind, $"{action} {Shorten(text)}", rawError, reason);
+        return PrResult.Fail<T>(kind, $"{action} {Shorten(text)}", rawError, reason);
     }
 
     private static string Shorten(string text)
@@ -877,6 +877,7 @@ public sealed class GitHubPlatform : IPrPlatform
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // A leftover request-body temp file; the gh run it served already reported its own outcome.
         }
     }
 }

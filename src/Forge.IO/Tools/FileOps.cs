@@ -185,7 +185,7 @@ internal static class FileOps
         // Every directory exists now, so the files are independent of each other.
         if (files.Count >= ParallelCopyThreshold)
         {
-            ForEachParallel(files, ct, file => File.Copy(file.From, file.To, overwrite));
+            ForEachParallel(files, file => File.Copy(file.From, file.To, overwrite), ct);
         }
         else
         {
@@ -253,7 +253,7 @@ internal static class FileOps
         var files = doomed.Count + links;
         if (doomed.Count >= ParallelDeleteThreshold)
         {
-            ForEachParallel(doomed, ct, DeleteFile);
+            ForEachParallel(doomed, DeleteFile, ct);
         }
         else
         {
@@ -304,7 +304,7 @@ internal static class FileOps
 
         if (files.Count >= ParallelDeleteThreshold)
         {
-            ForEachParallel(files, ct, DeleteFile);
+            ForEachParallel(files, DeleteFile, ct);
         }
         else
         {
@@ -360,7 +360,7 @@ internal static class FileOps
     }
 
     /// <summary>Runs the action on several threads; a failure surfaces as the first thread's own exception, which is what the tool reports, not an aggregate that would escape it.</summary>
-    private static void ForEachParallel<T>(List<T> items, CancellationToken ct, Action<T> action)
+    private static void ForEachParallel<T>(List<T> items, Action<T> action, CancellationToken ct)
     {
         try
         {

@@ -220,6 +220,12 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     private readonly int maxLongEdge;
     private Bitmap? thumbnail;
     private bool loading;
+    private bool released;
+
+    /// <summary>How many decoded thumbnails this class still holds across the process (a measurement the retention tests read).</summary>
+    internal static int LiveDecodedCount => Volatile.Read(ref liveDecoded);
+
+    private static int liveDecoded;
 
     /// <summary>
     /// <paramref name="maxLongEdge"/> bounds the long edge of the lazily decoded preview; 0 keeps the codec's own
@@ -230,8 +236,19 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(block);
         Block = block;
         EncodedBytes = encodedBytes;
-        this.thumbnail = thumbnail;
+        this.thumbnail = Count(thumbnail);
         this.maxLongEdge = maxLongEdge;
+    }
+
+    /// <summary>Accounts a decoded bitmap the instance now holds.</summary>
+    private static Bitmap? Count(Bitmap? decoded)
+    {
+        if (decoded is not null)
+        {
+            Interlocked.Increment(ref liveDecoded);
+        }
+
+        return decoded;
     }
 
     /// <summary>The decoder behind lazily loaded previews; it may be replaced.</summary>
@@ -251,18 +268,40 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     {
         get
         {
-            if (thumbnail is null && !loading)
+            if (thumbnail is null && !loading && !released)
             {
                 loading = true;
-                _ = LoadAsync();
+                Decoding = LoadAsync();
             }
 
             return thumbnail;
         }
     }
 
-    /// <summary>The preview if it is already decoded; never starts a decode.</summary>
-    internal Bitmap? LoadedThumbnail => thumbnail;
+    /// <summary>The decode the getter started, so a caller that must wait for it (a test, a diagnostics probe) can await it.</summary>
+    internal Task? Decoding { get; private set; }
+
+    /// <summary>
+    /// Forgets the decoded preview and disposes its bitmap: the row is gone (a rebuilt transcript, a closed tab) and nothing
+    /// will show it again. Idempotent and final — the getter never starts a decode afterwards, so a released row cannot come
+    /// back to life through a binding that still points at it, and the pixels are returned now instead of at the next GC.
+    /// </summary>
+    internal void Release()
+    {
+        if (released)
+        {
+            return;
+        }
+
+        released = true;
+        if (thumbnail is { } decoded)
+        {
+            thumbnail = null;
+            Interlocked.Decrement(ref liveDecoded);
+            decoded.Dispose();
+            OnPropertyChanged(nameof(Thumbnail));
+        }
+    }
 
     public void RefreshText() => OnPropertyChanged(nameof(Caption));
 
@@ -288,7 +327,14 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
             return;
         }
 
-        thumbnail = decoded;
+        if (released)
+        {
+            // The row was released while the decode ran: nobody will show this bitmap.
+            decoded.Dispose();
+            return;
+        }
+
+        thumbnail = Count(decoded);
         OnPropertyChanged(nameof(Thumbnail));
     }
 }

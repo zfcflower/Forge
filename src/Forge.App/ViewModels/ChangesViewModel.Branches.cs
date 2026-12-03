@@ -105,7 +105,7 @@ internal sealed partial class ChangesViewModel
             RefreshPickerChecks();
         }
 
-        _ = LoadAsync(CancellationToken.None, reloadChoices: false);
+        _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
     }
 
     private bool SetSelectedTurn(TurnChoiceViewModel? value)
@@ -177,7 +177,7 @@ internal sealed partial class ChangesViewModel
     {
         if (IsAllChanges)
         {
-            _ = LoadAsync(CancellationToken.None, reloadChoices: false);
+            _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
         }
     }
 
@@ -204,7 +204,7 @@ internal sealed partial class ChangesViewModel
             return;
         }
 
-        await LoadAsync(ct, reloadChoices: false, uncommitted).ConfigureAwait(true);
+        await LoadAsync(reloadChoices: false, precomputed: uncommitted, ct: ct).ConfigureAwait(true);
     }
 
     /// <summary>

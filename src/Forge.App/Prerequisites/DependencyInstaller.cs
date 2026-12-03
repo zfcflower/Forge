@@ -25,6 +25,8 @@ internal sealed record InstalledDependency(DependencyKind Kind, string Version, 
 /// shared framework for a runtime, <c>cmd/git</c> for git) before one rename makes it visible. A failed download or
 /// extraction leaves no half-installed tree.</para>
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The installer is owned by the composition root for the whole window lifetime, with no disposal point to hand it to; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
 internal sealed class DependencyInstaller
 {
     private readonly HttpClient http;
@@ -203,7 +205,7 @@ internal sealed class DependencyInstaller
     private static string ArchiveSuffix(string url) =>
         url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? ".zip" : ".tar.gz";
 
-    private void Collect(DependencyKind kind, string home, List<InstalledDependency> installed)
+    private static void Collect(DependencyKind kind, string home, List<InstalledDependency> installed)
     {
         if (!Directory.Exists(home))
         {

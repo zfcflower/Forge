@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
+using ZLogger;
+using ZLogger.Providers;
+
+namespace Forge.Abstractions.Logging;
+
+/// <summary>
+/// Installs the shared log file for one process: <c>&lt;data root&gt;/logs/forge-&lt;role&gt;-&lt;date&gt;_&lt;pid&gt;_&lt;n&gt;.log</c>, a plain-text
+/// line per event, identical folding of repeated lines, the <see cref="Trace"/> bridge and the startup banner. Every
+/// process that runs product code calls this once before doing anything else; the libraries only depend on
+/// <see cref="ForgeLog"/>, so the writer lives in exactly one place.
+/// <para>An unwritable log directory must never stop the product from starting: <see cref="Start"/> returns a no-op
+/// handle and the process runs without a file, which is also what a test host gets when it installs its own factory.</para>
+/// </summary>
+public static class ForgeLogStart
+{
+    /// <summary>Overrides the minimum level (<c>Trace</c>/<c>Debug</c>/<c>Information</c>/<c>Warning</c>/<c>Error</c>).</summary>
+    public const string LevelVariable = "FORGE_LOG_LEVEL";
+
+    public const string LogsDirectoryName = "logs";
+    public const string LogExtension = ".log";
+    public const int RollSizeKilobytes = 10 * 1024;
+
+    /// <summary>How long a log file is kept; pruned in the background at startup.</summary>
+    public static readonly TimeSpan Retention = TimeSpan.FromDays(14);
+
+    /// <summary>Identical lines (same category, level and text) inside this window are folded into one line.</summary>
+    internal static readonly TimeSpan DedupeWindow = TimeSpan.FromMinutes(1);
+
+    public const string StartupCategory = "startup";
+    public const string CrashCategory = "crash";
+    public const string TraceCategory = "trace";
+
+    /// <summary>
+    /// Configures the file sink for this process and installs it in <see cref="ForgeLog"/>. <paramref name="role"/> names
+    /// the process (<c>app</c>, <c>host</c>, <c>worker</c>, <c>executor</c>) and is part of the file name, so one incident
+    /// is four files side by side in the same directory. Disposing the result flushes what was folded, removes the
+    /// <see cref="Trace"/> bridge and closes the file.
+    /// </summary>
+    public static IDisposable Start(string role, string dataRoot, string? workspace = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+        var directory = Path.Combine(dataRoot, LogsDirectoryName);
+        var level = ParseLevel(Environment.GetEnvironmentVariable(LevelVariable));
+        ILoggerFactory file;
+        try
+        {
+            file = LoggerFactory.Create(builder => builder
+                .SetMinimumLevel(level)
+                .AddZLoggerRollingFile(options =>
+                {
+                    var processId = Environment.ProcessId;
+                    options.FilePathSelector = (openedAt, sequence) => Path.Combine(directory, FileName(role, openedAt, sequence, processId));
+                    options.RollingInterval = RollingInterval.Day;
+                    options.RollingSizeKB = RollSizeKilobytes;
+                    options.UsePlainTextFormatter(ConfigureFormatter);
+                }));
+        }
+        catch (Exception)
+        {
+            // An unwritable data root (a file named "logs", ACLs, a locked file) must not stop the process from starting:
+            // run without a log file rather than without a window.
+            return NoLogging.Instance;
+        }
+
+        var factory = new DeduplicatingLoggerFactory(file, DedupeWindow);
+        var installed = ForgeLog.Use(factory);
+        var bridge = new TraceBridge();
+        Trace.Listeners.Add(bridge);
+        WriteBanner(role, dataRoot, workspace, level);
+        StartPrune(directory);
+        return new Teardown(factory, installed, bridge);
+    }
+
+    /// <summary>
+    /// Logs unhandled exceptions as Critical and, when the process is going down, disposes <paramref name="logging"/> so
+    /// the buffered lines (and the crash itself) reach the file. Unobserved task exceptions are Warnings.
+    /// </summary>
+    public static void CaptureCrashes(IDisposable logging)
+    {
+        ArgumentNullException.ThrowIfNull(logging);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception exception)
+            {
+                ForgeLog.Critical(CrashCategory, $"unhandled exception (terminating: {args.IsTerminating})", exception);
+            }
+            else
+            {
+                ForgeLog.Critical(CrashCategory, $"unhandled non-exception object (terminating: {args.IsTerminating})");
+            }
+
+            if (args.IsTerminating)
+            {
+                logging.Dispose();
+            }
+        };
+        TaskScheduler.UnobservedTaskException += static (_, args) =>
+            ForgeLog.Warn(CrashCategory, $"unobserved task exception: {args.Exception?.GetType().FullName}");
+    }
+
+    /// <summary>Parses <c>FORGE_LOG_LEVEL</c>; anything other than the five documented names (case-insensitive) is Information.</summary>
+    public static LogLevel ParseLevel(string? value)
+    {
+        if (value is not null)
+        {
+            var text = value.Trim();
+            if (text.Equals("Trace", StringComparison.OrdinalIgnoreCase))
+            {
+                return LogLevel.Trace;
+            }
+
+            if (text.Equals("Debug", StringComparison.OrdinalIgnoreCase))
+            {
+                return LogLevel.Debug;
+            }
+
+            if (text.Equals("Warning", StringComparison.OrdinalIgnoreCase))
+            {
+                return LogLevel.Warning;
+            }
+
+            if (text.Equals("Error", StringComparison.OrdinalIgnoreCase))
+            {
+                return LogLevel.Error;
+            }
+        }
+
+        return LogLevel.Information;
+    }
+
+    /// <summary>
+    /// <c>forge-&lt;role&gt;-yyyyMMdd_pid_seq.log</c>; the date is the local day the file was opened. The pid is in the name
+    /// because a role is not a process: several plugin workers and up to <c>--script-workers</c> executors run at once, and
+    /// two of them sharing one file would interleave their lines or lose one side's writes entirely.
+    /// </summary>
+    public static string FileName(string role, DateTimeOffset openedAt, int sequence, int processId)
+        => $"forge-{role}-{openedAt.ToLocalTime():yyyyMMdd}_{processId}_{sequence}{LogExtension}";
+
+    /// <summary>
+    /// Deletes <c>*.log</c> files in <paramref name="directory"/> last written before <paramref name="now"/> minus
+    /// <paramref name="maxAge"/>. Other files and every failure are left alone. Returns the number of files deleted.
+    /// </summary>
+    public static int PruneOldLogs(string directory, DateTime now, TimeSpan maxAge)
+    {
+        var deleted = 0;
+        try
+        {
+            if (!Directory.Exists(directory))
+            {
+                return 0;
+            }
+
+            var cutoff = now - maxAge;
+            foreach (var path in Directory.EnumerateFiles(directory, "*" + LogExtension, SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (File.GetLastWriteTime(path) < cutoff)
+                    {
+                        File.Delete(path);
+                        deleted++;
+                    }
+                }
+                catch (Exception)
+                {
+                    // In use or read-only: it goes on the next start.
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Retention is best effort and must not hurt startup.
+        }
+
+        return deleted;
+    }
+
+    /// <summary>
+    /// One line naming the build and the environment it runs in — the first thing anyone reading a log wants and the one
+    /// thing no other line carries. It follows <c>FORGE_LOG_LEVEL</c> like every other line, so a process started at
+    /// Warning has no banner by design.
+    /// </summary>
+    private static void WriteBanner(string role, string dataRoot, string? workspace, LogLevel level)
+        => ForgeLog.Info(StartupCategory, string.Create(
+            CultureInfo.InvariantCulture,
+            $"forge {Version()} role={role} pid={Environment.ProcessId} data={dataRoot} workspace={workspace ?? "-"} " +
+            $"level={level} runtime={Environment.Version} os={RuntimeInformation.OSDescription}"));
+
+    /// <summary>The assembly's own version; no attribute reflection, so trimming has nothing to keep alive for it.</summary>
+    private static string Version() => typeof(ForgeLog).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+
+    private static void StartPrune(string directory)
+    {
+        var thread = new Thread(() => PruneOldLogs(directory, DateTime.Now, Retention))
+        {
+            IsBackground = true,
+            Name = "forge-log-retention",
+        };
+        thread.Start();
+    }
+
+    // "2026-11-13 10:16:19.123 INF category message": ZLogger writes the stamp, level and category as UTF-8 straight into
+    // its buffer, so a line costs no string. Exceptions use its default (the full text on the following lines).
+    private static void ConfigureFormatter(ZLogger.Formatters.PlainTextZLoggerFormatter formatter)
+        => formatter.SetPrefixFormatter(
+            $"{0:local-longdate} {1:short} {2} ",
+            static (in MessageTemplate template, in LogInfo info) => template.Format(info.Timestamp, info.LogLevel, info.Category));
+
+    private sealed class NoLogging : IDisposable
+    {
+        public static readonly NoLogging Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class Teardown(ILoggerFactory factory, IDisposable installed, TraceListener bridge) : IDisposable
+    {
+        private int disposed;
+
+        // Runs from the process's own using and possibly from the crash handler; only the first call tears down, and the
+        // factory is flushed (folded duplicates written out) before it closes the file.
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return;
+            }
+
+            Trace.Listeners.Remove(bridge);
+            installed.Dispose();
+            factory.Dispose();
+        }
+    }
+}

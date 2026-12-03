@@ -106,21 +106,21 @@ internal sealed class McpConfigStore
     /// Adds or replaces one entry in one file; the other file and every other entry stay as they are. A rename (the entry's
     /// name differs from <paramref name="replacedName"/>) removes the old key from that same file in the same write.
     /// </summary>
-    public void Upsert(string path, McpServerEntry entry, string? replacedName = null)
+    public static void Upsert(string path, McpServerEntry entry, string? replacedName = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
         Write(path, text => McpConfigFile.Upsert(text, entry, replacedName));
     }
 
     /// <summary>Writes entries read from another application's file, placeholders and unknown fields included.</summary>
-    public void Import(string path, IReadOnlyList<McpServerEntry> entries)
+    public static void Import(string path, IReadOnlyList<McpServerEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         Write(path, text => McpConfigFile.Import(text, entries));
     }
 
     /// <summary>Removes one entry from one file.</summary>
-    public void Remove(string path, string name)
+    public static void Remove(string path, string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Write(path, text => McpConfigFile.Remove(text, name));
@@ -130,7 +130,7 @@ internal sealed class McpConfigStore
     /// Sets an entry's <c>disabled</c> flag in the file it lives in; returns false when the entry is not in that file (the page
     /// reports it instead of inventing an entry). Every other field is read from the file and written back unchanged.
     /// </summary>
-    public bool SetDisabled(string path, string name, bool disabled)
+    public static bool SetDisabled(string path, string name, bool disabled)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var changed = false;

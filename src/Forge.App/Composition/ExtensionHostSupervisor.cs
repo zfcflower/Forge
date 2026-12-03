@@ -1,3 +1,5 @@
+using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.App.Localization;
 using Forge.App.Notifications;
 using Forge.HostClient;
@@ -386,8 +388,11 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
             {
                 await pending.ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                // The wait is for an in-flight reconcile that is being abandoned; its own failure no longer changes the
+                // outcome, but a reconcile that threw on the way out is worth knowing about.
+                ForgeLog.Report("host.shutdown", exception);
             }
         }
 

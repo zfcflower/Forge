@@ -80,13 +80,13 @@ internal sealed partial class SkillsSettingsSectionView : UserControl
             var directory = folders[0].Path.LocalPath;
             var candidates = await model.ScanAsync(directory, CancellationToken.None);
             var dialog = new SkillsAddDialog(
-                model.AddHeading,
+                SkillsSettingsSectionViewModel.AddHeading,
                 directory,
                 candidates,
-                model.AddHintText,
-                model.AddNoneText,
+                SkillsSettingsSectionViewModel.AddHintText,
+                SkillsSettingsSectionViewModel.AddNoneText,
                 SkillsSettingsSectionViewModel.ConfirmAddText,
-                model.CancelAddText);
+                SkillsSettingsSectionViewModel.CancelAddText);
             var picked = await dialog.Dialog.ShowDialog<IReadOnlyList<SkillAddCandidate>?>(owner);
             if (picked is { Count: > 0 })
             {

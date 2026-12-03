@@ -238,7 +238,7 @@ internal sealed class PrSyncTool(GitCli git, IPrPlatform platform, GitToolSettin
 
         if (!string.IsNullOrWhiteSpace(failure.Message))
         {
-            text.Append("\n").Append(failure.Message.Trim());
+            text.Append('\n').Append(failure.Message.Trim());
         }
 
         return PrLifecycleFailure.Error(

@@ -1,5 +1,6 @@
 using Forge.App.Editing;
 using Forge.App.Localization;
+using Forge.App.Workbench;
 
 namespace Forge.App.ViewModels;
 
@@ -42,7 +43,7 @@ internal sealed partial class MainWindowViewModel
             }
             else
             {
-                Workbench.ActivateTab(existingTab);
+                WorkbenchLayout.ActivateTab(existingTab);
             }
             if (FindFileTab(target.Path) is { Content: FileDocumentViewModel opened }
                 && opened.HasDocument && !opened.HasError && !opened.IsEditorFaulted)

@@ -186,22 +186,12 @@ internal sealed class AttributedScopeStack : IEquatable<AttributedScopeStack>
         }
 
         var map = _childMap;
-#if NET9_0_OR_GREATER
         if (map is not null && map.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(scopeName, out var head) && FindGrammar(head, grammarScopeName) is { } found)
         {
             return found;
         }
 
         return AddChild(CreateChild(scopeName.ToString(), grammarScopeName));
-#else
-        var name = scopeName.ToString();
-        if (map is not null && map.TryGetValue(name, out var head) && FindGrammar(head, grammarScopeName) is { } found)
-        {
-            return found;
-        }
-
-        return AddChild(CreateChild(name, grammarScopeName));
-#endif
     }
 
     [MethodImpl(Jit.FullOpts)]

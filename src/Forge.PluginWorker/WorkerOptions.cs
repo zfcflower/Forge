@@ -15,10 +15,13 @@ public sealed record WorkerOptions
     public const int MaxAllowedConcurrency = 64;
 
     public const string Usage =
-        "usage: forge-plugin-worker --pipe <name> [--max-concurrency <n>]";
+        "usage: forge-plugin-worker --pipe <name> [--max-concurrency <n>] [--data <dir>]";
 
     /// <summary>Name of the named pipe the Extension Host listens on.</summary>
     public string PipeName { get; init; } = "";
+
+    /// <summary>The host state directory, which is where this process writes its log file. The host always passes it.</summary>
+    public string? DataDirectory { get; init; }
 
     /// <summary>Upper bound on tool executions running at the same time inside this worker.</summary>
     public int MaxConcurrency { get; init; } = DefaultMaxConcurrency;
@@ -40,6 +43,7 @@ public sealed record WorkerOptions
         error = "";
         var pipeName = "";
         var concurrency = DefaultMaxConcurrency;
+        string? dataDirectory = null;
 
         for (var index = 0; index < args.Count; index++)
         {
@@ -80,6 +84,19 @@ public sealed record WorkerOptions
                 continue;
             }
 
+            if (TryMatch(argument, "--data", out var inlineData))
+            {
+                var value = inlineData ?? NextValue(args, ref index);
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    error = "'--data' requires a directory.";
+                    return false;
+                }
+
+                dataDirectory = value;
+                continue;
+            }
+
             if (TryMatch(argument, "--dotnet", out var inlineRuntime))
             {
                 var value = inlineRuntime ?? NextValue(args, ref index);
@@ -102,7 +119,7 @@ public sealed record WorkerOptions
             return false;
         }
 
-        options = new WorkerOptions { PipeName = pipeName, MaxConcurrency = concurrency };
+        options = new WorkerOptions { PipeName = pipeName, MaxConcurrency = concurrency, DataDirectory = dataDirectory };
         return true;
     }
 

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
@@ -15,7 +16,8 @@ internal static class ExtensionDraftReader
     internal const string PermissionKindList = "ReadFile, WriteFile, ExecuteCommand, Network, Database";
 
     /// <summary>The characters the extension host refuses in an id or version, because both become path segments.</summary>
-    private static readonly char[] UnsafeSegmentChars = ['/', '\\', ':', '"', '<', '>', '|', '*', '?'];
+    private static readonly SearchValues<char> UnsafeSegmentChars =
+        SearchValues.Create("/\\:\"<>|*?");
 
     /// <summary>
     /// Parses one submit call. <paramref name="error"/> is empty when the draft is usable, otherwise every problem found,

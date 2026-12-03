@@ -178,7 +178,7 @@ public class LanguageServerProcess : IAsyncDisposable
     /// <summary>Number of consecutive crashes since the last start that stayed up for <see cref="RestartPolicy.StableUptime"/>.</summary>
     public int CrashCount => Volatile.Read(ref _attempt);
 
-    public virtual event EventHandler<LanguageServerExitedEventArgs>? Exited;
+    public event EventHandler<LanguageServerExitedEventArgs>? Exited;
 
     /// <summary>Starts the server; throws <see cref="LanguageServerNotFoundException"/> when the executable is missing.</summary>
     public Task<ProcessStreams> StartAsync(CancellationToken ct = default)
@@ -325,6 +325,7 @@ public class LanguageServerProcess : IAsyncDisposable
         _disposed = true;
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
         _lifetime.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     public static string ResolveExecutable(string command)
@@ -396,6 +397,7 @@ public class LanguageServerProcess : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // The server pipe ends with the process; the captured stderr lines above are the record of what it said.
         }
     }
 
@@ -421,6 +423,7 @@ public class LanguageServerProcess : IAsyncDisposable
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or IOException or AggregateException)
         {
+            // The server died between the check and the kill; the wait below is the outcome either way.
         }
     }
 

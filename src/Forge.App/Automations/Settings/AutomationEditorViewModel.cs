@@ -77,7 +77,9 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
         }
 
         AddTriggerCommand = new RelayCommand(AddTrigger);
-        SaveCommand = new AsyncRelayCommand(_ => SaveAsync(), () => !saving);
+        // None is explicit: a save is not tied to the command run's token, exactly as before - a second click runs
+        // its own save instead of cancelling the first.
+        SaveCommand = new AsyncRelayCommand(_ => SaveAsync(CancellationToken.None), () => !saving);
         CancelCommand = new RelayCommand(() => Cancelled?.Invoke(this, EventArgs.Empty));
         RefreshPreview();
     }
@@ -269,7 +271,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
     public string PreviewLabel => AutomationSettingsStrings.AutomationsSettingsEditorPreview;
 
-    public string PreviewNoneText => AutomationSettingsStrings.AutomationsSettingsEditorPreviewNone;
+    public static string PreviewNoneText => AutomationSettingsStrings.AutomationsSettingsEditorPreviewNone;
 
     public string PlacementLabel => AutomationSettingsStrings.AutomationsSettingsEditorPlacement;
 

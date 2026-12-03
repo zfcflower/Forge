@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Native;
 using Avalonia.X11;
 using Avalonia.Logging;
+using Forge.Abstractions.Logging;
 using Forge.App.Composition;
 using Forge.App.Logging;
 using Forge.App.Services;
@@ -16,8 +17,8 @@ internal static class Program
         // Logging is configured before Avalonia starts and disposed after the lifetime returns, which flushes the file
         // buffers. A crash never reaches that dispose, so the crash handler logs and flushes on its own.
         var paths = AppPaths.Create();
-        using var logging = AppLogSetup.Configure(paths);
-        AppLogSetup.CaptureCrashes(logging);
+        using var logging = ForgeLogStart.Start("app", paths.UserDataDirectory, paths.WorkspaceDirectory);
+        ForgeLogStart.CaptureCrashes(logging);
 
         // Wave W10c: the applier is a process of its own — the staged new executable, started by the installed version. It
         // never touches Avalonia, the data-root lock or the composition root; it waits for the old process to exit and swaps

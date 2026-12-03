@@ -6,6 +6,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 [CollectionDefinition("process-handles", DisableParallelization = true)]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "The xunit collection-definition convention names these classes after the collection they define; the suffix is the framework's vocabulary, not a type hierarchy.")]
 public sealed class ProcessHandlesCollection;
 
 /// <summary>
@@ -24,6 +26,7 @@ public sealed class ProcessPipeHandleTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(workspace);
 
+    // forge-io/R9
     [Fact]
     public async Task Git_runs_do_not_keep_their_pipe_handles()
     {
@@ -31,6 +34,7 @@ public sealed class ProcessPipeHandleTests : IDisposable
         await AssertHandlesReturnedAsync(() => git.IsRepositoryAsync(workspace, CancellationToken.None));
     }
 
+    // forge-io/R9
     [Fact]
     public async Task Process_runner_runs_do_not_keep_their_pipe_handles()
     {

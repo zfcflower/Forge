@@ -307,13 +307,13 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
     public string AddText => SkillsStrings.SkillsAdd;
 
     /// <summary>The add dialog's title, also the page button's accessible name.</summary>
-    public string AddHeading => SkillsStrings.SkillsAddHeading;
+    public static string AddHeading => SkillsStrings.SkillsAddHeading;
 
-    public string AddHintText => SkillsStrings.SkillsAddHint;
+    public static string AddHintText => SkillsStrings.SkillsAddHint;
 
-    public string AddNoneText => SkillsStrings.SkillsAddNone;
+    public static string AddNoneText => SkillsStrings.SkillsAddNone;
 
-    public string CancelAddText => SkillsStrings.SkillsAddCancel;
+    public static string CancelAddText => SkillsStrings.SkillsAddCancel;
 
     /// <summary>The dialog's main action, with the number ticked: "确认加入（2）".</summary>
     public static string ConfirmAddText(int count) => SkillsStrings.SkillsAddConfirmCount(TextFormat.Number(count));

@@ -13,14 +13,17 @@
 
 ## 13.2 诊断日志
 
-- `Microsoft.Extensions.Logging` 是抽象、ZLogger 是唯一输出端，二者只在 `Forge.App` 引用；其他项目写 `System.Diagnostics.Trace`。
-- `Logging/AppLog` 持有进程唯一的 `ILoggerFactory`（默认 `NullLoggerFactory`，测试与无头场景不写文件）；`Program.Main` 在 Avalonia 启动前按 `AppPaths` 的数据根配置，退出时 `Dispose` 冲刷缓冲。`AppLog.Create("<类别>")` 返回按调用时刻解析当前工厂的转发 logger；App 内按领域集中在 `Logging/AppLogs`，以 ZLogger 插值 API（`ZLogWarning($"…")`）写日志。测试用 `AppLog.Use(factory)` 临时换工厂。
-- 桥接：`TraceBridgeListener` 注册进 `Trace.Listeners`，把其他项目的 `Trace.WriteLine`/`TraceWarning` 转进同一工厂（消息以 `[tag]` 开头取 `tag` 作类别，否则 `trace`；`TraceWarning`/`TraceError` 映射为 Warning/Error）。Avalonia 设 `Logger.Sink`：只收 Warning 及以上、保留原级别、area 作类别，自身从不抛错。
-- 输出：滚动文本 `<数据根>/logs/forge-<yyyyMMdd>_<序号>.log`，按天滚动、单文件 10 MB；启动时后台删除 14 天前的日志，删除失败忽略。格式一行一条 `本地时间(毫秒) 级别缩写 类别 消息`（ZLogger 的 `local-longdate`/`short` 直接写 UTF-8，不产生字符串），异常按 ZLogger 默认格式追加；不用 JSON 格式化器。
+- `Microsoft.Extensions.Logging` 是抽象、ZLogger 是唯一输出端，这**一套实现放在 `Forge.Abstractions`**（`ForgeLog` 门面 + `ForgeLogStart` 写入器），全产品只有一份；库只调门面，不引这两个包。
+- 四个进程各调一次 `ForgeLogStart.Start(role, dataRoot, workspace)`：`app`、`host`、`worker`、`executor`。App 写 `<数据根>/logs/`，Host 与它拉起的 Worker/执行器写 `<数据根>/extension-host/logs/`（`--data` 就是那个目录），所以一次事故是**两个目录**里的文件。文件名 `forge-<role>-<yyyyMMdd>_<pid>_<序号>.log`：同一个插件可以并行跑多个 Worker，执行器默认也是 4 个，pid 必不可少。
+- 一行一条 `本地时间(毫秒) 级别缩写 类别 消息`；类别是领域名或 area（`mcp.start`、`usage`、`worktree`、`host`）。**同类别同级别同文本 1 分钟内只写一行，下一次出现带 `(xN)`**，一个渲染器警告刷 200 行和每分钟一次的重连都不会淹没真错误。
+- 启动写一行横幅：`forge <版本> role=… pid=… data=… workspace=… level=… runtime=… os=…`；`FORGE_LOG_LEVEL` 高于 Information 时按设计没有横幅。
+- App 另外把子进程的 stderr 以 `host` 类别写进自己的文件（Host 与主程序之间只走管道，它的标准错误才是“没能在管道里说的话”）；崩溃对话框的内存尾巴保留不变。
+- 桥接与 Avalonia：`Trace` 由写入器自带的桥接接管（`[tag]` 前缀取作类别，否则 `trace`；`TraceWarning`/`TraceError` 映射为 Warning/Error）；App 的 `AvaloniaLogSink` 只收 Warning 及以上、area 作类别，自身从不抛错。
+- 输出：按天滚动、单文件 10 MB；启动时后台删除 14 天前的日志，删除失败忽略；异常按 ZLogger 默认格式追加；不用 JSON 格式化器。日志目录不可写时写入器退化成空操作，进程照常启动。
 - 最低级别默认 Information，`FORGE_LOG_LEVEL`（`Trace`/`Debug`/`Information`/`Warning`/`Error`）覆盖；`FORGE_TRACE_FILE` 已废弃。
 - 内容边界：不记密钥、token、请求头值、提示词与消息正文、文件内容；只记事件、标识（会话 id、提供商 id、路径）与错误。被吞掉的异常记 Warning，导致功能失效的记 Error。
 - 热路径：流式增量、渲染、逐键处理里不写 Information 及以下；需要时先判 `IsEnabled`。
-- 崩溃：日志目录不可写时 `Configure` 返回空操作句柄，应用照常启动、不写文件；`CaptureCrashes` 把未处理异常记为 Critical 并在进程终止前冲刷，未观察的任务异常记为 Warning；工厂释放后的转发 logger 退化为 `NullLogger`。
+- 崩溃：日志目录不可写时 `Start` 返回空操作句柄，应用照常启动、不写文件；`CaptureCrashes` 把未处理异常记为 Critical 并在进程终止前冲刷，未观察的任务异常记为 Warning；工厂释放后的转发 logger 退化为 `NullLogger`。
 
 ## 13.3 单实例
 
@@ -39,7 +42,7 @@
 ## 13.5 CI 与构建矩阵
 
 - **CI 只手动跑**（`workflow_dispatch`）：push 与 PR 都不触发，所以它不是合并前的自动门——判一个分支靠你自己跑的那一次加上本地全量测试。常用命令 `gh workflow run ci.yml --ref <分支>`；`-f jobs=test` / `-f jobs=aot` 只跑一边，不传就是 `all`（两边都跑）。`--ref` 有语义：手动跑跑的是**那个分支上的** workflow 文件，不是 main 上的。
-- `.github/workflows/ci.yml` 的 `test` 作业：三平台（ubuntu / windows / macos）× `dotnet build Forge.slnx -v m` + `dotnet test Forge.slnx --no-build --output normal`（`TreatWarningsAsErrors` 打开，单个警告即失败）。测试项目是 `tests/Forge.App.Tests`（xunit.v3 4.0.3 + Avalonia.Headless 12.2.0，`Forge.App` 对它开了 `InternalsVisibleTo`）：用例成员数百个（`[Fact]`/`[Theory]`）。仓内 `artifacts/app-tests-run.log` 记录的一次运行为 **3 失败 / 5938 通过 / 0 跳过 / 5941 总计**，不是当前全绿证明；当前全量结果需以新一次实际测试输出为准。
+- `.github/workflows/ci.yml` 的 `test` 作业：三平台（ubuntu / windows / macos）× `dotnet build Forge.slnx -v m` + `dotnet test Forge.slnx --no-build --output normal`（`TreatWarningsAsErrors` 打开，单个警告即失败）。测试项目是 `tests/Forge.App.Tests`（xunit.v3 4.0.3 + Avalonia.Headless 12.2.1，`Forge.App` 对它开了 `InternalsVisibleTo`）：用例成员数百个（`[Fact]`/`[Theory]`）。仓内 `artifacts/app-tests-run.log` 记录的一次运行为 **3 失败 / 5938 通过 / 0 跳过 / 5941 总计**，不是当前全绿证明；当前全量结果需以新一次实际测试输出为准。
   - **测试跑在 Microsoft.Testing.Platform（MTP）上，不是 VSTest**：`global.json` 钉 `"test": { "runner": "Microsoft.Testing.Platform" }`，测试项目是 `OutputType=Exe` 且只引 `xunit.v3`（不再引 `Microsoft.NET.Test.Sdk` 与 `xunit.runner.visualstudio`）。SDK 11 上 MTP 已拒绝 VSTest：两者同时存在时构建直接报 `Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK and later`。命令形式：`dotnet test --project <csproj>` 或 `dotnet test Forge.slnx --no-build` 都可用；`--filter` 换成 `--filter-class`/`--filter-method`/`--filter-query`，`--logger` 换成 `--output`。
 - 已有运行时覆盖（三 OS 矩阵里真跑，不是只构建）：`forge.db` 的 schema 与时间戳守卫、按会话 purge、`turn_metrics` 读写与缺表回退（各自拿临时 SQLite 文件）；git 变更探针、diff 覆盖率账本、remote 配置解析（临时真实仓库，真跑 `git`）；`bash` 命令门禁与执行队列（进程替身，不起真实 shell）；三个流式适配器的首字节到流末计时、取消与缓存字段降级（假 SSE 传输）；转录视图模型、轮次分隔线与回放种子；headless 下 `TranscriptStackPanel` 的 Extent、`ScrollIntoView` 与宽度变化。
 - **仍未产生运行时覆盖**：POSIX 进程归属、PTY 与终端、`ExtensionHost`/`PluginWorker` 的拉起、MCP 传输、编辑器，以及 AOT 产物里的行为；还有提示词来源变更的**信号侧**（真实 `FileSystemWatcher` 只测了路径筛选 `Relevant`，因为拉一下信号就要靠操作系统通知的时延）。这些没有测试宿主，靠人工冒烟与 AOT 发布冒烟兜底。
@@ -67,7 +70,7 @@
 
 - 主程序 Native AOT、不可变；发布体积（win-x64，.NET 11 / Avalonia 12.2.0，`dotnet publish src/Forge.App -c Release`，`PublishAot` 隐含 `PublishTrimmed=true`，`OptimizationPreference` 默认 Speed）：
   - **2026-11-29 移除内嵌 Inter 后同机重测**：`Forge.App.exe` **78.67 MiB**，发布目录去掉 `.pdb` 后 **99.81 MiB**（libSkiaSharp 11.61、av_libglesv2 5.14、libHarfBuzzSharp 1.97、e_sqlite3 1.88、libonigwrap 0.52 MiB，原生库未变），构建成功。比 11-23 记录各少 0.45 MiB；两日之间工作树另有改动，这个差**不能单独归因于** Inter——mstat 里 `Avalonia.Fonts.Inter` 记的 1.79 MiB 是含元数据与冻结资源的整块口径，且本轮未重新枚举。
-  - **2026-11-23 升级后同机重测（Avalonia 12.2.0 + Svg.Skia 5.2.3，即 SkiaSharp 4.148.0 / HarfBuzzSharp 14.2.0）**：`Forge.App.exe` **79.12 MiB**，发布目录去掉 `.pdb` 后 **100.26 MiB**（libSkiaSharp 11.61、av_libglesv2 5.14、libHarfBuzzSharp 1.97、e_sqlite3 1.88、libonigwrap 0.52 MiB），AOT 分析器与 ILLink 0 警告。与下条 12.1.6 工作树 75.99 MiB 相差 +3.13 MiB，归因于 Avalonia 升版与 SkiaSharp/HarfBuzzSharp 抬版，不作优化或回归结论。
+  - **2026-11-23 升级后同机重测（Avalonia 12.2.0 + Svg.Skia 5.2.5，即 SkiaSharp 4.148.0 / HarfBuzzSharp 14.2.0）**：`Forge.App.exe` **79.12 MiB**，发布目录去掉 `.pdb` 后 **100.26 MiB**（libSkiaSharp 11.61、av_libglesv2 5.14、libHarfBuzzSharp 1.97、e_sqlite3 1.88、libonigwrap 0.52 MiB），AOT 分析器与 ILLink 0 警告。与下条 12.1.6 工作树 75.99 MiB 相差 +3.13 MiB，归因于 Avalonia 升版与 SkiaSharp/HarfBuzzSharp 抬版，不作优化或回归结论。
   - **2026-11-16 同机同配置重测**：`Forge.App.exe` **72.92 MiB**；`OptimizationPreference=Size` 62.27 MiB；`StackTraceSupport=false` 69.83 MiB；发布目录去掉 `.pdb` 后 93.31 MiB（含原生库 libSkiaSharp 11.09、av_libglesv2 5.14、e_sqlite3 1.88、libHarfBuzzSharp 1.73、libonigwrap 0.52 MiB），`.pdb` 另占 350.31 MiB、不随产品分发。
   - 早先同机记录：最小 Avalonia 窗口 16.5 MiB、加 AvaloniaEdit+TextMate 28.7 MiB、完整 App 49.7 MiB（约 +12 MiB 编辑器栈、+21 MiB 产品代码与其余模块，嵌入资源 8.6 MiB）；`Size` 42.8 MiB、关托管堆栈追踪 40.8 MiB。两次记录（49.7 MiB 与 72.92 MiB）之间的逐项差值仍未核对（要检出当时的提交重测）；当前体积的构成见下面两条，但不得据此宣称体积回归或优化。
   - 两者都不建议默认开 `Size` 或关闭堆栈追踪（前者牺牲速度，后者丢掉插件与 Agent 链路最需要的托管堆栈）。
@@ -128,7 +131,7 @@
 Debug 构建把每个模型请求（每次 attempt，降级重发各算一次）写进**仓库根**的 `.log/`（从工作目录与可执行文件位置向上找最近的 `Forge.slnx`，所以从 `bin/` 启动也落在树根）：`<UTC 时间>-<序号>-<provider>-a<attempt>.http`，内容是请求行、最终请求头、原始 body，`---- response ----`、状态行、响应头与**边读边写**的原始响应字节；被拒的那次没有可读响应，改为写状态码与服务端返回的那句话。文件是适配器真正发出去的那份（`cache_control`、`beta` 头、`max_tokens` 夹取都在），所以回答“到底发了什么”不需要装证书，也不需要代理。
 
 - 没有开关：Debug 跑起来就写，路径写死在 `<仓库根>/.log/`，`.gitignore` 已忽略；不设目录、不建配置项。只认入口程序集是 `Forge.App`——测试宿主与 `Forge.Bench` 同样发请求，但它们的流量不是打开 `.log/` 要看的东西。
-- 只在 Debug 构建里存在：`WireDump` 整个类与五个调用点（`Start`、`Response`、三处 `Failed`）都在 `#if DEBUG` 内，Release 编译后 `WireDump` 这个类型、调用、局部变量与字符串全部消失（实测 Release 程序集里搜不到该类型，Debug 里有）——发布产物里没有任何能写提示词到磁盘的代码路径，也没有需要跳过的空调用。
+- 只在 Debug 构建里存在：`WireDump` 整个类与四个调用点（`Start`、`Response`、两处 `Failed`）都在 `#if DEBUG` 内，Release 编译后 `WireDump` 这个类型、调用、局部变量与字符串全部消失（实测 Release 程序集里搜不到该类型，Debug 里有）——发布产物里没有任何能写提示词到磁盘的代码路径，也没有需要跳过的空调用。
 - 一次模型请求一个文件；一个带工具调用的回合会有多份，按文件名排序即时间顺序。
 - 写盘 best-effort：目录不可写、磁盘满、写到一半失败一律吞掉并停掉这一次抓取，绝不让调试记录影响回合；请求头与正文都是**原样**，连凭据也一样——它的用途就是看真实形状；`.log/` 不进版本库、随手删，别外发。
 

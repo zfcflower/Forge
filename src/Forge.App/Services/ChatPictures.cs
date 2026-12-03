@@ -146,10 +146,35 @@ internal static class ChatPictures
     private static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(20);
 
     private static readonly Dictionary<string, (long Stamp, Task<ChatPicture?> Load)> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Queue<string> Order = new();
+    private static readonly KeyOrder Order = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, long> Sizes = new(StringComparer.OrdinalIgnoreCase);
     private static long cachedBytes;
+    private static string? newest;
     private static HttpClient? http;
+
+    /// <summary>How many entries the cache holds (a measurement the retention tests read).</summary>
+    internal static int CacheCount => Cache.Count;
+
+    /// <summary>How many keys are waiting in the entry order (a measurement the retention tests read).</summary>
+    internal static int OrderCount => Order.Count;
+
+    /// <summary>
+    /// Empties the cache and its entry order. The retention tests share the process with every other UI test, so they start
+    /// from a known cache instead of depending on what an earlier test happened to load.
+    /// </summary>
+    internal static void ResetForTests()
+    {
+        foreach (var entry in Cache.Values)
+        {
+            _ = ReleaseWhenLoaded(entry.Load);
+        }
+
+        Cache.Clear();
+        Sizes.Clear();
+        Order.Clear();
+        cachedBytes = 0;
+        newest = null;
+    }
 
     /// <summary>The client for remote pictures; the composition root installs the one that goes through the app's network stack.</summary>
     internal static HttpClient Http
@@ -232,11 +257,13 @@ internal static class ChatPictures
         var load = target.Kind == LinkTargetKind.Web ? FetchAsync(key) : ReadAsync(key);
         if (Cache.ContainsKey(key))
         {
+            // A newer stamp, or an entry whose load failed and whose settle has not run yet: the new load replaces it.
             Evict(key);
         }
 
-        Order.Enqueue(key);
         Cache[key] = (stamp, load);
+        Order.Add(key);
+        newest = key;
         Trim();
         _ = Settle(key, load);
         return load;
@@ -245,6 +272,7 @@ internal static class ChatPictures
     /// <summary>Drops the entry for <paramref name="key"/>; the cache's reference is released once its load has finished. Users keep theirs.</summary>
     private static void Evict(string key)
     {
+        Order.Remove(key);
         if (!Cache.Remove(key, out var entry))
         {
             return;
@@ -266,15 +294,28 @@ internal static class ChatPictures
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // Releasing a decoded picture that failed to load: this caller never received one to release.
         }
     }
 
     /// <summary>Keeps the cache within its entry count and pixel budget, oldest first (never the newest entry).</summary>
     private static void Trim()
     {
-        while (Order.Count > 1 && (Cache.Count > CacheLimit || cachedBytes > CacheByteLimit))
+        while (Cache.Count > CacheLimit || cachedBytes > CacheByteLimit)
         {
-            Evict(Order.Dequeue());
+            if (!Order.TryTakeOldest(out var key))
+            {
+                return;
+            }
+
+            if (string.Equals(key, newest, StringComparison.OrdinalIgnoreCase))
+            {
+                // Only the entry just added is left to drop: keeping it beats thrashing the picture a render is waiting for.
+                Order.Add(key);
+                return;
+            }
+
+            Evict(key);
         }
     }
 
@@ -291,6 +332,7 @@ internal static class ChatPictures
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // A failed decode is not remembered and is retried on the next render; the render path draws its own placeholder.
         }
 
         if (!Cache.TryGetValue(key, out var entry) || !ReferenceEquals(entry.Load, load))
@@ -300,7 +342,10 @@ internal static class ChatPictures
 
         if (result is null)
         {
+            // A failed load leaves nothing behind: not in the map, and not in the entry order either, or every retry of a
+            // broken picture would add another key the cache never drops.
             Cache.Remove(key);
+            Order.Remove(key);
             return;
         }
 

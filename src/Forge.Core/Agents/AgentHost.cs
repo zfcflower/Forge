@@ -448,14 +448,15 @@ public sealed class AgentHost
         ChatMessage message,
         string? sessionTitle,
         IAgentEventSink sink,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? turnNote = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(sink);
         var root = Volatile.Read(ref rootSession) ?? throw new InvalidOperationException(
             "This host has no root session yet: create or resume the root agent before starting a user session under it.");
-        return scheduler.StartUserSessionAsync(definition, message, sessionTitle, root.SessionId, root.WorkingDirectory, sink, ct);
+        return scheduler.StartUserSessionAsync(definition, message, sessionTitle, root.SessionId, root.WorkingDirectory, sink, ct, turnNote);
     }
 
     /// <summary>

@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Microsoft.CodeAnalysis.CSharp": {
+        "type": "Direct",
+        "requested": "[5.*, )",
+        "resolved": "5.12.0",
+        "contentHash": "6W6vBcpQFjlxog+KUGNM2fFy+XA2StC1PtnkEkechk68vFy3a28tGjEdnoA7NrxhMdr8a+zh/AmiUtBAmdkQPg==",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
+          "Microsoft.CodeAnalysis.Common": "[5.12.0]"
+        }
+      },
+      "Microsoft.CodeAnalysis.CSharp.Scripting": {
+        "type": "Direct",
+        "requested": "[5.*, )",
+        "resolved": "5.12.0",
+        "contentHash": "OuIiuBReOEp9pt6xWItM0tM6RDWigemmDkcV2yEzx6YMoWxfaogSpZUZQRciGAYA6H+KR4ZnTEZPc0YiyGVCSA==",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
+          "Microsoft.CodeAnalysis.CSharp": "[5.12.0]",
+          "Microsoft.CodeAnalysis.Common": "[5.12.0]",
+          "Microsoft.CodeAnalysis.Scripting.Common": "[5.12.0]"
+        }
+      },
+      "MessagePack": {
+        "type": "Transitive",
+        "resolved": "4.0.0-rc.1",
+        "contentHash": "mc1yKzZ5otdkLVMUcVuZ9Vk4O1zviA0jmO8QJXxVboAZZjKTX9jCM3paKtdZwayZwfU2oIs0rQmaR50Y+bASBA==",
+        "dependencies": {
+          "SerializerFoundation": "1.4.1"
+        }
+      },
+      "Microsoft.CodeAnalysis.Analyzers": {
+        "type": "Transitive",
+        "resolved": "5.9.0",
+        "contentHash": "jMNOo+uoBGiWbZ6Wx0dqU93r5WD4P5WnIRZdoz67RP5N09OUetHgAbo4L7hihOH1NHdD2TgW5/l+SP4gQukwww=="
+      },
+      "Microsoft.CodeAnalysis.Common": {
+        "type": "Transitive",
+        "resolved": "5.12.0",
+        "contentHash": "0C7o9ys497xp0kZ64sL7C6nY/5WPQlxia28VlezdonBmjxbC6mIovAYs8mBoh/QooxBBZQCo/wMuZnV1kNk9GA==",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Analyzers": "5.9.0"
+        }
+      },
+      "Microsoft.CodeAnalysis.Scripting.Common": {
+        "type": "Transitive",
+        "resolved": "5.12.0",
+        "contentHash": "fqAvERISYmZP7gxaFsCI8PpeGVI8LnodlsGLtrcuKtk0ldVvTeSkbryM10VfI3S6f5DbUCpC40oSMsvyZkA1Kg==",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
+          "Microsoft.CodeAnalysis.Common": "[5.12.0]"
+        }
+      },
+      "SerializerFoundation": {
+        "type": "Transitive",
+        "resolved": "1.4.1",
+        "contentHash": "GNkJvi4x32yGPvhScUw869EuGRhf+roovJeB2kwDPZrSCG3TjZZputaDAHXQGu39IQi8hyg0ensxYS68leFiqA=="
+      },
+      "forge.plugin.sdk": {
+        "type": "Project",
+        "dependencies": {
+          "MessagePack": "[4.0.0-rc.1, )"
+        }
+      },
+      "forge.scriptruntime": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Plugin.Sdk": "[3.0.0, )",
+          "MessagePack": "[4.0.0-rc.1, )"
+        }
+      }
+    }
+  }
+}

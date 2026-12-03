@@ -128,6 +128,9 @@ internal sealed class SelectableCard : Border
     /// <summary>The one card holding a selection; a press anywhere else clears it.</summary>
     private static SelectableCard? owner;
 
+    /// <summary>Which card holds the selection right now (a measurement the retention tests read, like <c>RowControlPool.Count</c>).</summary>
+    internal static SelectableCard? SelectionHolder => owner;
+
     private readonly List<ISelectableBlock> range = [];
 
     /// <summary>
@@ -452,6 +455,23 @@ internal sealed class SelectableCard : Border
         }
 
         StopEdgeScroll();
+
+        // A detached card is not the window's selection holder any more. The static field would otherwise keep the card, the
+        // block controls it collected and (through their data context) the whole closed transcript alive until the user happens
+        // to press another card. Clear() first: it is what tells each block to drop its painted range.
+        if (ReferenceEquals(owner, this))
+        {
+            Clear();
+        }
+
+        range.Clear();
+        appliedStart.Clear();
+        appliedEnd.Clear();
+        pressed = null;
+        contextBlock = null;
+        selectionMenu = null;
+        scroller = null;
+        pointer = null;
         base.OnDetachedFromVisualTree(e);
     }
 

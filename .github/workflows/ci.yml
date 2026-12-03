@@ -48,9 +48,14 @@ jobs:
           dotnet-version: '11.0.x'
       - name: Report SDK
         run: dotnet --info
+      # Restore first, in locked mode: package versions float (Microsoft.* 11.*, Roslyn 5.*), so the committed
+      # packages.lock.json is what makes two machines restore the same bits. A lock that no longer matches the
+      # projects fails here instead of quietly re-resolving.
+      - name: Restore (locked)
+        run: dotnet restore Forge.slnx --locked-mode
       # Build then test without rebuilding: TreatWarningsAsErrors is on, so a single warning fails here.
       - name: Build
-        run: dotnet build Forge.slnx -v m
+        run: dotnet build Forge.slnx --no-restore -v m
       - name: Test
         # --long-running names the test that is still running instead of leaving a hung suite to the job timeout: the macOS
         # runner's headless session has hung twice with the log ending mid-suite and no summary line to say on what.
@@ -72,8 +77,9 @@ jobs:
           dotnet-version: '11.0.x'
       # No -r: PublishAot implies SelfContained, so the publish takes its RID from the runner it runs on. An explicit
       # RID per matrix entry would be one more thing to keep in step with whatever architecture a -latest image ships.
+      # Locked restore too: the AOT job must ship the same package bits the test job proved.
       - name: Publish Forge.App (Native AOT)
-        run: dotnet publish src/Forge.App -c Release
+        run: dotnet publish src/Forge.App -c Release -p:RestoreLockedMode=true
       - name: Verify the published executable (windows)
         if: runner.os == 'Windows'
         shell: pwsh

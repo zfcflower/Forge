@@ -27,6 +27,7 @@ public sealed class SubAgentSpawnGuardTests
     private static Task<SubAgentOutcome> Spawn(SubAgentScheduler scheduler, string kind, int depth) =>
         scheduler.SpawnAsync(kind, "task", null, new ToolContext("s", "wd", depth), new Sink(), "main", CancellationToken.None);
 
+    // forge-core/R8
     [Fact]
     public async Task Depth_two_cannot_spawn_but_depth_one_gets_past_the_depth_gate()
     {
@@ -43,6 +44,7 @@ public sealed class SubAgentSpawnGuardTests
         Assert.Contains("no usable `tools` list", next.Text);
     }
 
+    // forge-core/R8
     [Fact]
     public async Task A_kind_without_a_usable_tools_list_is_refused_with_the_way_to_fix_it()
     {

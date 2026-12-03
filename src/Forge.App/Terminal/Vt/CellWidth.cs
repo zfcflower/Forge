@@ -128,9 +128,6 @@ internal static class CellWidth
         return Find(WideStarts, WideEnds, rune) ? 2 : 1;
     }
 
-    /// <summary>True when the rune takes no cell of its own (combining marks, zero-width joiners, variation selectors).</summary>
-    public static bool IsZeroWidth(int rune) => Of(rune) == 0;
-
     private static bool Find(ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, int rune)
     {
         int low = 0;

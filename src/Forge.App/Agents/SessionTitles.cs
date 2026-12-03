@@ -23,6 +23,10 @@ internal static class SessionTitles
     private static readonly char[] SentenceBreaks = ['，', '。', '、', '：', '；', '！', '？', '（', '）', '「', '」', '“', '”',
         ',', ';', '!', '?', '(', ')', '[', ']', '"'];
 
+    /// <summary>The breaks as a cached scan set. Declared after <see cref="SentenceBreaks"/> because field initializers
+    /// run in textual order; <see cref="SentenceBreaks"/> also stays a char[] because Split needs one.</summary>
+    private static readonly System.Buffers.SearchValues<char> BreakChars = System.Buffers.SearchValues.Create(SentenceBreaks);
+
     /// <summary>
     /// The derived title for <paramref name="text"/>, or null when it says nothing usable (empty, only an attachment mention,
     /// only code). Pure and cheap: it runs on the turn's own path before the first request.
@@ -120,7 +124,7 @@ internal static class SessionTitles
     /// </summary>
     private static string Cut(string title)
     {
-        var clause = title.IndexOfAny(SentenceBreaks);
+        var clause = title.AsSpan().IndexOfAny(BreakChars);
         if (clause is > 1 && clause <= MaxLength)
         {
             return title[..clause].TrimEnd(Edges);

@@ -63,29 +63,29 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
 
     public string Intro => ProviderStrings.ProvidersMetaIntro;
 
-    public string ModelHeader => ProviderStrings.ProvidersMetaModel;
+    public static string ModelHeader => ProviderStrings.ProvidersMetaModel;
 
     /// <summary>The column of what the model accepts (input kinds), which is read-only.</summary>
-    public string CapabilitiesHeader => ProviderStrings.ProvidersMetadataCapabilities;
+    public static string CapabilitiesHeader => ProviderStrings.ProvidersMetadataCapabilities;
 
     /// <summary>The column of the reasoning tiers the model offers, which is read-only.</summary>
-    public string ReasoningHeader => ProviderStrings.ProvidersMetadataReasoning;
+    public static string ReasoningHeader => ProviderStrings.ProvidersMetadataReasoning;
 
-    public string ContextHeader => ProviderStrings.ProvidersMetaContext;
+    public static string ContextHeader => ProviderStrings.ProvidersMetaContext;
 
-    public string MaxOutputHeader => ProviderStrings.ProvidersMetaMaxOutput;
+    public static string MaxOutputHeader => ProviderStrings.ProvidersMetaMaxOutput;
 
-    public string InputHeader => ProviderStrings.ProvidersMetaInput;
+    public static string InputHeader => ProviderStrings.ProvidersMetaInput;
 
-    public string OutputHeader => ProviderStrings.ProvidersMetaOutput;
+    public static string OutputHeader => ProviderStrings.ProvidersMetaOutput;
 
-    public string CacheReadHeader => ProviderStrings.ProvidersMetaCacheRead;
+    public static string CacheReadHeader => ProviderStrings.ProvidersMetaCacheRead;
 
-    public string CacheWriteHeader => ProviderStrings.ProvidersMetaCacheWrite;
+    public static string CacheWriteHeader => ProviderStrings.ProvidersMetaCacheWrite;
 
-    public string VisibilityHeader => ProviderStrings.ProvidersMetaVisibility;
+    public static string VisibilityHeader => ProviderStrings.ProvidersMetaVisibility;
 
-    public string VisibilityTooltip => ProviderStrings.ProvidersMetaVisibilityTooltip;
+    public static string VisibilityTooltip => ProviderStrings.ProvidersMetaVisibilityTooltip;
 
     /// <summary>Whether the visibility column exists: only when the window was given the live preferences.</summary>
     public bool HasVisibilityColumn => preferences is not null;
@@ -101,7 +101,7 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
 
     public string ResetText => ProviderStrings.ProvidersMetaReset;
 
-    public string CloseText => ProviderStrings.ProvidersMetaClose;
+    public static string CloseText => ProviderStrings.ProvidersMetaClose;
 
     public string EmptyText => ProviderStrings.ProvidersMetaEmpty;
 
@@ -281,7 +281,9 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(IsBusy));
         try
         {
-            var list = await services.RefreshModelsAsync(provider).ConfigureAwait(true);
+            // None is explicit: the model fetch is not tied to this refresh call's token; it finishes whatever the
+            // caller does, exactly as before.
+            var list = await services.RefreshModelsAsync(provider, CancellationToken.None).ConfigureAwait(true);
             if (Environment.CurrentManagedThreadId != uiThread)
             {
                 return;

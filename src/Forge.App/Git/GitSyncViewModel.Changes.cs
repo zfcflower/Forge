@@ -536,8 +536,8 @@ internal sealed partial class GitSyncViewModel
                             await RootOfAsync(directory, token).ConfigureAwait(false),
                             paths.Value.Paths,
                             message,
-                            token,
-                            paths.Value.Renamed)
+                            paths.Value.Renamed,
+                            token)
                         .ConfigureAwait(false);
                 }
 
@@ -584,8 +584,8 @@ internal sealed partial class GitSyncViewModel
                 await git.AmendAsync(
                         paths is null ? directory : await RootOfAsync(directory, token).ConfigureAwait(false),
                         paths?.Paths,
-                        token,
-                        paths?.Renamed)
+                        paths?.Renamed,
+                        token)
                     .ConfigureAwait(false);
                 return GitRemoteResult.Ok(GitStrings.GitDockResultAmended);
             }, GitAction.Commit)

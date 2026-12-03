@@ -50,9 +50,8 @@
 | | `web_search` | 只读 | 后端 Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可用模型提供商的密钥）/ Brave / SearXNG；无可用后端时工具不注册；后端工厂每次调用现取 |
 | Git | `git_status` `git_log` `git_diff` `git_fetch` | 只读 | 仅仓库项目的会话提供（General 常规会话不提供：其目录在共享的 General 仓库内，git 工具会看到所有常规会话的改动）；远程失败以结构化结果返回而非抛异常；`git_diff` 支持 `base`、`paths`、`stat_only` |
 | | `git_branch` `git_sync` | 写 | 按工具名固定划分；推送只允许 `--force-with-lease`；拉取策略来自用户设置 |
-| PR | `pr_view` `pr_workflow` `pr_checks` `pr_ci_log` `pr_comments` `review_comments` | 只读 | 13 个 PR 工具中的 6 个只读；仅当会话所在仓库的主远端绑定了托管平台适配器时提供（见 forge-app「托管平台绑定与设置」；会话启动时判定，之后只在项目树“配对远程仓库”成功时于下一回合边界重判，不监视外部变更）；见 04 |
+| PR | `pr_view` `pr_workflow` `pr_checks` `pr_ci_log` `pr_comments` `review_comments` | 只读 | 12 个 PR 工具中的 6 个只读；仅当会话所在仓库的主远端绑定了托管平台适配器时提供（见 forge-app「托管平台绑定与设置」；会话启动时判定，之后只在项目树“配对远程仓库”成功时于下一回合边界重判，不监视外部变更）；见 04 |
 | | `pr_create` `pr_sync` `pr_edit` `pr_comment_reply` `pr_comment_resolve` `review_comment_resolve` | 写 | 五道闸门、verdict 门禁 |
-| | `pr_screenshots` | 执行 | before/after 截图 + 孤儿提交 + 更新 PR 正文 |
 | 规格 | `spec_get` `spec_graph` `spec_validate` | 只读 | 读单节点与链接、走图、校验悬挂链接与重复 id；仅当编排开启或工作区已有带 `id` 的规格时注册（会话启动时一次性决定）；规格的查找与修改用 `grep`/`edit` |
 | 扩展编写 | `extension_list` | 只读 | 列出已装与待决扩展 |
 | | `extension_create` `extension_update` | 写 | 同一 schema；暂存草稿并提交审批卡，阻塞到用户决定 |

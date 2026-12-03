@@ -21,6 +21,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class TitleBarIconSpacingTests
 {
+    private static readonly string[] TitleBarIconIds = ["shell-search", "prompts-reload", "plan-open", "terminal-open"];
+
     /// <summary>The title row, left to right.</summary>
     private static readonly string[] Row =
     [
@@ -84,7 +86,7 @@ public sealed class TitleBarIconSpacingTests
         // a colour of its own.
         var settingsInk = Glyph(Button(window, "open-settings")).Foreground;
         Assert.NotNull(settingsInk);
-        foreach (var id in new[] { "shell-search", "prompts-reload", "plan-open", "terminal-open" })
+        foreach (var id in TitleBarIconIds)
         {
             var ink = Glyph(Button(window, id)).Foreground;
             Assert.True(

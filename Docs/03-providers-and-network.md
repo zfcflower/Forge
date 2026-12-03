@@ -6,9 +6,9 @@
 
 | 协议 | 线路 | 使用方（预设） |
 |---|---|---|
-| `openai-compatible` | `POST {baseUrl}/chat/completions` | OpenAI（API 密钥）、GitHub Copilot（API 密钥）、OpenRouter、Kimi For Coding、xAI、自定义 OpenAI 兼容网关 |
-| `anthropic` | `POST {baseUrl}/v1/messages` | Anthropic（API 密钥或 Claude 订阅） |
-| `openai-responses` | `POST {baseUrl}/responses` | Meta、OpenAI 的 ChatGPT 订阅（`chatgpt.com/backend-api/codex`） |
+| `openai-compatible` | `POST {baseUrl}/chat/completions` | OpenAI（API 密钥）、GitHub Copilot（API 密钥）、OpenRouter、Kimi For Coding、xAI、自定义条目（默认） |
+| `anthropic` | `POST {baseUrl}/v1/messages` | Anthropic（API 密钥或 Claude 订阅）、自定义条目 |
+| `openai-responses` | `POST {baseUrl}/responses` | Meta、OpenAI 的 ChatGPT 订阅（`chatgpt.com/backend-api/codex`）、自定义条目 |
 
 - Responses 适配器：系统提示走 `instructions`，消息与工具调用走 `input`，推理档走 `reasoning.effort`，`store:false`；流按 `output_text.delta` / `function_call_arguments.delta` / `response.completed` 解析；七档里 `Max` 与 OpenAI 兼容一样夹到 `xhigh`。
 - 重试只发生在**首个事件之前**（阶梯见 02 的 2.11：传输层/5xx 三次，429 五次、1s/3s/8s/20s，单请求累计等待 ≤60 秒）；`HttpClient` 是无限超时，停滞由每次读取的空闲超时（默认 120 秒）判定。
@@ -19,7 +19,8 @@
 
 内置预设（`ProviderPresets`）是“便捷接入”的唯一来源，纯数据：协议、base URL、环境变量名、文档链接、种子模型、是否支持 `/models`、缓存旋钮、可选的订阅端点。
 
-- Anthropic（产品默认）、OpenAI、GitHub Copilot、OpenRouter、Kimi For Coding、Meta、xAI，以及无 URL 的“自定义 OpenAI 兼容”。
+- Anthropic（产品默认）、OpenAI、GitHub Copilot、OpenRouter、Kimi For Coding、Meta、xAI，以及无 URL 的“自定义”。
+- **只有「自定义」选协议**：它的预设只给起点（OpenAI 兼容），编辑器让条目自选 OpenAI 兼容 / Anthropic / OpenAI Responses；内置预设的协议由厂商固定，不提供选择。
 - **一家厂商一个预设，进入方式决定端点**：同一预设可带一个订阅端点，`ProviderDefinition.FromPreset` 按凭据种类取舍——OpenAI 的 API 密钥走 `api.openai.com/v1`，同一预设的 ChatGPT 订阅走 `chatgpt.com/backend-api/codex`；GitHub Copilot 的 API 密钥走静态 `api.githubcopilot.com` 加明文 Bearer，设备码那条是会话 token。
 - 已被移除的厂商（OpenCode Zen/Go、DeepSeek）在旧配置里降级为自定义并保留原 URL，不删用户数据。
 
@@ -93,7 +94,7 @@
 ## 3.9 提供商设置页与登录流
 
 - `provider` 分区自上而下：无可运行提供商时的顶部横幅；全局“默认上下文窗口”；«模型目录»一行（状态“更新于 … · N 个提供商 · M 个模型”、可编辑地址、立即更新；刷新期间按钮禁用）；已连接列表（名称、凭据摘要、状态点、编辑、N 个模型、设为默认、删除需点两次）；自定义提供商（“添加提供商”）；内置提供商（按预设能力显示“登录”与“API 密钥”，同一家允许多份）；底部“内置 Agent 默认”（每个 agent 一行：模型下拉 + 思考下拉）。
-- 添加/编辑是同一个模态：名称、Base URL（自定义才可改）、密钥（勾选=密钥本身进加密库，不勾选=环境变量名）、请求头（每行 `名称: 值`，按第一个冒号拆分、名称不分大小写、后行覆盖前行，值里的 `{session}` 按请求替换为会话 id；无会话的请求不发这条头）。底部“测试连接”通过后变“保存”；改动 URL/密钥/请求头会回到“测试连接”。取消时删除为未保存提供商写入的测试密钥。
+- 添加/编辑是同一个模态：名称、协议（仅自定义可选，默认 OpenAI 兼容）、Base URL（自定义才可改）、密钥（勾选=密钥本身进加密库，不勾选=环境变量名）、请求头（每行 `名称: 值`，按第一个冒号拆分、名称不分大小写、后行覆盖前行，值里的 `{session}` 按请求替换为会话 id；无会话的请求不发这条头）。底部“测试连接”通过后变“保存”；改动 URL/协议/密钥/请求头会回到“测试连接”。取消时删除为未保存提供商写入的测试密钥。
 - OpenAI 兼容的额度读数：基类读通用 `x-ratelimit-*` 头，条带显示分钟级量表（标签首词写明“限流”）。
 
 相关文档：[02-agent-runtime.md](02-agent-runtime.md)（用量与限速、缓存小片）、[12-storage-and-data.md](12-storage-and-data.md)（`settings.json` 与密钥库文件）、[14-limitations.md](14-limitations.md)（额度读数覆盖面与未验证项）。

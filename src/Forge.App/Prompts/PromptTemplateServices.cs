@@ -23,7 +23,7 @@ internal static class AppPromptSlotIds
     /// <summary>The fix prompt of the CI chain. Placeholders <c>{pr}</c>, <c>{analysis}</c>.</summary>
     public const string CiFix = "automations.ci.fix";
 
-    /// <summary>Prefix of the six <c>pr_workflow</c> phase slots: <c>pr.workflow.&lt;phase&gt;</c>.</summary>
+    /// <summary>Prefix of the five <c>pr_workflow</c> phase slots: <c>pr.workflow.&lt;phase&gt;</c>.</summary>
     public const string PrWorkflowPrefix = "pr.workflow.";
 
     public static string PrWorkflow(string phase) => PrWorkflowPrefix + phase;

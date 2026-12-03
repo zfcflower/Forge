@@ -14,7 +14,7 @@ internal sealed class EditorLspCompletionData(
     int rank,
     EditorLspChangeLog log,
     Action applyFailed,
-    Func<EditorLspCompletionItem, CancellationToken, Task<EditorLspEdit[]?>>? resolve = null) : ICompletionData
+    Func<EditorLspCompletionItem, CancellationToken, Task<EditorLspEdit[]?>>? resolve = null) : ICompletionData, IDisposable
 {
     /// <summary>Quiet period on one selected item before its edits are asked for, so scrolling the list does not ask for each row.</summary>
     private const int PrefetchDelayMilliseconds = 120;
@@ -23,10 +23,51 @@ internal sealed class EditorLspCompletionData(
     private static readonly TimeSpan LateEditsTimeout = TimeSpan.FromSeconds(5);
 
     private readonly string? description = BuildDescription(item);
-    private readonly CancellationTokenSource cancel = new();
+    private readonly CancellationTokenSource cancel = BeginSource();
     private CancellationTokenSource? prefetch;
     private Task<EditorLspEdit[]?>? resolution;
     private bool committed;
+    private bool disposed;
+
+    /// <summary>How many cancellation roots this item still holds (a measurement the retention tests read).</summary>
+    internal static int LiveSourceCount { get; private set; }
+
+    /// <summary>Counts a source as held; the one it belongs to gives it back when it is disposed.</summary>
+    private static CancellationTokenSource BeginSource()
+    {
+        LiveSourceCount++;
+        return new CancellationTokenSource();
+    }
+
+    /// <summary>The prefetch root, linked to the item's own so either of them can stop the answer.</summary>
+    private CancellationTokenSource BeginPrefetch()
+    {
+        LiveSourceCount++;
+        return CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+    }
+
+    /// <summary>
+    /// Releases both roots: an item that left the popup (cancelled, or never accepted) has nothing left to wait for, and a
+    /// source kept alive until the GC would also keep its <c>CancelAfter</c> timer queued.
+    /// </summary>
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        if (prefetch is { } pending)
+        {
+            prefetch = null;
+            LiveSourceCount--;
+            pending.Dispose();
+        }
+
+        LiveSourceCount--;
+        cancel.Dispose();
+    }
 
     public IImage Image => null!;
     public string Text => item.FilterText;
@@ -39,9 +80,9 @@ internal sealed class EditorLspCompletionData(
     /// <summary>Starts resolving this item while it is merely selected, so its edits are usually there by the time Enter is pressed.</summary>
     public void Prefetch()
     {
-        if (NeedsResolve && resolution is null)
+        if (NeedsResolve && resolution is null && !disposed)
         {
-            prefetch = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+            prefetch = BeginPrefetch();
             resolution = ResolveAsync(PrefetchDelayMilliseconds, prefetch.Token);
         }
     }
@@ -51,17 +92,36 @@ internal sealed class EditorLspCompletionData(
     {
         if (!committed && resolution is { IsCompleted: false })
         {
-            prefetch?.Cancel();
+            DropPrefetch();
             resolution = null;
         }
     }
 
-    /// <summary>The popup is gone: an item that was not accepted has no use for its answer.</summary>
+    /// <summary>
+    /// The popup is gone: an item that was not accepted has no use for its answer. An accepted item keeps its sources until
+    /// its late edits settle — <see cref="ApplyLateAsync"/> disposes them in its own <c>finally</c> — so disposing here would
+    /// drop the deadline its <c>CancelAfter</c> set and leave a stalled request with nothing to stop it.
+    /// </summary>
     public void Release()
     {
-        if (!committed)
+        if (committed)
         {
-            cancel.Cancel();
+            return;
+        }
+
+        cancel.Cancel();
+        Dispose();
+    }
+
+    /// <summary>Cancels and gives back the prefetch root; a later <see cref="Prefetch"/> (or the accepted item) starts a new one.</summary>
+    private void DropPrefetch()
+    {
+        if (prefetch is { } pending)
+        {
+            prefetch = null;
+            pending.Cancel();
+            pending.Dispose();
+            LiveSourceCount--;
         }
     }
 
@@ -90,6 +150,7 @@ internal sealed class EditorLspCompletionData(
         {
             after?.Dispose();
             applyFailed();
+            Dispose();
             return;
         }
 
@@ -100,7 +161,11 @@ internal sealed class EditorLspCompletionData(
             // The text went in at once; the import follows when the server has it.
             resolution ??= ResolveAsync(0, cancel.Token);
             _ = ApplyLateAsync(document, after);
+            return;
         }
+
+        // Nothing more is coming for this item: the insertion is in and its sources have no further use.
+        Dispose();
     }
 
     private async Task<EditorLspEdit[]?> ResolveAsync(int delayMilliseconds, CancellationToken token)
@@ -130,6 +195,7 @@ internal sealed class EditorLspCompletionData(
         finally
         {
             after.Dispose();
+            Dispose();
         }
     }
 

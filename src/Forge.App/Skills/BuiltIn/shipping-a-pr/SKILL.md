@@ -24,7 +24,6 @@ The written guidance for each phase is served by `pr_workflow`. Read the phase, 
 | `body` | before `pr_edit` |
 | `checks` | when CI has to be watched; it names the checks tools |
 | `review-comments` | when a review thread needs a verdict and a reply |
-| `screenshots` | when a change users can see needs images in the description |
 
 The phase text carries the details and the tool names. This skill carries the order and the non-negotiables.
 

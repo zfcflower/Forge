@@ -330,32 +330,17 @@
   <data name="automations.builtin.quotaResume" feature="automation" xml:space="preserve">
     <value>额度恢复后继续</value>
   </data>
-  <data name="automations.builtin.quotaResume.description" feature="automation" xml:space="preserve">
-    <value>模型额度用尽时记下会话，额度恢复后自动发送“继续”。</value>
-  </data>
   <data name="automations.builtin.ciChain" feature="automation" xml:space="preserve">
     <value>CI 失败分析与修复</value>
-  </data>
-  <data name="automations.builtin.ciChain.description" feature="automation" xml:space="preserve">
-    <value>分支会话的 PR 检查失败时，Scout 只读分析日志，主 Agent 修复后推送到 PR 分支（从不推送基线分支）。</value>
   </data>
   <data name="automations.builtin.sessionWatch" feature="automation" xml:space="preserve">
     <value>长任务看护</value>
   </data>
-  <data name="automations.builtin.sessionWatch.description" feature="automation" xml:space="preserve">
-    <value>长任务停滞、审批久等未处理或窗口在后台时一轮完成，都会提醒你。</value>
-  </data>
   <data name="automations.builtin.modelCatalog" feature="automation" xml:space="preserve">
     <value>模型目录更新</value>
   </data>
-  <data name="automations.builtin.modelCatalog.description" feature="automation" xml:space="preserve">
-    <value>每天 05:00 从 models.dev 抓取最新模型目录（窗口、价格、输入能力与思考档位），顺带刷新每个已连接提供商的模型列表；启动时若今天还没更新则后台补一次。</value>
-  </data>
   <data name="automations.builtin.housekeeping" feature="automation" xml:space="preserve">
     <value>周期清理</value>
-  </data>
-  <data name="automations.builtin.housekeeping.description" feature="automation" xml:space="preserve">
-    <value>每天 04:00 清理失效的 worktree 记录、空的临时目录、旧的运行记录，并归档 7 天前由自动化创建的会话。</value>
   </data>
   <data name="automations.run.failedTitle" feature="automation" xml:space="preserve">
     <value>自动化任务失败</value>
@@ -1106,9 +1091,6 @@
   </data>
   <data name="checks.button.refresh" feature="checks" xml:space="preserve">
     <value>刷新</value>
-  </data>
-  <data name="checks.button.close" feature="checks" xml:space="preserve">
-    <value>关闭</value>
   </data>
   <data name="checks.button.markReady" feature="checks" xml:space="preserve">
     <value>标记可评审</value>
@@ -3004,9 +2986,6 @@
   </data>
   <data name="files.tooLarge" feature="inspector" xml:space="preserve">
     <value>文件过大，无法显示：{0} 字节</value>
-  </data>
-  <data name="files.truncated" feature="inspector" xml:space="preserve">
-    <value>只显示前 {0} 行。</value>
   </data>
   <data name="files.watchUnavailable" feature="inspector" xml:space="preserve">
     <value>文件监视不可用：{0}</value>
@@ -5137,9 +5116,6 @@
   <data name="prComments.button.refresh" feature="prComments" xml:space="preserve">
     <value>刷新</value>
   </data>
-  <data name="prComments.button.close" feature="prComments" xml:space="preserve">
-    <value>关闭</value>
-  </data>
   <data name="prComments.button.openPullRequest" feature="prComments" xml:space="preserve">
     <value>在浏览器打开</value>
   </data>
@@ -5848,7 +5824,7 @@
     <value>自定义提供商</value>
   </data>
   <data name="providers.section.customHint" feature="provider" xml:space="preserve">
-    <value>任何兼容 OpenAI 协议的提供商或者服务器</value>
+    <value>任何兼容 OpenAI、Anthropic 或 OpenAI Responses 协议的提供商或者服务器</value>
   </data>
   <data name="providers.section.builtIn" feature="provider" xml:space="preserve">
     <value>内置提供商</value>
@@ -6065,6 +6041,21 @@
   </data>
   <data name="providers.editor.name" feature="provider" xml:space="preserve">
     <value>名称</value>
+  </data>
+  <data name="providers.editor.protocol" feature="provider" xml:space="preserve">
+    <value>协议</value>
+  </data>
+  <data name="providers.editor.protocolHint" feature="provider" xml:space="preserve">
+    <value>这个服务器说的协议。Anthropic 在 Base URL 后接 /v1/models 列模型，收图片与 PDF；OpenAI Responses 向 Base URL 后接 /responses 发请求。换协议等同换端点，需重新测试连接。</value>
+  </data>
+  <data name="providers.protocol.openaiCompatible" feature="provider" xml:space="preserve">
+    <value>OpenAI 兼容</value>
+  </data>
+  <data name="providers.protocol.anthropic" feature="provider" xml:space="preserve">
+    <value>Anthropic</value>
+  </data>
+  <data name="providers.protocol.openaiResponses" feature="provider" xml:space="preserve">
+    <value>OpenAI Responses</value>
   </data>
   <data name="providers.editor.baseUrl" feature="provider" xml:space="preserve">
     <value>Base URL</value>
@@ -7125,9 +7116,6 @@
   <data name="turn.toolResult" feature="session" xml:space="preserve">
     <value>结果</value>
   </data>
-  <data name="turn.toolScript" feature="session" xml:space="preserve">
-    <value>脚本</value>
-  </data>
   <data name="turn.scriptCalls" feature="session" xml:space="preserve">
     <value>工具调用</value>
   </data>
@@ -7285,17 +7273,14 @@
   <data name="turn.followUpNotice" feature="session" xml:space="preserve">
     <value>后续指令：{0}</value>
   </data>
-  <data name="turn.stopReason.endTurn" feature="session" xml:space="preserve">
-    <value>正常结束</value>
+  <data name="session.mentions.delivered" feature="session" xml:space="preserve">
+    <value>→ 已投递给「{0}」#{1}</value>
   </data>
-  <data name="turn.stopReason.toolUse" feature="session" xml:space="preserve">
-    <value>请求工具</value>
+  <data name="session.mentions.notDelivered" feature="session" xml:space="preserve">
+    <value>未投递：本轮没有把消息发给「{0}」（点名已授权，可让 Agent 重试）。</value>
   </data>
-  <data name="turn.stopReason.maxTokens" feature="session" xml:space="preserve">
-    <value>达到长度上限</value>
-  </data>
-  <data name="turn.stopReason.unknown" feature="session" xml:space="preserve">
-    <value>其他原因</value>
+  <data name="session.mentions.row" feature="session" xml:space="preserve">
+    <value>已投递给「{0}」#{1} · {2}</value>
   </data>
   <data name="turn.user.round" feature="session" xml:space="preserve">
     <value>第 {0} 轮</value>

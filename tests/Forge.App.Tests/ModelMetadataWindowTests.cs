@@ -29,6 +29,8 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ModelMetadataWindowTests : IDisposable
 {
+    private static readonly string[] HighlightedColumns = ["context", "input"];
+
     private readonly string directory = TempDirectories.Create("forge-metadata-");
     private readonly HttpClient http = new();
 
@@ -270,7 +272,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
         try
         {
             // The number cells of a user-set row wear the mint surface - "mine" reads apart from inherited/empty at a glance.
-            foreach (var name in new[] { "context", "input" })
+            foreach (var name in HighlightedColumns)
             {
                 Assert.Same(Resource(win, "BrandTintStrongBrush"), Line(Cell(table, model.Rows[0], name)).Background);
             }
@@ -583,7 +585,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
             var panel = Assert.IsType<StackPanel>(header.Content);
             Assert.Equal(2, panel.Children.Count);
             var title = Assert.IsType<TextBlock>(panel.Children[0]);
-            Assert.Equal(model.VisibilityHeader, title.Text);
+            Assert.Equal(ModelMetadataViewModel.VisibilityHeader, title.Text);
             var check = Assert.IsType<CheckBox>(panel.Children[1]);
             Assert.Equal("model-metadata-all-shown", AutomationProperties.GetAutomationId(check));
             Assert.True(check.IsChecked);
@@ -769,7 +771,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
     }
 
     /// <summary>The provider every window here opens over: one model fully overridden, one the chain alone knows.</summary>
-    private ProviderDefinition ProbeDefinition() =>
+    private static ProviderDefinition ProbeDefinition() =>
         new()
         {
             Id = "probe",

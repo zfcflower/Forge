@@ -171,6 +171,7 @@ internal sealed class FileIndex
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                // A directory that cannot be enumerated contributes no paths; the index is best effort by design.
             }
         }
     }

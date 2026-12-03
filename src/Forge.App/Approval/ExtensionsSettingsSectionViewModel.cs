@@ -351,7 +351,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         string? sourceDir = null;
         try
         {
-            sourceDir = await repository.ExtractLocalZipAsync(
+            sourceDir = await ExtensionRepositoryService.ExtractLocalZipAsync(
                     zipPath,
                     ExtensionRepositoryService.DefaultInstallTempRoot(),
                     ct)

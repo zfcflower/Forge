@@ -13,9 +13,5 @@ internal static class Jit
     // an editor does, postpones their promotion indefinitely since the runtime restarts its call-counting delay at every
     // new tier-0 method. Measured on 20k lines of C#: about 3% faster than tiered. Callees small enough to inline need
     // no attribute, since inlining is decided by the caller's compilation.
-#if NETCOREAPP3_0_OR_GREATER
     public const MethodImplOptions FullOpts = MethodImplOptions.AggressiveOptimization;
-#else
-    public const MethodImplOptions FullOpts = 0;
-#endif
 }

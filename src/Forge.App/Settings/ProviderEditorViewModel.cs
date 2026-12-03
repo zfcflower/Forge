@@ -20,6 +20,9 @@ internal enum ProviderTestState
     Passed,
 }
 
+/// <summary>One row of the protocol picker: the wire protocol and the name it goes by in the dialog.</summary>
+internal sealed record ProviderProtocolChoice(ProviderProtocol Protocol, string Name);
+
 /// <summary>
 /// The shared add/edit dialog: name, base URL and an optional key (or the name of the environment variable it lives in).
 /// It owns no window. A test writes a typed key under a <em>draft</em> reference, so the provider's real key is untouched
@@ -28,7 +31,8 @@ internal enum ProviderTestState
 /// </summary>
 /// <remarks>
 /// Models, default model, thinking effort and output limit are not edited here: a provider's models come from its
-/// <c>/models</c> answer, and the default model and effort belong to the agents, not to the provider.
+/// <c>/models</c> answer, and the default model and effort belong to the agents, not to the provider. The wire protocol is
+/// a choice only for a custom entry: a built-in vendor's endpoint is what its preset says, and nothing here may move it.
 /// </remarks>
 internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 {
@@ -53,6 +57,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private string keyText = string.Empty;
     private string headersText = string.Empty;
     private decimal? maxOutput;
+    private ProviderProtocolChoice selectedProtocol;
     private ProviderTestState testState;
     private IReadOnlyList<string>? testedModels;
     private string? draftId;
@@ -111,6 +116,16 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             testState = ProviderTestState.Passed;
         }
 
+        // The picker opens on what the entry already speaks: an edited custom provider keeps the protocol it was saved with,
+        // a fresh one starts from its preset (OpenAI-compatible for the custom entry).
+        ProtocolChoices =
+        [
+            new(ProviderProtocol.OpenAiCompatible, ProviderStrings.ProvidersProtocolOpenaiCompatible),
+            new(ProviderProtocol.Anthropic, ProviderStrings.ProvidersProtocolAnthropic),
+            new(ProviderProtocol.OpenAiResponses, ProviderStrings.ProvidersProtocolOpenaiResponses),
+        ];
+        selectedProtocol = ProtocolChoices.First(choice => choice.Protocol == (definition?.Protocol ?? preset.Protocol));
+
         TestOrSaveCommand = new AsyncRelayCommand(_ => TestOrSaveAsync(), () => !IsBusy);
         CancelCommand = new RelayCommand(() => Cancelled?.Invoke(this, EventArgs.Empty));
     }
@@ -127,6 +142,34 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     /// <summary>Only a custom provider's address is typed; a built-in one comes from its preset and is shown read-only.</summary>
     public bool CanEditBaseUrl => IsCustom;
+
+    /// <summary>
+    /// Only a custom provider chooses its wire protocol. A built-in vendor's preset names the one its endpoint speaks, and a
+    /// picker there would invite an entry that cannot reach the vendor at all.
+    /// </summary>
+    public bool CanChooseProtocol => IsCustom;
+
+    public string ProtocolLabel => ProviderStrings.ProvidersEditorProtocol;
+
+    public string ProtocolHint => ProviderStrings.ProvidersEditorProtocolHint;
+
+    /// <summary>The three protocols this build speaks, in the order the picker offers them.</summary>
+    public IReadOnlyList<ProviderProtocolChoice> ProtocolChoices { get; }
+
+    /// <summary>The chosen protocol's row. Changing it is a change of endpoint, so it invalidates a passing test like the URL does.</summary>
+    public ProviderProtocolChoice SelectedProtocol
+    {
+        get => selectedProtocol;
+        set
+        {
+            if (value is null || !Set(ref selectedProtocol, value))
+            {
+                return;
+            }
+
+            MarkUntested();
+        }
+    }
 
     /// <summary>Whether the dialog asks for a key at all: a sign-in provider has none to type.</summary>
     public bool ShowsKey => (original?.CredentialKind ?? ProviderCredentialKind.ApiKey) == ProviderCredentialKind.ApiKey;
@@ -161,9 +204,9 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     public string SaveText => ProviderStrings.ProvidersEditorSave;
 
-    public string TestText => ProviderStrings.ProvidersEditorTest;
+    public static string TestText => ProviderStrings.ProvidersEditorTest;
 
-    public string TestingText => ProviderStrings.ProvidersEditorTesting;
+    public static string TestingText => ProviderStrings.ProvidersEditorTesting;
 
     /// <summary>The footer's right-hand button: the test before a pass, the save after it.</summary>
     public string TestOrSaveText => testState switch
@@ -417,11 +460,12 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         var remembered = original?.DefaultModel ?? string.Empty;
         var defaultModel = remembered.Length > 0 && models.Contains(remembered, StringComparer.Ordinal)
             ? remembered
-            : models.FirstOrDefault() ?? string.Empty;
+            : models.Count > 0 ? models[0] : string.Empty;
 
         return basis with
         {
             DisplayName = trimmedName,
+            Protocol = IsCustom ? selectedProtocol.Protocol : basis.Protocol,
             BaseUrl = url,
             EnvironmentVariable = ShowsKey ? (KeyIsSecret ? null : variable) : basis.EnvironmentVariable,
             SecretReference = kind == ProviderCredentialKind.ApiKey ? "provider:" + id : basis.SecretReference,

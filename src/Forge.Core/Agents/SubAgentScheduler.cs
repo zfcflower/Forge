@@ -5,6 +5,8 @@ using Forge.Abstractions;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
 
+using Forge.Abstractions.Logging;
+
 namespace Forge.Core.Agents;
 
 /// <summary>Result of one spawn: the child's final text, or the reason it could not run.</summary>
@@ -356,13 +358,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ModelSettings? model = null,
         bool reuse = true)
     {
-        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, ct, owner, model, reuse).ConfigureAwait(false);
+        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, owner, model, reuse, ct).ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
             return refusal;
         }
 
-        return await DriveToEndAsync(prepared.Instance!, task, sink, parentId, prepared.Watch, ct, prepared.Reused)
+        return await DriveToEndAsync(prepared.Instance!, task, sink, parentId, prepared.Watch, prepared.Reused, ct)
             .ConfigureAwait(false);
     }
 
@@ -381,10 +383,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ToolContext context,
         IAgentEventSink sink,
         string parentId,
-        CancellationToken ct = default,
         AgentOwner owner = AgentOwner.Model,
         ModelSettings? model = null,
-        bool reuse = true)
+        bool reuse = true,
+        CancellationToken ct = default)
     {
         // A stop of this parent session is captured as an epoch: the preparation below waits on the store, so a stop may run while
         // this spawn has no run to stop yet. The check when it registers is what refuses it then. Keyed by parent session, because a
@@ -402,7 +404,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             epochSession = backgroundEpochs.GetValueOrDefault(context.SessionId);
         }
 
-        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, ct, owner, model, reuse)
+        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, owner, model, reuse, ct)
             .ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
@@ -556,8 +558,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         IAgentEventSink sink,
         string parentId,
         Stopwatch watch,
-        CancellationToken ct,
-        bool reused)
+        bool reused,
+        CancellationToken ct)
     {
         try
         {
@@ -601,13 +603,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             // A background run's token is nobody's: DriveAsync converts a stop into a Stopped outcome, so the only cancellation
             // that can surface here is a run torn down under it. Reported as stopped either way, never as an unobserved fault.
-            var outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, CancellationToken.None, reused)
+            var outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, CancellationToken.None)
                 .ConfigureAwait(false);
             await ReportAsync(instance, outcome, task, parentId, context).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            Trace.TraceWarning($"background sub-agent '{instance.Id}' was cancelled while reporting");
+            ForgeLog.Warn("sub-agent", $"background sub-agent '{instance.Id}' was cancelled while reporting");
         }
         finally
         {
@@ -648,7 +650,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Trace.TraceWarning($"background sub-agent report failed: {exception.Message}");
+            ForgeLog.Warn("sub-agent", $"background sub-agent report failed: {exception.Message}");
         }
     }
 
@@ -688,7 +690,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     instance.Requeue(leftovers[back]);
                 }
 
-                Trace.TraceWarning($"a leftover interjection could not be stored: {exception.Message}");
+                ForgeLog.Warn("sub-agent", $"a leftover interjection could not be stored: {exception.Message}");
                 return;
             }
         }
@@ -720,10 +722,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ToolContext context,
         IAgentEventSink sink,
         string parentId,
-        CancellationToken ct,
         AgentOwner owner,
         ModelSettings? model,
-        bool reuse)
+        bool reuse,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sink);
@@ -900,7 +902,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 // Reading text is a heuristic over whatever a conversation happens to contain: a shape it cannot parse is one
                 // more reason not to continue that child, never a reason for the spawn of a new one to fail.
-                Trace.TraceWarning($"sub-agent '{instance.Id}' was not scored: {exception.GetType().Name}: {exception.Message}");
+                ForgeLog.Warn("sub-agent", $"sub-agent '{instance.Id}' was not scored: {exception.GetType().Name}: {exception.Message}");
                 continue;
             }
 
@@ -946,7 +948,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string rootSessionId,
         string workingDirectory,
         IAgentEventSink sink,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? turnNote = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(message);
@@ -960,6 +963,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var sessionId = await CreateSessionAsync(definition, task, context, ct, sessionTitle, StorageSchema.ChildDriverUser)
             .ConfigureAwait(false);
         var instance = NewInstance(definition, sessionId, context.WorkingDirectory, UserSessionDepth, AgentOwner.User);
+        instance.TurnNote = turnNote;
         Register(instance, AgentOwner.User);
 
         // A session that was just registered has never run, so its gate is free.
@@ -1472,7 +1476,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Trace.TraceWarning($"sub-agent state of '{instance.Id}' was not stored: {exception.Message}");
+            ForgeLog.Warn("sub-agent", $"sub-agent state of '{instance.Id}' was not stored: {exception.Message}");
         }
     }
 
@@ -1498,7 +1502,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Trace.TraceWarning($"sub-agent state could not be read: {exception.Message}");
+            ForgeLog.Warn("sub-agent", $"sub-agent state could not be read: {exception.Message}");
             return;
         }
 
@@ -1549,7 +1553,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                Trace.TraceWarning($"sub-agent '{state.AgentId}' was not restored: {exception.Message}");
+                ForgeLog.Warn("sub-agent", $"sub-agent '{state.AgentId}' was not restored: {exception.Message}");
             }
         }
     }

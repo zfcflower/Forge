@@ -152,6 +152,8 @@ public sealed class DiagnosticsStore
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifiers should not contain type names",
+    Justification = "SymbolKind mirrors the LSP specification's own enumeration, whose values 15 and 19 the spec itself names String and Object; the names are the protocol, not Forge's choice.")]
 public enum SymbolKind
 {
     Unknown = 0,

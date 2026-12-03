@@ -68,7 +68,7 @@ internal static class PrCommentsHandOffMessage
             var block = header + (body.Length > 0 ? body : "(empty)") + "\n";
             if (block.Length > budget)
             {
-                message.Append("(").Append((thread.Comments.Count - written).ToString(CultureInfo.InvariantCulture))
+                message.Append('(').Append((thread.Comments.Count - written).ToString(CultureInfo.InvariantCulture))
                     .Append(" more comment(s) were left out: the message is bounded.)\n\n");
                 written = MaxComments;
                 break;
@@ -83,7 +83,7 @@ internal static class PrCommentsHandOffMessage
         {
             // Two ways to land here: the comment cap (MaxComments) stopped the loop, or the character budget did not
             // (the budget path already wrote its own line and set written = MaxComments, so the count is equal then).
-            message.Append("(").Append((thread.Comments.Count - written).ToString(CultureInfo.InvariantCulture))
+            message.Append('(').Append((thread.Comments.Count - written).ToString(CultureInfo.InvariantCulture))
                 .Append(" more comment(s) were left out: the message is bounded.)\n\n");
         }
 

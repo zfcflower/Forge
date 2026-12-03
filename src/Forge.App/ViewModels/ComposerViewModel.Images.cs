@@ -280,7 +280,7 @@ internal sealed partial class ComposerViewModel
         Files.Clear();
         foreach (var image in images)
         {
-            image.LoadedThumbnail?.Dispose();
+            image.Release();
         }
 
         AttachmentError = null;
@@ -427,7 +427,7 @@ internal sealed partial class ComposerViewModel
     {
         if (Attachments.Remove(image))
         {
-            image.LoadedThumbnail?.Dispose();
+            image.Release();
             AttachmentError = null;
             OnAttachmentsChanged();
         }

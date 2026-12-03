@@ -462,7 +462,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     private static GitRemote? PrimaryRemote(IReadOnlyList<GitRemote> remotes) =>
         remotes.FirstOrDefault(remote => string.Equals(remote.Name, "origin", StringComparison.Ordinal))
-        ?? remotes.FirstOrDefault();
+        ?? (remotes.Count > 0 ? remotes[0] : null);
 
     /// <summary>The pull request's address; the pill opens it in the browser when it is not empty.</summary>
     public string PullRequestUrl => pullRequestUrl ?? string.Empty;

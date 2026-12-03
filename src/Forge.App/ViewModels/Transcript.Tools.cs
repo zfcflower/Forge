@@ -604,7 +604,12 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
 
     public void Complete(ToolResult toolResult)
     {
-        Complete(LocText.Literal(toolResult.Content), toolResult.IsError);
+        // A delivery speaks with its own line: the tool answers with the dispatch number alone, and the row is where the user
+        // matches that number to the session and the message it went to (the receipt opens with the same number).
+        var line = toolResult.IsError || !string.Equals(Name, "message_session", StringComparison.Ordinal)
+            ? null
+            : MentionDelivery.ToolLine(Arguments, toolResult.Content);
+        Complete(LocText.Literal(line ?? toolResult.Content), toolResult.IsError);
         CaptureArtifact(toolResult.Content);
         CaptureImages(toolResult.Blocks);
     }

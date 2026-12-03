@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Xunit;
@@ -10,6 +13,8 @@ namespace Forge.App.Tests;
 
 public sealed class SessionMessagingTests
 {
+    private static readonly string[] RequiredProperties = ["target", "message"];
+
     private const string WorkDirectoryName = "work";
     private const string RootStopReason = "用户停止了根会话";
 
@@ -234,7 +239,7 @@ public sealed class SessionMessagingTests
 
         public string WorkDirectory => Path.Combine(tempDirectory, WorkDirectoryName);
 
-        public static async Task<Harness> CreateAsync()
+        public static async Task<Harness> CreateAsync(FailingInitiatorStore? failingReads = null)
         {
             var directory = TempDirectories.Create("forge-session-messaging-");
             Directory.CreateDirectory(directory);
@@ -248,7 +253,7 @@ public sealed class SessionMessagingTests
                 Tools = [],
                 Layers = new PromptLayers("sys", null, null),
                 Agents = [ModelAgent],
-                Store = store,
+                Store = failingReads is null ? store : failingReads.Wrap(store),
                 SessionMessages = () => endpoint,
             });
             var root = host.CreateRoot(rootRow.Id, rootRow.WorkspacePath);
@@ -333,7 +338,7 @@ public sealed class SessionMessagingTests
         var root = schema.RootElement;
 
         Assert.Equal("object", root.GetProperty("type").GetString());
-        Assert.Equal(new[] { "target", "message" }, root.GetProperty("required").EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.Equal(RequiredProperties, root.GetProperty("required").EnumerateArray().Select(value => value.GetString()).ToArray());
         Assert.Equal("string", root.GetProperty("properties").GetProperty("target").GetProperty("type").GetString());
         Assert.Equal("string", root.GetProperty("properties").GetProperty("message").GetProperty("type").GetString());
         Assert.False(root.GetProperty("additionalProperties").GetBoolean());
@@ -586,7 +591,7 @@ public sealed class SessionMessagingTests
         await ownTurn.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
 
         var answered = await receipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:inspect the change]", Header(answered));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:inspect the change]", Header(answered));
         // The user's turn and the delivery's: two model calls, in that order.
         Assert.Equal(2, harness.Provider.Calls);
     }
@@ -620,8 +625,8 @@ public sealed class SessionMessagingTests
         var stoppedHeader = $"状态:已停止({RootStopReason})";
         var first = Assert.Single(receipts, receipt => receipt.StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
         var second = Assert.Single(receipts, receipt => receipt.StartsWith("[会话回复 #2 ·", StringComparison.Ordinal));
-        Assert.Equal($"[会话回复 #1 · 来自 Worker · {stoppedHeader} · 任务:first message]", Header(first));
-        Assert.Equal($"[会话回复 #2 · 来自 Worker · {stoppedHeader} · 任务:second message]", Header(second));
+        Assert.Equal($"[会话回复 #1 · 来自 Worker · {stoppedHeader} · 回你投递的:first message]", Header(first));
+        Assert.Equal($"[会话回复 #2 · 来自 Worker · {stoppedHeader} · 回你投递的:second message]", Header(second));
         Assert.Contains("\n改动: 0 个文件 (+0/−0)", first);
         Assert.Contains("\n改动: 0 个文件 (+0/−0)", second);
 
@@ -631,7 +636,7 @@ public sealed class SessionMessagingTests
         await harness.Endpoint.TurnEnded.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.False((await SendAsync(harness, RootContext(harness), "Worker", "third message")).IsError);
         var thirdReceipt = await third.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #3 · 来自 Worker · 状态:完成 · 任务:third message]", Header(thirdReceipt));
+        Assert.Equal("[会话回复 #3 · 来自 Worker · 状态:完成 · 回你投递的:third message]", Header(thirdReceipt));
         Assert.Contains("\n改动: 2 个文件 (+5/−3)", thirdReceipt);
         Assert.Contains("报告: model turn completed", thirdReceipt);
         Assert.Equal(2, harness.Provider.Calls);
@@ -640,10 +645,8 @@ public sealed class SessionMessagingTests
         Assert.Single(harness.Endpoint.Receipts, receipt => receipt.StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_delivery_queued_behind_a_running_turn_is_refused_before_it_starts_when_its_root_or_target_left_active(bool archiveRoot)
+    [Fact]
+    public async Task A_delivery_queued_behind_a_running_turn_is_refused_before_it_starts_when_its_target_left_active()
     {
         await using var harness = await Harness.CreateAsync();
         var child = await harness.AddUserSessionAsync();
@@ -658,24 +661,20 @@ public sealed class SessionMessagingTests
             "已排队 #2（未完成，你现在没有结果）",
             (await SendAsync(harness, RootContext(harness), "Worker", "second message")).Text);
 
-        // The row leaves Active while #2 is still queued, so the checks its send already passed no longer hold by the time
-        // the target finally goes idle.
+        // The target leaves Active while #2 is still queued, so the checks its send already passed no longer hold by the
+        // time the target finally goes idle. The refusal is still a receipt - the one case a queued delivery may not end
+        // in is silence (only a gone initiator may, see the tests below).
         var queued = NextReceiptOf(harness, "#2");
-        Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(
-            archiveRoot ? harness.Root.SessionId : child.Id,
-            SessionStatus.Archived,
-            CancellationToken.None));
+        Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(child.Id, SessionStatus.Archived, CancellationToken.None));
         harness.Provider.ReleaseBlockedTurn();
 
         var refused = await queued.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         var first = Assert.Single(
             harness.Endpoint.Receipts,
             receipt => receipt.StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:first message]", Header(first));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:first message]", Header(first));
         Assert.Equal(
-            archiveRoot
-                ? "[会话回复 #2 · 来自 Worker · 状态:失败(会话已不再活动（根会话已离开 Active）) · 任务:second message]"
-                : "[会话回复 #2 · 来自 Worker · 状态:失败(会话已不再活动（目标会话已归档或关闭）) · 任务:second message]",
+            "[会话回复 #2 · 来自 Worker · 状态:失败(会话已不再活动（目标会话已归档或关闭）) · 回你投递的:second message]",
             Header(refused));
 
         // Refused by the recheck, not by the send: no checkpoint was opened for #2 and the model was never called for it.
@@ -683,6 +682,146 @@ public sealed class SessionMessagingTests
         Assert.Equal(1, harness.Provider.Calls);
         Assert.Contains("\n改动: 0 个文件 (+0/−0)", refused);
         Assert.False(harness.Host.SessionMessaging.Authorizations.IsGranted(harness.Root.SessionId, child.Id));
+    }
+
+    [Fact]
+    public async Task A_delivery_whose_initiator_left_active_is_dropped_at_its_turn_without_a_turn_or_a_receipt()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var child = await harness.AddUserSessionAsync();
+        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
+        harness.Endpoint.ViewSessionId = harness.Root.SessionId;
+        var inFlight = harness.Provider.BlockNextTurn();
+        Assert.Equal(
+            "已投递 #1（未完成，你现在没有结果）",
+            (await SendAsync(harness, RootContext(harness), "Worker", "first message")).Text);
+        await inFlight.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal(
+            "已排队 #2（未完成，你现在没有结果）",
+            (await SendAsync(harness, RootContext(harness), "Worker", "second message")).Text);
+
+        // The sender (the root) leaves Active while #2 waits behind #1's running turn: the queued message is not
+        // cancelled eagerly - it is dropped when its turn comes up, without running and without answering.
+        var dropped = new DropWatcher(harness.Root.SessionId);
+        using var logging = ForgeLog.Use(dropped);
+        Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(
+            harness.Root.SessionId, SessionStatus.Archived, CancellationToken.None));
+        harness.Provider.ReleaseBlockedTurn();
+
+        // #1 had already started, so it finishes and answers.
+        var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:first message]", Header(first));
+
+        // Anchor on the drop itself instead of assuming it already happened: the drop logs one line, and waiting for it is
+        // what makes the negative assertions below mean something (archiving the root kills the tree's grants, so no other
+        // sender can prove the queue moved past #2).
+        await dropped.Dropped.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+
+        // No request, no checkpoint and no model call for #2, and no receipt for it: a gone initiator reads nothing, so the
+        // delivery owes it nothing either.
+        Assert.DoesNotContain(harness.Endpoint.Requests, request => request.Message == "second message");
+        Assert.Single(harness.Endpoint.Begins);
+        Assert.Equal(1, harness.Provider.Calls);
+        Assert.DoesNotContain(harness.Endpoint.Receipts, receipt => receipt.Contains("[会话回复 #2 ·", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unreadable_initiator_skips_the_turn_but_still_gets_a_failure_receipt()
+    {
+        var reads = new FailingInitiatorStore();
+        await using var harness = await Harness.CreateAsync(reads);
+        var child = await harness.AddUserSessionAsync();
+        harness.Host.SessionMessaging.Grant(harness.Root.SessionId, child.Id, child.Title);
+        harness.Endpoint.ViewSessionId = harness.Root.SessionId;
+        var inFlight = harness.Provider.BlockNextTurn();
+        Assert.Equal(
+            "已投递 #1（未完成，你现在没有结果）",
+            (await SendAsync(harness, RootContext(harness), "Worker", "first message")).Text);
+        await inFlight.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal(
+            "已排队 #2（未完成，你现在没有结果）",
+            (await SendAsync(harness, RootContext(harness), "Worker", "second message")).Text);
+
+        // From here the sender's row cannot be read: a store that fails is not a sender that left, so the delivery must not
+        // run and must not vanish either - it ends in a failure receipt the initiator can read.
+        reads.FailingSessionId = harness.Root.SessionId;
+        var secondReceipt = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Endpoint.OnReceipt = receipt =>
+        {
+            if (receipt.Contains("[会话回复 #2 ·", StringComparison.Ordinal))
+            {
+                secondReceipt.TrySetResult(receipt);
+            }
+
+            return Task.CompletedTask;
+        };
+        harness.Provider.ReleaseBlockedTurn();
+        var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:first message]", Header(first));
+
+        var second = await secondReceipt.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal("[会话回复 #2 · 来自 Worker · 状态:失败(发起会话无法读取) · 回你投递的:second message]", Header(second));
+        Assert.True(reads.Failures > 0);
+        Assert.DoesNotContain(harness.Endpoint.Requests, request => request.Message == "second message");
+        Assert.Equal(1, harness.Provider.Calls);
+    }
+
+    [Fact]
+    public async Task A_delivery_from_a_closed_initiator_frees_its_slot_at_its_turn_without_a_receipt()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var sender = await harness.AddUserSessionAsync("Sender");
+        var other = await harness.AddUserSessionAsync("Other");
+        harness.Host.SessionMessaging.Grant(sender.Id, harness.Root.SessionId, "Root");
+        harness.Host.SessionMessaging.Grant(other.Id, harness.Root.SessionId, "Root");
+
+        // Two children message their root: the first delivery runs (held by the endpoint), the second queues behind it.
+        // The first request seen by the endpoint is what pins #1 as past the initiator check and inside its turn - the
+        // archive below must land on a queued message, not on one the worker has not taken yet.
+        Assert.Equal(
+            "已投递 #1（未完成，你现在没有结果）",
+            (await SendAsync(harness, ChildContext(harness, sender), "Root", "first question")).Text);
+        Assert.Equal("first question", (await harness.Endpoint.FirstRequest.WaitAsync(Watchdog, TestContext.Current.CancellationToken)).Message);
+        Assert.Equal(
+            "已排队 #2（未完成，你现在没有结果）",
+            (await SendAsync(harness, ChildContext(harness, sender), "Root", "second question")).Text);
+
+        // The sender's row leaves Active while its message waits: no eager cancellation, the drop happens at its turn.
+        Assert.True(await ((ISessionCatalog)harness.Store).SetStatusAsync(
+            sender.Id, SessionStatus.Archived, CancellationToken.None));
+        harness.Endpoint.CompleteTurn();
+
+        var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.StartsWith("[会话回复 #1 · 来自 Root · 状态:完成", first, StringComparison.Ordinal);
+
+        // The slot is released the moment the dropped delivery's turn came up: another session's delivery runs right
+        // past it - the mailbox answers one delivery completely before it hands the next one over, so seeing #3's turn
+        // asked for is seeing #2 dropped.
+        Assert.False((await SendAsync(harness, ChildContext(harness, other), "Root", "third question")).IsError);
+        await harness.Endpoint.SecondRequest.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(harness.Endpoint.Requests, request => request.Message == "second question");
+        Assert.DoesNotContain(harness.Endpoint.Receipts, receipt => receipt.Contains("[会话回复 #2 ·", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_root_target_without_a_live_view_ends_in_a_receipt_not_in_silence()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var child = await harness.AddUserSessionAsync();
+        harness.Host.SessionMessaging.Grant(child.Id, harness.Root.SessionId, "Root");
+
+        // The app has no live view of the root: Core cannot start a root's turn anywhere, but the child still gets its
+        // answer - a failure receipt, never silence.
+        harness.Endpoint.ViewSessionId = child.Id;
+        Assert.Equal(
+            "已投递 #1（未完成，你现在没有结果）",
+            (await SendAsync(harness, ChildContext(harness, child), "Root")).Text);
+
+        var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        Assert.Equal(
+            "[会话回复 #1 · 来自 Root · 状态:失败(the root session is not open) · 回你投递的:inspect the change]",
+            Header(receipt));
     }
 
     [Fact]
@@ -712,7 +851,7 @@ public sealed class SessionMessagingTests
 
         var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.Equal(
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:inspect the change]\n改动: 2 个文件 (+5/−3)\n报告: finished",
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:inspect the change]\n改动: 2 个文件 (+5/−3)\n报告: finished",
             receipt);
         Assert.Single(harness.Endpoint.Receipts);
     }
@@ -743,7 +882,7 @@ public sealed class SessionMessagingTests
         // shape a rewrite would carry ("状态:已停止…" and 0 changed files).
         harness.Endpoint.ReleaseChanges();
         Assert.Equal(
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:inspect the change]\n改动: 2 个文件 (+5/−3)\n报告: finished report",
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:inspect the change]\n改动: 2 个文件 (+5/−3)\n报告: finished report",
             await receipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken));
 
         // One delivery, one receipt: the stop must not leave a second line next to the real one.
@@ -789,7 +928,7 @@ public sealed class SessionMessagingTests
 
         var kept = Assert.Single(stored, message => ReceiptText(message).StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
         var expected =
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:first task]\n改动: 2 个文件 (+5/−3)\n报告: finished report";
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:first task]\n改动: 2 个文件 (+5/−3)\n报告: finished report";
         Assert.Equal(expected, ReceiptText(kept));
         // The live instance got it too: the very next turn of the root reads it as an ordinary user message.
         Assert.Contains(harness.Root.History, message => message.Content.OfType<TextBlock>().Any(block => block.Text == expected));
@@ -855,7 +994,7 @@ public sealed class SessionMessagingTests
         await inTurn.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
 
         const string Receipt =
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:inspect]\n改动: 0 个文件 (+0/−0)\n报告: done";
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:inspect]\n改动: 0 个文件 (+0/−0)\n报告: done";
         await harness.Host.AppendSessionMessageAsync(
             harness.Root.SessionId,
             Receipt,
@@ -935,16 +1074,16 @@ public sealed class SessionMessagingTests
     {
         var complete = SessionReplies.Build("7", "Worker", SessionReplyStatus.Completed, null, "inspect", 2, 5, 3, "done");
         Assert.Equal(
-            "[会话回复 #7 · 来自 Worker · 状态:完成 · 任务:inspect]\n改动: 2 个文件 (+5/−3)\n报告: done",
+            "[会话回复 #7 · 来自 Worker · 状态:完成 · 回你投递的:inspect]\n改动: 2 个文件 (+5/−3)\n报告: done",
             complete);
         Assert.Equal(3, complete.Split('\n').Length);
 
         var failed = SessionReplies.Build("8", "Worker", SessionReplyStatus.Failed, "disk\nwrite failed", "inspect", 0, 0, 0, "partial");
-        Assert.Equal("[会话回复 #8 · 来自 Worker · 状态:失败(disk write failed) · 任务:inspect]", failed.Split('\n')[0]);
+        Assert.Equal("[会话回复 #8 · 来自 Worker · 状态:失败(disk write failed) · 回你投递的:inspect]", failed.Split('\n')[0]);
         Assert.Equal(3, failed.Split('\n').Length);
 
         var stopped = SessionReplies.Build("9", "Worker", SessionReplyStatus.Stopped, "user stopped", "inspect", 0, 0, 0, "partial");
-        Assert.Equal("[会话回复 #9 · 来自 Worker · 状态:已停止(user stopped) · 任务:inspect]", stopped.Split('\n')[0]);
+        Assert.Equal("[会话回复 #9 · 来自 Worker · 状态:已停止(user stopped) · 回你投递的:inspect]", stopped.Split('\n')[0]);
         Assert.Equal(3, stopped.Split('\n').Length);
     }
 
@@ -966,11 +1105,127 @@ public sealed class SessionMessagingTests
         Assert.Equal(SessionReplies.ReportLineLimit, lineReceipt.Split("\n报告: ", StringSplitOptions.None)[1].Split('\n').Count(line => line != "完整报告: artifact-lines"));
     }
 
+    /// <summary>
+    /// The real store with one seam: reads of <see cref="FailingSessionId"/> throw as a busy database would. Used to prove
+    /// that a store failure at a delivery's turn is not mistaken for a sender that left.
+    /// </summary>
+    private sealed class FailingInitiatorStore : ISessionStore, ISessionCatalog
+    {
+        private ISessionStore? inner;
+
+        public string? FailingSessionId { get; set; }
+
+        public int Failures { get; private set; }
+
+        public ISessionStore Wrap(ISessionStore store)
+        {
+            inner = store;
+            return this;
+        }
+
+        private ISessionStore Inner => inner ?? throw new InvalidOperationException("the failing store was not wrapped around a real one");
+
+        public Task<SessionInfo?> GetSessionAsync(string sessionId, CancellationToken ct)
+        {
+            if (string.Equals(sessionId, FailingSessionId, StringComparison.Ordinal))
+            {
+                Failures++;
+                throw new SqliteException("database is locked", 5);
+            }
+
+            return Inner.GetSessionAsync(sessionId, ct);
+        }
+
+        public Task<SessionInfo> CreateSessionAsync(string workspacePath, string title, CancellationToken ct) =>
+            Inner.CreateSessionAsync(workspacePath, title, ct);
+
+        public Task<SessionInfo> CreateAsync(SessionCreate request, CancellationToken ct) =>
+            Catalog.CreateAsync(request, ct);
+
+        public Task<IReadOnlyList<SessionInfo>> QueryAsync(SessionQuery query, CancellationToken ct) =>
+            Catalog.QueryAsync(query, ct);
+
+        public Task<bool> SetStatusAsync(string sessionId, SessionStatus status, CancellationToken ct) =>
+            Catalog.SetStatusAsync(sessionId, status, ct);
+
+        public Task<bool> RenameAsync(string sessionId, string title, CancellationToken ct) =>
+            Catalog.RenameAsync(sessionId, title, ct);
+
+        public Task<bool> TryTitleAsync(string sessionId, string title, string source, CancellationToken ct) =>
+            Catalog.TryTitleAsync(sessionId, title, source, ct);
+
+        public Task TouchAsync(string sessionId, DateTimeOffset at, CancellationToken ct) =>
+            Catalog.TouchAsync(sessionId, at, ct);
+
+        private ISessionCatalog Catalog =>
+            Inner as ISessionCatalog ?? throw new InvalidOperationException("the wrapped store is not a session catalog");
+
+        public Task<IReadOnlyList<SessionInfo>> ListSessionsAsync(string? workspacePath, CancellationToken ct) =>
+            Inner.ListSessionsAsync(workspacePath, ct);
+
+        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct) =>
+            Inner.AppendAsync(sessionId, message, usage, ct);
+
+        public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
+            Inner.ReadAsync(sessionId, fromSeq, toSeq, ct);
+
+        public Task<long> LastSeqAsync(string sessionId, CancellationToken ct) => Inner.LastSeqAsync(sessionId, ct);
+
+        public Task PutSummaryAsync(SummaryRecord summary, CancellationToken ct) => Inner.PutSummaryAsync(summary, ct);
+
+        public Task<IReadOnlyList<SummaryRecord>> GetSummariesAsync(string sessionId, CancellationToken ct) =>
+            Inner.GetSummariesAsync(sessionId, ct);
+
+        public Task<IReadOnlyList<SearchHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct) =>
+            Inner.SearchAsync(sessionId, query, limit, ct);
+    }
+
+    /// <summary>
+    /// Completes when the messenger logs that it dropped a delivery for the given initiator: the drop is deliberate silence,
+    /// so the line is the only observable that it happened at all.
+    /// </summary>
+    private sealed class DropWatcher : ILoggerFactory
+    {
+        private readonly string initiatorSessionId;
+
+        public DropWatcher(string initiatorSessionId) => this.initiatorSessionId = initiatorSessionId;
+
+        public TaskCompletionSource Dropped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ILogger CreateLogger(string categoryName) => new Watcher(this);
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Watcher(DropWatcher owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                var text = formatter(state, exception);
+                if (text.Contains("delivery dropped", StringComparison.Ordinal)
+                    && text.Contains(owner.initiatorSessionId, StringComparison.Ordinal))
+                {
+                    owner.Dropped.TrySetResult();
+                }
+            }
+        }
+    }
+
     [Fact]
     public void Blank_artifact_ids_are_omitted_or_rejected_and_newline_ids_are_flattened()
     {
         var blank = SessionReplies.Build("1", "Worker", SessionReplyStatus.Completed, null, "task", 0, 0, 0, "short report", " \t\n ");
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 任务:task]\n改动: 0 个文件 (+0/−0)\n报告: short report", blank);
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的:task]\n改动: 0 个文件 (+0/−0)\n报告: short report", blank);
         Assert.Throws<ArgumentException>(() => SessionReplies.Build(
             "2", "Worker", SessionReplyStatus.Completed, null, "task", 0, 0, 0,
             new string('x', SessionReplies.ReportCharLimit + 1), "  \n\t"));

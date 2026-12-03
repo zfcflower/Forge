@@ -687,7 +687,7 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
     private static HorizontalBox Row(List<MathBox> boxes) => new(boxes);
 
 
-    private SpaceBox Space(double width) => new(width);
+    private static SpaceBox Space(double width) => new(width);
 
     private GlyphBox Glyph(string text, Typeface face, double size) => new(text, face, size, brush);
 

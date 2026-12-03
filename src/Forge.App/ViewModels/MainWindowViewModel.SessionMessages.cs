@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Globalization;
 using Avalonia.Threading;
 using Forge.Abstractions;
@@ -25,12 +24,6 @@ namespace Forge.App.ViewModels;
 /// </summary>
 internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
 {
-    /// <summary>
-    /// How often a delivery re-checks a target tab that is busy without running a turn - its own queue, a handover, a sub-agent:
-    /// none of those raises the turn-end signal, so the wait there is a bounded re-check rather than a wake-up.
-    /// </summary>
-    private static readonly TimeSpan BusyRecheckInterval = TimeSpan.FromMilliseconds(250);
-
     /// <summary>
     /// The sessions the <c>@</c> picker of one root offers: the agent sessions the user opened under it, by their stored
     /// name (what the tree and the picker show). Filled from the store on demand and refreshed whenever one is created,
@@ -87,17 +80,18 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
 
     /// <summary>
     /// One delivered turn, run inside the session's own tab. Null means the tab is not open (Core then either drives a user
-    /// session itself or reports that the root cannot run), so the loop below looks again until the tab appears or the session
-    /// stops being busy.
-    /// <para>The wait is bounded by <see cref="SessionMessenger.IdleWaitLimit"/>, the same limit and the same reason Core's own
-    /// wait ends with (forge-core "授权通信"): this is the path a root's delivery takes, since the app holds the root's turn, so
-    /// a target that never goes idle must end as <see cref="SessionReplyStatus.Stopped"/> here too instead of waiting forever.
-    /// The clock only runs while there is no outcome, which is the whole loop - an outcome returns at once.</para>
+    /// session itself or reports that the root cannot run), so this returns null at once when there is no view and never
+    /// looks again.
+    /// <para>The wait never expires and never polls (forge-core "授权通信"): the queue ceiling refused at send time, so a busy
+    /// target is waited out however long it takes, woken by the tab's idle signal - the turn it runs, its own queue draining,
+    /// a compaction, the turn-start gate, a handover, a sub-agent finishing, the tab turning read-only or closing. Only the
+    /// delivery's stop token (the root's stop) ends it early. This is the path a root's delivery takes, since the app holds the
+    /// root's turn; whatever this returns - an outcome, or null for no view - the caller still writes the initiator's
+    /// receipt.</para>
     /// </summary>
     public async Task<SessionTurnOutcome?> RunSessionTurnAsync(SessionTurnRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var waited = Stopwatch.StartNew();
         while (!ct.IsCancellationRequested)
         {
             if (disposed || closing)
@@ -118,33 +112,16 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
                 return outcome;
             }
 
-            var remaining = SessionMessenger.IdleWaitLimit - waited.Elapsed;
-            if (remaining <= TimeSpan.Zero)
-            {
-                return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, SessionMessenger.BusyTooLongReason, 0);
-            }
-
-            // The tab is open but busy with the user's own turn: the delivery waits for it (a busy target queues). The tab says
-            // when that turn ends; only a busy state that raises no such signal (its own queue, a handover, a sub-agent) is
-            // re-checked on a timer.
+            // The tab is open but busy: the wait sits on the tab's idle signal until its turn ends, its queue drains, its
+            // handover finishes or its sub-agent does - whatever held it. No timer looks again, and no clock gives up: the
+            // only way out besides the signal is the root's stop.
             try
             {
-                if (step.TurnEnded is { IsCompleted: false } turnEnded)
-                {
-                    await turnEnded.WaitAsync(remaining, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Task.Delay(BusyRecheckInterval, ct).ConfigureAwait(false);
-                }
+                await step.Idle!.WaitAsync(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "cancelled", 0);
-            }
-            catch (TimeoutException)
-            {
-                return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, SessionMessenger.BusyTooLongReason, 0);
             }
         }
 
@@ -153,19 +130,25 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
 
     /// <summary>
     /// One look at the session on the UI thread: whether its tab exists, the turn's outcome when the tab was free, and - when it
-    /// was not - the task that completes when the turn it is running ends. Opening the tab never takes the user away from the
+    /// was not - the signal that completes when the tab's busy state changed. Opening the tab never takes the user away from the
     /// session they are in.
     /// </summary>
-    private async Task<(bool HasView, SessionTurnOutcome? Outcome, Task? TurnEnded)> TryRunDeliveredTurnAsync(SessionTurnRequest request)
+    private async Task<(bool HasView, SessionTurnOutcome? Outcome, Task? Idle)> TryRunDeliveredTurnAsync(SessionTurnRequest request)
     {
         var session = await FindOrOpenSessionForDeliveryAsync(request.SessionId).ConfigureAwait(true);
-        if (session is null || session.IsReadOnlyView)
+        // A closed view is no view: a disposed or read-only tab can never run this delivery, and waiting on it would be a
+        // wait with no wake-up left. Core decides what a missing view means (it drives the session itself or reports that
+        // the root cannot run).
+        if (session is null || session.IsAutomationClosed)
         {
             return (false, null, null);
         }
 
+        // From here to the signal grab below, nothing yields the UI thread (a busy tab is found in the dictionary and the
+        // busy look returns before its first await), and every busy source runs on this same thread: a transition between
+        // the look and the grab cannot slip past unobserved, which is what keeps the wake-up from getting lost.
         var outcome = await session.RunDeliveredTurnAsync(request.Message, request.FromName).ConfigureAwait(true);
-        return (true, outcome, outcome is null ? session.TurnEndedSignal : null);
+        return (true, outcome, outcome is null ? session.IdleSignal : null);
     }
 
     /// <summary>

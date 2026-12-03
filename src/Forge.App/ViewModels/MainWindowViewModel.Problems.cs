@@ -2,6 +2,7 @@ using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Editing;
 using Forge.App.Localization;
+using Forge.App.Workbench;
 using Forge.App.Logging;
 using Forge.Editor.Lsp;
 using ZLogger;
@@ -121,7 +122,7 @@ internal sealed partial class MainWindowViewModel
             var owner = FindReviewOwner(diagnostic.Workspace);
             if (FindFileTab(diagnostic.Path) is { } existing)
             {
-                Workbench.ActivateTab(existing);
+                WorkbenchLayout.ActivateTab(existing);
             }
             else
             {

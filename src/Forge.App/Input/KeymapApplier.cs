@@ -74,12 +74,6 @@ internal static class KeymapApplier
     /// <summary>The human-friendly gesture text for <paramref name="actionId"/>, following the language-agnostic gesture spelling.</summary>
     public static string DisplayGesture(string actionId) => KeymapGesture.Format(Gesture(actionId));
 
-    /// <summary>
-    /// The fully resolved gesture map (override or default for every catalog action), used by the settings page to detect
-    /// conflicts against what keys actually do. It is the snapshot the applier already holds, so this is a read, not a build.
-    /// </summary>
-    public static IReadOnlyDictionary<string, KeyGesture> ResolveAll() => resolved;
-
     /// <summary>The id of the action in <paramref name="actionId"/>'s key chain that already uses <paramref name="candidate"/>, or null.</summary>
     public static string? FindConflict(string actionId, KeyGesture candidate) =>
         KeymapGesture.FindConflict(actionId, candidate, resolved);

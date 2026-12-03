@@ -64,9 +64,10 @@ internal sealed class OverloadSession : IDisposable
                 ProviderFactory: _ => mechanicalWaits
                     ? new RetryingChatProvider(
                         endpoint,
+                        rateLimiter: null,
                         delayAsync: static (_, _) => ValueTask.CompletedTask,
                         jitter: static ceiling => ceiling)
-                    : new RetryingChatProvider(endpoint),
+                    : new RetryingChatProvider(endpoint, rateLimiter: null),
                 HostClient: null,
                 Store: store,
                 Catalog: store,

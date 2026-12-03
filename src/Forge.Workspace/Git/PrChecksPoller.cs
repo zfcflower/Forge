@@ -209,7 +209,7 @@ public sealed class PrChecksPoller
             return Forward(merge, "Could not read the merge readiness.");
         }
 
-        return PrResult<PrChecksObservation>.Ok(new PrChecksObservation(checks.Value, merge.Value, time.GetUtcNow()));
+        return PrResult.Ok<PrChecksObservation>(new PrChecksObservation(checks.Value, merge.Value, time.GetUtcNow()));
     }
 
     /// <summary>
@@ -357,7 +357,7 @@ public sealed class PrChecksPoller
     {
         var status = failed.Status;
         return status.Success
-            ? PrResult<PrChecksObservation>.Fail(GitRemoteFailureKind.Other, fallbackMessage + " The platform returned no value.")
-            : PrResult<PrChecksObservation>.Fail(status.Failure, status.Message, status.StandardError, failed.Reason);
+            ? PrResult.Fail<PrChecksObservation>(GitRemoteFailureKind.Other, fallbackMessage + " The platform returned no value.")
+            : PrResult.Fail<PrChecksObservation>(status.Failure, status.Message, status.StandardError, failed.Reason);
     }
 }

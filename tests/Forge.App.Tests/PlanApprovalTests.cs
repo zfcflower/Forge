@@ -25,7 +25,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         TempDirectories.Delete(dir);
     }
 
-    private TodoTool ToolFor(SqliteTodoStore store, bool required) => new(store, planApprovalRequired: () => required);
+    private static TodoTool ToolFor(SqliteTodoStore store, bool required) => new(store, planApprovalRequired: () => required);
 
     private async Task<ToolResult> CallAsync(TodoTool tool, string json, int depth = 0) =>
         await tool.InvokeAsync(new ToolCall("c", TodoTool.Name, json), new ToolContext(Session, dir, depth), CancellationToken.None);

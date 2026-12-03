@@ -326,7 +326,7 @@ internal sealed class ConnectedProvider
                         ? ProviderStrings.ProvidersStatusNeedsKeyText()
                         : ProviderStrings.ProvidersStatusNeedsKeyVariableText(Definition.EnvironmentVariable!)),
                 ProviderCredentialKind.ClaudeSubscription => credentials.HasClaudeLogin()
-                    ? ProviderStatus.Ready(credentials.ClaudeLoginSummary())
+                    ? ProviderStatus.Ready(ProviderCredentials.ClaudeLoginSummary())
                     : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusClaudeSignInText()),
                 ProviderCredentialKind.GitHubCopilot => credentials.HasCopilotLogin(Id)
                     ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusCopilotText())

@@ -544,7 +544,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
 
     public string SyncHeader => forkOfBranch is null ? string.Empty : ForkStrings.LifecycleMergeMenuSync(forkOfBranch);
 
-    public string AbortMergeHeader => ForkStrings.LifecycleMergeMenuAbort;
+    public static string AbortMergeHeader => ForkStrings.LifecycleMergeMenuAbort;
 
     /// <summary>
     /// The source branch of a fork workspace row (5.4 rule 6: the workspace's most recent session that records one,
@@ -1076,7 +1076,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             do
             {
                 refreshPending = false;
-                staleUsed = await RefreshOnceAsync(ct, reuseStaleGitReads).ConfigureAwait(true);
+                staleUsed = await RefreshOnceAsync(reuseStaleGitReads, ct).ConfigureAwait(true);
             }
             while (refreshPending);
         }
@@ -1294,7 +1294,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         await RefreshAsync(ct, reuseStaleGitReads: true).ConfigureAwait(true);
     }
 
-    private async Task<bool> RefreshOnceAsync(CancellationToken ct, bool reuseStaleGitReads)
+    private async Task<bool> RefreshOnceAsync(bool reuseStaleGitReads, CancellationToken ct)
     {
         try
         {
@@ -1307,8 +1307,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             var running = RunningSessionIds();
             var agents = SnapshotAgentTrees(sessions);
             // The root HEADs and the menus' workspace reads are independent: they run side by side, not one after the other.
-            var headsRead = ReadProjectHeadsAsync(all, ct, reuseStaleGitReads);
-            var gitRead = ReadMenuGitStateAsync(all, roots, ct, reuseStaleGitReads);
+            var headsRead = ReadProjectHeadsAsync(all, reuseStaleGitReads, ct);
+            var gitRead = ReadMenuGitStateAsync(all, roots, reuseStaleGitReads, ct);
             // The "new agent session" submenus read the prompt-template files: on the pool, with the other reads, so that
             // building a row's menu (below, on this thread) never touches the disk.
             var kindsRead = BackgroundRead.RunAsync(_ => Task.FromResult(ReadAgentKinds(roots)), ct);
@@ -1368,7 +1368,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// panel plans no project rows, so it reads nothing. <paramref name="reuseStale"/> serves a cached answer even when it
     /// is older than <see cref="GitStateLifetime"/> and reports it, so the caller can revalidate in the background.
     /// </summary>
-    private Task<ProjectHeadReads> ReadProjectHeadsAsync(IReadOnlyList<ProjectInfo> all, CancellationToken ct, bool reuseStale)
+    private Task<ProjectHeadReads> ReadProjectHeadsAsync(IReadOnlyList<ProjectInfo> all, bool reuseStale, CancellationToken ct)
     {
         if (scope == TreeScope.General)
         {
@@ -1386,10 +1386,10 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
         return roots.Count == 0
             ? Task.FromResult(new ProjectHeadReads(EmptyHeads, false))
-            : BackgroundRead.RunAsync(token => ReadHeadsAsync(roots, token, reuseStale), ct);
+            : BackgroundRead.RunAsync(token => ReadHeadsAsync(roots, reuseStale, token), ct);
     }
 
-    private async Task<ProjectHeadReads> ReadHeadsAsync(IReadOnlyList<string> roots, CancellationToken ct, bool reuseStale)
+    private async Task<ProjectHeadReads> ReadHeadsAsync(IReadOnlyList<string> roots, bool reuseStale, CancellationToken ct)
     {
         var now = Stopwatch.GetTimestamp();
         var heads = new ConcurrentDictionary<string, GitHead>(StringComparer.OrdinalIgnoreCase);

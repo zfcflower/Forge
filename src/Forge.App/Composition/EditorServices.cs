@@ -57,6 +57,7 @@ internal sealed class EditorServices : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            // A user grammar directory that cannot be read contributes no grammars; the editor still opens on the built-in ones.
         }
 
         // LoadAsync reads the user and workspace languages.json; a broken file lands in LoadErrors, not in an exception.

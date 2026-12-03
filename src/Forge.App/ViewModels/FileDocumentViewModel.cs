@@ -17,6 +17,8 @@ namespace Forge.App.ViewModels;
 /// and are never translated; only the tab title's leading mark and the placeholder before a file is loaded come from the
 /// string table, and both are read when the property is read.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The mirror is disposed at the exact moment the editor detaches (FileDocumentViewModel.Editing replaces or drops it), not at the view model's end of life; an IDisposable would duplicate that path and invite disposing a mirror a re-opened editor still uses.")]
 internal sealed partial class FileDocumentViewModel : NotifyingObject
 {
     private readonly GrammarRegistry? grammars;

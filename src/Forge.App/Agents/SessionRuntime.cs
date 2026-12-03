@@ -175,11 +175,10 @@ internal sealed record AgentRuntimeServices(
     public Func<(int Threshold, int Preview)>? ArtifactLimits { get; set; }
 
     /// <summary>
-    /// The pull request tools (<c>pr_*</c>, <c>pr_screenshots</c>, <c>review_comments</c>, <c>review_comment_resolve</c>),
+    /// The pull request tools (<c>pr_*</c>, <c>review_comments</c>, <c>review_comment_resolve</c>),
     /// registered after the git tools. Stateless across sessions like <see cref="Git"/>; empty without the composition root. The
     /// read-only ones pass through the policy's read-only rule, and the write ones name no path either, so the workspace
-    /// boundary counts them as inside and they need no card. <c>pr_screenshots</c> – which runs a command from the repository and
-    /// then pushes and edits the description – declares <see cref="ToolSideEffect.Execute"/>.
+    /// boundary counts them as inside and they need no card.
     /// </summary>
     public IReadOnlyList<ITool> PullRequestTools { get; set; } = [];
 
@@ -702,13 +701,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// turn may not - its session carries the automation's own name and was not created by a person typing a request.</param>
     /// <param name="turnSequence">The number this turn already owns - the one its checkpoint and metrics row are keyed by.
     /// Null when the caller allocated none, and the loop then takes the store's own next number.</param>
+    /// <param name="turnNote">
+    /// One instruction for this turn only - the mention directive of a message that pointed at another session. It rides the
+    /// turn's requests as a system note and is never stored; the loop clears it when the turn ends.
+    /// </param>
     public async Task RunTurnAsync(
         string userText,
         IReadOnlyList<ContentBlock> attachments,
         Action<AgentEvent> sink,
         CancellationToken ct,
         bool deriveTitle = true,
-        long? turnSequence = null)
+        long? turnSequence = null,
+        string? turnNote = null)
     {
         ArgumentNullException.ThrowIfNull(userText);
         ArgumentNullException.ThrowIfNull(attachments);
@@ -772,6 +776,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // Set fresh on every turn, null included: an instance lives across turns, and a turn the caller did not number must
         // not inherit the previous turn's number (it would settle on that turn's ledger row).
         agent.TurnSequence = turnSequence;
+        agent.TurnNote = turnNote;
         lock (gate)
         {
             activeRoot = agent;
@@ -886,7 +891,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         IReadOnlyList<ContentBlock> attachments,
         string? sessionTitle,
         Action<AgentEvent> sink,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? turnNote = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(attachments);
@@ -922,7 +928,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             try
             {
                 var message = UserMessage(text, attachments);
-                return await Task.Run(() => agentHost.StartUserChildAsync(definition, message, sessionTitle, forward, ct), CancellationToken.None)
+                return await Task.Run(() => agentHost.StartUserChildAsync(definition, message, sessionTitle, forward, ct, turnNote), CancellationToken.None)
                     .ConfigureAwait(false);
             }
             finally
@@ -949,12 +955,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         string text,
         IReadOnlyList<ContentBlock> attachments,
         Action<AgentEvent> sink,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? turnNote = null)
     {
         ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(sink);
         var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
         var message = UserMessage(text, attachments);
+        child.TurnNote = turnNote;
 
         // A later turn of a session this runtime already holds: the id is known before the run starts.
         var run = new UserChildRun { SessionId = child.SessionId };
@@ -3099,8 +3107,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// confirmation. Every other call goes through <see cref="DefaultApprovalPolicy"/>, which allows a read-only call and any
     /// write or execution that stays inside the workspace.
     /// <para>The git, PR and web tools are deliberately absent: they name no path, so they are inside the workspace by the
-    /// policy's reading and need no card. <c>pr_screenshots</c> declares <see cref="ToolSideEffect.Execute"/> because it runs a
-    /// command the repository declares, and that command's paths are judged like any other execution.</para>
+    /// policy's reading and need no card.</para>
     /// </summary>
     private static readonly Dictionary<string, ApprovalMode> SessionRules = CreateRules();
 

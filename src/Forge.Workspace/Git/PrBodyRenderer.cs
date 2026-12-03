@@ -7,7 +7,7 @@ namespace Forge.Workspace;
 /// <summary>
 /// Pure functions over the pull request body. <see cref="Render"/> turns the session's plan summary plus its groups and steps
 /// into the body text; <see cref="TryGetSection"/> and <see cref="ReplaceSection"/> read and rewrite one <c>## Heading</c>
-/// section, which is how the Testing gate looks at a body and how <c>pr_edit</c> (and the screenshot step) change one part
+/// section, which is how the Testing gate looks at a body and how <c>pr_edit</c> changes one part
 /// without touching the rest. Level-2 headings only match at column 0 and never inside a fenced code block; a section
 /// ends at the next level-1 or level-2 heading, so <c>###</c> sub-headings stay inside it.
 /// </summary>

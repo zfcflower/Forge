@@ -326,7 +326,7 @@ public sealed class PrerequisiteProbeTests : IDisposable
         Assert.Equal(0, report.ProblemCount);
     }
 
-    private EnvironmentReport Probe(
+    private static EnvironmentReport Probe(
         IReadOnlyList<string>? runtimeRoots = null,
         string pathValue = "",
         IReadOnlyList<string>? gitDirectories = null,

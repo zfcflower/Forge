@@ -13,6 +13,12 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class AppearanceFontChainTests
 {
+
+    private static readonly string[] ChainNames = ["Segoe UI", "Microsoft YaHei"];
+    private static readonly int[] ChainTagOrders = [1, 2];
+    private static readonly string[] RemainingNames = ["Microsoft YaHei"];
+    private static readonly string[] InstalledChainNames = ["PingFang SC", "Segoe UI"];
+
     [Fact]
     public void Picking_families_appends_them_in_order_and_dropping_one_keeps_the_rest()
     {
@@ -23,13 +29,13 @@ public sealed class AppearanceFontChainTests
         group.Add("Microsoft YaHei");
 
         Assert.Equal("Segoe UI, Microsoft YaHei", preferences.UiFontFamily);
-        Assert.Equal(new[] { "Segoe UI", "Microsoft YaHei" }, group.Tags.Select(tag => tag.Name).ToArray());
-        Assert.Equal(new[] { 1, 2 }, group.Tags.Select(tag => tag.Order).ToArray());
+        Assert.Equal(ChainNames, group.Tags.Select(tag => tag.Name).ToArray());
+        Assert.Equal(ChainTagOrders, group.Tags.Select(tag => tag.Order).ToArray());
 
         group.Remove(group.Tags[0]);
 
         Assert.Equal("Microsoft YaHei", preferences.UiFontFamily);
-        Assert.Equal(new[] { "Microsoft YaHei" }, group.Tags.Select(tag => tag.Name).ToArray());
+        Assert.Equal(RemainingNames, group.Tags.Select(tag => tag.Name).ToArray());
         Assert.Equal(1, group.Tags[0].Order);
     }
 
@@ -89,7 +95,7 @@ public sealed class AppearanceFontChainTests
 
         group.SetFamilies(["Consolas", "Segoe UI"]);
 
-        Assert.Equal(new[] { "PingFang SC", "Segoe UI" }, group.Tags.Select(tag => tag.Name).ToArray());
+        Assert.Equal(InstalledChainNames, group.Tags.Select(tag => tag.Name).ToArray());
         Assert.False(group.Tags[0].Installed);
         Assert.True(group.Tags[1].Installed);
 

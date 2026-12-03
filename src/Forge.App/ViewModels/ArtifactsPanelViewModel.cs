@@ -437,6 +437,7 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // A sibling directory that cannot be listed simply contributes no roots.
         }
 
         return roots;

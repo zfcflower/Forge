@@ -66,6 +66,7 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("second version", File.ReadAllText(Path.Combine(workspace, "new.txt")));
     }
 
+    // forge-io/R6
     [Fact]
     public async Task Write_refuses_an_existing_file_not_read_by_this_agent_without_changing_it()
     {
@@ -93,6 +94,7 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("after", File.ReadAllText(path));
     }
 
+    // forge-io/R6
     [Fact]
     public async Task Write_refuses_a_file_changed_after_read_and_preserves_the_external_content()
     {

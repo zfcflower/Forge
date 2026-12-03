@@ -13,6 +13,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ToolSurfaceOrderTests
 {
+    // forge-core/R4
     [Fact]
     public void The_shell_tool_is_declared_after_the_file_and_directory_tools()
     {
@@ -25,6 +26,7 @@ public sealed class ToolSurfaceOrderTests
             surface.Tools.Definitions.Select(definition => definition.Name));
     }
 
+    // forge-core/R4
     [Fact]
     public void The_conditional_and_external_segments_are_sorted_by_name()
     {

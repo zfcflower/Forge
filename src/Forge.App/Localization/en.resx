@@ -330,32 +330,17 @@
   <data name="automations.builtin.quotaResume" feature="automation" xml:space="preserve">
     <value>Resume after quota reset</value>
   </data>
-  <data name="automations.builtin.quotaResume.description" feature="automation" xml:space="preserve">
-    <value>When a model's quota runs out, the session is continued automatically once the quota resets.</value>
-  </data>
   <data name="automations.builtin.ciChain" feature="automation" xml:space="preserve">
     <value>CI failure analysis and fix</value>
-  </data>
-  <data name="automations.builtin.ciChain.description" feature="automation" xml:space="preserve">
-    <value>When a branch session's PR checks fail, Scout analyses the logs read-only and the main agent fixes them and pushes to the PR branch (never the base branch).</value>
   </data>
   <data name="automations.builtin.sessionWatch" feature="automation" xml:space="preserve">
     <value>Long task watch</value>
   </data>
-  <data name="automations.builtin.sessionWatch.description" feature="automation" xml:space="preserve">
-    <value>Notifies you when a long turn stalls, an approval waits too long, or a turn finishes while the window is in the background.</value>
-  </data>
   <data name="automations.builtin.modelCatalog" feature="automation" xml:space="preserve">
     <value>Model catalog update</value>
   </data>
-  <data name="automations.builtin.modelCatalog.description" feature="automation" xml:space="preserve">
-    <value>Daily at 05:00: fetches the latest model catalog from models.dev (windows, prices, input kinds, reasoning steps) and refreshes every connected provider's model list; on startup it catches up in the background when today's catalog is missing.</value>
-  </data>
   <data name="automations.builtin.housekeeping" feature="automation" xml:space="preserve">
     <value>Housekeeping</value>
-  </data>
-  <data name="automations.builtin.housekeeping.description" feature="automation" xml:space="preserve">
-    <value>Daily at 04:00: prunes stale worktree records, empty scratch folders and old run records, and archives automation-created sessions older than 7 days.</value>
   </data>
   <data name="automations.run.failedTitle" feature="automation" xml:space="preserve">
     <value>Automation failed</value>
@@ -1115,9 +1100,6 @@
   </data>
   <data name="checks.button.refresh" feature="checks" xml:space="preserve">
     <value>Refresh</value>
-  </data>
-  <data name="checks.button.close" feature="checks" xml:space="preserve">
-    <value>Close</value>
   </data>
   <data name="checks.button.markReady" feature="checks" xml:space="preserve">
     <value>Mark ready</value>
@@ -2973,9 +2955,6 @@ Try again once it is idle.</value>
   </data>
   <data name="files.tooLarge" feature="inspector" xml:space="preserve">
     <value>File too large to display: {0} bytes</value>
-  </data>
-  <data name="files.truncated" feature="inspector" xml:space="preserve">
-    <value>Only the first {0} lines are shown.</value>
   </data>
   <data name="files.watchUnavailable" feature="inspector" xml:space="preserve">
     <value>File watching unavailable: {0}</value>
@@ -5114,9 +5093,6 @@ Try again once it is idle.</value>
   <data name="prComments.button.refresh" feature="prComments" xml:space="preserve">
     <value>Refresh</value>
   </data>
-  <data name="prComments.button.close" feature="prComments" xml:space="preserve">
-    <value>Close</value>
-  </data>
   <data name="prComments.button.openPullRequest" feature="prComments" xml:space="preserve">
     <value>Open in browser</value>
   </data>
@@ -5820,7 +5796,7 @@ Try again once it is idle.</value>
     <value>Custom providers</value>
   </data>
   <data name="providers.section.customHint" feature="provider" xml:space="preserve">
-    <value>Any provider or server that speaks the OpenAI protocol</value>
+    <value>Any provider or server that speaks the OpenAI, Anthropic or OpenAI Responses protocol</value>
   </data>
   <data name="providers.section.builtIn" feature="provider" xml:space="preserve">
     <value>Built-in providers</value>
@@ -6037,6 +6013,23 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.editor.name" feature="provider" xml:space="preserve">
     <value>Name</value>
+  </data>
+  <data name="providers.editor.protocol" feature="provider" xml:space="preserve">
+    <value>Protocol</value>
+    <comment>Label of the wire-protocol picker; only a custom provider offers it.</comment>
+  </data>
+  <data name="providers.editor.protocolHint" feature="provider" xml:space="preserve">
+    <value>The protocol this server speaks. Anthropic lists models at the base URL plus /v1/models and takes images and PDFs; OpenAI Responses posts to the base URL plus /responses. Changing it re-tests the connection.</value>
+  </data>
+  <data name="providers.protocol.openaiCompatible" feature="provider" xml:space="preserve">
+    <value>OpenAI-compatible</value>
+    <comment>Name of the Chat Completions protocol in the custom provider's protocol picker.</comment>
+  </data>
+  <data name="providers.protocol.anthropic" feature="provider" xml:space="preserve">
+    <value>Anthropic</value>
+  </data>
+  <data name="providers.protocol.openaiResponses" feature="provider" xml:space="preserve">
+    <value>OpenAI Responses</value>
   </data>
   <data name="providers.editor.baseUrl" feature="provider" xml:space="preserve">
     <value>Base URL</value>
@@ -7100,9 +7093,6 @@ Try again once it is idle.</value>
   <data name="turn.toolResult" feature="session" xml:space="preserve">
     <value>Result</value>
   </data>
-  <data name="turn.toolScript" feature="session" xml:space="preserve">
-    <value>Script</value>
-  </data>
   <data name="turn.scriptCalls" feature="session" xml:space="preserve">
     <value>Tool calls</value>
   </data>
@@ -7259,17 +7249,14 @@ Try again once it is idle.</value>
   <data name="turn.followUpNotice" feature="session" xml:space="preserve">
     <value>Follow-up: {0}</value>
   </data>
-  <data name="turn.stopReason.endTurn" feature="session" xml:space="preserve">
-    <value>Finished normally</value>
+  <data name="session.mentions.delivered" feature="session" xml:space="preserve">
+    <value>→ Delivered to "{0}" #{1}</value>
   </data>
-  <data name="turn.stopReason.toolUse" feature="session" xml:space="preserve">
-    <value>Requested tools</value>
+  <data name="session.mentions.notDelivered" feature="session" xml:space="preserve">
+    <value>Not delivered: nothing was sent to "{0}" in this turn (the mention authorized it — ask the agent to retry).</value>
   </data>
-  <data name="turn.stopReason.maxTokens" feature="session" xml:space="preserve">
-    <value>Hit the length limit</value>
-  </data>
-  <data name="turn.stopReason.unknown" feature="session" xml:space="preserve">
-    <value>Other reason</value>
+  <data name="session.mentions.row" feature="session" xml:space="preserve">
+    <value>Delivered to "{0}" #{1} · {2}</value>
   </data>
   <data name="turn.user.round" feature="session" xml:space="preserve">
     <value>Turn {0}</value>

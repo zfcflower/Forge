@@ -248,7 +248,11 @@ public static class ProviderPresets
             CacheWiring: ProviderCacheWiring.XAi),
     ];
 
-    /// <summary>The free-form entry: any server that speaks the OpenAI protocol, at a URL the user supplies.</summary>
+    /// <summary>
+    /// The free-form entry: any server that speaks one of the three protocols, at a URL the user supplies. Its own protocol is
+    /// only the starting point — a custom entry picks the wire protocol in the editor, so this preset being OpenAI-compatible
+    /// says nothing about the entry created from it.
+    /// </summary>
     public static ProviderPreset Custom { get; } = new(
         CustomId,
         "OpenAI-compatible",

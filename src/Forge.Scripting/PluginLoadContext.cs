@@ -167,7 +167,7 @@ public sealed class PluginLoadContext : AssemblyLoadContext
 
     /// <summary>Instantiates a plugin entry type, rejecting anything that is not a concrete
     /// <see cref="IPlugin"/> with a public parameterless constructor.</summary>
-    public IPlugin CreatePlugin(Type entryType)
+    public static IPlugin CreatePlugin(Type entryType)
     {
         ArgumentNullException.ThrowIfNull(entryType);
         if (!typeof(IPlugin).IsAssignableFrom(entryType))
@@ -227,7 +227,9 @@ public sealed class PluginLoadContext : AssemblyLoadContext
         ct.ThrowIfCancellationRequested();
         var weak = new WeakReference(this);
         BeginUnload();
-        var task = WaitForCollectionAsync(weak, timeout ?? DefaultUnloadTimeout);
+        // None is explicit: the collection wait is shared by every caller of UnloadAsync (the same task is handed
+        // out on repeat calls), so one caller's token must not decide when the shared wait ends; the timeout bounds it.
+        var task = WaitForCollectionAsync(weak, timeout ?? DefaultUnloadTimeout, CancellationToken.None);
         return Interlocked.CompareExchange(ref unloadTask, task, null) ?? task;
     }
 

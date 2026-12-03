@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Forge.Abstractions;
+
+using Forge.Abstractions.Logging;
 
 namespace Forge.Core.Providers;
 
@@ -402,8 +403,9 @@ public sealed class ClaudeSubscriptionCredentials
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            Trace.TraceWarning(
-                $"Claude subscription: the refreshed token was not written back to '{_credentialsPath}' ({ex.GetType().Name}).");
+            ForgeLog.Warn(
+                "credentials",
+                $"the refreshed token was not written back to '{_credentialsPath}' ({ex.GetType().Name}).");
         }
     }
 

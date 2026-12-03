@@ -97,6 +97,7 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Contains($"note: '{what}' is the {owner} tool's job; prefer {owner} next time", result.Content, StringComparison.Ordinal);
     }
 
+    // forge-io/R12
     [Theory]
     [InlineData("cat src/a.cs")]
     [InlineData("echo \"$(cat secret.txt)\"")]
@@ -117,6 +118,7 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Single(runner.Requests);
     }
 
+    // forge-io/R12
     [Theory]
     [InlineData("sed -i s/a/b/ file.txt")]
     [InlineData("echo hi | tee out.txt")]
@@ -431,6 +433,7 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Equal(outside, Assert.Single(runner.Requests).WorkingDirectory);
     }
 
+    // forge-io/R11
     [Fact]
     public async Task Concurrent_builds_in_one_workspace_run_one_at_a_time()
     {

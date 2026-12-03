@@ -237,7 +237,7 @@ internal sealed class PromptsSettingsViewModel : NotifyingObject, IDisposable, I
     internal bool Exists(PromptTemplateRef reference) =>
         entries.Any(entry => entry.Ref == reference);
 
-    internal Task<T> RunAsync<T>(Func<T> work) => Task.Run(work);
+    internal static Task<T> RunAsync<T>(Func<T> work) => Task.Run(work);
 
     public void Dispose()
     {

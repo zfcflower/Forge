@@ -244,7 +244,7 @@ internal sealed class PrCreateTool(
         report.Append(branch).Append(" -> ").Append(baseName).Append(draft ? " (draft)" : " (ready for review)").Append('\n');
         report.Append("Push: ").Append(publish.Message).Append('\n');
         report.Append("Body: ").Append(bodySource).Append('\n');
-        report.Append("Next: read pr_workflow phase 'checks' to watch CI and the merge readiness; phase 'screenshots' if the change is visible; ")
+        report.Append("Next: read pr_workflow phase 'checks' to watch CI and the merge readiness; ")
             .Append("pr_edit adjusts the description.");
         return new ToolResult(report.ToString());
     }

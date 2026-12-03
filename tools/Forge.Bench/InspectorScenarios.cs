@@ -122,7 +122,7 @@ internal static class InspectorScenarios
     private static readonly string[] ToolNames =
     [
         "read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash",
-        "git_log", "git_status", "git_diff", "git_commit", "git_push", "pr_create", "pr_status", "pr_screenshots",
+        "git_log", "git_status", "git_diff", "git_commit", "git_push", "pr_create", "pr_status",
         "web_search", "web_fetch", "spec_search", "spec_get", "spec_validate", "skill", "todo", "ask_user", "set_title",
         "read_artifact", "read_history", "read_context", "run_code",
         "spawn_agent", "subagent_steer", "subagent_follow_up", "subagent_stop", "message_session",

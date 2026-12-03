@@ -555,7 +555,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public string AgentsEmpty => ResourceInspectorStrings.ResourcesAgentsEmpty;
 
-    public string AgentsOpenTooltip => ResourceInspectorStrings.ResourcesAgentsOpenTooltip;
+    public static string AgentsOpenTooltip => ResourceInspectorStrings.ResourcesAgentsOpenTooltip;
 
     public string McpTitle => ResourceInspectorStrings.ResourcesMcpTitle;
 

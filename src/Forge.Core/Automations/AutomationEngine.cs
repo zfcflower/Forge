@@ -1,5 +1,6 @@
 using System.Globalization;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 
 namespace Forge.Core.Automations;
 
@@ -392,8 +393,11 @@ public sealed class AutomationEngine : IAutomationEngine, IAsyncDisposable
         {
             await _runs.SetStateAsync(AliveAtKey, now.ToString("O", CultureInfo.InvariantCulture), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            // Stopping clears the heartbeat; a store that cannot take the clear leaves a stale "alive" mark, which is
+            // worse than a log line, not better.
+            ForgeLog.Report("automation.heartbeat", exception);
         }
 
         _stop.Dispose();
@@ -484,7 +488,9 @@ public sealed class AutomationEngine : IAutomationEngine, IAsyncDisposable
 
             var active = new ActiveRun(run, def, runner, isResumed: false);
             lock (_gate) _active[runId] = active;
-            Track(Task.Run(() => ExecuteAsync(active)));
+            // The run is durable from the insert on: the triggering call's token must not stop a background run that the
+            // store already records as Running, so None is explicit instead of forwarding ct.
+            Track(Task.Run(() => ExecuteAsync(active), CancellationToken.None));
             RaiseChanged();
             return new AutomationStartResult(AutomationStartStatus.Started, run);
         }
@@ -607,8 +613,11 @@ public sealed class AutomationEngine : IAutomationEngine, IAsyncDisposable
         {
             await _runs.SetStateAsync(AliveAtKey, at.ToString("O", CultureInfo.InvariantCulture), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            // The heartbeat is bookkeeping for "this automation is alive"; a store that cannot take it must not stop the
+            // run, but the gap is reported rather than assumed away.
+            ForgeLog.Report("automation.heartbeat", exception);
         }
     }
 

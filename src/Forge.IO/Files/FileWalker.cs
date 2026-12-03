@@ -157,6 +157,7 @@ public static class FileWalker
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            // One unreadable directory is skipped, not fatal; the walk's result simply omits what it could not read.
         }
     }
 

@@ -46,7 +46,7 @@ internal sealed class WorktreeService
     public Task<WorktreeSession> CreateAsync(string repositoryRoot, string title, string? branchName, CancellationToken ct) =>
         string.IsNullOrWhiteSpace(branchName)
             ? worktrees.CreateAsync(repositoryRoot, title, ct)
-            : worktrees.CreateAsync(repositoryRoot, title, branchName, ct);
+            : worktrees.CreateAsync(repositoryRoot, title, branchName, ct: ct);
 
     /// <summary>
     /// Creates a worktree on the caller's branch name with the branch starting at <paramref name="startPoint"/> (a local
@@ -59,7 +59,7 @@ internal sealed class WorktreeService
         string? branchName,
         string startPoint,
         CancellationToken ct) =>
-        worktrees.CreateAsync(repositoryRoot, title, branchName, startPoint, ct);
+        worktrees.CreateAsync(repositoryRoot, title, branchName, startPoint, ct: ct);
 
     /// <summary>
     /// As above, as a cone-mode sparse checkout of <paramref name="sparse"/>'s top-level directories when it is not null
@@ -73,7 +73,7 @@ internal sealed class WorktreeService
         string startPoint,
         SparseCheckout? sparse,
         CancellationToken ct) =>
-        worktrees.CreateAsync(repositoryRoot, title, branchName, startPoint, ct, sparse);
+        worktrees.CreateAsync(repositoryRoot, title, branchName, startPoint, sparse, ct);
 
     /// <summary>
     /// Best-effort cleanup of a worktree this app created a moment ago for a session whose row could not be written: the

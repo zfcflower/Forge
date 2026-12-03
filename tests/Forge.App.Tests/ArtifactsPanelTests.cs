@@ -28,7 +28,7 @@ public sealed class ArtifactsPanelTests : IDisposable
     private static string Context(string worktree) =>
         Path.Combine(worktree, ".forge", "context");
 
-    private void Write(string worktree, string relative)
+    private static void Write(string worktree, string relative)
     {
         var path = Path.Combine(Context(worktree), relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

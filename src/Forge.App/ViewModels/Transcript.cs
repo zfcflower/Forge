@@ -102,6 +102,20 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
     public DateTimeOffset At { get; }
 
     /// <summary>
+    /// "→ 已投递给「X」#7" once this message delivered to a session it pointed at: the dispatch number is the one the receipt
+    /// opens with, so the two are matched at a glance. Null until then, and for a message that pointed at nothing.
+    /// </summary>
+    public string? DeliveryMark => deliveryMark;
+
+    public bool HasDeliveryMark => deliveryMark is { Length: > 0 };
+
+    private string? deliveryMark;
+
+    /// <summary>Records the delivery this row made; the initiator's own mark, never the target's.</summary>
+    internal void SetDeliveryMark(string mark) =>
+        SetAndNotify(ref deliveryMark, mark, nameof(HasDeliveryMark), nameof(DeliveryMark));
+
+    /// <summary>
     /// The round this message starts, peeked from the transcript's counter when the message arrived. The card the next
     /// <c>BeginTurn</c> opens carries the same number, so the subtitle names the round the reply below belongs to.
     /// Null for a transcript that never numbers rounds (sub-agent transcripts have no user turns). A replay moves the whole
@@ -1479,7 +1493,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// </summary>
     public Func<TokenUsage, string?, string?, string?>? ResolveCost { get; set; }
 
-    public void AddUserMessage(string text, DateTimeOffset at, IReadOnlyList<ContentBlock>? attachments = null)
+    public UserMessageViewModel AddUserMessage(string text, DateTimeOffset at, IReadOnlyList<ContentBlock>? attachments = null)
     {
         // Only main-session transcripts number rounds: a sub-agent transcript has no user-turn concept and its user
         // messages (a replayed stored task) stay exactly as before. The round number is peeked, not issued: the card
@@ -1525,6 +1539,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         pendingRound = host;
 
         OnPropertyChanged(nameof(IsEmpty));
+        return message;
     }
 
     /// <summary>
@@ -1757,7 +1772,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     }
 
     /// <summary>The index just past the card's header and block rows inside its own round, or -1 when it has no round.</summary>
-    private int EndOfBlocks(TurnCardViewModel card)
+    private static int EndOfBlocks(TurnCardViewModel card)
     {
         if (card.Host?.RowList is not { } rows)
         {
@@ -1905,6 +1920,7 @@ internal sealed class TranscriptViewModel : ObservableObject
 
     public void Clear()
     {
+        ReleaseImages();
         items.Clear();
         rounds.Clear();
         current = null;
@@ -1913,5 +1929,65 @@ internal sealed class TranscriptViewModel : ObservableObject
         pendingRound = null;
         pendingUserMessage = null;
         OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    /// <summary>
+    /// Frees the pictures the rows decoded. A transcript that is cleared, or whose session is closing, owns those bitmaps and
+    /// nothing else disposes them: left to the garbage collector, the pixels of a closed session stay resident until Skia's
+    /// finalizer runs. The rows stay where they are (a bound view sees an empty slot instead of a rebuilt list) and the images
+    /// still in the composer are not touched — they are not transcript rows.
+    /// </summary>
+    internal void ReleaseImages()
+    {
+        foreach (var host in rounds)
+        {
+            foreach (var row in host.Rows)
+            {
+                ReleaseImages(row);
+            }
+
+            // A collapsed round's block rows are gone from the list, but its card still holds every block it ever had — and the
+            // card itself is never a row (only its blocks are). Without this, a sub-agent transcript, which collapses each turn
+            // when the next begins, would keep every tool image of every finished turn decoded.
+            if (host.Card is { } card)
+            {
+                ReleaseImages(card);
+            }
+        }
+    }
+
+    private static void ReleaseImages(object row)
+    {
+        switch (row)
+        {
+            case UserMessageViewModel message:
+                foreach (var image in message.Images)
+                {
+                    image.Release();
+                }
+
+                break;
+            case ToolRowViewModel tool:
+                foreach (var image in tool.Images)
+                {
+                    image.Release();
+                }
+
+                break;
+            case TurnToolGroupViewModel group:
+                foreach (var tool in group.Tools)
+                {
+                    ReleaseImages(tool);
+                }
+
+                break;
+            case TurnCardViewModel card:
+                foreach (var block in card.Blocks)
+                {
+                    ReleaseImages(block);
+                }
+
+                break;
+        }
     }
 }

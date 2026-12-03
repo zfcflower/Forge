@@ -1,6 +1,7 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+
+using Forge.Abstractions.Logging;
 
 namespace Forge.Core.Providers;
 
@@ -68,8 +69,8 @@ public static class ModelCatalogFetcher
         string? etag,
         DateTimeOffset now,
         TimeSpan? timeout = null,
-        CancellationToken ct = default,
-        long maxBytes = ModelCatalogParser.MaxBytes)
+        long maxBytes = ModelCatalogParser.MaxBytes,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(http);
 
@@ -149,7 +150,7 @@ public static class ModelCatalogFetcher
             var validator = response.Headers.ETag?.ToString();
             if (!ModelCatalogParser.TryParse(payload.AsSequence(), trimmed, now, validator, out var snapshot, out var error) || snapshot is null)
             {
-                Trace.WriteLine("[model-catalog] parse failed: " + error);
+                ForgeLog.Warn("model-catalog", "parse failed: " + error);
                 return ModelCatalogFetchResult.Failed(error ?? "The catalog response could not be read.");
             }
 

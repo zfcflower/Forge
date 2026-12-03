@@ -86,10 +86,6 @@ internal sealed class HousekeepingRunner(
         return DeleteUnusedFolders(candidates, fresh, time.GetUtcNow());
     }
 
-    /// <summary>Deletes <c>scratch/*</c> folders that are empty, older than <see cref="ScratchMinAge"/>, and that no stored session (of any status) points at.</summary>
-    internal static int RemoveEmptyScratchFolders(string generalRoot, IReadOnlyList<SessionInfo> sessions, DateTimeOffset now) =>
-        DeleteUnusedFolders(FindEmptyScratchFolders(generalRoot, sessions, now), sessions, now);
-
     private static HashSet<string> UsedPaths(IReadOnlyList<SessionInfo> sessions)
     {
         var used = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);

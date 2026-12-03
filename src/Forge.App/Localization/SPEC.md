@@ -10,6 +10,14 @@ parent: forge-app
 所有用户可见文案来自构建期生成的稠密表:一个语言一个 resx,编译成 `string[]`,运行期按整数 id 取。**新增一种语言 =
 新建一个语言文件**,不改 C#。
 
+## Rules
+
+- **R1** 用户可见文案只来自字符串表:`src/Forge.App` 的 C# 字面量与 XAML 文本不含 CJK。
+- **R2** 中性语言 `en.resx` 是 key 全集的唯一事实源,其文案不含 CJK。
+- **R3** 每个 key 都被显示它的代码或 XAML 绑定点名。
+- **R4** key 只经生成的常量或访问器交给表,调用点不写字符串字面量。
+- **R5** 表在构建期生成、运行期不注册;resx 不编进 `EmbeddedResource`,产物不含 `.resources`。
+
 ## 数据文件与目录
 
 ```
@@ -137,6 +145,8 @@ FLOC006 的边界:成对但非数字的花括号组(`{session}`、`{}`)按字面
 
 headless 测试进程在模块初始化时 `Loc.Instance.Apply("zh-Hans")`,断言才不随机器语言变化(`TestUiLanguage`);它只改
 `Loc`,不写偏好。测试里取文案一律走生成的访问器,不要写字面量 key——字面量 key 已由契约测试拦。
+
+每个 key 都必须被代码或 XAML 点到:`en.resx` 的键要么以点分字面量出现在 XAML 的数据通道/代码里,要么由生成的成员(`Keys.<Name>`、访问器或其 `<Name>Text` 重载;复数组按 base key 计)命名;两者都不命中的键就是死字符串,连同一份翻译一起删除。守卫:`SpecContractTests.Every_string_table_key_is_named_by_the_code_that_shows_it`。
 
 ## 为何不用 ResX 的 ResourceManager
 

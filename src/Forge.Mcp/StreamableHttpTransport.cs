@@ -158,15 +158,15 @@ public sealed class StreamableHttpTransport : IMcpTransport
         }
 
         var generationAtSend = Volatile.Read(ref generation);
-        await SendOnceAsync(payload, ct, requestId, generationAtSend, allowOAuthRetry: true).ConfigureAwait(false);
+        await SendOnceAsync(payload, requestId, generationAtSend, allowOAuthRetry: true, ct).ConfigureAwait(false);
     }
 
     private async ValueTask SendOnceAsync(
         ReadOnlyMemory<byte> payload,
-        CancellationToken ct,
         long? requestId,
         int generationAtSend,
-        bool allowOAuthRetry)
+        bool allowOAuthRetry,
+        CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
@@ -222,7 +222,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
                 {
                     bearerToken = token;
                     response.Dispose();
-                    await SendOnceAsync(payload, ct, requestId, generationAtSend, allowOAuthRetry: false).ConfigureAwait(false);
+                    await SendOnceAsync(payload, requestId, generationAtSend, allowOAuthRetry: false, ct).ConfigureAwait(false);
                     return;
                 }
             }
@@ -308,7 +308,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
         }
 
         var generationAtStart = Volatile.Read(ref generation);
-        streamTask = Task.Run(() => RunServerStreamAsync(cts.Token, generationAtStart), CancellationToken.None);
+        streamTask = Task.Run(() => RunServerStreamAsync(generationAtStart, cts.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
 
@@ -401,6 +401,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
+            // The SSE read ends when the stream is disposed or the session cancelled; the close is raised from the path that caused it.
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
@@ -418,7 +419,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
         }
     }
 
-    private async Task RunServerStreamAsync(CancellationToken ct, int generationAtStart)
+    private async Task RunServerStreamAsync(int generationAtStart, CancellationToken ct)
     {
         var failures = 0;
         while (!ct.IsCancellationRequested && Volatile.Read(ref closed) == 0)
@@ -597,6 +598,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or ObjectDisposedException)
         {
+            // The session DELETE is a courtesy call: a server that rejects it has already ended the session on its own side.
         }
     }
 
@@ -621,6 +623,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
         }
         catch (Exception)
         {
+            // Draining the readers after shutdown: what a reader reports is what the timeout above already means.
         }
     }
 

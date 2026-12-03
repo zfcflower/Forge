@@ -234,6 +234,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException)
         {
+            // The peer connection is failing; its close is the failure channel back to the main program.
         }
 
         if (Interlocked.Exchange(ref stopRequested, 0) != 0)
@@ -363,7 +364,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         var captured = Find(request.PluginId) ??
             throw new HostOperationException("unknown_plugin", $"No plugin '{request.PluginId}' was discovered.");
         var state = StateOf(captured.Id);
-        await EnterCallAsync(captured, state, context, nested, budget, ct, "the tool call").ConfigureAwait(false);
+        await EnterCallAsync(captured, state, context, nested, budget, "the tool call", ct).ConfigureAwait(false);
         WorkerSlot? slot = null;
         WorkflowCall? workflow = null;
         PluginState.Lease lease;
@@ -447,10 +448,10 @@ public sealed partial class ExtensionHost : IAsyncDisposable
                 request.PluginId,
                 context,
                 budget,
-                ct,
                 ContributedCall.Command,
                 request.Command,
-                "the command call")
+                "the command call",
+                ct)
             .ConfigureAwait(false);
 
         using (lease)
@@ -474,10 +475,10 @@ public sealed partial class ExtensionHost : IAsyncDisposable
                 request.PluginId,
                 context,
                 budget,
-                ct,
                 ContributedCall.Prompt,
                 request.ContributorId,
-                "the prompt call")
+                "the prompt call",
+                ct)
             .ConfigureAwait(false);
 
         using (lease)
@@ -503,17 +504,17 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         string pluginId,
         ExtensionCallContext context,
         CallDeadline budget,
-        CancellationToken ct,
         ContributedCall kind,
         string name,
-        string what)
+        string what,
+        CancellationToken ct)
     {
         var nested = context.PluginChain.Count > 0;
         var captured = Find(pluginId) ??
             throw new HostOperationException("unknown_plugin", $"No plugin '{pluginId}' was discovered.");
 
         var state = StateOf(captured.Id);
-        await EnterCallAsync(captured, state, context, nested, budget, ct, what).ConfigureAwait(false);
+        await EnterCallAsync(captured, state, context, nested, budget, what, ct).ConfigureAwait(false);
         WorkerSlot slot;
         PluginState.Lease lease;
         try
@@ -679,8 +680,8 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         ExtensionCallContext context,
         bool nested,
         CallDeadline budget,
-        CancellationToken ct,
-        string what)
+        string what,
+        CancellationToken ct)
     {
         try
         {
@@ -809,7 +810,9 @@ public sealed partial class ExtensionHost : IAsyncDisposable
                 $"The approval does not cover the current content of '{entry.Id}': {refusal}.");
         }
 
-        approvals.SetApproved(entry.Id, version, sourceHash, dependencyHash, sdkVersion);
+        // None is explicit: the approval is a durable decision this call has verified and made; the request token
+        // governs the reload below, never whether the record itself is written.
+        approvals.SetApproved(entry.Id, version, sourceHash, dependencyHash, sdkVersion, CancellationToken.None);
         try
         {
             await ApplyCoreAsync(entry, ct).ConfigureAwait(false);
@@ -1082,7 +1085,9 @@ public sealed partial class ExtensionHost : IAsyncDisposable
                     $"Plugin '{entry.Id}' is installed at version '{entry.Version}', not '{version}'.");
             }
 
-            approvals.Revoke(entry.Id, version);
+            // None is explicit, as for the unregister below: the revoke is a durable decision of this uninstall, and
+            // the request token governs the drains that follow, never whether the record itself is written.
+            approvals.Revoke(entry.Id, version, CancellationToken.None);
             await UnregisterAllAsync(entry.Id, CancellationToken.None).ConfigureAwait(false);
 
             // Killing the worker is what ends the executions already in flight; draining them afterwards guarantees
@@ -1749,7 +1754,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
             return;
         }
 
-        cleanup.Diagnose($"{reason}; the main-program connection was retired because it can no longer be trusted");
+        HostCleanupReport.Diagnose($"{reason}; the main-program connection was retired because it can no longer be trusted");
         stopped.TrySetResult();
     }
 
@@ -1886,7 +1891,21 @@ public sealed partial class ExtensionHost : IAsyncDisposable
                 return;
             }
 
-            await Task.WhenAny(Task.WhenAll(pending), Task.Delay(left)).ConfigureAwait(false);
+            // WaitAsync instead of WhenAny + Task.Delay: the timer is gone as soon as the wait ends, so a window the
+            // retirements outlive leaves no timer running. A retirement that settles by failing is observed here rather
+            // than left unwatched; the drain's report stays the caller's.
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(left).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // The window ran out; the report above already says what could not be verified.
+            }
+            catch (Exception)
+            {
+                // A retirement failed on its own; its process bookkeeping is not this wait's business.
+            }
         }
     }
 
@@ -2079,6 +2098,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException)
         {
+            // The peer connection is failing; its close is the failure channel back to the main program.
         }
     }
 }

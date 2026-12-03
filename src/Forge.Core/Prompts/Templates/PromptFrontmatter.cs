@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Forge.Core.Prompts.Templates;
@@ -10,6 +11,9 @@ namespace Forge.Core.Prompts.Templates;
 /// </summary>
 internal sealed class PromptFrontmatter
 {
+    /// <summary>The characters that force a scalar into quotes when written back: the separator, the list markers, and
+    /// the quote characters themselves.</summary>
+    private static readonly SearchValues<char> QuoteForceChars = SearchValues.Create(":#\"'[]");
     private PromptFrontmatter(
         Dictionary<string, string> scalars,
         Dictionary<string, List<string>> lists,
@@ -147,7 +151,7 @@ internal sealed class PromptFrontmatter
 
     private static string Quote(string value)
     {
-        var needs = value.Length == 0 || value.AsSpan().IndexOfAny(":#\"'[]") >= 0 || value != value.Trim();
+        var needs = value.Length == 0 || value.AsSpan().IndexOfAny(QuoteForceChars) >= 0 || value != value.Trim();
         if (!needs)
         {
             return value;

@@ -5,6 +5,8 @@ namespace Forge.Scripting;
 /// reference-counted: one waiter cancelling never cancels the shared compile; only the last waiter leaving does, and
 /// once a flight is abandoned no new waiter may attach to it.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "cancelSource is a timer-less, cancel-only source whose token is handed to waiters that link it into their own sources and can outlive the dictionary entry; disposing it on the last detach would break such a late waiter with ObjectDisposedException while releasing nothing.")]
 internal sealed class CompileFlight<T>
 {
     private readonly Lock gate = new();

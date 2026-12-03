@@ -70,6 +70,7 @@ internal sealed class WebSettingsStore
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
             {
+                // An unreadable web settings section leaves the defaults in place; the file is user-editable JSON.
             }
         }
 

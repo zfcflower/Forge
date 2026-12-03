@@ -486,10 +486,12 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (Exception ex) when (ex is not ObjectDisposedException)
             {
+                // Disposing a client whose host may already be gone; a stop that fails here has no caller left to inform.
             }
         }
         catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or OperationCanceledException)
         {
+            // The 30 s stop bound elapsed; disposal proceeds to release the gate rather than hang on a stuck host.
         }
         finally
         {
@@ -870,6 +872,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                     or IpcRemoteException or IOException or ObjectDisposedException or OperationCanceledException
                     or InvalidOperationException)
                 {
+                    // The kill in TerminateAsync follows regardless; a stop the host never acknowledged is containment's job.
                 }
             }
 
@@ -891,6 +894,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
             {
+                // Disposing a pipe that is already gone; the handle is released either way.
             }
         }
 
@@ -969,6 +973,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
                 catch (Exception disposeError) when (disposeError is IOException or ObjectDisposedException or InvalidOperationException)
                 {
+                    // The attempt is being discarded; a transport that will not close cleanly is dropped with it.
                 }
             }
 
@@ -985,7 +990,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (OperationCanceledException oce)
             {
-                throw ConnectFailed(last, timeout, ct, oce);
+                throw ConnectFailed(last, timeout, oce, ct);
             }
 
             delay = delay < TimeSpan.FromMilliseconds(250)
@@ -994,7 +999,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         }
     }
 
-    private Exception ConnectFailed(Exception? last, TimeSpan timeout, CancellationToken ct, OperationCanceledException oce)
+    private Exception ConnectFailed(Exception? last, TimeSpan timeout, OperationCanceledException oce, CancellationToken ct)
     {
         if (ct.IsCancellationRequested)
         {
@@ -2062,7 +2067,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         var generation = Volatile.Read(ref activeGeneration);
         if (trustedCall.Value is not { } parent)
         {
-            origin = new CallOrigin([], Math.Max(0, topLevelDepth), generation, ct, null, RootRunId: null);
+            origin = new CallOrigin([], Math.Max(0, topLevelDepth), generation, null, RootRunId: null, ct);
             return true;
         }
 
@@ -2084,8 +2089,8 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         }
 
         origin = new CallOrigin(
-            parent.Chain, parent.ChildDepth, parent.Generation, parentRun.Token, parentRun.Context,
-            parentRun.RootRunId);
+            parent.Chain, parent.ChildDepth, parent.Generation, parentRun.Context,
+            parentRun.RootRunId, parentRun.Token);
         return true;
     }
 
@@ -2217,6 +2222,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         catch (Exception ex) when (ex is IpcConnectionClosedException or IOException or ObjectDisposedException
             or InvalidOperationException)
         {
+            // The peer is closed; a worker whose error reply was lost learns of it from the connection-closed fault.
         }
     }
 
@@ -2230,6 +2236,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         catch (Exception ex) when (ex is IpcConnectionClosedException or IOException or ObjectDisposedException
             or InvalidOperationException)
         {
+            // The peer is closed; a worker whose tool result was lost learns of it from the connection-closed fault.
         }
     }
 
@@ -2343,6 +2350,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         }
         catch (Exception)
         {
+            // A status subscriber threw; one broken listener must not stop the status flow to the others.
         }
     }
 
@@ -2360,6 +2368,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         }
         catch (Exception)
         {
+            // A tools-changed subscriber threw; one broken listener must not stop the notification to the others.
         }
     }
 
@@ -2377,6 +2386,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         }
         catch (Exception)
         {
+            // A contributions-changed subscriber threw; one broken listener must not stop the notification to the others.
         }
     }
 
@@ -2406,6 +2416,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException
             or OperationCanceledException)
         {
+            // Disposing a peer that is already gone; the handle is released either way.
         }
     }
 
@@ -2457,7 +2468,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         IReadOnlyList<string> Ancestors,
         int Depth,
         long Generation,
-        CancellationToken Token,
         ToolContext? ParentContext,
-        string? RootRunId);
+        string? RootRunId,
+        CancellationToken Token);
 }

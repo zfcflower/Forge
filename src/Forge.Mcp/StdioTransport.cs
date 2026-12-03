@@ -172,9 +172,11 @@ public sealed class StdioTransport : IMcpTransport
             run = current;
         }
 
-        current.StdoutTask = Task.Run(() => ReadStdoutAsync(current));
-        current.StderrTask = Task.Run(() => ReadStderrAsync(current));
-        current.ExitTask = Task.Run(() => MonitorExitAsync(current));
+        // The pump loops belong to the run's own lifetime (current.Cancel stops them), not to the caller's start token:
+        // a start token that fires in this window must not leave a live process without readers, so None is explicit.
+        current.StdoutTask = Task.Run(() => ReadStdoutAsync(current), CancellationToken.None);
+        current.StderrTask = Task.Run(() => ReadStderrAsync(current), CancellationToken.None);
+        current.ExitTask = Task.Run(() => MonitorExitAsync(current), CancellationToken.None);
         ct.ThrowIfCancellationRequested();
     }
 
@@ -243,6 +245,7 @@ public sealed class StdioTransport : IMcpTransport
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // Closing a child's stdin during shutdown: a broken pipe is what the close is for.
         }
 
         if (!await WaitForExitAsync(current, options.ShutdownTimeout).ConfigureAwait(false))
@@ -253,6 +256,7 @@ public sealed class StdioTransport : IMcpTransport
             }
             catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception or AggregateException)
             {
+                // The child is being killed anyway, and InvalidOperation means it is already gone.
             }
 
             await WaitForExitAsync(current, options.KillTimeout).ConfigureAwait(false);
@@ -261,10 +265,13 @@ public sealed class StdioTransport : IMcpTransport
         current.Cancel();
         try
         {
-            await current.ExitTask.WaitAsync(options.KillTimeout).ConfigureAwait(false);
+            // None is explicit: the caller's stop token must not cut the bounded wait for a killed child's exit task,
+            // or the closed/disposed bookkeeping below would be skipped on an impatient cancel.
+            await current.ExitTask.WaitAsync(options.KillTimeout, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {
+            // The wait for a killed child's exit task: the timeout above already ended this wait.
         }
 
         if (notify)
@@ -344,6 +351,7 @@ public sealed class StdioTransport : IMcpTransport
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // The stdout pump ends when the pipe closes, which is the shutdown path rather than a failure.
         }
         finally
         {
@@ -470,6 +478,7 @@ public sealed class StdioTransport : IMcpTransport
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // The stderr pump ends with the same close as stdout, and its tail is diagnostics only.
         }
     }
 
@@ -492,6 +501,7 @@ public sealed class StdioTransport : IMcpTransport
         }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
         {
+            // The process went away before the wait could register: the exit it wanted has already happened.
         }
 
         current.Exited = true;
@@ -501,6 +511,7 @@ public sealed class StdioTransport : IMcpTransport
         }
         catch (Exception)
         {
+            // The pumps swallow their own failures; an AggregateException here can only be the cancellation from the close above.
         }
 
         if (current.Graceful)
@@ -528,7 +539,7 @@ public sealed class StdioTransport : IMcpTransport
         }
     }
 
-    private async Task<bool> WaitForExitAsync(Run current, TimeSpan timeout)
+    private static async Task<bool> WaitForExitAsync(Run current, TimeSpan timeout)
     {
         if (current.Exited)
         {

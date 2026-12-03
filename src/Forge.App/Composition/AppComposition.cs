@@ -703,7 +703,6 @@ internal sealed class AppComposition : IAsyncDisposable
                 todos,
                 (phase, directory) => promptTemplates.PrWorkflowOverride(phase, directory),
                 () => preferences.Current.PlanApprovalRequired).All,
-            .. new ScreenshotTools(git, prPlatform, gitToolSettings).All,
             .. new PrCheckTools(prPlatform, prChecksPoller, checksOptions).All,
             .. new PrCommentTools(git, prPlatform, gitToolSettings, new PrReplyLedger(), workspace?.Reviews).All,
         ];
@@ -1233,6 +1232,7 @@ internal sealed class AppComposition : IAsyncDisposable
         }
         catch (Exception exception) when (exception is AggregateException or ObjectDisposedException)
         {
+            // Shutdown: a host that will not dispose cleanly is abandoned with the process, and there is no UI left to show it to.
         }
     }
 

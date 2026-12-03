@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Text;
 using Microsoft.VisualBasic.FileIO;
 
+using Forge.Abstractions.Logging;
+
 namespace Forge.IO;
 
 /// <summary>
@@ -176,7 +178,7 @@ public sealed class WindowsRecycleBinTrash : ITrashService
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            Trace.WriteLine($"[trash] could not list the subst drives: {exception.Message}");
+            ForgeLog.Info("trash", $"could not list the subst drives: {exception.Message}");
             return empty;
         }
     }

@@ -125,6 +125,8 @@ internal sealed class WorkerProcess : IAsyncDisposable
 
         workerArguments.Add("--pipe");
         workerArguments.Add(pipeName);
+        workerArguments.Add("--data");
+        workerArguments.Add(options.DataDirectory);
         foreach (var argument in arguments)
         {
             workerArguments.Add(argument);
@@ -295,6 +297,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
         }
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException)
         {
+            // The process is already gone; the kill below is what decides whether anything is left to contain.
         }
 
         await StopGracefullyAsync().ConfigureAwait(false);
@@ -305,7 +308,20 @@ internal sealed class WorkerProcess : IAsyncDisposable
         {
             // The child is dead, so its pipes end at once; let the line pumps finish so the tail is complete, then close
             // the readable ends the host held.
-            await Task.WhenAny(Task.WhenAll(pumps), Task.Delay(PumpDrainWindow)).ConfigureAwait(false);
+            // WaitAsync instead of WhenAny + Task.Delay: the drain window leaves no timer behind once the wait ends.
+            // A pump that ends by failing is observed here rather than left unwatched; the child is dead either way.
+            try
+            {
+                await Task.WhenAll(pumps).WaitAsync(PumpDrainWindow).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // The drain window ran out; the remaining pumps die with the pipes they are reading.
+            }
+            catch (Exception)
+            {
+                // A pump failed on its own; the pipes it was reading are closed right below.
+            }
             spawned.Dispose();
         }
 
@@ -353,6 +369,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
         }
         catch (Exception)
         {
+            // The grace bound elapsed or the peer is gone; the kill in KillProcessTree right below is the containment that counts.
         }
     }
 

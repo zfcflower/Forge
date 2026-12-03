@@ -320,7 +320,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
         IReadOnlyList<PromptTemplateProblem> found;
         try
         {
-            found = await owner.RunAsync(() => owner.Service.Store.Validate(targetKind, targetId, current)).ConfigureAwait(true);
+            found = await PromptsSettingsViewModel.RunAsync(() => owner.Service.Store.Validate(targetKind, targetId, current)).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -355,7 +355,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             PromptTemplateSaveResult result;
             try
             {
-                result = await owner.RunAsync(() => owner.Service.Save(target, workspace, current, expected)).ConfigureAwait(true);
+                result = await PromptsSettingsViewModel.RunAsync(() => owner.Service.Save(target, workspace, current, expected)).ConfigureAwait(true);
             }
             catch (Exception exception) when (IsIo(exception))
             {
@@ -418,7 +418,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             PromptTemplateText? stored;
             try
             {
-                stored = await owner.RunAsync(() => owner.Service.Store.Read(target, workspace)).ConfigureAwait(true);
+                stored = await PromptsSettingsViewModel.RunAsync(() => owner.Service.Store.Read(target, workspace)).ConfigureAwait(true);
             }
             catch (Exception exception) when (IsIo(exception))
             {
@@ -472,7 +472,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             PromptTemplateSaveStatus result;
             try
             {
-                result = await owner.RunAsync(() => owner.Service.Delete(target, workspace, expected)).ConfigureAwait(true);
+                result = await PromptsSettingsViewModel.RunAsync(() => owner.Service.Delete(target, workspace, expected)).ConfigureAwait(true);
             }
             catch (Exception exception) when (IsIo(exception))
             {
@@ -520,7 +520,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
             PromptTemplateSaveResult result;
             try
             {
-                result = await owner.RunAsync(() => owner.Service.Save(reference, workspace, current, null)).ConfigureAwait(true);
+                result = await PromptsSettingsViewModel.RunAsync(() => owner.Service.Save(reference, workspace, current, null)).ConfigureAwait(true);
             }
             catch (Exception exception) when (IsIo(exception))
             {
@@ -582,7 +582,7 @@ internal sealed class PromptEditorViewModel : NotifyingObject
         PromptTemplateSaveResult result;
         try
         {
-            result = await owner.RunAsync(() => owner.Service.Save(reference, workspace, current, null)).ConfigureAwait(true);
+            result = await PromptsSettingsViewModel.RunAsync(() => owner.Service.Save(reference, workspace, current, null)).ConfigureAwait(true);
         }
         catch (Exception exception) when (IsIo(exception))
         {

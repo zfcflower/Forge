@@ -99,7 +99,7 @@ public sealed partial class ExtensionHost
         // process tree for a revoke to kill, so cancelling the run lifetime is what terminates an in-flight run. The
         // lifetime source is owned (and disposed) by the bound call, never by the revoker, so linking to it here is safe.
         using var engineToken = CancellationTokenSource.CreateLinkedTokenSource(budget.Token, call.Run.Lifetime);
-        var result = await new WorkflowEngine()
+        var result = await WorkflowEngine
             .RunAsync(call.Definition, new WorkflowHostFacade(this, call.Run), options, engineToken.Token)
             .ConfigureAwait(false);
         return DescribeWorkflowResult(call.Entry, result);

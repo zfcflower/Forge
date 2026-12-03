@@ -254,6 +254,7 @@ internal sealed class PipeSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
             {
+                // The dispatch loop ends with the channel this finally just completed; its cause is the read failure above.
             }
 
             RaiseClosed(cause);
@@ -275,6 +276,7 @@ internal sealed class PipeSession : IAsyncDisposable
                     }
                     catch (Exception)
                     {
+                        // A frame subscriber threw; one broken listener must not stop the dispatch loop.
                     }
                     finally
                     {
@@ -285,6 +287,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException or ChannelClosedException)
         {
+            // Orderly teardown: Shutdown completed the reader, so a real fault takes the FailConnection branch below.
         }
         catch (Exception ex)
         {
@@ -367,6 +370,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
         {
+            // The pipe is already torn down; a read that can no longer be cancelled ends with the stream's own close.
         }
 
         frames.Writer.TryComplete();
@@ -376,6 +380,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // The stream is already gone; the handle is released either way.
         }
     }
 
@@ -397,6 +402,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // Completing a pipe whose peer already left; the completed state is what matters, not a clean handshake.
         }
 
         try
@@ -405,6 +411,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
+            // Completing the writer after a broken pipe; the completed state is what matters, not a clean handshake.
         }
     }
 
@@ -417,6 +424,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception)
         {
+            // The wait is bounded by design; a loop that outlives its bound is closed with the pipe right after.
         }
     }
 
@@ -434,6 +442,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception)
         {
+            // A Closed subscriber threw; the close already happened, one broken listener must not fail the rest.
         }
     }
 
@@ -445,6 +454,7 @@ internal sealed class PipeSession : IAsyncDisposable
         }
         catch (Exception)
         {
+            // A protocol-error subscriber threw; the close that follows the protocol error still reaches the others.
         }
     }
 

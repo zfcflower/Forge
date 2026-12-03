@@ -25,6 +25,9 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ToolApprovalLifecycleTests : IDisposable
 {
+    private static readonly string[] RunningLifecycle = ["AgentToolStarted", "AgentToolRunning", "AgentToolFinished"];
+    private static readonly string[] StartedOnlyLifecycle = ["AgentToolStarted"];
+
     private readonly string directory = TempDirectories.Create("forge-tool-approval-");
     private readonly HttpClient http = new();
 
@@ -138,7 +141,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
 
         Assert.Equal(1, handler.Requests);
         Assert.Equal(1, tool.Calls);
-        Assert.Equal(new[] { "AgentToolStarted", "AgentToolRunning", "AgentToolFinished" }, Lifecycle(events));
+        Assert.Equal(RunningLifecycle, Lifecycle(events));
         Assert.True(Assert.Single(events.OfType<AgentToolStarted>()).AwaitingApproval);
     }
 
@@ -152,7 +155,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
 
         Assert.Equal(1, handler.Requests);
         Assert.Equal(0, tool.Calls);
-        Assert.Equal(new[] { "AgentToolStarted" }, Lifecycle(events));
+        Assert.Equal(StartedOnlyLifecycle, Lifecycle(events));
         Assert.True(Assert.Single(events.OfType<AgentToolStarted>()).AwaitingApproval);
         Assert.Single(events.OfType<AgentApprovalDenied>());
         Assert.True(

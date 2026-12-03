@@ -322,7 +322,7 @@ internal sealed class WorkerSlot(
         CallDeadline budget,
         CancellationToken ct)
     {
-        await WaitForSlotAsync(context, budget, ct, description).ConfigureAwait(false);
+        await WaitForSlotAsync(context, budget, description, ct).ConfigureAwait(false);
         try
         {
             ThrowIfDisabled();
@@ -370,10 +370,12 @@ internal sealed class WorkerSlot(
     private async Task WaitForSlotAsync(
         ExtensionCallContext context,
         CallDeadline budget,
-        CancellationToken ct,
-        string description)
+        string description,
+        CancellationToken ct)
     {
-        if (concurrency.Wait(0))
+        // The try-enter never blocks on the token: None is explicit so a call whose own token is already gone still
+        // gets the fast path (and the queued wait below reports the caller's cancellation as before).
+        if (concurrency.Wait(0, CancellationToken.None))
         {
             return;
         }
@@ -802,6 +804,7 @@ internal sealed class WorkerSlot(
         }
         catch (Exception)
         {
+            // The drained request was cancelled or already failed through its own channel; this only keeps it observed.
         }
     }
 

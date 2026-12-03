@@ -43,7 +43,7 @@ public sealed class TabStripActiveTabTests
             $"the tabs have to overflow for this test to mean anything: extent {scroller.Extent.Width}, viewport {scroller.Viewport.Width}");
 
         // The last tab is the one the shell now shows: it must end up inside the strip instead of past its right edge.
-        layout.ActivateTab(tabs[^1]);
+        WorkbenchLayout.ActivateTab(tabs[^1]);
         SharedUi.Settle(window);
         var active = HeaderOf(strip, tabs[^1]);
         Assert.True(active.IsActive);

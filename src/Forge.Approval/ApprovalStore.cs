@@ -209,7 +209,7 @@ public sealed class ApprovalStore : IDisposable
         ArgumentNullException.ThrowIfNull(record);
         ValidateIdentity(record.PluginId, record.Version);
 
-        var stored = Change(record.PluginId, record.Version, cancellationToken, current =>
+        var stored = Change(record.PluginId, record.Version, current =>
         {
             var now = DateTimeOffset.UtcNow;
             var createdAt = record.CreatedAt;
@@ -228,7 +228,7 @@ public sealed class ApprovalStore : IDisposable
                 CreatedAt = createdAt,
                 UpdatedAt = record.UpdatedAt == default ? now : record.UpdatedAt,
             };
-        });
+        }, cancellationToken);
         return stored!;
     }
 
@@ -297,7 +297,7 @@ public sealed class ApprovalStore : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(dependencyHash);
         ArgumentException.ThrowIfNullOrWhiteSpace(sdkVersion);
 
-        return Change(pluginId, version, cancellationToken, current =>
+        return Change(pluginId, version, current =>
         {
             var now = DateTimeOffset.UtcNow;
             var record = current ?? new PluginRecord
@@ -325,7 +325,7 @@ public sealed class ApprovalStore : IDisposable
                 CreatedAt = record.CreatedAt == default ? now : record.CreatedAt,
                 UpdatedAt = now,
             };
-        });
+        }, cancellationToken);
     }
 
     /// <summary>
@@ -337,7 +337,7 @@ public sealed class ApprovalStore : IDisposable
     {
         ValidateIdentity(pluginId, version);
 
-        return Change(pluginId, version, cancellationToken, current =>
+        return Change(pluginId, version, current =>
         {
             if (current is null || current.Status is PluginStatus.Disabled or PluginStatus.Uninstalled)
             {
@@ -350,7 +350,7 @@ public sealed class ApprovalStore : IDisposable
                 Status = PluginStatus.Draft,
                 UpdatedAt = DateTimeOffset.UtcNow,
             };
-        });
+        }, cancellationToken);
     }
 
     /// <summary>Marks the version <see cref="PluginStatus.Disabled"/>; the approval hash is kept for <see cref="Enable"/>.</summary>
@@ -358,9 +358,9 @@ public sealed class ApprovalStore : IDisposable
     {
         ValidateIdentity(pluginId, version);
 
-        return Change(pluginId, version, cancellationToken, current => current is null
+        return Change(pluginId, version, current => current is null
             ? null
-            : current with { Status = PluginStatus.Disabled, UpdatedAt = DateTimeOffset.UtcNow });
+            : current with { Status = PluginStatus.Disabled, UpdatedAt = DateTimeOffset.UtcNow }, cancellationToken);
     }
 
     /// <summary>
@@ -373,7 +373,7 @@ public sealed class ApprovalStore : IDisposable
     {
         ValidateIdentity(pluginId, version);
 
-        return Change(pluginId, version, cancellationToken, current =>
+        return Change(pluginId, version, current =>
         {
             if (current is null || current.Status != PluginStatus.Disabled)
             {
@@ -385,7 +385,7 @@ public sealed class ApprovalStore : IDisposable
                 Status = string.IsNullOrEmpty(current.ApprovedHash) ? PluginStatus.Draft : PluginStatus.Approved,
                 UpdatedAt = DateTimeOffset.UtcNow,
             };
-        });
+        }, cancellationToken);
     }
 
     /// <summary>
@@ -436,8 +436,8 @@ public sealed class ApprovalStore : IDisposable
     private PluginRecord? Change(
         string pluginId,
         string version,
-        CancellationToken cancellationToken,
-        Func<PluginRecord?, PluginRecord?> transition)
+        Func<PluginRecord?, PluginRecord?> transition,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -495,6 +495,9 @@ public sealed class ApprovalStore : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // The rows are already imported, and the import marker in the database keeps them from being imported again, so
+            // the legacy file is inert where it lies. This rename is only cosmetic and is not retried: the migration never
+            // runs a second time.
         }
     }
 

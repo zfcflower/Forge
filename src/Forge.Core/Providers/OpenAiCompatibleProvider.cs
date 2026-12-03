@@ -149,7 +149,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         return string.Equals(request.Cache?.Ttl, "5m", StringComparison.OrdinalIgnoreCase) ? "in_memory" : "24h";
     }
 
-    protected override void ApplyRequestHeaders(HttpRequestMessage request, ChatRequest chatRequest)
+    protected override void ApplyRequestHeaders(HttpRequestMessage message, ChatRequest request)
     {
         if (downgraded)
         {
@@ -158,7 +158,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
         // Both headers are per-conversation cache keys, not credentials: the routing key (the lineage root) is exactly what they want,
         // so a handover or fork keeps hitting the same entries. Not a claim of identity, so they apply whatever the credential.
-        var conversation = string.IsNullOrEmpty(chatRequest.CacheRoutingKey) ? chatRequest.SessionId : chatRequest.CacheRoutingKey;
+        var conversation = string.IsNullOrEmpty(request.CacheRoutingKey) ? request.SessionId : request.CacheRoutingKey;
         if (string.IsNullOrEmpty(conversation))
         {
             return;
@@ -167,13 +167,13 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         // xAI: raises the automatic cache's hit rate.
         if (sendConversationCacheHeader)
         {
-            request.Headers.TryAddWithoutValidation("x-grok-conv-id", conversation);
+            message.Headers.TryAddWithoutValidation("x-grok-conv-id", conversation);
         }
 
         // GitHub Copilot: the header its API keys the prompt cache on.
         if (sendInteractionId)
         {
-            request.Headers.TryAddWithoutValidation("X-Interaction-Id", conversation);
+            message.Headers.TryAddWithoutValidation("X-Interaction-Id", conversation);
         }
     }
 

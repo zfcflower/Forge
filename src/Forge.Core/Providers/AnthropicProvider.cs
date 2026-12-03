@@ -202,17 +202,19 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// The session header the official client sends: a per-session uuid. Forge's session ids are its own strings, so one that
     /// is not already a uuid is hashed into one — stable for the life of the session, never a made-up constant.
     /// </summary>
-    protected override void ApplyRequestHeaders(HttpRequestMessage request, ChatRequest chatRequest)
+    protected override void ApplyRequestHeaders(HttpRequestMessage message, ChatRequest request)
     {
-        if (Wire is null || string.IsNullOrEmpty(chatRequest.SessionId))
+        if (Wire is null || string.IsNullOrEmpty(request.SessionId))
         {
             return;
         }
 
-        request.Headers.TryAddWithoutValidation("x-claude-code-session-id", SessionUuid(chatRequest.SessionId));
+        message.Headers.TryAddWithoutValidation("x-claude-code-session-id", SessionUuid(request.SessionId));
     }
 
     /// <summary>A uuid shaped from a session id: the id itself when it already is one, else a name-based (v5) uuid.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5351:Do not use broken cryptographic algorithms",
+        Justification = "MD5 here derives a stable identifier (a name-based uuid shape for the session header), not a security primitive; changing the hash would change a live session's header mid-session.")]
     internal static string SessionUuid(string sessionId)
     {
         if (Guid.TryParse(sessionId, out var parsed))
@@ -304,7 +306,7 @@ public sealed class AnthropicProvider : HttpChatProvider
         writer.WriteEndArray();
     }
 
-    private void WriteTools(Utf8JsonWriter writer, ChatRequest request)
+    private static void WriteTools(Utf8JsonWriter writer, ChatRequest request)
     {
         if (request.Tools.Count == 0)
         {

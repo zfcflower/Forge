@@ -2,6 +2,7 @@ using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Notifications;
 using Forge.App.Logging;
+using Forge.App.Services;
 using ZLogger;
 
 namespace Forge.App.Approval;
@@ -10,11 +11,28 @@ namespace Forge.App.Approval;
 /// The live titles of the sessions that own approval work. A tool call card carries the session it came from; a plugin
 /// card is built from a <see cref="ToolContext"/> that only carries the session id, so the title is looked up here. The
 /// directory keeps a title after a session is released: a late host event should still name the session it belongs to.
+/// The newest <see cref="Capacity"/> registrations are kept; past that the oldest one falls back to its id.
 /// </summary>
 internal sealed class ApprovalSessionDirectory
 {
+    /// <summary>How many titles are remembered: an entry is two short strings, so a few dozen KB bounds what a long-running app keeps.</summary>
+    internal const int Capacity = 1024;
+
     private readonly Dictionary<string, string> titles = new(StringComparer.Ordinal);
+    private readonly KeyOrder order = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
+
+    /// <summary>How many titles the directory remembers (a measurement the retention tests read).</summary>
+    internal int Count
+    {
+        get
+        {
+            lock (gate)
+            {
+                return titles.Count;
+            }
+        }
+    }
 
     /// <summary>Remembers the title of a session; the newest title wins (a rename is reflected on the next card).</summary>
     public void Register(string sessionId, string? title)
@@ -26,6 +44,18 @@ internal sealed class ApprovalSessionDirectory
 
         lock (gate)
         {
+            if (!titles.ContainsKey(sessionId))
+            {
+                // Every session the process ever saw would otherwise stay named: drop the oldest registration first, which is
+                // far behind anything a card still refers to.
+                while (titles.Count >= Capacity && order.TryTakeOldest(out var oldest))
+                {
+                    titles.Remove(oldest);
+                }
+
+                order.Add(sessionId);
+            }
+
             titles[sessionId] = string.IsNullOrWhiteSpace(title) ? sessionId : title;
         }
     }

@@ -110,10 +110,11 @@ public static class ScriptHarness
         var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var runToken = runCts.Token;
         ScriptRunOutcome outcome;
+        ToolsFacade? facade = null;
         try
         {
             runCts.CancelAfter(timeout);
-            var facade = new ToolsFacade(
+            facade = new ToolsFacade(
                 host,
                 settings.Tools,
                 options.MaxConcurrentToolCalls,
@@ -124,20 +125,24 @@ public static class ScriptHarness
         }
         catch
         {
+            // No outcome came back, so no script code can still be calling tools through the facade.
+            facade?.Dispose();
             runCts.Dispose();
             throw;
         }
 
         if (outcome.Abandoned)
         {
-            // The abandoned script still holds the token; disposing the source would make its next callback fail with
-            // ObjectDisposedException instead of the cancellation it should see. The host kills the process anyway.
+            // The abandoned script still holds the token and the facade; disposing either would make its next callback or
+            // tool call fail with ObjectDisposedException instead of the cancellation it should see. The host kills the
+            // process anyway.
             return new CodeExecutionResult(
                 AppendLog(AbandonedMessage(ct.IsCancellationRequested, timeout), log),
                 IsError: true,
                 RequiresTermination: true);
         }
 
+        facade!.Dispose();
         runCts.Dispose();
 
         if (outcome.Error is null)
@@ -221,8 +226,22 @@ public static class ScriptHarness
             return true;
         }
 
-        var settled = await Task.WhenAny(task, Task.Delay(grace)).ConfigureAwait(false);
-        return ReferenceEquals(settled, task);
+        // WaitAsync instead of WhenAny + Task.Delay: the delay's timer is disposed by the runtime as soon as the wait
+        // ends, so a grace window that the task outlives leaves no timer running. Any way the task settles (returning,
+        // failing, being cancelled) counts as stopped, exactly as WhenAny's first-winner rule did.
+        try
+        {
+            await task.WaitAsync(grace).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
     }
 
     private static void Observe(Task task)

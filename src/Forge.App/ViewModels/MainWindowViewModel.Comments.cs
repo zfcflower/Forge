@@ -74,7 +74,7 @@ internal sealed partial class MainWindowViewModel
     /// turn, a busy one gets it in its composer so the user sends it when the current turn is done — never a second turn
     /// behind the user's back. The origin label differs from the checks panel's; the hand-off itself is the same rule.
     /// </summary>
-    private async Task<ChecksHandOff> HandCommentsToAgentAsync(SessionWorkspaceViewModel? session, string message)
+    private static async Task<ChecksHandOff> HandCommentsToAgentAsync(SessionWorkspaceViewModel? session, string message)
     {
         if (session is null || !session.CanHandOff)
         {

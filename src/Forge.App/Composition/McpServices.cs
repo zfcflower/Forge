@@ -1,3 +1,5 @@
+using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.App.Approval;
 using Forge.App.Localization;
 using Forge.App.Notifications;
@@ -116,8 +118,11 @@ internal sealed class McpServices : IAsyncDisposable
         {
             await manager.StartAllAsync(lifetime.Token).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            // The manager keeps per-server failures in States; one that escapes StartAllAsync is the manager itself
+            // failing, which no row would show.
+            ForgeLog.Report("mcp.start-all", exception);
         }
     }
 
@@ -148,11 +153,11 @@ internal sealed class McpServices : IAsyncDisposable
                 // broke, a lock) the old entry must still be there, because a failed save may not change the configuration at all.
                 var sameFile = replacedPath is not { Length: > 0 } ||
                                string.Equals(Path.GetFullPath(replacedPath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
-                store.Upsert(path, entry, sameFile ? replacedName : null);
+                McpConfigStore.Upsert(path, entry, sameFile ? replacedName : null);
 
                 if (!sameFile && replacedName is { Length: > 0 } previous && File.Exists(replacedPath))
                 {
-                    store.Remove(replacedPath!, previous);
+                    McpConfigStore.Remove(replacedPath!, previous);
                 }
 
                 return true;
@@ -163,7 +168,7 @@ internal sealed class McpServices : IAsyncDisposable
         WriteThenApplyAsync(
             () =>
             {
-                store.Import(path, entries);
+                McpConfigStore.Import(path, entries);
                 return true;
             },
             ct);
@@ -172,14 +177,14 @@ internal sealed class McpServices : IAsyncDisposable
         WriteThenApplyAsync(
             () =>
             {
-                store.Remove(path, name);
+                McpConfigStore.Remove(path, name);
                 return true;
             },
             ct);
 
     public Task SetDisabledAsync(string path, string name, bool disabled, CancellationToken ct) =>
         // A flag that is already what the caller asked for changes nothing, so there is nothing to apply either.
-        WriteThenApplyAsync(() => store.SetDisabled(path, name, disabled), ct);
+        WriteThenApplyAsync(() => McpConfigStore.SetDisabled(path, name, disabled), ct);
 
     /// <summary>Picks the file up after a hand edit (the page's "re-read" action).</summary>
     public Task ReloadAsync(CancellationToken ct) => ApplyAsync(ct);

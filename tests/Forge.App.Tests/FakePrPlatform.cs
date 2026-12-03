@@ -45,10 +45,10 @@ internal sealed class FakePrPlatform : IPrPlatform
     public string? GetFileUrl(string remoteUrl, string commit, string path) => Answer<string?>(nameof(GetFileUrl), null);
 
     public Task<PrResult<PullRequestInfo>> ViewPullRequestAsync(string workingDirectory, string? selector = null, CancellationToken ct = default) =>
-        Task.FromResult(Answer<PrResult<PullRequestInfo>>(nameof(ViewPullRequestAsync), PullRequest is { } info ? () => PrResult<PullRequestInfo>.Ok(info) : null));
+        Task.FromResult(Answer<PrResult<PullRequestInfo>>(nameof(ViewPullRequestAsync), PullRequest is { } info ? () => PrResult.Ok<PullRequestInfo>(info) : null));
 
     public Task<PrResult<IReadOnlyList<PrReviewThread>>> GetReviewThreadsAsync(string workingDirectory, int number, CancellationToken ct = default) =>
-        Task.FromResult(Answer<PrResult<IReadOnlyList<PrReviewThread>>>(nameof(GetReviewThreadsAsync), Threads is { } threads ? () => PrResult<IReadOnlyList<PrReviewThread>>.Ok(threads) : null));
+        Task.FromResult(Answer<PrResult<IReadOnlyList<PrReviewThread>>>(nameof(GetReviewThreadsAsync), Threads is { } threads ? () => PrResult.Ok<IReadOnlyList<PrReviewThread>>(threads) : null));
 
     public Task<PrResult<PrReference>> CreatePullRequestAsync(string workingDirectory, string title, string body, string baseBranch, string headBranch, bool draft = false, CancellationToken ct = default) =>
         Task.FromResult(Answer<PrResult<PrReference>>(nameof(CreatePullRequestAsync), null));

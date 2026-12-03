@@ -178,13 +178,7 @@ public sealed record HostOptions
         return DefaultRuntimeName;
     }
 
-    public static string DefaultDataDirectory()
-    {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return string.IsNullOrEmpty(local)
-            ? Path.Combine(Path.GetTempPath(), "forge-extension-host")
-            : Path.Combine(local, "Forge", "extension-host");
-    }
+    public static string DefaultDataDirectory() => Forge.Abstractions.HostDataDirectory.Default();
 
     /// <summary>Resolves the worker to launch: an explicit path, then <see cref="WorkerEnvironmentVariable"/>, then
     /// <c>Forge.PluginWorker.dll</c>/<c>.exe</c> next to the host executable.</summary>
