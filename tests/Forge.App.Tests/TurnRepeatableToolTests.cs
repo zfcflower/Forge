@@ -76,6 +76,72 @@ public sealed class TurnRepeatableToolTests
         }
     }
 
+    /// <summary>Asks for the same delivery twice with the arguments spelled differently - key order and whitespace - then answers.</summary>
+    private sealed class RespelledCallProvider : IChatProvider
+    {
+        private int requests;
+
+        public string Id => "scripted-respelled-call";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            ct.ThrowIfCancellationRequested();
+            yield return Interlocked.Increment(ref requests) == 1
+                ? new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "repeat_tool", """{"target":"Agent session"}""")]),
+                    TokenUsage.Empty,
+                    StopReason.ToolUse)
+                : new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "repeat_tool", """{ "target" : "Agent session" }""")]),
+                    TokenUsage.Empty,
+                    StopReason.ToolUse);
+        }
+    }
+
+    /// <summary>A repeatable tool whose "same meaning" ignores the argument text's spelling, like the delivery tool's own key.</summary>
+    private sealed class MeaningKeyTool : ITool, ITurnRepeatableTool
+    {
+        private int calls;
+
+        public int Calls => Volatile.Read(ref calls);
+
+        public ToolDefinition Definition { get; } = new("repeat_tool", "Counts its calls.", """{"type":"object"}""");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public string RepeatKey(ToolCall call) => call.ArgumentsJson.Replace(" ", string.Empty, StringComparison.Ordinal);
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            Interlocked.Increment(ref calls);
+            return ValueTask.FromResult(new ToolResult("已投递 #7（未完成，你现在没有结果）"));
+        }
+    }
+
+    [Fact]
+    public async Task A_repeat_is_the_same_meaning_even_when_the_model_respells_the_arguments()
+    {
+        var tool = new MeaningKeyTool();
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new RespelledCallProvider(),
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+        });
+        var root = host.CreateRoot("session-respelled-call", Directory.GetCurrentDirectory());
+
+        await foreach (var _ in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
+        {
+        }
+
+        // `{"target":"Agent session"}` and `{ "target" : "Agent session" }` are one delivery: the loop keys the repeat on the
+        // tool's own meaning key, so a model that re-emits the same intent reformatted cannot deliver the same message twice.
+        Assert.Equal(1, tool.Calls);
+    }
+
     [Fact]
     public async Task The_turn_note_rides_every_request_of_its_turn_and_leaves_only_at_the_end()
     {

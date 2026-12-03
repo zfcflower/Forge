@@ -2018,7 +2018,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // A tool that declares a same-argument repeat as one call: this turn already answered it, so answer again from that
         // answer instead of doing the work a second time. The row still appears - the transcript has to show every call the
         // model made - and the answer says nothing ran.
-        var repeatKey = tool is ITurnRepeatableTool ? string.Concat(call.Name, ":", call.ArgumentsJson) : null;
+        var repeatKey = tool is ITurnRepeatableTool repeatable ? string.Concat(call.Name, ":", repeatable.RepeatKey(call)) : null;
         if (repeatKey is not null && FirstRepeatedCall(repeats, repeatKey) is { } first)
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false));
