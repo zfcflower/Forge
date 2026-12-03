@@ -20,7 +20,8 @@ MCP(Model Context Protocol)客户端与服务器管理。自写 JSON-RPC 与传�
 
 ## 关键决策
 
-- **请求生命周期。** 每请求的截止期限覆盖发送与等待全程,关联调用方取消与连接生命周期;超时/取消在请求已发出后发 `notifications/cancelled`(`initialize` 除外;令牌在发送完成前就取消的预取消请求不发取消通知,因为它引用一个服务端从未见过的 id)。JSON-RPC id 按类型与值精确关联(字符串 id 不匹配数字 id)。
+- **请求生命周期。** 每请求的截止期限覆盖发送与等待全程,关联调用方取消与连接生命周期;超时/取消在请求已发出后发 `notifications/cancelled`(`initialize` 除外;令牌在发送完成前就取消的预取消请求不发取消通知,因为它引用一个服务端从未见过的 id)。JSON-RPC id 按类型与值精确关联(字符串 id 不匹配数字 id)。**答复的所有权一次交接**(`Pending` 的 `Store`/`TryTake`/`End` 同一把锁):已从请求表里摘出但无人取走的答复由请求结束时释放,请求已从表里移除后才到达的答复在查表失败时当场释放,而**断连前已到达的答复仍交给调用方**(不能把一次已成功的调用变成原因不明的工具失败)。三条路都不把 `JsonDocument` 及其池化缓冲区留给 GC。
+- **服务端请求的等待队列有固定上限(64)。** 服务器发起的请求(`sampling`、`roots/list` 等)在客户端按序应答;客户端来不及应答时继续推送的请求被直接丢弃并计数,不排队——MCP 没有要求客户端无限缓冲服务端请求,而无界队列等于把主程序堆的增长速率交给服务器决定。丢弃只发生在过载时,正常负载下队列远低于上限。
 - **传输健壮性。** stdio 按字节分帧,stdout 非 JSON 行记入有界诊断环且读取继续,stderr 严格有界;两者各由独立任务读取,记录到诊断日志的先后不保证。子进程退出时 `Closed` 携带的异常必须带退出码:Unix 上子进程退出先关管道、父进程稍后才被 SIGCHLD 收割,所以 stdout 读到 EOF 后先给退出 500 ms 观察窗口,进程确实没了就交给退出监控(报 `exited with code N`),仍活着才报 `closed its standard output`——否则 Linux 上退出码会稳定丢失。可流式 HTTP 按 SSE 流分别维护 Last-Event-ID,每个 POST SSE 响应流独立取消/释放,旧代际消息不完成新请求;会话 DELETE 带原始会话号并有独立关闭期限。
 - **stdio 服务器进程随主程序回收。** 服务器用 `ProcessStartInfo.KillOnParentExit` 启动(仅 Windows/Linux,由 `OperatingSystem.IsWindows() || IsLinux()` 守卫):Forge 崩溃、被任务管理器结束或 `kill -9` 时不留孤儿。macOS 无等价机制,保持现状。
 - **工具命名稳定。** 暴露名由 (serverName, toolName) 的稳定哈希消歧,不依赖列表返回顺序;同一名字在管理器生命周期内不重新绑定到别的工具。

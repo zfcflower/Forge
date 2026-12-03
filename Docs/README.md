@@ -81,7 +81,7 @@ Forge.App（Native AOT，Avalonia UI，唯一知道全部主程序项目）
 | [05-spec-graph.md](05-spec-graph.md) | 规格树模型、3 个 spec 工具、面板与写入守卫 | frontmatter 往返无损 |
 | [06-editor-and-code-intelligence.md](06-editor-and-code-intelligence.md) | TextMate、LSP、诊断、补全、重命名、折叠、富预览、行评审 | 语义 token 按行复用 |
 | [07-workbench-ui.md](07-workbench-ui.md) | 停靠布局、项目树、面板、转录、命令面板、通知、设置、外观、本地化 | 26 个设置分区；布局快照 v5 |
-| [08-terminal.md](08-terminal.md) | 交互终端：VT 引擎、线程模型、搜索、重启、流控 | 回滚默认 10000 行；1 MiB 窗口 |
+| [08-terminal.md](08-terminal.md) | 交互终端：VT 引擎、线程模型、搜索、重启、流控 | 回滚默认 1000 行（受 32 MB 预算约束）；1 MiB 窗口 |
 | [09-prompts-skills-workflows.md](09-prompts-skills-workflows.md) | 三层提示词、模板三态、技能四层、编排注入、声明式工作流 | 内置 4 命令 + 4 Agent + 4 编排技能 |
 | [10-mcp.md](10-mcp.md) | MCP 传输、配置、OAuth、资源订阅、工具选面 | `mcp_tool_search`；工具 schema 64K 上限 |
 | [11-extensions-and-codemode.md](11-extensions-and-codemode.md) | 插件 SDK/Host/Worker/审批/安装、codemode 一次性执行器 | 哈希审批；失败预算 4 次 |

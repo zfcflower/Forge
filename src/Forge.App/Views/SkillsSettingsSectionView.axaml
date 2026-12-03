@@ -1,0 +1,154 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:set="using:Forge.App.ViewModels.Settings"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             x:Class="Forge.App.Views.SkillsSettingsSectionView"
+             x:DataType="set:SkillsSettingsSectionViewModel">
+  <UserControl.Styles>
+    <!-- The row's own arrangement on top of the shared grouped-card classes (Resources/GroupedCards.axaml): the switch on the
+         right, the collection chips, and the icon-only reveal action. The card, the row paddings and the divider come from the
+         shared sheet and are not restated here. -->
+    <Style Selector="CheckBox.skill-switch">
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
+    <Style Selector="ToggleButton.set-chip">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="MinHeight" Value="24" />
+    </Style>
+    <Style Selector="Button.row-remove">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+      <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- The skills page body. Every group of skills is one card of the shared grouped-card standard: its title sits outside the
+       card at the top left, and the rows inside are separated by one hairline each. The page owns no second card style. -->
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Spacing="10">
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
+
+      <!-- Summary and source bar: what was found, how it splits by source, and the one way to add a skill folder. -->
+      <StackPanel Spacing="4">
+        <TextBlock Classes="caption" Text="{Binding SummaryText}" AutomationProperties.AutomationId="skills-summary" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <TextBlock Grid.Column="0"
+                     Classes="caption"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap"
+                     Text="{Binding SourcesText}"
+                     AutomationProperties.AutomationId="skills-sources" />
+          <Button Grid.Column="1"
+                  Classes="tinted"
+                  Content="{Binding AddText}"
+                  Command="{Binding RequestAddCommand}"
+                  AutomationProperties.AutomationId="skills-add" />
+        </Grid>
+      </StackPanel>
+
+      <!-- One card per source, title outside the card at its top left (the shared grouped-card standard). -->
+      <ItemsControl ItemsSource="{Binding Groups}" AutomationProperties.AutomationId="skills-groups">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="set:SkillGroupViewModel">
+            <StackPanel Spacing="0" Margin="0,2,0,10">
+              <TextBlock Classes="group-title" Text="{Binding Title}" />
+              <Border Classes="group-card">
+                <ItemsControl ItemsSource="{Binding Rows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="set:SkillRowViewModel">
+                      <StackPanel>
+                        <Border Classes="group-row" Classes.off="{Binding !IsEnabled}">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                              <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+                                <TextBlock Classes="group-row-title"
+                                           Text="{Binding Name}"
+                                           VerticalAlignment="Center" />
+                                <Border Classes="group-badge" IsVisible="{Binding HasScope}">
+                                  <TextBlock Classes="group-badge-text" Text="{Binding ScopeText}" />
+                                </Border>
+                                <Border Classes="group-badge accent" IsVisible="{Binding IsWorkflow}">
+                                  <TextBlock Classes="group-badge-text" Text="{Binding WorkflowText}" />
+                                </Border>
+                              </WrapPanel>
+                              <TextBlock Classes="group-row-description"
+                                         Text="{Binding Description}"
+                                         IsVisible="{Binding HasDescription}" />
+                              <TextBlock Classes="group-row-problem"
+                                         Text="{Binding Problem}"
+                                         IsVisible="{Binding HasProblem}"
+                                         AutomationProperties.AutomationId="skills-row-problem" />
+                              <WrapPanel Orientation="Horizontal" ItemSpacing="2" LineSpacing="2">
+                                <TextBlock Classes="group-row-path"
+                                           Text="{Binding Path}"
+                                           IsVisible="{Binding HasPath}"
+                                           MaxWidth="520"
+                                           ToolTip.Tip="{Binding Path}" />
+                                <Button Classes="icon"
+                                        Command="{Binding RevealCommand}"
+                                        IsVisible="{Binding CanReveal}"
+                                        IsEnabled="{Binding IsEnabled}"
+                                        ToolTip.Tip="{Binding RevealText}"
+                                        AutomationProperties.Name="{Binding RevealText}"
+                                        AutomationProperties.AutomationId="skills-row-reveal">
+                                  <wc:FluentIcon Data="{StaticResource IconFolder}" Width="14" Height="14" />
+                                </Button>
+                                <Button Classes="flat row-remove"
+                                        Content="{Binding RemoveText}"
+                                        Command="{Binding RemoveCommand}"
+                                        IsVisible="{Binding CanRemove}"
+                                        AutomationProperties.AutomationId="skills-row-remove" />
+                              </WrapPanel>
+                              <!-- One chip per collection: the two root conversation types and every agent kind. Independent
+                                   switches, edited on the skill itself (no separate sets panel). -->
+                              <ItemsControl ItemsSource="{Binding Sets}"
+                                            IsVisible="{Binding CanEditSets}"
+                                            IsEnabled="{Binding IsEnabled}"
+                                            Margin="0,1,0,0">
+                                <ItemsControl.ItemsPanel>
+                                  <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4" />
+                                  </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="set:SkillSetChipViewModel">
+                                    <ToggleButton Classes="outline set-chip"
+                                                  Content="{Binding Label}"
+                                                  IsChecked="{Binding IsOn, Mode=TwoWay}"
+                                                  AutomationProperties.Name="{Binding Label}"
+                                                  AutomationProperties.AutomationId="skills-set-chip" />
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                            <CheckBox Grid.Column="1"
+                                      Classes="skill-switch"
+                                      IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                      IsVisible="{Binding CanToggle}"
+                                      ToolTip.Tip="{Binding EnabledHint}"
+                                      AutomationProperties.Name="{Binding Name}"
+                                      AutomationProperties.AutomationId="skills-row-switch" />
+                          </Grid>
+                        </Border>
+                        <Border Classes="group-divider" IsVisible="{Binding !IsLast}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 IsVisible="{Binding !HasGroups}"
+                 Text="{Binding EmptyText}"
+                 AutomationProperties.AutomationId="skills-empty" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -23,7 +23,7 @@ public sealed class OrchestrationSkillsTests : IDisposable
     {
         var directory = BuiltInSkills.Materialize(root);
         Assert.NotNull(directory);
-        return SkillCatalog.Discover(workspace: null, userDirectory: null, productDirectory: directory);
+        return SkillCatalog.Discover(SkillSources.Resolve(null, null, directory, null)).Skills;
     }
 
     [Fact]

@@ -379,7 +379,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             composerPreferences ?? ComposerPreferences.Shared,
             session.WorkspacePath,
             fileSource,
-            skillSource,
+            // The picker offers the sets the session's host gated its prompt index with: a root tab its root set, an
+            // agent-session tab its kind's set (empty when the kind no longer exists). A read-only tab has no host and falls
+            // back to the ungated discovery.
+            skillSource ?? (runtime is null
+                ? null
+                : () => runtime.ComposerSkills(agentSession is null ? null : agentSession.Kind?.Name ?? string.Empty)),
             notifications: notifications,
             notificationScope: session.Id,
             appPreferences: preferences,
@@ -482,6 +487,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
+        // The host's skill set may have been rebuilt: the / picker reads it on its next open, not from a stale cache.
+        Composer.InvalidateSkills();
         OnPropertyChanged(nameof(PromptsStale));
         PromptsStaleChanged?.Invoke();
         RunningResourcesChanged?.Invoke(this, EventArgs.Empty);

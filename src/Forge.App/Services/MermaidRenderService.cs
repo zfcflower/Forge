@@ -28,6 +28,12 @@ internal enum MermaidRenderFailure
     /// flowchart variant): a display decision like any other disabled type, so the block stays an ordinary code block.
     /// </summary>
     Disabled,
+
+    /// <summary>
+    /// The diagram rendered, but its picture was released by the cache before the row could take it (the cache is bounded and
+    /// the picture was evicted). Nothing is wrong with the source, so the block offers another render and no model hand-off.
+    /// </summary>
+    Evicted,
 }
 
 /// <summary>What one render produced: a drawable picture, or the failure the block shows next to its source.</summary>
@@ -63,8 +69,10 @@ internal readonly record struct MermaidRenderRequest(
 /// <para>Reference counted, because disposal must not race the render thread, which may still be replaying the picture of a
 /// frame queued before the UI replaced it: the creator holds the first reference, every drawing operation takes one for as
 /// long as it lives (<see cref="TryRetain"/> / <see cref="Release"/>), and the native picture is disposed when the last is
-/// released. Mermaid pictures are held by the render cache for the process lifetime (the cache never releases), so they are
-/// never disposed; SVG pictures of the chat are released by <see cref="ChatPicture"/>.</para>
+/// released. The render cache holds the creator's reference while a picture is cached and hands it back on eviction or
+/// purge (<c>MermaidRenderService.Release</c>); every viewer holds one of its own for as long as it shows the picture, so a
+/// picture lives exactly as long as something can still draw it. SVG pictures of the chat are released by
+/// <see cref="ChatPicture"/>.</para>
 /// </summary>
 internal sealed class MermaidPicture
 {
@@ -171,19 +179,64 @@ internal sealed partial class MermaidRenderService
         return result;
     }
 
-    /// <summary>Drops every cached picture (a theme purge); renders that are still running finish into an empty cache.</summary>
+    /// <summary>Drops every cached picture (a full purge); renders that are still running finish into an empty cache.</summary>
     internal void ClearCache()
     {
+        Lazy<Task<MermaidRenderResult>>[] dropped;
         lock (cacheLock)
         {
+            dropped = [.. cache.Values];
             cache.Clear();
             order.Clear();
             positions.Clear();
         }
+
+        // Outside the lock: a picture disposed here may be the last reference to native memory, and a render still running
+        // releases its own picture through the continuation in Release.
+        foreach (var entry in dropped)
+        {
+            Release(entry);
+        }
+    }
+
+    /// <summary>
+    /// Gives back the cache's reference on an entry it no longer holds. The creator's reference (count 1) is the cache's, so
+    /// an evicted picture is disposed here - or as soon as the render it belongs to finishes - instead of staying alive in
+    /// native memory until a finalizer runs. A view still showing the picture holds a reference of its own.
+    /// </summary>
+    internal static void Release(Lazy<Task<MermaidRenderResult>> entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!entry.IsValueCreated)
+        {
+            // Never rendered: there is no picture, and nothing will be produced for this entry now that it is gone.
+            return;
+        }
+
+        var render = entry.Value;
+        if (render.IsCompletedSuccessfully)
+        {
+            render.Result.Picture?.Release();
+            return;
+        }
+
+        _ = render.ContinueWith(
+            static finished =>
+            {
+                if (finished.IsCompletedSuccessfully)
+                {
+                    finished.Result.Picture?.Release();
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private Lazy<Task<MermaidRenderResult>> Entry(CacheKey key, MermaidRenderRequest request)
     {
+        List<Lazy<Task<MermaidRenderResult>>> evicted;
+        Lazy<Task<MermaidRenderResult>> entry;
         lock (cacheLock)
         {
             if (cache.TryGetValue(key, out var existing))
@@ -191,19 +244,28 @@ internal sealed partial class MermaidRenderService
                 return existing;
             }
 
-            var entry = new Lazy<Task<MermaidRenderResult>>(() => ProduceAsync(request));
+            entry = new Lazy<Task<MermaidRenderResult>>(() => ProduceAsync(request));
             cache[key] = entry;
             positions[key] = order.AddLast(key);
+            evicted = [];
             while (order.Count > MaxCacheEntries)
             {
                 var oldest = order.First!.Value;
                 order.RemoveFirst();
                 positions.Remove(oldest);
-                cache.Remove(oldest);
+                if (cache.Remove(oldest, out var dropped))
+                {
+                    evicted.Add(dropped);
+                }
             }
-
-            return entry;
         }
+
+        foreach (var dropped in evicted)
+        {
+            Release(dropped);
+        }
+
+        return entry;
     }
 
     private void Forget(CacheKey key, Lazy<Task<MermaidRenderResult>> entry)

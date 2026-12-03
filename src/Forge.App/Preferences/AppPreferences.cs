@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Forge.App.Localization;
+using Forge.App.Skills;
 using Forge.App.ViewModels;
 using Forge.IO;
 using Forge.IO.Tools;
@@ -63,7 +64,11 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Upper bound of the terminal scrollback; the emulator caps there too.</summary>
     public const int MaxScrollbackLines = 100000;
 
-    public const int DefaultScrollbackLines = 10000;
+    /// <summary>
+    /// Lines a fresh terminal keeps. The same order of magnitude as VS Code's <c>terminal.integrated.scrollback</c> (1 000):
+    /// each retained line costs its full width in cells, so a high default is paid per open terminal.
+    /// </summary>
+    public const int DefaultScrollbackLines = 1000;
     /// <summary>The pull-strategy tokens of the <c>preferences</c> section; an unknown token falls back to <see cref="GitPullStrategyFastForwardOnly"/>.</summary>
     public const string GitPullStrategyFastForwardOnly = "ff-only";
     public const string GitPullStrategyRebase = "rebase";
@@ -286,6 +291,9 @@ internal sealed class AppPreferences : ObservableObject
     private int toolsBashTimeoutSeconds = DefaultToolBashTimeoutSeconds;
     private IReadOnlyList<string> toolsDisabled = DefaultToolsDisabled;
     private string toolsPermission = DefaultToolsPermission;
+    private IReadOnlyList<string> skillImports = [];
+    private IReadOnlyList<string> skillsDisabled = [];
+    private IReadOnlyList<string> skillSets = [];
     private bool editorShowLineNumbers = true;
     private bool editorWordWrap;
     private bool editorShowSpaces;
@@ -381,7 +389,9 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Arguments for <see cref="TerminalShell"/>, space separated with double quotes for grouping.</summary>
     public string TerminalArguments { get => terminalArguments; set => Set(ref terminalArguments, value ?? string.Empty); }
 
-    /// <summary>Scrollback lines a terminal keeps; clamped to [<see cref="MinScrollbackLines"/>, <see cref="MaxScrollbackLines"/>].</summary>
+    /// <summary>Scrollback lines a terminal keeps; clamped to [<see cref="MinScrollbackLines"/>, <see cref="MaxScrollbackLines"/>].
+    /// The emulator bounds the same ring by <c>TerminalEmulator.ScrollbackBudgetBytes</c>, so a wide terminal keeps fewer lines
+    /// than this value asks for.</summary>
     public int TerminalScrollbackLines
     {
         get => terminalScrollbackLines;
@@ -541,6 +551,109 @@ internal sealed class AppPreferences : ObservableObject
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ToolsDisabled = enabled ? [.. toolsDisabled.Where(n => !string.Equals(n, name, StringComparison.Ordinal))] : [.. toolsDisabled, name];
+    }
+
+    /// <summary>
+    /// The skill folders the user added one by one (<c>preferences.skillImports</c>); every entry is one skill directory with
+    /// its own <c>SKILL.md</c>. Stored relative to the workspace when the folder lies inside it (so the entry follows a
+    /// worktree), absolute otherwise; trimmed, deduplicated and sorted. Read when a session host is built, so a change applies
+    /// to the next host or to a reload.
+    /// </summary>
+    public IReadOnlyList<string> SkillImports
+    {
+        get => skillImports;
+        set
+        {
+            var normalized = SkillSettings.NormalizeImports(value);
+            if (!skillImports.SequenceEqual(normalized, StringComparer.Ordinal))
+            {
+                skillImports = normalized;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Skills switched off for every session type (<c>preferences.skillsDisabled</c>), by name. A switched-off skill is not
+    /// indexed, not offered by the composer and not readable through the <c>skill</c> tool; switching off
+    /// <c>choosing-a-workflow</c> removes the whole routing block.
+    /// </summary>
+    public IReadOnlyList<string> SkillsDisabled
+    {
+        get => skillsDisabled;
+        set
+        {
+            var normalized = NormalizeNames(value);
+            if (!skillsDisabled.SequenceEqual(normalized, StringComparer.Ordinal))
+            {
+                skillsDisabled = normalized;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>Whether the named skill is switched on (absent from <see cref="SkillsDisabled"/>).</summary>
+    public bool IsSkillEnabled(string name) => !skillsDisabled.Contains(name, StringComparer.Ordinal);
+
+    /// <summary>Switches one skill on or off; raises PropertyChanged for <see cref="SkillsDisabled"/> only when it moved.</summary>
+    public void SetSkillEnabled(string name, bool enabled)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        SkillsDisabled = enabled
+            ? [.. skillsDisabled.Where(n => !string.Equals(n, name, StringComparison.Ordinal))]
+            : [.. skillsDisabled, name];
+    }
+
+    /// <summary>
+    /// The skill collections (<c>preferences.skillSets</c>), as <c>key|name,name</c> entries: <c>regular</c> and <c>main</c>
+    /// for the two root conversation types, and an agent kind's name for that kind. An absent collection takes its default (a
+    /// root sees every enabled skill, a kind gets <see cref="AgentSkillPlan.Default"/>); <c>key|</c> is the explicit “none”.
+    /// </summary>
+    public IReadOnlyList<string> SkillSets
+    {
+        get => skillSets;
+        set
+        {
+            var normalized = SkillSettings.NormalizeSets(value);
+            if (!skillSets.SequenceEqual(normalized, StringComparer.Ordinal))
+            {
+                skillSets = normalized;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>Replaces one collection's set; an empty list writes the explicit “none” entry.</summary>
+    public void SetSkillSet(string key, IReadOnlyList<string> names)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var rest = skillSets.Where(entry => !SkillSettings.HasKey(entry, key)).ToList();
+        rest.Add(SkillSettings.Entry(key, names));
+        SkillSets = rest;
+    }
+
+    /// <summary>Drops one collection's entry, so its default applies again.</summary>
+    public void ResetSkillSet(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        SkillSets = skillSets.Where(entry => !SkillSettings.HasKey(entry, key)).ToList();
+    }
+
+    /// <summary>
+    /// Adds skill folders, ignoring ones already in the list; raises PropertyChanged once. Each entry must already be in the
+    /// stored form (<see cref="SkillSources.StorePath"/>: relative inside the workspace, absolute outside).
+    /// </summary>
+    public void AddSkillImports(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        SkillImports = [.. skillImports, .. paths];
+    }
+
+    /// <summary>Removes one skill folder (exact entry); raises PropertyChanged only when it was there.</summary>
+    public void RemoveSkillImport(string entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        SkillImports = skillImports.Where(path => !string.Equals(path, entry, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     /// <summary>
@@ -1000,6 +1113,9 @@ internal sealed class AppPreferences : ObservableObject
         // Absent means the user never touched a switch: the default-off tools apply. A saved list, even an empty one, is theirs.
         toolsDisabled = NormalizeNames(section.ToolsDisabled ?? DefaultToolsDisabled);
         toolsPermission = Permission(section.ToolsPermission);
+        skillImports = SkillSettings.NormalizeImports(section.SkillImports);
+        skillsDisabled = NormalizeNames(section.SkillsDisabled);
+        skillSets = SkillSettings.NormalizeSets(section.SkillSets);
         editorShowLineNumbers = section.EditorShowLineNumbers ?? true;
         editorWordWrap = section.EditorWordWrap ?? false;
         editorShowSpaces = section.EditorShowSpaces ?? false;
@@ -1164,6 +1280,9 @@ internal sealed class AppPreferences : ObservableObject
             ToolsBashTimeoutSeconds = toolsBashTimeoutSeconds,
             ToolsDisabled = [.. toolsDisabled],
             ToolsPermission = toolsPermission,
+            SkillImports = [.. skillImports],
+            SkillsDisabled = [.. skillsDisabled],
+            SkillSets = [.. skillSets],
             EditorShowLineNumbers = editorShowLineNumbers,
             EditorWordWrap = editorWordWrap,
             EditorShowSpaces = editorShowSpaces,
@@ -1555,6 +1674,21 @@ internal sealed class PreferencesSection
     /// <summary><c>workspace</c> | <c>all</c>; absent means the workspace mode.</summary>
     [JsonPropertyName("toolsPermission")]
     public string? ToolsPermission { get; set; }
+
+    /// <summary>The skill directories the user added one by one; absent when none were added.</summary>
+    [JsonPropertyName("skillImports")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SkillImports { get; set; }
+
+    /// <summary>Names of the skills switched off everywhere; absent when every skill is on.</summary>
+    [JsonPropertyName("skillsDisabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SkillsDisabled { get; set; }
+
+    /// <summary><c>key|name,name</c> entries for the two root sets and each agent kind; an absent key uses its default.</summary>
+    [JsonPropertyName("skillSets")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SkillSets { get; set; }
 
     [JsonPropertyName("editorShowLineNumbers")]
     public bool? EditorShowLineNumbers { get; set; }

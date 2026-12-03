@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Forge.App.Terminal.Vt;
@@ -18,6 +19,14 @@ internal sealed partial class TerminalEmulator
     internal const int MaxColumns = 1000;
     internal const int MaxRows = 500;
     internal const int MaxScrollback = 100000;
+
+    /// <summary>
+    /// Memory one terminal may spend on scrollback, whatever line count the preference asks for. A retained line costs a cell
+    /// per column, so a wide terminal at a high line count is what this bounds (240 columns × 100 000 lines is ~480 MB).
+    /// </summary>
+    internal const long ScrollbackBudgetBytes = 32L * 1024 * 1024;
+
+    private static readonly int CellBytes = Unsafe.SizeOf<TerminalCell>();
 
     private readonly ITerminalEmulatorHost host;
     private readonly ScrollbackBuffer scrollback = new();
@@ -54,6 +63,7 @@ internal sealed partial class TerminalEmulator
     private long scrollbackPushed;
     private long scrollbackDropped;
     private long screenTrimmed;
+    private int configuredScrollbackLimit;
 
     public TerminalEmulator(int columns, int rows, int scrollbackLimit, ITerminalEmulatorHost host)
     {
@@ -64,7 +74,8 @@ internal sealed partial class TerminalEmulator
         primary = new TerminalScreen(this.columns, this.rows);
         alternate = new TerminalScreen(this.columns, this.rows);
         screen = primary;
-        scrollback.SetLimit(Math.Clamp(scrollbackLimit, 0, MaxScrollback));
+        configuredScrollbackLimit = Math.Clamp(scrollbackLimit, 0, MaxScrollback);
+        ApplyScrollbackLimit();
         tabStops = new bool[this.columns];
         ResetTabStops();
         ResetParserState();
@@ -82,23 +93,33 @@ internal sealed partial class TerminalEmulator
     /// <summary>Lines <see cref="GetLine"/> can address: scrollback plus screen rows.</summary>
     public int TotalLines => ScrollbackCount + rows;
 
-    /// <summary>Maximum number of scrollback lines; lowering it trims the oldest lines immediately.</summary>
+    /// <summary>Maximum number of scrollback lines the ring actually keeps; a wide terminal keeps fewer than the preference
+    /// asks for, because <see cref="ScrollbackBudgetBytes"/> bounds the lines by their width.</summary>
     public int ScrollbackLimit
     {
         get => scrollback.Capacity;
         set
         {
-            int limit = Math.Clamp(value, 0, MaxScrollback);
-            if (limit == scrollback.Capacity)
-            {
-                return;
-            }
-
-            int kept = scrollback.Count;
-            scrollback.SetLimit(limit);
-            scrollbackDropped += kept - scrollback.Count;
-            version++;
+            configuredScrollbackLimit = Math.Clamp(value, 0, MaxScrollback);
+            ApplyScrollbackLimit();
         }
+    }
+
+    /// <summary>The ring's capacity for the current width: the configured lines, capped so a full ring fits the byte budget.</summary>
+    private void ApplyScrollbackLimit()
+    {
+        long lineBytes = (long)Math.Max(1, columns) * CellBytes;
+        int budgetLines = (int)Math.Min(MaxScrollback, ScrollbackBudgetBytes / lineBytes);
+        int limit = Math.Min(configuredScrollbackLimit, budgetLines);
+        if (limit == scrollback.Capacity)
+        {
+            return;
+        }
+
+        int kept = scrollback.Count;
+        scrollback.SetLimit(limit);
+        scrollbackDropped += kept - scrollback.Count;
+        version++;
     }
 
     /// <summary>
@@ -215,10 +236,13 @@ internal sealed partial class TerminalEmulator
 
         if (newColumns != this.columns)
         {
+            // The budget prices a line by the width it is about to have, so it trims *before* every retained line is
+            // reallocated wider; doing it afterwards would make the resize itself the spike the budget exists to prevent.
+            this.columns = newColumns;
+            ApplyScrollbackLimit();
             ResizeColumns(newColumns);
         }
 
-        this.columns = newColumns;
         this.rows = newRows;
         primary.SetSize(newColumns, newRows);
         alternate.SetSize(newColumns, newRows);

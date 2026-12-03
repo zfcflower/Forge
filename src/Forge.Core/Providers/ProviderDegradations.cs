@@ -19,6 +19,13 @@ public static class ProviderDegradations
 
     private static readonly ConcurrentDictionary<string, long> Degraded = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// How many keys are remembered before a write sweeps the expired ones. The key set is the configured accounts, so this
+    /// is a leak guard rather than a policy: a key that is written once and never looked at again would otherwise stay for
+    /// the life of the process (<see cref="Contains"/> is the only other sweeper).
+    /// </summary>
+    private const int SweepThreshold = 64;
+
     public static bool Contains(string key)
     {
         if (!Degraded.TryGetValue(key, out var since))
@@ -35,7 +42,26 @@ public static class ProviderDegradations
         return false;
     }
 
-    public static void Add(string key) => Degraded[key] = Environment.TickCount64;
+    public static void Add(string key)
+    {
+        Degraded[key] = Environment.TickCount64;
+        if (Degraded.Count > SweepThreshold)
+        {
+            Prune();
+        }
+    }
 
     public static void Clear() => Degraded.Clear();
+
+    private static void Prune()
+    {
+        var now = Environment.TickCount64;
+        foreach (var pair in Degraded)
+        {
+            if (now - pair.Value >= (long)Lifetime.TotalMilliseconds)
+            {
+                Degraded.TryRemove(pair);
+            }
+        }
+    }
 }

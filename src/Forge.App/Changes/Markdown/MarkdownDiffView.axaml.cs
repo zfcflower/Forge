@@ -19,6 +19,7 @@ internal sealed partial class MarkdownDiffView : UserControl
     private object? builtDiff;
     private object? builtBlocks;
     private bool built;
+    private bool contextRequested;
 
     public MarkdownDiffView(IDiffFileItem file)
     {
@@ -39,6 +40,16 @@ internal sealed partial class MarkdownDiffView : UserControl
         if (!ReferenceEquals(builtDiff, file.Diff) || !ReferenceEquals(builtBlocks, file.Blocks))
         {
             Rebuild();
+        }
+
+        // The changes panel builds every file from its hunks; the preview needs the whole document, so it asks for it the
+        // first time it is actually shown and rebuilds when the Diff arrives. Asked once per view: the overlay re-attaches
+        // this control as it scrolls, and a whole-file read that failed (too large, or the file changed under it) must not
+        // be repeated on every re-attach - the fold bars still retry through their own path.
+        if (!contextRequested && !file.HasFullContext && file.CanLoadContext)
+        {
+            contextRequested = true;
+            _ = file.LoadFullContextAsync();
         }
     }
 

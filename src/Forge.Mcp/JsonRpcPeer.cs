@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Threading.Channels;
 
@@ -10,16 +11,31 @@ namespace Forge.Mcp;
 /// </summary>
 internal sealed class JsonRpcPeer : IAsyncDisposable
 {
+    /// <summary>
+    /// How many server-to-client requests may wait for an answer. The producer is the server, so the queue is bounded: a
+    /// server that keeps pushing while the client is still answering would otherwise grow this process's heap at a rate
+    /// the server chooses (forge-mcp“服务端请求的等待队列有固定上限(64)”). A request pushed while the queue is full is dropped,
+    /// never queued.
+    /// </summary>
+    internal const int MaxQueuedServerRequests = 64;
+
     private readonly IMcpTransport transport;
     private readonly TimeSpan requestTimeout;
     private readonly ConcurrentDictionary<long, Pending> pending = new();
-    private readonly Channel<JsonDocument> serverRequests = Channel.CreateUnbounded<JsonDocument>(
-        new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
+    private readonly Channel<JsonDocument> serverRequests = Channel.CreateBounded<JsonDocument>(
+        new BoundedChannelOptions(MaxQueuedServerRequests)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            AllowSynchronousContinuations = false,
+        });
     private readonly CancellationTokenSource lifetime = new();
     private readonly Task pump;
     private long nextId;
     private int closed;
     private int disposed;
+    private long droppedServerRequests;
+    private long lateResponsesDropped;
 
     public JsonRpcPeer(IMcpTransport transport, TimeSpan requestTimeout)
     {
@@ -42,6 +58,18 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
 
     public bool IsClosed => Volatile.Read(ref closed) != 0;
 
+    /// <summary>Server-to-client requests waiting for an answer; never above <see cref="MaxQueuedServerRequests"/>.</summary>
+    internal int QueuedServerRequests => serverRequests.Reader.Count;
+
+    /// <summary>How many server-to-client requests were dropped because the queue was full; the overload check.</summary>
+    internal long DroppedServerRequests => Interlocked.Read(ref droppedServerRequests);
+
+    /// <summary>Replies that arrived after their caller stopped waiting and were released instead of kept; the late-reply check.</summary>
+    internal long LateResponsesDropped => Interlocked.Read(ref lateResponsesDropped);
+
+    /// <summary>Requests this peer has sent and is still waiting for a reply on; zero once every call returned (the leak check).</summary>
+    internal int PendingRequestCount => pending.Count;
+
     public async ValueTask NotifyAsync(string method, Action<Utf8JsonWriter>? writeParams, CancellationToken ct)
     {
         ThrowIfClosed(method);
@@ -56,14 +84,16 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         using var deadline = new CancellationTokenSource(requestTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token, lifetime.Token);
         var token = linked.Token;
-        var completion = new TaskCompletionSource<JsonDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
-        pending[id] = new Pending(method, completion);
+        var request = new Pending(method);
+        pending[id] = request;
         var sent = false;
         try
         {
             await transport.SendAsync(RpcJson.Request(id, method, writeParams), token, id).ConfigureAwait(false);
             sent = true;
-            return await completion.Task.WaitAsync(token).ConfigureAwait(false);
+            await request.WaitAsync(token).ConfigureAwait(false);
+            // Ownership moves to the caller here, before the request's end runs: `End` only disposes a reply nobody took.
+            return request.Take();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -80,9 +110,11 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         {
             if (IsClosed)
             {
-                if (completion.Task.IsCompleted)
+                // The connection closed while waiting, but a reply that still made it belongs to the caller: losing it here
+                // would turn a successful call into an unexplained tool failure.
+                if (request.TryTake(out var replied))
                 {
-                    return await completion.Task.ConfigureAwait(false);
+                    return replied;
                 }
 
                 throw new McpConnectionClosedException(
@@ -105,6 +137,13 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         {
             pending.TryRemove(id, out _);
             transport.RequestSettled(id);
+            // A reply that was stored but never taken (the caller's deadline, a cancellation, a closed connection) is
+            // released here; one that arrives after this point meets `ended` in `Store` and is released there. Neither
+            // path leaves a JsonDocument - and the pooled buffer it rents - to the garbage collector.
+            if (request.End())
+            {
+                Interlocked.Increment(ref lateResponsesDropped);
+            }
         }
     }
 
@@ -142,6 +181,9 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         JsonDocument document;
         try
         {
+            // The transport reuses its buffer as soon as this callback returns (IMcpTransport), and a JsonDocument reads from
+            // the memory it was parsed out of for its whole life - so the document needs a copy of its own. The frame bytes
+            // are therefore copied once here, not twice: Parse keeps this array instead of copying it again.
             document = JsonDocument.Parse(payload.ToArray());
         }
         catch (JsonException)
@@ -183,7 +225,10 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
 
         if (!serverRequests.Writer.TryWrite(document))
         {
+            // Full: the server is pushing faster than this client answers. Dropping is the backpressure - queueing it is
+            // what would let the server decide how much memory this process holds.
             document.Dispose();
+            Interlocked.Increment(ref droppedServerRequests);
         }
     }
 
@@ -206,11 +251,14 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
                 : "unknown error";
             var data = error.TryGetProperty("data", out var dataElement) ? dataElement.GetRawText() : null;
             document.Dispose();
-            entry.Completion.TrySetException(new McpProtocolException(entry.Method, code, message, data));
+            entry.Fail(new McpProtocolException(entry.Method, code, message, data));
             return;
         }
 
-        entry.Completion.TrySetResult(document);
+        if (!entry.Store(document))
+        {
+            Interlocked.Increment(ref lateResponsesDropped);
+        }
     }
 
     private void DispatchNotification(JsonDocument document, string method)
@@ -345,7 +393,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         {
             if (pending.TryRemove(id, out var removed))
             {
-                removed.Completion.TrySetException(new McpConnectionClosedException(
+                removed.Fail(new McpConnectionClosedException(
                     $"The MCP connection closed before '{removed.Method}' completed.", error));
             }
 
@@ -368,10 +416,95 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         return element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out id);
     }
 
-    private sealed class Pending(string method, TaskCompletionSource<JsonDocument> completion)
+    /// <summary>
+    /// One request in flight: the reply it is waiting for, held under its own lock so ownership moves exactly once - from
+    /// the reader (`Store`) to the caller (`Take`) or, when the caller has already gone, to the request's end (`End`).
+    /// A reply stored after the end (a late answer) is released by `Store` itself, so no `JsonDocument` - and no pooled
+    /// buffer behind it - outlives the decision.
+    /// </summary>
+    private sealed class Pending(string method)
     {
+        private readonly Lock gate = new();
+        private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private JsonDocument? reply;
+        private bool ended;
+
         public string Method { get; } = method;
 
-        public TaskCompletionSource<JsonDocument> Completion { get; } = completion;
+        public Task WaitAsync(CancellationToken ct) => completion.Task.WaitAsync(ct);
+
+        /// <summary>Stores the reply and wakes the caller; false (and the document disposed here) once the request ended.</summary>
+        public bool Store(JsonDocument document)
+        {
+            lock (gate)
+            {
+                if (ended)
+                {
+                    document.Dispose();
+                    return false;
+                }
+
+                reply = document;
+                completion.TrySetResult();
+                return true;
+            }
+        }
+
+        /// <summary>Ends the wait with the connection's failure; a stored reply stays available to <see cref="TryTake"/>.</summary>
+        public void Fail(Exception error)
+        {
+            lock (gate)
+            {
+                completion.TrySetException(error);
+            }
+        }
+
+        /// <summary>The stored reply, or null when there is none; the caller owns it from here on.</summary>
+        public bool TryTake([NotNullWhen(true)] out JsonDocument? document)
+        {
+            lock (gate)
+            {
+                if (reply is null)
+                {
+                    document = null;
+                    return false;
+                }
+
+                document = reply;
+                reply = null;
+                return true;
+            }
+        }
+
+        /// <summary>The stored reply; only legal after <see cref="WaitAsync"/> completed, which is what stores it.</summary>
+        public JsonDocument Take()
+        {
+            if (TryTake(out var document))
+            {
+                return document;
+            }
+
+            throw new InvalidOperationException($"No reply was stored for '{Method}', so there is nothing to take.");
+        }
+
+        /// <summary>Ends the request; a reply the caller never took is disposed here. True when this call disposed one.</summary>
+        public bool End()
+        {
+            JsonDocument? drop;
+            lock (gate)
+            {
+                ended = true;
+                drop = reply;
+                reply = null;
+            }
+
+            if (drop is null)
+            {
+                return false;
+            }
+
+            drop.Dispose();
+            return true;
+        }
     }
 }

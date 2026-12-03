@@ -759,6 +759,9 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.FileTools = fileTools.All;
         // Switched-off built-in tools: read before every turn, so a toggle applies from the next turn of every session.
         runtimeServices.DisabledTools = () => preferences.Current.ToolsDisabled;
+        // The four skill switches: read when a host is built, because the skill index and the skill tool's set are part of that
+        // host's cached prefix. A change applies to the next host or to a prompt reload.
+        runtimeServices.SkillSettings = () => Skills.SkillPreferences.From(preferences.Current);
         // The tools section's global permission mode: read on every approval evaluation, so a change reaches the next call of
         // every running session (and a turn already under way) without rebuilding hosts.
         runtimeServices.ToolPermissionMode = () => preferences.Current.ToolsPermission == AppPreferences.ToolsPermissionAll

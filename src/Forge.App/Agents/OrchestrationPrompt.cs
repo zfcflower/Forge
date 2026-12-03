@@ -51,6 +51,9 @@ internal static class OrchestrationPrompt
         </workflow-routing>
         """;
 
+    /// <summary>The closing tag of the index block on its own: what a kind's role carries instead of the routing rule.</summary>
+    private const string Close = "</skills>";
+
     /// <summary>
     /// The block to append to the root agent's role, or an empty string when there is nothing to inject (no skills
     /// discovered, or no router among them). Skill names are listed in the catalog's own order, which is ordinal.
@@ -66,6 +69,28 @@ internal static class OrchestrationPrompt
     {
         ArgumentNullException.ThrowIfNull(skills);
 
+        var (lines, index, router) = IndexLines(skills);
+        return lines.Count == 0 || !router
+            ? OrchestrationBreakdown.Empty
+            : new OrchestrationBreakdown(Header + "\n\n" + index + Routing, Header + "\n\n", Routing, lines);
+    }
+
+    /// <summary>
+    /// The skill index alone - the <c>&lt;skills&gt;</c> block with its closing tag and no routing rule - for an agent kind's
+    /// role (<see cref="SkillSnapshot.Decorate"/>). Empty when the set is empty. The block is assembled from the same parts
+    /// as <see cref="Describe"/>, so an index line reads the same in a root's role and a sub-agent's.
+    /// </summary>
+    public static string SkillIndex(IReadOnlyList<SlashEntry> skills)
+    {
+        ArgumentNullException.ThrowIfNull(skills);
+
+        var (lines, index, _) = IndexLines(skills);
+        return lines.Count == 0 ? string.Empty : Header + "\n\n" + index + Close;
+    }
+
+    /// <summary>One line per skill, in the catalog's own order, together with the rendering and whether a router is among them.</summary>
+    private static (List<OrchestrationSkillLine> Lines, string Index, bool Router) IndexLines(IReadOnlyList<SlashEntry> skills)
+    {
         var router = false;
         var index = new StringBuilder(256);
         var lines = new List<OrchestrationSkillLine>(skills.Count);
@@ -90,9 +115,7 @@ internal static class OrchestrationPrompt
             lines.Add(new OrchestrationSkillLine(skill.Name, skill.Path, skill.Scope, text));
         }
 
-        return lines.Count == 0 || !router
-            ? OrchestrationBreakdown.Empty
-            : new OrchestrationBreakdown(Header + "\n\n" + index + Routing, Header + "\n\n", Routing, lines);
+        return (lines, index.ToString(), router);
     }
 
     /// <summary>

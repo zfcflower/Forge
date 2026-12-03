@@ -152,13 +152,14 @@
       </ItemsControl>
     </DataTemplate>
 
-    <!-- The four instrument sections the session strip's counters open: read-only views of the approvals database, the
+    <!-- The instrument sections the session strip's counters open: read-only views of the approvals database, the
          discovered skills, the configured MCP servers and the active session's tool list. -->
     <DataTemplate DataType="set:ApprovalsSettingsSectionViewModel" x:DataType="set:ApprovalsSettingsSectionViewModel">
       <views:InstrumentSectionView />
     </DataTemplate>
     <DataTemplate DataType="set:SkillsSettingsSectionViewModel" x:DataType="set:SkillsSettingsSectionViewModel">
-      <views:InstrumentSectionView />
+      <!-- The skills page: one grouped card per source (shared grouped-card standard), then one row per agent kind. -->
+      <views:SkillsSettingsSectionView />
     </DataTemplate>
     <DataTemplate DataType="set:McpSettingsSectionViewModel" x:DataType="set:McpSettingsSectionViewModel">
       <views:McpSettingsView />
@@ -669,6 +670,9 @@
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://Forge.App/Resources/Controls.axaml" />
     <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
+    <!-- 分组卡片（group-title / group-card / group-row / group-divider）的唯一来源：全局挂载，页面直接用 class，
+         不各自再写一套。样式本身与契约见 Resources/GroupedCards.axaml 与 SPEC.md「分组卡片」。 -->
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
     <!-- The one button system: template + four palettes x two standard heights, last so its class aliases outrank the
          shared `Button.link`/`Button.icon` geometry and the per-view sheets. -->
     <StyleInclude Source="avares://Forge.App/Resources/Buttons.axaml" />

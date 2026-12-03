@@ -182,7 +182,7 @@ internal sealed class AgentDefaultsStore
             agents[agentId] = entry;
         }
 
-        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var json = root.ToJsonString(SettingsJson.Indented);
         AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
         lock (gate)
         {

@@ -7,7 +7,7 @@
 纯 BCL、不依赖 Avalonia，Native AOT 无警告：
 
 - DEC ANSI 解析器，UTF-8 跨分块续接，非法字节输出 `U+FFFD`。
-- 主屏与备用屏；回滚环（偏好 `TerminalScrollbackLines`，1000–100000，默认 10000）。
+- 主屏与备用屏；回滚环（偏好 `TerminalScrollbackLines`，1000–100000，默认 1000，另受每终端 32 MB 预算截断，见 forge-app「VT 引擎」）。
 - SGR 16 / 256 / truecolor。
 - DECSET/DECRST：鼠标上报 1000/1002/1003/1006、括号粘贴 2004、同步输出 2026。
 - OSC 0/1/2 标题、OSC 8 链接、OSC 52 只写剪贴板、OSC 10/11 按主题回答。

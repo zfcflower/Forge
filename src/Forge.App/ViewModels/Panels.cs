@@ -1212,7 +1212,7 @@ internal sealed partial class FileDiffViewModel
 
     public bool IsBinary => isBinary;
 
-    public FileDiffViewModel(FileDiff diff, string prefix = "", bool fullContext = false)
+    public FileDiffViewModel(FileDiff diff, string prefix = "")
     {
         Path = Strip(diff, prefix);
         added = diff.AddedLineCount;
@@ -1227,7 +1227,7 @@ internal sealed partial class FileDiffViewModel
             _ => "M",
         };
         Diff = diff;
-        InitializeReview(diff, fullContext);
+        InitializeReview(diff);
     }
 
     public string Path { get; }
@@ -1713,63 +1713,19 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         BranchChoiceViewModel? branch,
         CancellationToken ct)
     {
-        // Only the changes are read up front; unmodified stretches stay unloaded until the user opens one.
+        // Only the changes are read up front; unmodified stretches stay unloaded until the user opens one, and a Markdown
+        // preview reads its whole file the first time it is shown.
         var read = await ReadDiffAsync(workingDirectory, selectedScope, turn, branch, SummaryContextLines, ct).ConfigureAwait(false);
-
-        // The Markdown preview renders the whole new document, so modified Markdown files are read whole right away (one
-        // git call for all of them). A whole read that overflows git's output cap leaves them as hunks (Source diff only).
-        var whole = await ReadMarkdownWholeAsync(workingDirectory, read, ct).ConfigureAwait(false);
 
         var root = await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
         var builtFiles = new List<FileDiffViewModel>(read.Diffs.Count);
         foreach (var diff in read.Diffs)
         {
             ct.ThrowIfCancellationRequested();
-            builtFiles.Add(whole is not null && whole.TryGetValue(diff.Path, out var full)
-                ? new FileDiffViewModel(full, read.Prefix, fullContext: true)
-                : new FileDiffViewModel(diff, read.Prefix));
+            builtFiles.Add(new FileDiffViewModel(diff, read.Prefix));
         }
 
         return new BuiltChanges(builtFiles, root, read.Message, read.BaseCommit, read.Source);
-    }
-
-    private async Task<Dictionary<string, FileDiff>?> ReadMarkdownWholeAsync(string workingDirectory, DiffRead read, CancellationToken ct)
-    {
-        if (read.Source is not { } source)
-        {
-            return null;
-        }
-
-        List<FileDiff>? wanted = null;
-        foreach (var diff in read.Diffs)
-        {
-            if (diff.Status is FileDiffStatus.Modified or FileDiffStatus.Renamed or FileDiffStatus.Copied
-                && !diff.IsBinary && diff.Hunks.Count > 0 && FileDiffViewModel.IsMarkdownPath(diff.Path))
-            {
-                (wanted ??= []).Add(diff);
-            }
-        }
-
-        if (wanted is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            var diffs = await ReadWholeAsync(source, wanted, ct).ConfigureAwait(false);
-            var byPath = new Dictionary<string, FileDiff>(diffs.Count, StringComparer.Ordinal);
-            foreach (var diff in diffs)
-            {
-                byPath[diff.Path] = diff;
-            }
-
-            return byPath;
-        }
-        catch (GitOutputTruncatedException)
-        {
-            return null;
-        }
     }
 
     /// <summary>The whole-file diffs of <paramref name="files"/> under the same refs as the loaded set.</summary>
