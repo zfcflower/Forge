@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 
@@ -11,7 +12,11 @@ namespace Forge.App.Approval;
 /// </summary>
 internal sealed class ApprovalQueueViewModel : NotifyingObject, IDisposable
 {
+    /// <summary>How often a waiting card re-reads its own age; a person reads minutes, not seconds.</summary>
+    private static readonly TimeSpan WaitingTick = TimeSpan.FromSeconds(15);
+
     private readonly ApprovalQueue queue;
+    private readonly DispatcherTimer? waiter;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool isExpanded = true;
     private bool disposed;
@@ -23,6 +28,11 @@ internal sealed class ApprovalQueueViewModel : NotifyingObject, IDisposable
         queue.CardAdded += OnCardAdded;
         queue.Changed += OnQueueChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
+
+        // One ticker for the whole queue, not one per card, and none at all while the queue is empty: an idle app should not
+        // wake up to age a card that does not exist. A card nobody answered has to be visible as such, which is the point.
+        waiter = new DispatcherTimer { Interval = WaitingTick, IsEnabled = false };
+        waiter.Tick += (_, _) => AgeCards();
     }
 
     /// <summary>The queued cards; the same list the queue owns.</summary>
@@ -57,6 +67,7 @@ internal sealed class ApprovalQueueViewModel : NotifyingObject, IDisposable
         }
 
         disposed = true;
+        waiter?.Stop();
         queue.CardAdded -= OnCardAdded;
         queue.Changed -= OnQueueChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
@@ -64,7 +75,35 @@ internal sealed class ApprovalQueueViewModel : NotifyingObject, IDisposable
 
     private void Toggle() => IsExpanded = !IsExpanded;
 
-    private void OnCardAdded(ApprovalCardViewModel card) => IsExpanded = true;
+    private void OnCardAdded(ApprovalCardViewModel card)
+    {
+        IsExpanded = true;
+        AgeCards();
+        waiter?.Start();
+    }
+
+    /// <summary>Re-reads every tool card's age; the ticking stops as soon as nothing is left to age.</summary>
+    private void AgeCards()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var card in queue.Items)
+        {
+            if (card is ToolApprovalCardViewModel tool)
+            {
+                tool.RefreshWait(now);
+            }
+        }
+
+        if (queue.Items.Count == 0)
+        {
+            waiter?.Stop();
+        }
+    }
 
     private void OnQueueChanged()
     {

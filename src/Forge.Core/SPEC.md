@@ -246,7 +246,7 @@ originals: read_history(from_seq=1, to_seq=18640)
 
 **工具结果多块。** `ToolResult`/`ToolResultBlock` 持有 `Blocks`(只允许 `TextBlock`/`ImageBlock`,构造与 `with` 都校验;传入后视为不可变),`(string, IsError)` 便捷构造保留;`Content` 是拉平文本(单文本块即原串,多块按行拼接,图片为占位文案),相等按元素比较。持久化:`tool_result` 恒写拉平后的 `content`,仅当块不是“恰好一个文本块”时多写 `blocks` 数组;旧行与旧读者照常工作,不升 schema。`AgentLoop` 的溢出归档只处理文本、图片块原样保留;`TokenCounter` 对工具结果里的每张图按附件图同一口径(1600 token)估算。**适配器已按各协议发送工具结果图片**:`IncludeToolImages` 为真且结果含图片时,Anthropic 与 Responses 写图片块数组,Chat Completions 在连续 tool 消息之后追加一条携图 user 消息;`pr_screenshots` 与 MCP 工具会产出图片块。关闭“把工具结果图片发给模型”或模型输入能力不匹配时只写 `Content` 占位文本,存储与界面显示不变。
 
-**工具进度。** `ToolContext.Progress`(`Action<string>?`)收到的是长任务实时输出的**最新尾部快照**(不是增量);`AgentLoop` 为每次调用派生独立 context,把它转成 `AgentToolProgress(AgentId, Call, Tail)`,夹在 `AgentToolStarted`/`Finished` 之间,不落库。监听者必须不阻塞(生产者在持锁时调用它以保证有序)。目前只有 `bash` 产出。**App 侧已消费(wave W8)**:`SessionWorkspace` 在工具执行线程上直接把快照写进该调用的实时条目(不派发、不落库),工具行的实时尾部与资源检查器在 UI 线程按自己的 tick 读最新快照;开始/结束仍走 coalescer,详见 `Forge.App/SPEC.md`「资源检查器」。
+**工具进度。** `ToolContext.Progress`(`Action<string>?`)收到的是长任务实时输出的**最新尾部快照**(不是增量);`AgentLoop` 为每次调用派生独立 context,把它转成 `AgentToolProgress(AgentId, Call, Tail)`,夹在 `AgentToolStarted`/`Finished` 之间,不落库。监听者必须不阻塞(生产者在持锁时调用它以保证有序)。产者有两个:`bash`(长任务输出的尾部)与 `run_code` 脚本内层调用等待审批时的一行 `waiting for approval: <工具>`(由 `ExtensionHostClient` 写、`finally` 里清空,见 forge-host-client)。**App 侧已消费(wave W8)**:`SessionWorkspace` 在工具执行线程上直接把快照写进该调用的实时条目(不派发、不落库),工具行的实时尾部与资源检查器在 UI 线程按自己的 tick 读最新快照;开始/结束仍走 coalescer,详见 `Forge.App/SPEC.md`「资源检查器」。
 
 **工具调用的生命周期事件。** 顺序固定为四步,UI 的卡片状态就按它翻牌:
 

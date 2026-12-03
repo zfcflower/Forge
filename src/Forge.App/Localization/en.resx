@@ -1655,6 +1655,12 @@
   <data name="extensions.tool.workingDirectory" feature="extensions" xml:space="preserve">
     <value>Working directory</value>
   </data>
+  <data name="extensions.tool.waiting.one" feature="extensions" xml:space="preserve">
+    <value>Waiting {0} minute</value>
+  </data>
+  <data name="extensions.tool.waiting.other" feature="extensions" xml:space="preserve">
+    <value>Waiting {0} minutes</value>
+  </data>
   <data name="extensions.tool.arguments" feature="extensions" xml:space="preserve">
     <value>Arguments</value>
   </data>

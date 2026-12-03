@@ -3,23 +3,29 @@ using System.Text.Json;
 namespace Forge.IO.Tools;
 
 /// <summary>
-/// Whether a shell line's reach is the places its own text names. A card may then offer "allow this directory for the
-/// session": the directories it names are exactly what a later call has to stay inside.
-/// <para>False for the shapes whose behaviour lives somewhere else - a one-file C# app, an interpreter fed on the command
-/// line, a script file, a redirection to a path - because a directory the user allowed for a name in the line must never
-/// answer what that other text does. The reading is deliberately conservative: a line it cannot bound keeps asking.</para>
+/// Whether a shell line may be answered by a directory grant. The question is not "which shapes are dangerous" (that list
+/// can never be finished) but "does this line only do what it names": a program that copies, moves, removes or writes a
+/// path is bounded by the paths in its arguments, so a later call whose outside places all lie inside an allowed directory
+/// can run without a card. Anything else - an interpreter, a build tool fed a project file, a script or binary run by name,
+/// <c>git -C</c>, <c>source</c> - puts the behaviour in another text, so it keeps asking every time.
 /// </summary>
 public static class BashReach
 {
-    /// <summary>Interpreters whose payload (inline or a script file) is not this command line.</summary>
-    private static readonly HashSet<string> Interpreters = new(StringComparer.Ordinal)
+    /// <summary>
+    /// Programs whose whole effect is on the paths they name. Kept deliberately small: a name here turns one click into
+    /// "anything in this directory", so only the file operations the built-in tools already own are named, and command
+    /// aliases that collide with real programs (<c>sc</c>, <c>ni</c>, <c>ri</c>) are left out.
+    /// </summary>
+    private static readonly HashSet<string> FileOperations = new(StringComparer.Ordinal)
     {
-        "sh", "bash", "zsh", "dash", "pwsh", "powershell", "cmd", "py", "node", "nodejs", "bun", "deno",
-        "perl", "ruby", "php", "lua", "rscript", "tclsh",
+        // POSIX and coreutils.
+        "cp", "mv", "rm", "rmdir", "mkdir", "touch", "ln", "chmod", "tee",
+        // cmd.
+        "copy", "move", "del", "ren", "md", "rd",
+        // PowerShell cmdlets.
+        "copy-item", "move-item", "remove-item", "new-item", "set-content", "add-content", "clear-content", "out-file",
+        "rename-item",
     };
-
-    /// <summary>Suffixes of a script this line runs rather than describes.</summary>
-    private static readonly string[] ScriptSuffixes = [".ps1", ".sh", ".cmd", ".bat", ".py", ".js", ".ts", ".csx"];
 
     /// <summary>
     /// The command line of a <c>bash</c> call's arguments, empty when the JSON carries none (the same reading
@@ -48,8 +54,8 @@ public static class BashReach
     }
 
     /// <summary>
-    /// True when everything this line can run is the programs it names, with the places it names as their arguments: no
-    /// file app, no interpreter or script file, and no redirection that reads or writes a path.
+    /// True when every program this line runs is a file operation, so the line's reach is the places it names: no file app
+    /// and no redirection (both move the target out of the named arguments). A line with nothing runnable is not bounded.
     /// </summary>
     public static bool NamesEverythingItTouches(string commandText)
     {
@@ -66,25 +72,12 @@ public static class BashReach
 
         foreach (var command in commands)
         {
-            if (IsInterpreter(command.Name))
+            if (!FileOperations.Contains(command.Name))
             {
                 return false;
-            }
-
-            foreach (var suffix in ScriptSuffixes)
-            {
-                if (command.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
             }
         }
 
         return true;
     }
-
-    /// <summary>A program that runs a script that is not this line: <c>python3.12</c> and <c>pythonw</c> are the same
-    /// shape as <c>python</c>, which is why the family is matched by prefix rather than by exact name.</summary>
-    private static bool IsInterpreter(string name) =>
-        Interpreters.Contains(name) || name.StartsWith("python", StringComparison.Ordinal);
 }

@@ -727,6 +727,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
         // The host can be built (and its grants written) after this tab was opened: the marks follow the table.
         runtime.SessionGrantsChanged += OnSessionGrantsChanged;
+        // An automation turn runs on this tab with nobody watching: the approval handler refuses cards instead of waiting.
+        runtime.UnattendedTurn = () => automationTurn;
     }
 
     /// <summary>Withdraws everything <see cref="AttachRuntime"/> installed; a no-op on a runtime this view is not hooked to.</summary>
@@ -741,6 +743,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.TitleNamed -= OnTitleNamed;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
         runtime.SessionGrantsChanged -= OnSessionGrantsChanged;
+        runtime.UnattendedTurn = null;
     }
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>

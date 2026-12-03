@@ -1654,6 +1654,9 @@
   <data name="extensions.tool.workingDirectory" feature="extensions" xml:space="preserve">
     <value>工作目录</value>
   </data>
+  <data name="extensions.tool.waiting.other" feature="extensions" xml:space="preserve">
+    <value>已等待 {0} 分钟</value>
+  </data>
   <data name="extensions.tool.arguments" feature="extensions" xml:space="preserve">
     <value>参数</value>
   </data>

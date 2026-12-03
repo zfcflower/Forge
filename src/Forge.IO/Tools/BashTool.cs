@@ -68,8 +68,10 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             "copy/move/delete, git_status/git_log/git_diff, web_fetch: their output is bounded and their calls are what the harness " +
             "records (a whole-file write needs the file read by read; pr_create counts only git_diff). The shell equivalents still run, " +
             "with a note; switching branches and pull/push/rebase/merge stay with git_branch/git_sync. " +
-            "A line of reading commands joined only by | (cat, ls, grep, find, wc, diff, ... with no redirection, glob or ~) is " +
-            "approved like read, anywhere; any other line asks only when it names a path outside the workspace. " +
+            "A line of reading commands joined only by | (cat, ls, grep, find, wc, diff, and PowerShell's Get-ChildItem, Get-Content, "
+            + "Select-String and friends; no redirection, no ~) is approved like read, anywhere - a glob is fine except on find, "
+            + "whose options can act on what a glob expands to. Any other line asks only when it names a path outside the workspace, "
+            + "and that card offers to allow its directories for the session when the line is nothing but file operations. " +
             "A throwaway program is C#, not python, node or a long shell script: a fact over file contents is computed in run_code after " +
             "Read; heavier work is a one-file C# app run with `dotnet run --file` (skill csharp-file-apps). " +
             "Such an app is not held to this tool's limits (network, paths): say what it reads, writes, deletes and calls before running it. " +

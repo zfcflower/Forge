@@ -73,6 +73,12 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
     /// </summary>
     private readonly IAgentSessionScope? childSessions;
 
+    /// <summary>
+    /// True while the turn running now was started by an automation: nobody is in front of the window, so a card would wait
+    /// for a person who is not there. Null (a handler built without a runtime) is "someone may be looking".
+    /// </summary>
+    private readonly Func<bool>? isUnattended;
+
     private bool disposed;
 
     public SessionApprovalHandler(
@@ -80,12 +86,14 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         SessionInfo session,
         INotifications? notifications = null,
         Func<string, McpApprovalServer?>? mcpToolInfo = null,
-        IAgentSessionScope? childSessions = null)
+        IAgentSessionScope? childSessions = null,
+        Func<bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
         this.mcpToolInfo = mcpToolInfo;
         this.childSessions = childSessions;
+        this.isUnattended = isUnattended;
         SessionId = session.Id;
         SessionTitle = string.IsNullOrWhiteSpace(session.Title) ? session.Id : session.Title;
         this.notifications = notifications;
@@ -122,6 +130,17 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         if (request.Scope == ToolCallScope.OutsideWorkspace && directoryGrants.Covers(request))
         {
             return ApprovalDecision.Allow;
+        }
+
+        // An automation turn has nobody in front of the window: a card there would wait until someone happened to notice it,
+        // and the automation would report a stall instead of a reason. It is refused instead - after a directory the user
+        // allowed for this session, which is a human answer the automation can still benefit from. Claude Code takes the same
+        // position (`permissions.denyInsteadOfPrompting`, `dontAsk`): an unattended run does not wait on a prompt.
+        if (isUnattended?.Invoke() == true)
+        {
+            AppLogs.Approval.ZLogInformation(
+                $"{SessionId}: '{request.ToolName}' was refused because an automation turn has nobody to ask");
+            return ApprovalDecision.Deny;
         }
 
         return await AskAsync(request, requesterSessionId, ct).ConfigureAwait(false);

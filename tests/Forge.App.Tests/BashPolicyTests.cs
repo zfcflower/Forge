@@ -365,6 +365,8 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("Get-Content ../outside/notes.md | Where-Object { $_ }")]
     [InlineData("Get-ChildItem ../outside | Remove-Item")]
     [InlineData("Get-ChildItem ../outside > ../outside/list.txt")]
+    [InlineData("find . -name *.cs")]
+    [InlineData("find ../outside -name [ab].txt")]
     [InlineData("cat a.txt > ../b.txt")]
     [InlineData("cat payload >&/home/u/.ssh/authorized_keys")]
     [InlineData("git status 2>&1")]
