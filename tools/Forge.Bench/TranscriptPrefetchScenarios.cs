@@ -334,10 +334,10 @@ internal static partial class TranscriptScenarios
                     // At the very top the first round starts at the list's padding, so nothing crosses the top edge:
                     // watch the round the reader is looking at instead (the first one).
                     var watched = mode == "held-top"
-                        ? transcript.Rounds[0]
-                        : (TranscriptRoundViewModel)TopRow(probe);
+                        ? transcript.Segments[0]
+                        : (TranscriptSegmentViewModel)TopRow(probe);
                     var page = BuildRich(50, false);
-                    var before = RoundY(probe, watched);
+                    var before = SegmentY(probe, watched);
                     var offset = probe.Scroller.Offset.Y;
                     var extent = probe.Scroller.Extent.Height;
                     var followingBefore = probe.Follower.IsFollowing;
@@ -357,7 +357,7 @@ internal static partial class TranscriptScenarios
                     if (mode == "bringback")
                     {
                         // What today's code-behind does after the read: scroll the round that was first back to the top.
-                        probe.List.ScrollIntoView(transcript.Rounds.IndexOf(watched));
+                        probe.List.ScrollIntoView(transcript.Segments.IndexOf(watched));
                     }
 
                     await FramesAsync(2).ConfigureAwait(true);
@@ -365,7 +365,7 @@ internal static partial class TranscriptScenarios
                     var scroller = probe.Scroller;
                     var landed = scroller.Offset.Y;
                     var landedExtent = scroller.Extent.Height;
-                    var after = RoundY(probe, watched);
+                    var after = SegmentY(probe, watched);
                     var drift = before is { } from && after is { } to
                         ? (to - from).ToString("F1", CultureInfo.InvariantCulture)
                         : "lost";
@@ -424,7 +424,7 @@ internal static partial class TranscriptScenarios
                     var gapAtZero = TopGap(probe);
                     return string.Create(
                         CultureInfo.InvariantCulture,
-                        $"insert {insertMs:F2} ms + first frame {frameMs:F2} ms, {allocatedKb:F0} KB on the UI thread; drift {drift} DIP; offset {offset:F0}->{landed:F0} after the landing (bottom {atBottom}), extent {extent:F0}->{landedExtent:F0}, viewport {scroller.Viewport.Height:F0}; offset writes {probe.OffsetWrites}; following {followingBefore}->{probe.Follower.IsFollowing}; {transcript.Rounds.Count} rounds; wheel climb ({notches} notches): offset {wheelStart:F0}->{wheelOffset:F0}, worst extra movement {worstJump:F0} DIP, slowest notch {worstNotchMs:F1} ms at #{worstNotchAt}, {slowNotches} over 16 ms, extent {landedExtent:F0}->{wheelExtent:F0}, first realized round #{climbFirst}, top gap {gap:F0} DIP; at offset 0: extent {extentAtZero:F0}, first realized round #{firstRealized}, top gap {gapAtZero:F0} DIP");
+                        $"insert {insertMs:F2} ms + first frame {frameMs:F2} ms, {allocatedKb:F0} KB on the UI thread; drift {drift} DIP; offset {offset:F0}->{landed:F0} after the landing (bottom {atBottom}), extent {extent:F0}->{landedExtent:F0}, viewport {scroller.Viewport.Height:F0}; offset writes {probe.OffsetWrites}; following {followingBefore}->{probe.Follower.IsFollowing}; {transcript.Rounds.Count} rounds; wheel climb ({notches} notches): offset {wheelStart:F0}->{wheelOffset:F0}, worst extra movement {worstJump:F0} DIP, slowest notch {worstNotchMs:F1} ms at #{worstNotchAt}, {slowNotches} over 16 ms, extent {landedExtent:F0}->{wheelExtent:F0}, first realized segment #{climbFirst}, top gap {gap:F0} DIP; at offset 0: extent {extentAtZero:F0}, first realized segment #{firstRealized}, top gap {gapAtZero:F0} DIP");
                 }
                 finally
                 {

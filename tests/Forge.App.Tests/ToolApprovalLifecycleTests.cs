@@ -251,19 +251,14 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         window.Show();
         SharedUi.Settle(window);
 
-        FluentIcon Mark(string state) => window.GetVisualDescendants()
-            .OfType<FluentIcon>()
-            .Single(icon => icon.Classes.Contains("tool-status") && icon.Classes.Contains(state));
-
-        Assert.True(Mark("waiting").IsVisible, "a waiting call shows the still clock");
-        Assert.False(Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>()).IsVisible);
-        Assert.False(Mark("ok").IsVisible);
-        Assert.False(Mark("fail").IsVisible);
+        var face = Assert.Single(window.GetVisualDescendants().OfType<ToolCardFace>());
+        Assert.Equal(ToolCardMark.Waiting, face.PaintedMark);
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<WaitingGlyph>(), glyph => glyph.IsEffectivelyVisible);
 
         call.SetAwaitingApproval(false);
         SharedUi.Settle(window);
 
-        Assert.False(Mark("waiting").IsVisible);
+        Assert.Equal(ToolCardMark.Running, face.PaintedMark);
         Assert.True(Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>()).IsVisible, "once it runs, the clock turns");
         window.Close();
         return Task.CompletedTask;

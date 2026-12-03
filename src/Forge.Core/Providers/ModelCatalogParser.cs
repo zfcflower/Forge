@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using Forge.Abstractions;
 
@@ -17,11 +18,11 @@ namespace Forge.Core.Providers;
 /// Parsing is deliberately forgiving: an entry missing everything the app uses is dropped, an unknown modality or reasoning
 /// type is ignored, and a provider without a <c>models</c> object is skipped. The upstream schema is not ours to validate —
 /// one odd entry must not cost the whole catalog, and a daily refresh is exactly the place where a new upstream field shows
-/// up unannounced.
+/// up unannounced. Nothing depends on the order the properties come in.
 /// </para>
 /// <para>
-/// Reading goes through <see cref="JsonDocument"/> with no reflection, so the native AOT build needs no source-generated
-/// model for a document shape that belongs to someone else and changes without us.
+/// Reading goes forward through a <see cref="Utf8JsonReader"/> (<see cref="CatalogReader"/>) with no reflection, so the
+/// native AOT build needs no source-generated model for a document shape that belongs to someone else and changes without us.
 /// </para>
 /// </remarks>
 public static class ModelCatalogParser
@@ -34,17 +35,16 @@ public static class ModelCatalogParser
     /// all; a partially odd payload still parses, minus the entries that said nothing usable.
     /// </summary>
     public static bool TryParse(
-        byte[] payload,
+        ReadOnlySequence<byte> payload,
         string sourceUrl,
         DateTimeOffset fetchedAt,
         string? etag,
         out ModelCatalogSnapshot? snapshot,
         out string? error)
     {
-        ArgumentNullException.ThrowIfNull(payload);
         snapshot = null;
         error = null;
-        if (payload.Length == 0)
+        if (payload.IsEmpty)
         {
             error = "The catalog response was empty.";
             return false;
@@ -56,10 +56,51 @@ public static class ModelCatalogParser
             return false;
         }
 
-        JsonDocument document;
+        var providers = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
         try
         {
-            document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            var reader = new Utf8JsonReader(payload, CatalogReader.Options);
+            CatalogReader.Root(ref reader);
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                CatalogReader.End(ref reader);
+                error = "The catalog response must be a JSON object keyed by provider id.";
+                return false;
+            }
+
+            while (CatalogReader.NextProperty(ref reader))
+            {
+                var providerId = reader.GetString()!;
+                CatalogReader.Value(ref reader);
+                if (reader.TokenType != JsonTokenType.StartObject)
+                {
+                    reader.Skip();
+                    continue;
+                }
+
+                Dictionary<string, ModelCatalogModel>? entries = null;
+                while (CatalogReader.NextProperty(ref reader))
+                {
+                    var isModels = reader.ValueTextEquals("models");
+                    CatalogReader.Value(ref reader);
+                    if (isModels && reader.TokenType == JsonTokenType.StartObject)
+                    {
+                        entries = ReadModels(ref reader);
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+
+                if (entries is { Count: > 0 })
+                {
+                    providers[providerId] = entries;
+                }
+            }
+
+            CatalogReader.End(ref reader);
         }
         catch (JsonException exception)
         {
@@ -67,216 +108,251 @@ public static class ModelCatalogParser
             return false;
         }
 
-        using (document)
+        if (providers.Count == 0)
         {
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                error = "The catalog response must be a JSON object keyed by provider id.";
-                return false;
-            }
-
-            var providers = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
-            foreach (var provider in root.EnumerateObject())
-            {
-                if (provider.Value.ValueKind != JsonValueKind.Object
-                    || !provider.Value.TryGetProperty("models", out var models)
-                    || models.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                var entries = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
-                foreach (var model in models.EnumerateObject())
-                {
-                    if (model.Value.ValueKind != JsonValueKind.Object)
-                    {
-                        continue;
-                    }
-
-                    if (ReadModel(model.Value) is { } entry)
-                    {
-                        entries[model.Name] = entry;
-                    }
-                }
-
-                if (entries.Count > 0)
-                {
-                    providers[provider.Name] = entries;
-                }
-            }
-
-            if (providers.Count == 0)
-            {
-                error = "The catalog response described no models.";
-                return false;
-            }
-
-            snapshot = new ModelCatalogSnapshot(sourceUrl, etag, fetchedAt, providers);
-            return true;
+            error = "The catalog response described no models.";
+            return false;
         }
+
+        snapshot = new ModelCatalogSnapshot(sourceUrl, etag, fetchedAt, providers);
+        return true;
     }
 
-    /// <summary>One model, or <c>null</c> when it says nothing this build uses.</summary>
-    private static ModelCatalogModel? ReadModel(JsonElement model)
+    private static Dictionary<string, ModelCatalogModel> ReadModels(ref Utf8JsonReader reader)
+    {
+        var entries = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
+        while (CatalogReader.NextProperty(ref reader))
+        {
+            var modelId = reader.GetString()!;
+            CatalogReader.Value(ref reader);
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                continue;
+            }
+
+            if (ReadModel(ref reader) is { } entry)
+            {
+                entries[modelId] = entry;
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// One model, or <c>null</c> when it says nothing this build uses. Whether the model reasons comes from <c>reasoning</c>;
+    /// the steps only from an <c>effort</c> option, because a <c>toggle</c> or a token budget says "it thinks" without naming
+    /// a level, and offering a step the model may reject is exactly what the reasoning dial must never do. A model the source
+    /// marks as not reasoning accepts <see cref="ThinkingEffort.Off"/> alone; one that reasons with no effort list keeps its
+    /// steps unknown (and the compiled table decides).
+    /// </summary>
+    private static ModelCatalogModel? ReadModel(ref Utf8JsonReader reader)
     {
         int? context = null;
         int? maxOutput = null;
-        if (model.TryGetProperty("limit", out var limit) && limit.ValueKind == JsonValueKind.Object)
+        ModelPricing? pricing = null;
+        ModelInputs? inputs = null;
+        bool? reasoning = null;
+        IReadOnlyList<ThinkingEffort>? effortSteps = null;
+        while (CatalogReader.NextProperty(ref reader))
         {
-            context = Positive(limit, "context");
-            maxOutput = Positive(limit, "output");
+            var name = reader.ValueTextEquals("limit") ? 1
+                : reader.ValueTextEquals("cost") ? 2
+                : reader.ValueTextEquals("modalities") ? 3
+                : reader.ValueTextEquals("reasoning") ? 4
+                : reader.ValueTextEquals("reasoning_options") ? 5
+                : 0;
+            CatalogReader.Value(ref reader);
+            switch (name)
+            {
+                case 1:
+                    (context, maxOutput) = ReadLimit(ref reader);
+                    break;
+                case 2:
+                    pricing = ReadPricing(ref reader);
+                    break;
+                case 3:
+                    inputs = ReadModalities(ref reader);
+                    break;
+                case 4:
+                    reasoning = CatalogReader.Flag(ref reader);
+                    break;
+                case 5:
+                    effortSteps = ReadEffortSteps(ref reader);
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
         }
 
-        var pricing = ReadPricing(model);
-        var inputs = ReadInputs(model);
-        var reasoning = ReadReasoning(model);
         if (context is null && maxOutput is null && pricing is null && inputs is null && reasoning is null)
         {
             return null;
         }
 
-        return new ModelCatalogModel(context, maxOutput, pricing, inputs, reasoning?.Steps)
+        IReadOnlyList<ThinkingEffort>? steps = reasoning switch
         {
-            Reasoning = reasoning?.Reasoning,
+            false => CatalogReader.Steps(1 << (int)ThinkingEffort.Off),
+            true => effortSteps,
+            null => null,
         };
+        return new ModelCatalogModel(context, maxOutput, pricing, inputs, steps) { Reasoning = reasoning };
+    }
+
+    private static (int? Context, int? Output) ReadLimit(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            reader.Skip();
+            return (null, null);
+        }
+
+        int? context = null;
+        int? output = null;
+        while (CatalogReader.NextProperty(ref reader))
+        {
+            var isContext = reader.ValueTextEquals("context");
+            var isOutput = reader.ValueTextEquals("output");
+            CatalogReader.Value(ref reader);
+            if (isContext)
+            {
+                context = CatalogReader.Positive(ref reader);
+            }
+            else if (isOutput)
+            {
+                output = CatalogReader.Positive(ref reader);
+            }
+            else
+            {
+                reader.Skip();
+            }
+        }
+
+        return (context, output);
     }
 
     /// <summary>
     /// The four per-million prices, or <c>null</c> when input or output is missing: a half-priced model would show a $0.00
     /// input cost as if it were free, which is worse than showing no price. The cache paths the source omits are zero
-    /// because zero is what the app already means by "this model does not bill cache tokens".
+    /// because zero is what the app already means by "this model does not bill cache tokens". Tiered shapes are skipped.
     /// </summary>
-    private static ModelPricing? ReadPricing(JsonElement model)
+    private static ModelPricing? ReadPricing(ref Utf8JsonReader reader)
     {
-        if (!model.TryGetProperty("cost", out var cost) || cost.ValueKind != JsonValueKind.Object)
+        if (reader.TokenType != JsonTokenType.StartObject)
         {
+            reader.Skip();
             return null;
         }
 
-        if (Number(cost, "input") is not { } input || Number(cost, "output") is not { } output)
+        double? input = null;
+        double? output = null;
+        double? cacheRead = null;
+        double? cacheWrite = null;
+        while (CatalogReader.NextProperty(ref reader))
         {
-            return null;
+            var name = reader.ValueTextEquals("input") ? 1
+                : reader.ValueTextEquals("output") ? 2
+                : reader.ValueTextEquals("cache_read") ? 3
+                : reader.ValueTextEquals("cache_write") ? 4
+                : 0;
+            CatalogReader.Value(ref reader);
+            switch (name)
+            {
+                case 1:
+                    input = CatalogReader.NonNegative(ref reader);
+                    break;
+                case 2:
+                    output = CatalogReader.NonNegative(ref reader);
+                    break;
+                case 3:
+                    cacheRead = CatalogReader.NonNegative(ref reader);
+                    break;
+                case 4:
+                    cacheWrite = CatalogReader.NonNegative(ref reader);
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
         }
 
-        return new ModelPricing(input, output, Number(cost, "cache_read") ?? 0, Number(cost, "cache_write") ?? 0);
+        return input is { } i && output is { } o ? new ModelPricing(i, o, cacheRead ?? 0, cacheWrite ?? 0) : null;
     }
 
-    /// <summary>The accepted input kinds; <c>null</c> when the source listed none this build names.</summary>
-    private static ModelInputs? ReadInputs(JsonElement model)
+    /// <summary>The accepted input kinds (<c>modalities.input</c>); <c>null</c> when the source listed none this build names.</summary>
+    private static ModelInputs? ReadModalities(ref Utf8JsonReader reader)
     {
-        if (!model.TryGetProperty("modalities", out var modalities)
-            || modalities.ValueKind != JsonValueKind.Object
-            || !modalities.TryGetProperty("input", out var list)
-            || list.ValueKind != JsonValueKind.Array)
+        if (reader.TokenType != JsonTokenType.StartObject)
         {
+            reader.Skip();
             return null;
         }
 
-        var inputs = ModelInputs.None;
-        foreach (var item in list.EnumerateArray())
+        ModelInputs? inputs = null;
+        while (CatalogReader.NextProperty(ref reader))
         {
-            if (item.ValueKind != JsonValueKind.String)
+            var isInput = reader.ValueTextEquals("input");
+            CatalogReader.Value(ref reader);
+            if (isInput)
             {
+                inputs = CatalogReader.Inputs(ref reader);
+            }
+            else
+            {
+                reader.Skip();
+            }
+        }
+
+        return inputs;
+    }
+
+    /// <summary>The steps of the first <c>effort</c> option that names a step beyond off; <c>null</c> without one.</summary>
+    private static IReadOnlyList<ThinkingEffort>? ReadEffortSteps(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            reader.Skip();
+            return null;
+        }
+
+        IReadOnlyList<ThinkingEffort>? found = null;
+        while (CatalogReader.NextItem(ref reader))
+        {
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
                 continue;
             }
 
-            inputs |= item.GetString() switch
+            var isEffort = false;
+            var steps = 0;
+            while (CatalogReader.NextProperty(ref reader))
             {
-                "text" => ModelInputs.Text,
-                "image" => ModelInputs.Image,
-                "pdf" => ModelInputs.Pdf,
-                "audio" => ModelInputs.Audio,
-                "video" => ModelInputs.Video,
-                _ => ModelInputs.None,
-            };
-        }
-
-        return inputs == ModelInputs.None ? null : inputs;
-    }
-
-    /// <summary>
-    /// Whether the model reasons and which steps it accepts. The flag comes from <c>reasoning</c>; the steps only from an
-    /// <c>effort</c> option, because a <c>toggle</c> or a token budget says "it thinks" without naming a level, and offering
-    /// a step the model may reject is exactly what the reasoning dial must never do. A model the source marks as not
-    /// reasoning accepts <see cref="ThinkingEffort.Off"/> alone; one that reasons with no effort list keeps its steps
-    /// unknown (and the compiled table decides).
-    /// </summary>
-    private static (bool? Reasoning, IReadOnlyList<ThinkingEffort>? Steps)? ReadReasoning(JsonElement model)
-    {
-        if (!model.TryGetProperty("reasoning", out var reasoning)
-            || reasoning.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-        {
-            return null;
-        }
-
-        if (reasoning.ValueKind == JsonValueKind.False)
-        {
-            return (false, [ThinkingEffort.Off]);
-        }
-
-        return (true, ReadEffortSteps(model));
-    }
-
-    private static IReadOnlyList<ThinkingEffort>? ReadEffortSteps(JsonElement model)
-    {
-        if (!model.TryGetProperty("reasoning_options", out var options) || options.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        foreach (var option in options.EnumerateArray())
-        {
-            if (option.ValueKind != JsonValueKind.Object
-                || !option.TryGetProperty("type", out var type)
-                || type.ValueKind != JsonValueKind.String
-                || !string.Equals(type.GetString(), "effort", StringComparison.Ordinal)
-                || !option.TryGetProperty("values", out var values)
-                || values.ValueKind != JsonValueKind.Array)
-            {
-                continue;
-            }
-
-            // A sorted set keeps the dial's order and drops duplicates; "none" and "off" are the same step.
-            var steps = new SortedSet<ThinkingEffort> { ThinkingEffort.Off };
-            foreach (var value in values.EnumerateArray())
-            {
-                if (value.ValueKind == JsonValueKind.String && Effort(value.GetString()) is { } effort)
+                var isType = reader.ValueTextEquals("type");
+                var isValues = reader.ValueTextEquals("values");
+                CatalogReader.Value(ref reader);
+                if (isType)
                 {
-                    steps.Add(effort);
+                    isEffort = reader.TokenType == JsonTokenType.String && reader.ValueTextEquals("effort");
                 }
+                else if (isValues)
+                {
+                    steps = CatalogReader.Efforts(ref reader);
+                }
+
+                reader.Skip();
             }
 
-            if (steps.Count > 1)
+            // Off is always a step; the option counts only when it names another.
+            steps |= 1 << (int)ThinkingEffort.Off;
+            if (found is null && isEffort && System.Numerics.BitOperations.PopCount((uint)steps) > 1)
             {
-                return [.. steps];
+                found = CatalogReader.Steps(steps);
             }
         }
 
-        return null;
+        return found;
     }
-
-    private static ThinkingEffort? Effort(string? value) => value switch
-    {
-        "none" or "off" => ThinkingEffort.Off,
-        "minimal" => ThinkingEffort.Minimal,
-        "low" => ThinkingEffort.Low,
-        "medium" => ThinkingEffort.Medium,
-        "high" => ThinkingEffort.High,
-        "xhigh" => ThinkingEffort.XHigh,
-        "max" => ThinkingEffort.Max,
-        _ => null,
-    };
-
-    private static int? Positive(JsonElement owner, string name) =>
-        owner.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
-        && value.TryGetInt32(out var number) && number > 0
-            ? number
-            : null;
-
-    private static double? Number(JsonElement owner, string name) =>
-        owner.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
-        && value.TryGetDouble(out var number) && number >= 0
-            ? number
-            : null;
 }

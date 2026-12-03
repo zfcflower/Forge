@@ -63,7 +63,7 @@ public abstract class HttpChatProvider : IChatProvider
 
     protected abstract void ApplyAuth(HttpRequestMessage request);
 
-    protected abstract byte[] BuildBody(ChatRequest request);
+    private protected abstract ChunkedBuffer BuildBody(ChatRequest request);
 
     protected abstract IAsyncEnumerable<ChatStreamEvent> ParseAsync(SseReader reader, CancellationToken ct);
 
@@ -236,11 +236,11 @@ public abstract class HttpChatProvider : IChatProvider
     protected ProviderException Malformed(string payload, Exception? inner = null) =>
         new($"{Id}: malformed stream payload: {payload}", retryable: false, inner: inner);
 
-    private HttpRequestMessage CreateRequest(byte[] body, ChatRequest request)
+    private HttpRequestMessage CreateRequest(ChunkedBuffer body, ChatRequest request)
     {
         var message = new HttpRequestMessage(HttpMethod.Post, BuildUri())
         {
-            Content = new ByteArrayContent(body),
+            Content = body.ToContent(),
         };
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         ApplyAuth(message);

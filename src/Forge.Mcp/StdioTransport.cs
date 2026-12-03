@@ -614,6 +614,10 @@ public sealed class StdioTransport : IMcpTransport
         public void Dispose()
         {
             cts.Dispose();
+            // Process.Dispose leaves the streams the readers used open, and on Windows their overlapped pipe handles root
+            // themselves once read, so they would never be finalized: they are closed here.
+            Process.StandardOutput.Dispose();
+            Process.StandardError.Dispose();
             Process.Dispose();
         }
     }

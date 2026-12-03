@@ -415,9 +415,9 @@
       </StackPanel>
     </DataTemplate>
 
-    <!-- One round: a container of its own. Every row of the round is a child of this host, so rows of two rounds are never
-         siblings and the axis of a round starts and ends inside it. -->
-    <DataTemplate DataType="vm:TranscriptRoundViewModel" x:DataType="vm:TranscriptRoundViewModel">
+    <!-- One segment of a round: a few consecutive rows of one round in a host of their own, so rows of two rounds are never
+         siblings and the list realizes a long round a screen at a time. The axis runs on across the segments of one round. -->
+    <DataTemplate DataType="vm:TranscriptSegmentViewModel" x:DataType="vm:TranscriptSegmentViewModel">
       <views:PooledItemsControl ItemsSource="{Binding Rows}" />
     </DataTemplate>
 
@@ -603,20 +603,27 @@
                          IsVisible="{Binding !IsExpanded}" />
             </StackPanel>
           </Button>
-          <views:SelectableCard Classes="thinking-block" IsVisible="{Binding IsExpanded}" Margin="18,0,0,0">
-            <ScrollViewer MaxHeight="240"
-                          views:StreamFollow.Follow="True"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto">
-              <views:SelectableBlock Classes="thinking-line"
-                                      Margin="0,0,4,0"
-                                   LineHeight="19.2"
-                                   TextWrapping="Wrap"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Text="{Binding Text}"
-                                   AutomationProperties.AutomationId="thinking-text" />
-            </ScrollViewer>
-          </views:SelectableCard>
+          <!-- Built only while open (ExpandedBody is null when closed): a closed row keeps no body and never re-reads the text. -->
+          <ContentControl Content="{Binding ExpandedBody}" IsVisible="{Binding IsExpanded}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="vm:TurnThinkingViewModel">
+                <views:SelectableCard Classes="thinking-block" Margin="18,0,0,0">
+                  <ScrollViewer MaxHeight="240"
+                                views:StreamFollow.Follow="True"
+                                HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Auto">
+                    <views:SelectableBlock Classes="thinking-line"
+                                           Margin="0,0,4,0"
+                                           LineHeight="19.2"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Text="{Binding Text}"
+                                           AutomationProperties.AutomationId="thinking-text" />
+                  </ScrollViewer>
+                </views:SelectableCard>
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
         </StackPanel>
       </Grid>
     </DataTemplate>

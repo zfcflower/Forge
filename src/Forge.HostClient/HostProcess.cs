@@ -227,6 +227,10 @@ internal sealed class HostProcess : IAsyncDisposable
 
         CaptureExitCode();
         await AwaitReadersAsync().ConfigureAwait(false);
+        // Process.Dispose leaves the streams the readers used open, and on Windows their overlapped pipe handles root
+        // themselves once read, so they would never be finalized: they are closed here.
+        process.StandardOutput.Dispose();
+        process.StandardError.Dispose();
         process.Dispose();
     }
 

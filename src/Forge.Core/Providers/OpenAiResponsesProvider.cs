@@ -137,7 +137,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         }
     }
 
-    protected override byte[] BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
+    private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
     {
         writer.WriteString("model", request.Model.Model);
 

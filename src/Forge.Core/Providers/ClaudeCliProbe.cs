@@ -87,7 +87,10 @@ public static partial class ClaudeCliProbe
             return null;
         }
 
-        var output = process.StandardOutput.ReadToEndAsync();
+        // Disposed here, not by the process: Process.Dispose leaves a stream the caller has read open, and its overlapped pipe
+        // handle would then never be finalized.
+        using var stdoutPipe = process.StandardOutput;
+        var output = stdoutPipe.ReadToEndAsync();
         if (!process.WaitForExit((int)(budget ?? DefaultBudget).TotalMilliseconds))
         {
             Kill(process);

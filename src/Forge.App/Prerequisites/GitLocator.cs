@@ -100,7 +100,10 @@ internal static class GitLocator
 
             // The read is raced against the same budget: a shim that starts and then neither writes nor exits would
             // otherwise block the probe pipeline forever.
-            var line = process.StandardOutput.ReadLineAsync();
+            // Disposed here, not by the process: Process.Dispose leaves a stream the caller has read open, and its overlapped
+            // pipe handle would then never be finalized.
+            using var stdoutPipe = process.StandardOutput;
+            var line = stdoutPipe.ReadLineAsync();
             if (!line.Wait(1500))
             {
                 Kill(process);

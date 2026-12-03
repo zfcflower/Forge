@@ -130,10 +130,60 @@ public static class ModelCatalogJson
         snapshot = null;
         error = null;
 
-        JsonDocument document;
+        int? version = null;
+        DateTimeOffset? fetchedAt = null;
+        DateTimeOffset? checkedAt = null;
+        var sourceUrl = string.Empty;
+        string? etag = null;
+        Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>? map = null;
         try
         {
-            document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            var reader = new Utf8JsonReader(payload, CatalogReader.Options);
+            CatalogReader.Root(ref reader);
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                CatalogReader.End(ref reader);
+                error = "model-catalog.json must be an object.";
+                return false;
+            }
+
+            while (CatalogReader.NextProperty(ref reader))
+            {
+                var name = reader.ValueTextEquals("version") ? 1
+                    : reader.ValueTextEquals("fetchedAt") ? 2
+                    : reader.ValueTextEquals("checkedAt") ? 3
+                    : reader.ValueTextEquals("sourceUrl") ? 4
+                    : reader.ValueTextEquals("etag") ? 5
+                    : reader.ValueTextEquals("providers") ? 6
+                    : 0;
+                CatalogReader.Value(ref reader);
+                switch (name)
+                {
+                    case 1:
+                        version = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var number) ? number : null;
+                        break;
+                    case 2:
+                        fetchedAt = Time(ref reader);
+                        break;
+                    case 3:
+                        checkedAt = Time(ref reader);
+                        break;
+                    case 4:
+                        sourceUrl = reader.TokenType == JsonTokenType.String ? reader.GetString() ?? string.Empty : string.Empty;
+                        break;
+                    case 5:
+                        etag = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                        break;
+                    case 6:
+                        map = reader.TokenType == JsonTokenType.StartObject ? ReadProviders(ref reader) : null;
+                        break;
+                }
+
+                reader.Skip();
+            }
+
+            CatalogReader.End(ref reader);
         }
         catch (JsonException exception)
         {
@@ -141,148 +191,147 @@ public static class ModelCatalogJson
             return false;
         }
 
-        using (document)
+        if (version != Version)
         {
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            error = "model-catalog.json was written by a different version.";
+            return false;
+        }
+
+        if (fetchedAt is not { } fetched)
+        {
+            error = "model-catalog.json has no readable fetchedAt.";
+            return false;
+        }
+
+        if (map is null)
+        {
+            error = "model-catalog.json has no providers section.";
+            return false;
+        }
+
+        snapshot = new ModelCatalogSnapshot(sourceUrl, etag, fetched, map) { CheckedAt = checkedAt };
+        return true;
+    }
+
+    private static DateTimeOffset? Time(ref Utf8JsonReader reader) =>
+        reader.TokenType == JsonTokenType.String
+        && DateTimeOffset.TryParse(reader.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var value)
+            ? value
+            : null;
+
+    private static Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>> ReadProviders(ref Utf8JsonReader reader)
+    {
+        var map = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
+        while (CatalogReader.NextProperty(ref reader))
+        {
+            var providerId = reader.GetString()!;
+            CatalogReader.Value(ref reader);
+            if (reader.TokenType != JsonTokenType.StartObject)
             {
-                error = "model-catalog.json must be an object.";
-                return false;
+                reader.Skip();
+                continue;
             }
 
-            if (!root.TryGetProperty("version", out var version)
-                || version.ValueKind != JsonValueKind.Number
-                || !version.TryGetInt32(out var versionNumber)
-                || versionNumber != Version)
+            var models = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
+            while (CatalogReader.NextProperty(ref reader))
             {
-                error = "model-catalog.json was written by a different version.";
-                return false;
-            }
-
-            if (!root.TryGetProperty("fetchedAt", out var fetchedAtText)
-                || fetchedAtText.ValueKind != JsonValueKind.String
-                || !DateTimeOffset.TryParse(
-                    fetchedAtText.GetString(),
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.RoundtripKind,
-                    out var fetchedAt))
-            {
-                error = "model-catalog.json has no readable fetchedAt.";
-                return false;
-            }
-
-            DateTimeOffset? checkedAt = root.TryGetProperty("checkedAt", out var checkedAtText)
-                                        && checkedAtText.ValueKind == JsonValueKind.String
-                                        && DateTimeOffset.TryParse(
-                                            checkedAtText.GetString(),
-                                            CultureInfo.InvariantCulture,
-                                            DateTimeStyles.RoundtripKind,
-                                            out var checkedValue)
-                ? checkedValue
-                : null;
-
-            var sourceUrl = root.TryGetProperty("sourceUrl", out var url) && url.ValueKind == JsonValueKind.String
-                ? url.GetString() ?? string.Empty
-                : string.Empty;
-            var etag = root.TryGetProperty("etag", out var tag) && tag.ValueKind == JsonValueKind.String ? tag.GetString() : null;
-
-            if (!root.TryGetProperty("providers", out var providers) || providers.ValueKind != JsonValueKind.Object)
-            {
-                error = "model-catalog.json has no providers section.";
-                return false;
-            }
-
-            var map = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
-            foreach (var provider in providers.EnumerateObject())
-            {
-                if (provider.Value.ValueKind != JsonValueKind.Object)
+                var modelId = reader.GetString()!;
+                CatalogReader.Value(ref reader);
+                if (reader.TokenType != JsonTokenType.StartObject)
                 {
+                    reader.Skip();
                     continue;
                 }
 
-                var models = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
-                foreach (var model in provider.Value.EnumerateObject())
+                if (ReadModel(ref reader) is { } entry)
                 {
-                    if (model.Value.ValueKind == JsonValueKind.Object && ReadModel(model.Value) is { } entry)
-                    {
-                        models[model.Name] = entry;
-                    }
-                }
-
-                if (models.Count > 0)
-                {
-                    map[provider.Name] = models;
+                    models[modelId] = entry;
                 }
             }
 
-            snapshot = new ModelCatalogSnapshot(sourceUrl, etag, fetchedAt, map) { CheckedAt = checkedAt };
-            return true;
+            if (models.Count > 0)
+            {
+                map[providerId] = models;
+            }
         }
+
+        return map;
     }
 
-    private static ModelCatalogModel? ReadModel(JsonElement model)
+    private static ModelCatalogModel? ReadModel(ref Utf8JsonReader reader)
     {
-        int? context = model.TryGetProperty("context", out var c) && c.TryGetInt32(out var contextValue) && contextValue > 0
-            ? contextValue
-            : null;
-        int? maxOutput = model.TryGetProperty("maxOutput", out var m) && m.TryGetInt32(out var maxOutputValue) && maxOutputValue > 0
-            ? maxOutputValue
-            : null;
-
+        int? context = null;
+        int? maxOutput = null;
         ModelPricing? pricing = null;
-        if (model.TryGetProperty("cost", out var cost) && cost.ValueKind == JsonValueKind.Array && cost.GetArrayLength() == 4)
-        {
-            var values = new double[4];
-            var index = 0;
-            foreach (var value in cost.EnumerateArray())
-            {
-                values[index++] = value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) ? number : 0;
-            }
-
-            pricing = new ModelPricing(values[0], values[1], values[2], values[3]);
-        }
-
         ModelInputs? inputs = null;
-        if (model.TryGetProperty("inputs", out var inputList) && inputList.ValueKind == JsonValueKind.Array)
-        {
-            var flags = ModelInputs.None;
-            foreach (var item in inputList.EnumerateArray())
-            {
-                foreach (var (flag, name) in InputNames)
-                {
-                    if (item.ValueKind == JsonValueKind.String && string.Equals(item.GetString(), name, StringComparison.Ordinal))
-                    {
-                        flags |= flag;
-                    }
-                }
-            }
-
-            inputs = flags == ModelInputs.None ? null : flags;
-        }
-
-        bool? reasoning = model.TryGetProperty("reasoning", out var reasoningValue)
-                         && reasoningValue.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? reasoningValue.ValueKind == JsonValueKind.True
-            : null;
-
+        bool? reasoning = null;
         IReadOnlyList<ThinkingEffort>? steps = null;
-        if (model.TryGetProperty("efforts", out var reasoningList) && reasoningList.ValueKind == JsonValueKind.Array)
+        while (CatalogReader.NextProperty(ref reader))
         {
-            var set = new SortedSet<ThinkingEffort>();
-            foreach (var item in reasoningList.EnumerateArray())
+            var name = reader.ValueTextEquals("context") ? 1
+                : reader.ValueTextEquals("maxOutput") ? 2
+                : reader.ValueTextEquals("cost") ? 3
+                : reader.ValueTextEquals("inputs") ? 4
+                : reader.ValueTextEquals("reasoning") ? 5
+                : reader.ValueTextEquals("efforts") ? 6
+                : 0;
+            CatalogReader.Value(ref reader);
+            switch (name)
             {
-                if (item.ValueKind == JsonValueKind.String && Effort(item.GetString()) is { } step)
-                {
-                    set.Add(step);
-                }
+                case 1:
+                    context = CatalogReader.Positive(ref reader);
+                    break;
+                case 2:
+                    maxOutput = CatalogReader.Positive(ref reader);
+                    break;
+                case 3:
+                    pricing = ReadCost(ref reader);
+                    break;
+                case 4:
+                    inputs = CatalogReader.Inputs(ref reader);
+                    break;
+                case 5:
+                    reasoning = CatalogReader.Flag(ref reader);
+                    break;
+                case 6:
+                    var named = CatalogReader.Efforts(ref reader);
+                    steps = named == 0 ? null : CatalogReader.Steps(named);
+                    break;
+                default:
+                    reader.Skip();
+                    break;
             }
-
-            steps = set.Count == 0 ? null : [.. set];
         }
 
         return context is null && maxOutput is null && pricing is null && inputs is null && steps is null && reasoning is null
             ? null
             : new ModelCatalogModel(context, maxOutput, pricing, inputs, steps) { Reasoning = reasoning };
+    }
+
+    /// <summary>The four prices in their written order; anything but an array of four reads as no price.</summary>
+    private static ModelPricing? ReadCost(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            reader.Skip();
+            return null;
+        }
+
+        Span<double> values = stackalloc double[4];
+        var count = 0;
+        while (CatalogReader.NextItem(ref reader))
+        {
+            var value = reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out var number) ? number : 0;
+            reader.Skip();
+            if (count < 4)
+            {
+                values[count] = value;
+            }
+
+            count++;
+        }
+
+        return count == 4 ? new ModelPricing(values[0], values[1], values[2], values[3]) : null;
     }
 
     private static readonly (ModelInputs Flag, string Name)[] InputNames =
@@ -303,17 +352,5 @@ public static class ModelCatalogJson
         ThinkingEffort.XHigh => "xhigh",
         ThinkingEffort.Max => "max",
         _ => "off",
-    };
-
-    private static ThinkingEffort? Effort(string? name) => name switch
-    {
-        "off" or "none" => ThinkingEffort.Off,
-        "minimal" => ThinkingEffort.Minimal,
-        "low" => ThinkingEffort.Low,
-        "medium" => ThinkingEffort.Medium,
-        "high" => ThinkingEffort.High,
-        "xhigh" => ThinkingEffort.XHigh,
-        "max" => ThinkingEffort.Max,
-        _ => null,
     };
 }

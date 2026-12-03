@@ -148,6 +148,10 @@ public sealed class GhCli
 
         using (process)
         {
+            // Process.Dispose leaves a redirected stream the caller has read open, and on Windows its overlapped pipe handle
+            // roots itself once read, so it is never finalized either: the caller disposes both.
+            using var stdoutPipe = process.StandardOutput;
+            using var stderrPipe = process.StandardError;
             using var timeoutSource = CreateTimeoutSource(ct, timeout);
             using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
             try
@@ -361,7 +365,7 @@ public sealed class GhCli
     /// </summary>
     private static async Task<Captured> PumpAsync(Stream stream, int limit, bool keepTail, CancellationToken ct)
     {
-        var capture = new StringBuilder(Math.Min(limit, 64 * 1024));
+        var capture = new StringBuilder();
         var truncated = false;
         var decoder = Encoding.UTF8.GetDecoder();
         var bytes = ArrayPool<byte>.Shared.Rent(ByteBufferSize);

@@ -30,6 +30,8 @@ public sealed partial class GitCli
 
         var arguments = Args("show", "--end-of-options", $"{revision}:{path}");
         using var process = Start(workingDirectory, arguments);
+        using var stdoutPipe = process.StandardOutput;
+        using var stderrPipe = process.StandardError;
         using var timeoutSource = CreateTimeoutSource(ct, DefaultTimeout);
         using var killOnCancel = timeoutSource.Token.Register(static state => TryKill((Process)state!), process);
 

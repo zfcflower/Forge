@@ -24,10 +24,9 @@ internal abstract class TranscriptItemViewModel : NotifyingObject
 
 /// <summary>
 /// One round of a transcript: an independent container that owns every row of that round — the user message, the turn's
-/// blocks, its footnote and the round-end row. Rounds are the list's items, so rows of different rounds are never siblings:
-/// hovering, selecting, text selection and the timeline axis all stay inside one round.
-/// <para>The axis is continuous inside a round because the rows of one round are the items of one <c>ItemsControl</c>: a row
-/// only has to answer "am I the first/last of my round", which no other round's items can change.</para>
+/// blocks, its footnote and the round-end row. The list shows a round as its segments (see
+/// <see cref="TranscriptSegmentCollection"/>), so rows of different rounds are never siblings: hovering, selecting, text
+/// selection and the timeline axis all stay inside one round.
 /// </summary>
 internal sealed class TranscriptRoundViewModel : TranscriptItemViewModel
 {
@@ -426,8 +425,20 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     public bool IsExpanded
     {
         get => isExpanded;
-        set => Set(ref isExpanded, value);
+        set
+        {
+            if (Set(ref isExpanded, value))
+            {
+                OnPropertyChanged(nameof(ExpandedBody));
+            }
+        }
     }
+
+    /// <summary>
+    /// The row itself while it is open, null while it is closed: the open body is built from a template only when the row
+    /// opens, so a closed row neither keeps the body's controls nor re-reads the whole <see cref="Text"/> on every chunk.
+    /// </summary>
+    public object? ExpandedBody => isExpanded ? this : null;
 
     public RelayCommand ToggleCommand => new(() => IsExpanded = !IsExpanded);
 
@@ -1290,18 +1301,6 @@ internal static class TurnDividerText
 }
 
 /// <summary>
-/// A transcript's rounds, as a list binds them, plus the transcript they belong to. The scroll behaviour reads the owner off
-/// the collection it is already listening to, so the two can never be out of step: a list showing these rounds follows this
-/// transcript's own signals without anyone handing it the transcript, and a tab that swaps its transcript swaps the signals
-/// with the items.
-/// </summary>
-internal sealed class TranscriptRoundCollection(TranscriptViewModel owner, ObservableCollection<TranscriptRoundViewModel> rounds)
-    : ReadOnlyObservableCollection<TranscriptRoundViewModel>(rounds)
-{
-    public TranscriptViewModel Owner { get; } = owner;
-}
-
-/// <summary>
 /// The ordered transcript of one agent (the main session or one sub-agent). Streaming text is merged on the worker thread
 /// into a pending buffer; the session's frame coalescer drains it on the UI thread.
 /// </summary>
@@ -1315,6 +1314,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     private readonly StringBuilder pending = new();
     private readonly StringBuilder pendingThinking = new();
     private TurnCardViewModel? current;
+    private TranscriptSegmentCollection? segments;
     private int round;
 
     /// <summary>The number the last <see cref="SeedRoundCounter"/> set, before any round of the page opened.</summary>
@@ -1400,7 +1400,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     public TranscriptViewModel(bool collapseOlderTurns)
     {
         CollapseOlderTurns = collapseOlderTurns;
-        Rounds = new TranscriptRoundCollection(this, rounds);
+        Rounds = new ReadOnlyObservableCollection<TranscriptRoundViewModel>(rounds);
     }
 
     /// <summary>
@@ -1411,16 +1411,23 @@ internal sealed class TranscriptViewModel : ObservableObject
     internal string? Workspace { get; init; }
 
     /// <summary>
-    /// What the transcript list binds to: one container per round. Every row of a round lives inside that round, so rows of
-    /// different rounds are never siblings and the axis of one round cannot be crossed by another. The panel prices a round
-    /// it has not realized yet as the sum of its rows (see <c>TranscriptStackPanel</c>) instead of one average per round.
-    /// <para>The collection names its transcript, so the list displaying it follows that transcript's own signals - an older
-    /// page landing in front of the reader is not a message they sent (see <c>TranscriptFollower</c>).</para>
+    /// The transcript's rounds, in order: one per user message (or per turn, for a sub-agent). Every row of a round lives
+    /// inside that round, so rows of different rounds are never siblings and the axis of one round cannot be crossed by another.
     /// </summary>
     public ReadOnlyObservableCollection<TranscriptRoundViewModel> Rounds { get; }
 
     /// <summary>
-    /// Every row of every round in order, as a snapshot. The list binds to <see cref="Rounds"/>; this flattened view exists for
+    /// What the transcript list binds to: the rounds cut into segments of a few rows, so the list realizes about a screen of
+    /// rows instead of whole rounds. The panel prices a segment it has not realized yet as the sum of its rows (see
+    /// <c>TranscriptStackPanel</c>). Built on first use, so a page that only lands in front of another transcript never
+    /// mirrors its rounds.
+    /// <para>The collection names its transcript, so the list displaying it follows that transcript's own signals - an older
+    /// page landing in front of the reader is not a message they sent (see <c>TranscriptFollower</c>).</para>
+    /// </summary>
+    public TranscriptSegmentCollection Segments => segments ??= TranscriptSegmentCollection.For(this, Rounds);
+
+    /// <summary>
+    /// Every row of every round in order, as a snapshot. The list binds to <see cref="Segments"/>; this flattened view exists for
     /// callers that reason about individual rows (the tests and the bench), and it is deliberately not the live collection.
     /// </summary>
     internal List<object> FlatRows() => Rounds.SelectMany(round => round.Rows).ToList();
