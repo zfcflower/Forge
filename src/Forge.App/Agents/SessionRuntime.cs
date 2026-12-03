@@ -248,6 +248,14 @@ internal sealed record AgentRuntimeServices(
     public Func<IReadOnlyList<string>>? DisabledTools { get; set; }
 
     /// <summary>
+    /// The four skill preferences (<c>preferences.skillImports</c>, <c>skillsDisabled</c>, <c>skillRootTypes</c>,
+    /// <c>agentSkills</c>), read once when a session host is built: the discovered set, the root-type gate and the per-kind
+    /// sets are baked into that host's prompt prefix and <c>skill</c> tool. A change applies to the next host or to a reload.
+    /// Null = <see cref="Skills.SkillPreferences.Default"/>: only the workspace's, the user's and the product's own skills.
+    /// </summary>
+    public Func<Skills.SkillPreferences>? SkillSettings { get; set; }
+
+    /// <summary>
     /// The user's global tool permission setting (the <c>tools</c> section's 「工作区授权 / 全部授权」); read on every approval
     /// evaluation, so a change reaches the next call of every running session. Null = <see cref="ToolPermissionMode.Workspace"/>.
     /// </summary>
@@ -379,8 +387,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>The model a default root runs on, kept so the decorated root definition is the same agent as the undecorated one.</summary>
     private ModelSettings rootModel;
 
-    /// <summary>The <c>skill</c> tool of this session; one instance, its catalog is read per call.</summary>
+    /// <summary>The <c>skill</c> tool of this session; one instance, the snapshot it reads is replaced by every host build.</summary>
     private SkillTool? skillTool;
+
+    /// <summary>
+    /// The skills of the host being built (discovered - disabled - gated), kept for the index, the decorating of agent kinds and
+    /// the <c>skill</c> tool. One snapshot per host: the names may not move under a running turn, and the tool has to answer
+    /// from the same set the index was built from.
+    /// </summary>
+    private Skills.SkillSnapshot? skillSnapshot;
+
+    /// <summary>The enabled skills the composer offers before the first host build exists (see <see cref="ComposerSkills"/>).</summary>
+    private IReadOnlyList<Services.SlashEntry>? preHostSkills;
     private bool rootStale;
     private List<Interjection>? undelivered;
     private SessionApprovalHandler? approvalHandler;
@@ -889,6 +907,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         try
         {
             var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
+            // After the host exists, so the snapshot is the one it was built from: the index line and the skill tool the prompt
+            // points at must be the ones the actor running this session actually holds.
+            if (Volatile.Read(ref skillSnapshot) is { } skills)
+            {
+                definition = skills.Decorate(definition);
+            }
+
             var run = new UserChildRun();
             var forward = new ForwardingSink(value =>
             {
@@ -970,6 +995,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
+        // Rebuilt from the store, so this is a fresh instance: the same snapshot the host was built from has to decorate it,
+        // exactly like StartUserChildAsync, or a resumed agent session would lose its kind's index (and its skill tool).
+        if (Volatile.Read(ref skillSnapshot) is { } skills)
+        {
+            definition = skills.Decorate(definition);
+        }
+
         var child = await agentHost.ResumeUserChildAsync(sessionId, workingDirectory, definition, ct).ConfigureAwait(false);
         RegisterUserChild(sessionId, await StoredTitleAsync(sessionId, definition, ct).ConfigureAwait(false));
         return child;
@@ -1376,9 +1408,46 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             };
     }
 
-    /// <summary>The skills this session can load: the workspace's, the user's, then the product's own (lowest priority).</summary>
-    private IReadOnlyList<Services.SlashEntry> DiscoverSkills() =>
-        Services.SkillCatalog.Discover(Session.WorkspacePath, AgentRuntimeServices.UserDirectory(), AgentRuntimeServices.ProductSkillsDirectory);
+    /// <summary>
+    /// The skills of this session's snapshot, in discovery order and after the gates. The composer's <c>/</c> picker reads
+    /// it, so the rows it offers are the ones the index lists. Before the first host build there is no snapshot yet and this
+    /// runs on the UI thread, so it only reads the preference switches - no root-type gate (that needs the project kind, a
+    /// database read) and no per-kind set (a user session cannot exist before its root's host): the picker offers every
+    /// enabled skill. The first build writes the snapshot and drops that fallback list, and only the snapshot is read from
+    /// then on.
+    /// </summary>
+    internal IReadOnlyList<Services.SlashEntry> ComposerSkills(string? agentKind)
+    {
+        var current = Volatile.Read(ref skillSnapshot);
+        if (current is not null)
+        {
+            return current.For(agentKind);
+        }
+
+        var beforeFirstHost = Volatile.Read(ref preHostSkills);
+        if (beforeFirstHost is null)
+        {
+            var preferences = services.SkillSettings?.Invoke() ?? Skills.SkillPreferences.Default;
+            var discovery = Services.SkillCatalog.Discover(Skills.SkillSources.Resolve(
+                Session.WorkspacePath,
+                AgentRuntimeServices.UserDirectory(),
+                AgentRuntimeServices.ProductSkillsDirectory,
+                preferences.Imports));
+            var enabled = new List<Services.SlashEntry>(discovery.Skills.Count);
+            foreach (var entry in discovery.Skills)
+            {
+                if (!preferences.Disabled.Contains(entry.Name, StringComparer.Ordinal))
+                {
+                    enabled.Add(entry);
+                }
+            }
+
+            beforeFirstHost = enabled;
+            Volatile.Write(ref preHostSkills, beforeFirstHost);
+        }
+
+        return beforeFirstHost;
+    }
 
     /// <summary>
     /// Hands a user message to the running root turn; the loop delivers it at the next tool-batch boundary. Null when no
@@ -2185,11 +2254,23 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             Session.WorkspacePath,
             userDirectory is null ? null : Path.GetDirectoryName(userDirectory)));
 
-        // One orchestration snapshot per host, like the templates above: the skill index and the routing rule are bytes
-        // in the root's cached prefix, so they must not move under a running turn. The product's own skills are the
-        // lowest-priority source, so a workspace or user skill of the same name is the one the index lists.
+        // One skills snapshot per host, like the templates above: the skill index is bytes of the root's cached prefix and the
+        // <c>skill</c> tool has to answer from the same set, so discovery and the gates are computed here and nowhere else.
+        // The products own skills are the lowest-priority source, so a workspace or user skill of the same name is the one the
+        // index lists. A change to the preferences reaches the next host or a reload, never a running turn.
         rootModel = mainModel;
-        var breakdown = OrchestrationPrompt.Describe(DiscoverSkills());
+        var skillPreferences = services.SkillSettings?.Invoke() ?? Skills.SkillPreferences.Default;
+        var skillDiscovery = Services.SkillCatalog.Discover(Skills.SkillSources.Resolve(
+            Session.WorkspacePath,
+            userDirectory,
+            AgentRuntimeServices.ProductSkillsDirectory,
+            skillPreferences.Imports));
+        var skills = new Skills.SkillSnapshot(skillDiscovery, skillPreferences, mainRoot: !IsGeneralSession());
+        Volatile.Write(ref skillSnapshot, skills);
+        // The fallback the composer used before this host existed has no reader any more; dropping it keeps a later reload from
+        // finding an older list behind the snapshot.
+        Volatile.Write(ref preHostSkills, null);
+        var breakdown = OrchestrationPrompt.Describe(skills.RootSkills);
         orchestration = services.OrchestrationEnabled is { } orchestrationEnabled && !orchestrationEnabled()
             ? string.Empty
             : breakdown.Text;
@@ -2237,7 +2318,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // turn's channel (which is completed as soon as the turn ends).
                 SessionEvents = value => Volatile.Read(ref sessionSink)?.Invoke(value),
                 Templates = templates,
-                Agents = ResolveAgentDefaults(templates),
+                Agents = DecorateAgents(ResolveAgentDefaults(templates), skills),
                 SpawnModels = services.SpawnModels,
                 // The shell's per-request line: never part of the cached prefix or the history.
                 DynamicContext = DynamicContext,
@@ -2352,7 +2433,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private void StartPromptWatch()
     {
         var previous = promptWatcher;
-        var watcher = new PromptSourceWatcher(AgentRuntimeServices.UserDirectory(), Session.WorkspacePath);
+        // The added skill folders are resolved against this session's worktree, the same resolution discovery uses.
+        var imports = services.SkillSettings?.Invoke() ?? Skills.SkillPreferences.Default;
+        var folders = new List<string>(imports.Imports.Count);
+        foreach (var import in Skills.SkillSources.Imports(imports.Imports, Session.WorkspacePath))
+        {
+            if (!import.IsUnavailable)
+            {
+                folders.Add(import.Path);
+            }
+        }
+
+        var watcher = new PromptSourceWatcher(AgentRuntimeServices.UserDirectory(), Session.WorkspacePath, folders);
         watcher.Changed += () => OnPromptSourceChanged(watcher);
         promptWatcher = watcher;
         promptsStale = false;
@@ -2378,6 +2470,35 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         PromptsStaleChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// The kinds the host runs, each with its skill set applied (<see cref="Skills.SkillSnapshot.Decorate"/>): the built-ins
+    /// first so a kind that only exists built-in gets its index too, then the resolved template kinds on top (a template of the
+    /// same name replaces the built-in, exactly as <c>AgentCatalog</c> merges them). A kind with no skills is returned
+    /// unchanged, so the definition of a Scout or a Reviewer is byte for byte what it was before skills existed.
+    /// </summary>
+    private static IReadOnlyList<AgentDefinition> DecorateAgents(IReadOnlyList<AgentDefinition> resolved, Skills.SkillSnapshot skills)
+    {
+        var merged = new List<AgentDefinition>(resolved.Count + BuiltInAgents.All.Count);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in resolved)
+        {
+            if (names.Add(definition.Name))
+            {
+                merged.Add(skills.Decorate(definition));
+            }
+        }
+
+        foreach (var definition in BuiltInAgents.All)
+        {
+            if (names.Add(definition.Name))
+            {
+                merged.Add(skills.Decorate(definition));
+            }
+        }
+
+        return merged;
     }
 
     /// <summary>
@@ -2438,24 +2559,30 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return ResourceUsage.Empty;
         }
 
-        var selected = current.SelectTools(scope.Definition, scope.Depth, scope.IsUserSession);
+        // A non-root agent runs the decorated definition (its kind's skill index and its `skill` tool), so the window has to
+        // measure that one too; the root's role is decorated at resume time with the root index instead, and is passed in.
+        var snapshot = Volatile.Read(ref skillSnapshot);
+        var definition = scope.Definition is { } original && scope.Depth > 0 && snapshot is not null
+            ? snapshot.Decorate(original)
+            : scope.Definition;
+        var selected = current.SelectTools(definition, scope.Depth, scope.IsUserSession);
         var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted);
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
-        var role = scope.Definition is { Prompt.Length: > 0 } definition
+        var role = definition is { Prompt.Length: > 0 } roleDefinition
             ? new PromptUsageRow(
                 PromptUsageKind.Role,
-                UsageSize.Of(definition.Prompt),
-                Label: ResourceInspectorStrings.PromptRoleLabel(definition.Name))
+                UsageSize.Of(roleDefinition.Prompt),
+                Label: ResourceInspectorStrings.PromptRoleLabel(roleDefinition.Name))
             : null;
         var root = scope.Depth == 0;
         // The routing/skill block is skipped for a root whose kind cannot call the skill tool, exactly as WithOrchestration skips
         // it; the rendering block is the root's in either case.
-        var skills = root && OrchestrationPrompt.CanLoadSkills(scope.Definition)
+        var skillRows = root && OrchestrationPrompt.CanLoadSkills(definition)
             ? Volatile.Read(ref orchestrationBreakdown)
             : null;
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
             Volatile.Read(ref builtLayers),
-            skills,
+            skillRows,
             chatRendering,
             Volatile.Read(ref promptFiles),
             root,
@@ -2550,7 +2677,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var plugins = services.HostClient?.Tools ?? [];
         IReadOnlyList<ITool> web = [];
         fixedTools.AddRange(services.FileTools);
-        fixedTools.Add(skillTool ??= new SkillTool(DiscoverSkills));
+        fixedTools.Add(skillTool ??= new SkillTool(() => Volatile.Read(ref skillSnapshot)));
         if (services.Providers is { } providerCatalog)
         {
             fixedTools.Add(new ModelsTool(providerCatalog, services.IsModelHidden));

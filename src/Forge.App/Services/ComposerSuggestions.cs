@@ -1,6 +1,19 @@
+using Forge.App.Skills;
 using ZLinq;
 
 namespace Forge.App.Services;
+
+/// <summary>
+/// The skills one discovery pass found, and the copies it did not use: a later root's same-named file is never loaded, and
+/// its real path is what the settings card shows beside the winning copy so the conflict is visible without a second scan.
+/// </summary>
+internal sealed record SkillDiscovery(IReadOnlyList<SlashEntry> Skills, IReadOnlyList<ShadowedSkill> Shadowed)
+{
+    public static SkillDiscovery Empty { get; } = new([], []);
+}
+
+/// <summary>A copy of a skill that lost to an earlier root: the name it declared, its <c>SKILL.md</c> and the winner's file.</summary>
+internal sealed record ShadowedSkill(string Name, string Path, string WinnerPath);
 
 /// <summary>What kind of picker a composer token opens.</summary>
 internal enum ComposerTokenKind
@@ -61,13 +74,13 @@ internal sealed record SlashEntry(string Name, string Description, bool IsSkill,
 }
 
 /// <summary>
-/// The folder a discovered skill came from, as the settings page badges it: the same three origins, and the same words,
-/// as the prompts section's <c>PromptTemplateScope</c> - <see cref="BuiltIn"/> is what FORGE ships in both. <see cref="None"/>
+/// The folder a discovered skill came from, as the settings page badges it: the same origins, and the same words, as the
+/// prompts section's <c>PromptTemplateScope</c> - <see cref="BuiltIn"/> is what FORGE ships in both. <see cref="None"/>
 /// is a command entry, which has no folder to come from.
 /// </summary>
 internal enum SkillScope
 {
-    /// <summary>Not a discovered skill (a command), or a skill whose folder is not one of the three below.</summary>
+    /// <summary>Not a discovered skill (a command), or a skill whose folder is not one of the four below.</summary>
     None,
 
     /// <summary>The user directory's <c>skills</c> folder (<c>~/.forge/skills</c>), shared by every workspace.</summary>
@@ -77,8 +90,14 @@ internal enum SkillScope
     Project,
 
     /// <summary>
+    /// A skill directory the user added one by one (<c>preferences.skillImports</c>). Its folder is the skill itself, and
+    /// it sits right after the project's own skills: a project copy of the same name still wins.
+    /// </summary>
+    Imported,
+
+    /// <summary>
     /// The skills the FORGE product ships, materialized under <c>&lt;UserData&gt;/builtin-skills</c> by
-    /// <c>BuiltInSkills.Materialize</c>. The lowest priority of the three: a workspace or user copy of the same name shadows it.
+    /// <c>BuiltInSkills.Materialize</c>. The lowest priority of the four: a workspace or user copy of the same name shadows it.
     /// </summary>
     BuiltIn,
 }
@@ -282,69 +301,56 @@ internal static class ComposerSuggestions
 }
 
 /// <summary>
-/// Skills the composer's slash picker offers: every <c>SKILL.md</c> one level under <c>.forge/skills</c> of the
-/// workspace, under <c>skills</c> of the user directory, and under the product's materialized
-/// skill root. The name comes from the front matter's <c>name:</c> (else the folder name), the description from
-/// <c>description:</c>, and the tools the skill declares from <c>allowed-tools</c>. Each entry carries the
-/// <see cref="SkillScope"/> of the folder it was found in, and the first folder that names a skill keeps it — so the scope of
-/// a shadowed skill is the scope of the copy that wins, exactly like the prompts layering.
-/// <para>There are three sources and two of them belong to the workspace or the user: the third is the version
-/// directory <c>BuiltInSkills.Materialize</c> returned, whose subdirectories are the skills the FORGE product ships. It is
-/// appended last, so it has the lowest priority: a workspace or user copy of the same name shadows it. A repository's
-/// <c>.github/skills</c> is not a source: those files serve other agents and are read by path where a project's rules
-/// name them.</para>
+/// Skills the composer's slash picker offers: every <c>SKILL.md</c> one level under each root
+/// <see cref="SkillSources.Resolve"/> lists, plus the <c>SKILL.md</c> of a folder the user added. The name comes from the
+/// front matter's <c>name:</c> (else the folder name), the description from <c>description:</c>, and the tools the skill
+/// declares from <c>allowed-tools</c>. Each entry carries the <see cref="SkillScope"/> of the folder it was found in, and
+/// the first root that names a skill keeps it — so the scope of a shadowed skill is the scope of the copy that wins,
+/// exactly like the prompts layering.
+/// <para>The roots are the workspace's <c>.forge/skills</c>, the folders the user added, then the user directory's
+/// <c>skills</c>, then the version directory <c>BuiltInSkills.Materialize</c> returned. The first three are the project's
+/// and the user's; a repository's <c>.github/skills</c> is not a source at all: those files serve other agents and are
+/// read by path where a project's rules name them.</para>
 /// </summary>
 internal static class SkillCatalog
 {
     /// <summary>
-    /// Every discoverable skill, in the order the picker lays them out: the workspace's <c>.forge/skills</c>, the user
-    /// directory's <c>skills</c>, then the product's materialized skills when
-    /// <paramref name="productDirectory"/> is given. The first folder that names a skill keeps it.
-    /// <para><paramref name="productDirectory"/> is the product's version directory itself (its subdirectories are the
-    /// skills), not the folder above it; null or blank adds no source, which is what a build that embedded no skill and a
-    /// materialization that failed both look like.</para>
+    /// Every discoverable skill, in the order the picker lays them out (the root order of
+    /// <paramref name="roots"/>). The first root that names a skill keeps it; every later copy goes into
+    /// <see cref="SkillDiscovery.Shadowed"/> with the file it was read from.
     /// </summary>
-    public static IReadOnlyList<SlashEntry> Discover(string? workspace, string? userDirectory, string? productDirectory = null)
+    public static SkillDiscovery Discover(IReadOnlyList<SkillRoot> roots)
     {
-        var roots = new List<(string Path, SkillScope Scope)>();
-        if (!string.IsNullOrWhiteSpace(workspace))
-        {
-            roots.Add((Path.Combine(workspace, ".forge", "skills"), SkillScope.Project));
-        }
-
-        if (!string.IsNullOrWhiteSpace(userDirectory))
-        {
-            roots.Add((Path.Combine(userDirectory, "skills"), SkillScope.Global));
-        }
-
-        if (!string.IsNullOrWhiteSpace(productDirectory))
-        {
-            roots.Add((productDirectory, SkillScope.BuiltIn));
-        }
+        ArgumentNullException.ThrowIfNull(roots);
 
         var found = new List<SlashEntry>();
+        var shadowed = new List<ShadowedSkill>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (root, scope) in roots)
+        foreach (var root in roots)
         {
             string[] folders;
             try
             {
-                if (!Directory.Exists(root))
+                if (!Directory.Exists(root.Path))
                 {
                     continue;
                 }
 
-                folders = Directory.GetDirectories(root);
+                folders = root.IsSkillFolder ? [root.Path] : Directory.GetDirectories(root.Path);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
 
-            Array.Sort(folders, StringComparer.OrdinalIgnoreCase);
+            if (!root.IsSkillFolder)
+            {
+                Array.Sort(folders, StringComparer.OrdinalIgnoreCase);
+            }
+
             foreach (var folder in folders)
             {
-                var file = Path.Combine(folder, "SKILL.md");
+                var file = Path.Combine(folder, SkillSources.SkillFileName);
                 string text;
                 try
                 {
@@ -362,21 +368,38 @@ internal static class SkillCatalog
 
                 var (name, description) = ParseFrontMatter(text);
                 name = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(folder) : name;
-                if (names.Add(name))
+                if (!names.Add(name))
                 {
-                    found.Add(new SlashEntry(
-                        name,
-                        description ?? string.Empty,
-                        IsSkill: true,
-                        file,
-                        scope,
-                        IsWorkflow: HasWorkflowFlag(text),
-                        AllowedTools: ParseAllowedTools(text)));
+                    // A later copy of a name that is already taken never loads; the card names its real file instead.
+                    shadowed.Add(new ShadowedSkill(name, file, Winner(found, name)));
+                    continue;
                 }
+
+                found.Add(new SlashEntry(
+                    name,
+                    description ?? string.Empty,
+                    IsSkill: true,
+                    file,
+                    root.Scope,
+                    IsWorkflow: HasWorkflowFlag(text),
+                    AllowedTools: ParseAllowedTools(text)));
             }
         }
 
-        return found;
+        return new SkillDiscovery(found, shadowed);
+    }
+
+    private static string Winner(List<SlashEntry> found, string name)
+    {
+        foreach (var entry in found)
+        {
+            if (string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry.Path;
+            }
+        }
+
+        return string.Empty;
     }
 
     /// <summary>

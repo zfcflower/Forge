@@ -1,4 +1,5 @@
 using Forge.App.Services;
+using Forge.App.Skills;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -39,7 +40,7 @@ public sealed class SkillWorkflowFlagTests : IDisposable
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "SKILL.md"), "---\nname: release\nworkflow: true\ndescription: d\n---\n");
 
-        var found = SkillCatalog.Discover(workspace, Path.Combine(root, "user"));
+        var found = SkillCatalog.Discover(SkillSources.Resolve(workspace, Path.Combine(root, "user"), null, null)).Skills;
 
         Assert.True(found.Single(e => e.Name == "hotfix").IsWorkflow);
         Assert.True(found.Single(e => e.Name == "release").IsWorkflow);
@@ -53,7 +54,7 @@ public sealed class SkillWorkflowFlagTests : IDisposable
         Skill(Path.Combine("ws", ".github"), "repo-only", string.Empty);
         Skill(Path.Combine("ws", ".forge"), "project", string.Empty);
 
-        var found = SkillCatalog.Discover(workspace, userDirectory: null);
+        var found = SkillCatalog.Discover(SkillSources.Resolve(workspace, null, null, null)).Skills;
 
         var entry = Assert.Single(found);
         Assert.Equal(("project", SkillScope.Project), (entry.Name, entry.Scope));

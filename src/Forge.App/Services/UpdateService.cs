@@ -1000,7 +1000,23 @@ internal sealed class UpdateService : IDisposable
     private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken ct)
     {
         await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var output = new MemoryStream();
+        // A declared length above the cap is refused before a single byte is buffered, and a length within it sizes the
+        // buffer once: growing a MemoryStream by doubling re-copies the whole payload up to twice its size for nothing.
+        var capacity = 0;
+        if (content.Headers.ContentLength is { } declared)
+        {
+            if (declared > maxBytes)
+            {
+                return null;
+            }
+
+            if (declared > 0)
+            {
+                capacity = (int)Math.Min(declared, Math.Min(maxBytes, int.MaxValue));
+            }
+        }
+
+        using var output = new MemoryStream(capacity);
         var buffer = new byte[BufferSize];
         while (true)
         {

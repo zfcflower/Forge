@@ -29,17 +29,30 @@ internal sealed class MermaidDiagramView : Control
     /// <summary>The diagram shown, or null while nothing rendered yet.</summary>
     internal MermaidPicture? Picture => picture;
 
-    internal void SetPicture(MermaidPicture? next)
+    /// <summary>
+    /// The diagram to show. The view holds a reference of its own for as long as it displays it (and gives the previous one
+    /// back), because the render cache may evict a picture while it is still on screen. False means the picture was already
+    /// released (evicted before it reached the row) and nothing is shown: the caller decides whether to render again.
+    /// </summary>
+    internal bool SetPicture(MermaidPicture? next)
     {
         if (ReferenceEquals(picture, next))
         {
-            return;
+            return true;
         }
 
+        if (next is not null && !next.TryRetain())
+        {
+            return false;
+        }
+
+        var previous = picture;
         picture = next;
         natural = next is null ? default : new Size(next.Size.Width, next.Size.Height);
+        previous?.Release();
         InvalidateMeasure();
         InvalidateVisual();
+        return true;
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -63,6 +76,16 @@ internal sealed class MermaidDiagramView : Control
         base.OnAttachedToVisualTree(e);
         InvalidateMeasure();
         InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Leaving the tree gives the picture back: a control kept by the row pool would otherwise hold native memory for a
+    /// diagram nobody shows. The owner re-attaches it (from the render cache, or by rendering again when that was evicted).
+    /// </summary>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        SetPicture(null);
+        base.OnDetachedFromVisualTree(e);
     }
 
     public override void Render(DrawingContext context)

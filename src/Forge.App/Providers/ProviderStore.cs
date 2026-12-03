@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Forge.Abstractions;
+using Forge.App.Composition;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.Core.Providers;
 using Forge.IO;
-using Forge.App.Logging;
 using ZLogger;
 
 namespace Forge.App.Providers;
@@ -213,7 +214,7 @@ internal sealed class ProviderStore
             root.Remove("modelCatalog");
         }
 
-        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var json = root.ToJsonString(SettingsJson.Indented);
         AtomicFile.WriteAllBytes(settingsPath, System.Text.Encoding.UTF8.GetBytes(json));
     }
 

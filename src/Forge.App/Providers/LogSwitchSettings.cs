@@ -76,7 +76,7 @@ internal sealed class LogSwitchSettingsStore
             var section = root[sectionName] as JsonObject ?? new JsonObject();
             section["enabled"] = value.Enabled;
             root[sectionName] = section;
-            var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            var json = root.ToJsonString(SettingsJson.Indented);
             AtomicFile.WriteAllBytes(settingsPath, System.Text.Encoding.UTF8.GetBytes(json));
         }
 

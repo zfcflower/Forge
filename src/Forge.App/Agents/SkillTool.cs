@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Services;
+using Forge.App.Skills;
 
 namespace Forge.App.Agents;
 
@@ -9,8 +10,12 @@ namespace Forge.App.Agents;
 /// <c>/name</c> into the draft, and the product's own skills are materialized outside the workspace, so this tool is the
 /// designed path by which a skill's text reaches the model (<c>read</c> would also open the file, but is not what the prompt points at).
 /// <para>
-/// The name is resolved against the catalog the session discovered, never against a path the model supplies: a skill file
-/// outside those roots is unreachable, and no argument can walk out of them. Read-only, so it needs no approval.
+/// The name is resolved against the host's <see cref="SkillSnapshot"/>, never against a path the model supplies: a skill
+/// file outside those roots is unreachable, and no argument can walk out of them. Which set the call is checked against is
+/// the caller's, read from <see cref="ToolContext"/>: a root session uses its root set, a sub-agent (or an agent session)
+/// uses its kind's set. The set is fixed for the host's lifetime - the same bytes the prompt index was built from - while the
+/// <c>SKILL.md</c> is read fresh on every call, so editing a skill's text still takes effect at once. Read-only, so it needs
+/// no approval.
 /// </para>
 /// </summary>
 internal sealed class SkillTool : ITool
@@ -29,13 +34,16 @@ internal sealed class SkillTool : ITool
         + "Read a skill before following it and follow the text you read, never a skill from memory. "
         + "An unknown name returns the names that are available.";
 
-    private readonly Func<IReadOnlyList<SlashEntry>> skills;
+    private readonly Func<SkillSnapshot?> snapshot;
 
-    /// <param name="skills">The skills discovered for this session's workspace; called per invocation so an edit is picked up.</param>
-    public SkillTool(Func<IReadOnlyList<SlashEntry>> skills)
+    /// <param name="snapshot">
+    /// The skills of the host this tool belongs to, read per invocation because a reload replaces the snapshot without
+    /// replacing the tool; the set is fixed between two builds.
+    /// </param>
+    public SkillTool(Func<SkillSnapshot?> snapshot)
     {
-        ArgumentNullException.ThrowIfNull(skills);
-        this.skills = skills;
+        ArgumentNullException.ThrowIfNull(snapshot);
+        this.snapshot = snapshot;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
@@ -76,36 +84,20 @@ internal sealed class SkillTool : ITool
         }
 
         ct.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(Read(name));
+        return ValueTask.FromResult(Read(name, context));
     }
 
-    private ToolResult Read(string name)
+    private ToolResult Read(string name, ToolContext context)
     {
-        IReadOnlyList<SlashEntry> catalog;
-        try
+        var current = snapshot();
+        if (current is null)
         {
-            catalog = skills();
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return new ToolResult($"{Name} could not list the skills: {exception.Message}", IsError: true);
+            return new ToolResult($"No skill named '{name}' is available. This session has no skill index.", IsError: true);
         }
 
-        SlashEntry? found = null;
-        foreach (var entry in catalog)
+        if (!current.TryResolve(name, context.AgentDepth, context.AgentName, out var found, out var reason))
         {
-            if (entry.IsSkill && string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                found = entry;
-                break;
-            }
-        }
-
-        if (found is null)
-        {
-            return new ToolResult(
-                $"No skill named '{name}' is available. {Available(catalog)}",
-                IsError: true);
+            return new ToolResult(reason, IsError: true);
         }
 
         if (found.Path.Length == 0)
@@ -139,21 +131,5 @@ internal sealed class SkillTool : ITool
             text[..cut]
             + $"\n\n[… {text.Length - cut} characters truncated; this skill is longer than one {Name} result.]",
             IsError: false);
-    }
-
-    private static string Available(IReadOnlyList<SlashEntry> catalog)
-    {
-        var names = new List<string>(catalog.Count);
-        foreach (var entry in catalog)
-        {
-            if (entry.IsSkill)
-            {
-                names.Add(entry.Name);
-            }
-        }
-
-        return names.Count == 0
-            ? "No skills are discovered for this workspace."
-            : "Available: " + string.Join(", ", names) + ".";
     }
 }

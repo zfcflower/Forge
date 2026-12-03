@@ -7,9 +7,8 @@ using Forge.Abstractions;
 namespace Forge.Core.Storage;
 
 /// <summary>
-/// Hand-written JSON projection of <see cref="ChatMessage"/> used for the message log, the SQLite
-/// <c>content_json</c> column and the JSONL event log. Field order is fixed, so equal messages
-/// always serialize to identical bytes.
+/// Hand-written JSON projection of <see cref="ChatMessage"/> used for the message log and the SQLite
+/// <c>content_json</c> column. Field order is fixed, so equal messages always serialize to identical bytes.
 /// </summary>
 public static class MessageJson
 {

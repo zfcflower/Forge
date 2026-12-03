@@ -205,7 +205,7 @@ internal sealed partial class FileDiffViewModel : ObservableObject, IDiffFileIte
 
     internal ChangesViewModel? Owner => owner;
 
-    private void InitializeReview(FileDiff diff, bool fullContext)
+    private void InitializeReview(FileDiff diff)
     {
         var split = DiffBlocks.Split(diff);
         var items = new ChangeBlockItemViewModel[split.Count];
@@ -219,9 +219,10 @@ internal sealed partial class FileDiffViewModel : ObservableObject, IDiffFileIte
         IsMarkdown = IsMarkdownPath(diff.Path);
         isImage = FilePreviewClassifier.IsImageExtension(diff.Path);
 
-        // A full-context read puts the whole file into one hunk (git never splits it); added/deleted files are whole anyway.
+        // Added and deleted files are whole by construction; every other file is built from its hunks and reads the rest of
+        // its context the first time something needs it (an opened stretch, a Markdown preview).
         hasFullContext = !diff.IsBinary && !diff.IsTruncated &&
-            (diff.Status is FileDiffStatus.Added or FileDiffStatus.Deleted || (fullContext && diff.Hunks.Count <= 1));
+            diff.Status is FileDiffStatus.Added or FileDiffStatus.Deleted;
         RevertFileCommand = new RelayCommand(() => owner?.RevertFile(this), () => owner is not null && CanRevert);
         OpenInEditorCommand = new RelayCommand(() => owner?.OpenInEditor(this), () => owner is not null && Diff.Status != FileDiffStatus.Deleted);
         CopyPathCommand = new RelayCommand(() => owner?.RequestCopyPath(this), () => owner is not null);

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Forge.IO;
 
 namespace Forge.Workspace;
@@ -253,7 +255,7 @@ public sealed class SpecGraph
                     continue;
                 }
 
-                if (string.Equals(reread.RawText, cached.RawText, StringComparison.Ordinal)
+                if (string.Equals(reread.ContentHash, cached.ContentHash, StringComparison.Ordinal)
                     && string.Equals(reread.RelativePath, cached.RelativePath, StringComparison.Ordinal))
                 {
                     next[file.FullName] = cached with { Length = reread.Length, LastWriteTicks = reread.LastWriteTicks };
@@ -367,11 +369,18 @@ public sealed class SpecGraph
             RelativePath = Path.GetRelativePath(WorkspaceRoot, file.FullName).Replace('\\', '/'),
             Length = file.Length,
             LastWriteTicks = file.LastWriteTimeUtc.Ticks,
-            RawText = text,
+            ContentHash = Hex(text),
             Body = body,
             Frontmatter = frontmatter,
         };
     }
+
+    /// <summary>
+    /// The fingerprint the index compares when a file's size and write time changed: a whole spec text kept for that
+    /// comparison alone would cost the workspace its entire spec corpus twice over (the body is its own copy).
+    /// </summary>
+    private static string Hex(string text) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private SpecNodeView? BuildView(Snapshot current, string id)
     {
@@ -619,7 +628,7 @@ public sealed class SpecGraph
 
         public required long LastWriteTicks { get; init; }
 
-        public required string RawText { get; init; }
+        public required string ContentHash { get; init; }
 
         public required string Body { get; init; }
 

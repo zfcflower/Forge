@@ -23,7 +23,11 @@ internal sealed class PromptSourceWatcher : IDisposable
     private bool disposed;
     private int armed;
 
-    public PromptSourceWatcher(string? userDirectory, string? workspace)
+    /// <param name="imported">
+    /// The skill folders the user added (<c>preferences.skillImports</c>), already resolved to absolute paths. Each is watched
+    /// recursively as a whole, because a skill folder is the skill: a file added beside its <c>SKILL.md</c> is part of it.
+    /// </param>
+    public PromptSourceWatcher(string? userDirectory, string? workspace, IReadOnlyList<string>? imported = null)
     {
         if (!string.IsNullOrWhiteSpace(userDirectory))
         {
@@ -34,6 +38,14 @@ internal sealed class PromptSourceWatcher : IDisposable
         {
             AddForgeRoot(Path.Combine(workspace, ".forge"));
             targets.Add(new Target(workspace, workspace, Recursive: false, LayerOnly: true));
+        }
+
+        foreach (var folder in imported ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                targets.Add(new Target(folder, folder, Recursive: true, LayerOnly: false, AnyChange: true));
+            }
         }
 
         Sync();
@@ -204,7 +216,7 @@ internal sealed class PromptSourceWatcher : IDisposable
                 }
                 else
                 {
-                    relevant = target.LayerOnly ? IsLayerFile(path) : Relevant(target.Root, path);
+                    relevant = target.LayerOnly ? IsLayerFile(path) : target.AnyChange || Relevant(target.Root, path);
                 }
 
                 if (!relevant)
@@ -271,5 +283,5 @@ internal sealed class PromptSourceWatcher : IDisposable
         return !relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative);
     }
 
-    private sealed record Target(string Directory, string Root, bool Recursive, bool LayerOnly);
+    private sealed record Target(string Directory, string Root, bool Recursive, bool LayerOnly, bool AnyChange = false);
 }

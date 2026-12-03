@@ -717,6 +717,58 @@ public sealed class SpecContractTests
         Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
     }
 
+    private const string GroupedSheet = "src/Forge.App/Resources/GroupedCards.axaml";
+
+    /// <summary>
+    /// forge-app 「分组卡片」: the grouped-list vocabulary is closed. Its six classes are styled once, in the shared sheet, and a
+    /// page that uses them may only lay them out - never restate padding, radius, colour or divider geometry, which is how the
+    /// same "title outside, cards split by rows" idea would become three different cards again.
+    /// <para>A row's own margins, widths and the text it carries are the page's business and stay allowed.</para>
+    /// </summary>
+    [Fact]
+    public void A_grouped_card_comes_only_from_the_grouped_sheet()
+    {
+        string[] classes = ["group-title", "group-card", "group-row", "group-divider", "group-badge", "group-badge-text"];
+        string[] owned = ["Padding", "CornerRadius", "BorderThickness", "BorderBrush", "Background", "Height", "MinHeight", "FontSize", "FontWeight", "Foreground"];
+
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml"]))
+        {
+            if (relative == GroupedSheet)
+            {
+                continue;
+            }
+
+            var document = XDocument.Load(full, LoadOptions.SetLineInfo);
+            foreach (var style in document.Descendants().Where(static element => element.Name.LocalName == "Style"))
+            {
+                var selector = (string?)style.Attribute("Selector") ?? string.Empty;
+                if (Regex.Matches(selector, @"\.([A-Za-z0-9_-]+)")
+                    .Select(match => match.Groups[1].Value)
+                    .Any(name => classes.Contains(name, StringComparer.Ordinal)))
+                {
+                    hits.Add($"{relative}:{((IXmlLineInfo)style).LineNumber}: <Style Selector=\"{selector}\"> - the grouped-card sheet owns this class");
+                }
+            }
+
+            foreach (var element in document.Descendants())
+            {
+                var here = ((string?)element.Attribute("Classes") ?? string.Empty)
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (!here.Any(classes.Contains))
+                {
+                    continue;
+                }
+
+                hits.AddRange(element.Attributes()
+                    .Where(attribute => owned.Contains(Local(attribute.Name.LocalName), StringComparer.Ordinal))
+                    .Select(attribute => $"{relative}:{((IXmlLineInfo)element).LineNumber}: <{element.Name.LocalName} {Local(attribute.Name.LocalName)}=\"{attribute.Value}\"> - the grouped-card sheet owns this"));
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
     /// <summary>
     /// forge-app 「弹层一个样」: a menu row is a <c>MenuItem</c> or a <c>MenuRow</c>, never a button. A full-width button inside a
     /// flyout is the shape that produced the MCP preset list's 26 px rows and the font picker's 28 px ones; a button that is

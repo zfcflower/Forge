@@ -249,6 +249,9 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FAFAFA" />
       <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#FBFCFD" />
       <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF" />
+      <!-- The fill of a grouped card (one group title + one card of rows): one step off the window in light so a group reads as
+           a plate, one step above it in dark. See Resources/GroupedCards.axaml and SPEC「分组卡片」. -->
+      <SolidColorBrush x:Key="GroupCardBrush" Color="#F3F7F8" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#FCFDFD" />
       <!-- A band inside a panel (the file panel's git rows and its scope row): one step lighter than the chrome above them,
            one step deeper than the panel body, so the band reads as part of the panel without disappearing into it. -->
@@ -468,6 +471,7 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#121617" />
       <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#181E20" />
       <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1C2224" />
+      <SolidColorBrush x:Key="GroupCardBrush" Color="#1C2224" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#242C2E" />
       <SolidColorBrush x:Key="PanelBandBrush" Color="#121A1B" />
       <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#293235" />

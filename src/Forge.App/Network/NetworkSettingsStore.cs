@@ -94,7 +94,7 @@ internal sealed class NetworkSettingsStore
             SetOrRemove(section, "proxyUrl", normalized.ProxyUrl);
             section["proxyBypass"] = ToArray(normalized.ProxyBypass);
             root[SectionName] = section;
-            var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            var json = root.ToJsonString(SettingsJson.Indented);
             AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
         }
 

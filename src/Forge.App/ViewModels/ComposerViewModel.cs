@@ -10,6 +10,7 @@ using Forge.App.Providers;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.App.Services;
+using Forge.App.Skills;
 using Forge.App.Prompts;
 using Forge.Core.Prompts;
 using Forge.Core.Prompts.Templates;
@@ -875,6 +876,12 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     public AsyncRelayCommand RefreshCommand { get; }
 
+    /// <summary>
+    /// Drops the cached skill list so the next <c>/</c> reads the session's current set; called when the host's skill snapshot
+    /// may have moved (a prompt reload, a source change). The commands and files are untouched.
+    /// </summary>
+    internal void InvalidateSkills() => skills = null;
+
     internal async Task RefreshAsync(CancellationToken cancellationToken)
     {
         Status = null;
@@ -1265,7 +1272,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     }
 
     private IReadOnlyList<SlashEntry> DiscoverSkills() =>
-        SkillCatalog.Discover(workspace, AgentRuntimeServices.UserDirectory(), AgentRuntimeServices.ProductSkillsDirectory);
+        SkillCatalog.Discover(SkillSources.Resolve(
+            workspace,
+            AgentRuntimeServices.UserDirectory(),
+            AgentRuntimeServices.ProductSkillsDirectory,
+            appPreferences?.SkillImports)).Skills;
 
     private IReadOnlyList<SlashEntry> LoadSkills()
     {

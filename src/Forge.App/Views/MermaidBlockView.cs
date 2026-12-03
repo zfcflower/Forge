@@ -231,11 +231,20 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         }
 
         // The theme may have changed while detached (no ActualThemeVariantChanged reached this block): a picture drawn with
-        // the old palette is replaced, keeping it on screen until the new one is ready.
+        // the old palette is replaced. A detached view has no old picture to keep on screen, so the source shows instead of
+        // an empty card for the length of the render.
         if (closed && state is State.Rendered or State.Failed &&
             !string.Equals(MermaidPalette.FromTheme(this).CacheKey, paletteKey, StringComparison.Ordinal))
         {
-            StartRender(keepDiagram: true);
+            StartRender(keepDiagram: diagramView.Picture is not null, preserveSourceChoice: true);
+            return;
+        }
+
+        // The diagram view gave its picture back when it left the tree (so a pooled row does not pin native memory), and a
+        // rendered block takes it back here: a cache hit renders nothing new, and the user's source/diagram choice survives.
+        if (closed && state == State.Rendered && diagramView.Picture is null)
+        {
+            StartRender(preserveSourceChoice: true);
             return;
         }
 
@@ -255,10 +264,18 @@ internal sealed class MermaidBlockView : Border, ICopyableText
     /// A theme switch re-renders the same source: keep the current picture on screen until the new one is ready instead of
     /// flashing the source text for the length of a render.
     /// </param>
-    private void StartRender(bool keepDiagram = false)
+    /// <param name="preserveSourceChoice">
+    /// Re-acquiring a picture after the row left and re-entered the tree: the user's "show source" choice is history, not a
+    /// transient state, so neither this render nor the successful result may flip it.
+    /// </param>
+    /// <param name="retryOnEvicted">
+    /// The picture was released before it reached the row (the cache evicted its entry): render once more, because the entry
+    /// is gone and the new render will be cached again. A second attempt keeps the source rather than looping.
+    /// </param>
+    private void StartRender(bool keepDiagram = false, bool preserveSourceChoice = false, bool retryOnEvicted = true)
     {
         CancelPending();
-        if (!keepDiagram)
+        if (!keepDiagram && !preserveSourceChoice)
         {
             detailText.IsVisible = false;
             fixStatus.IsVisible = false;
@@ -288,10 +305,15 @@ internal sealed class MermaidBlockView : Border, ICopyableText
 
         var cts = new CancellationTokenSource();
         pending = cts;
-        _ = RunAsync(request, ++generation, cts.Token);
+        _ = RunAsync(request, ++generation, cts.Token, preserveSourceChoice, retryOnEvicted);
     }
 
-    private async Task RunAsync(MermaidRenderRequest request, int number, CancellationToken cancellation)
+    private async Task RunAsync(
+        MermaidRenderRequest request,
+        int number,
+        CancellationToken cancellation,
+        bool preserveSourceChoice,
+        bool retryOnEvicted)
     {
         MermaidRenderResult result;
         try
@@ -322,9 +344,29 @@ internal sealed class MermaidBlockView : Border, ICopyableText
 
         if (result.Outcome == MermaidRenderOutcome.Rendered)
         {
-            diagramView.SetPicture(result.Picture);
-            state = State.Rendered;
-            showingSource = false;
+            if (diagramView.SetPicture(result.Picture))
+            {
+                state = State.Rendered;
+                if (!preserveSourceChoice)
+                {
+                    showingSource = false;
+                }
+            }
+            else if (retryOnEvicted)
+            {
+                // The picture was evicted while this row was still on its way to the view: the cache entry is gone, so one
+                // more render is a cache miss that will be cached again. A second failure keeps the source instead.
+                StartRender(keepDiagram: true, preserveSourceChoice: preserveSourceChoice, retryOnEvicted: false);
+                return;
+            }
+            else
+            {
+                // The picture was evicted again before it reached the row. The diagram itself is fine, so this is not a
+                // renderer failure: say what happened and keep the retry, but never ask the model to fix a correct diagram.
+                outcome = MermaidRenderResult.Failed(MermaidRenderFailure.Evicted);
+                state = State.Failed;
+                showingSource = true;
+            }
         }
         else
         {
@@ -408,7 +450,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         fixButton.Content = fix;
         AutomationProperties.SetName(fixButton, fix);
         var host = MermaidFixHost.Resolve(this);
-        fixButton.IsVisible = host is { CanHandOff: true };
+        fixButton.IsVisible = host is { CanHandOff: true } && outcome?.Failure != MermaidRenderFailure.Evicted;
         fixButton.IsEnabled = !handingOff;
         retryButton.IsEnabled = !handingOff;
         if (fixStatus.IsVisible && !fixStatusText.IsEmpty)
@@ -588,6 +630,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         MermaidRenderFailure.Timeout => MermaidStrings.MermaidTimeout(            TextFormat.Number((long)requestTimeout.TotalMilliseconds)),
         MermaidRenderFailure.TooLarge => MermaidStrings.MermaidTooLarge,
         MermaidRenderFailure.Parse => MermaidStrings.MermaidRenderFailed,
+        MermaidRenderFailure.Evicted => MermaidStrings.MermaidEvicted,
         _ => MermaidStrings.MermaidInternal,
     };
 

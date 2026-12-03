@@ -3661,7 +3661,7 @@
     <value>审批库不可读，无法列出记录</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
-    <value>工作区 .forge/skills、用户目录 skills 与随 FORGE 发布的内置技能（只读）；同名时工作区或用户目录的技能覆盖内置。</value>
+    <value>技能来自工作区的 .forge/skills、你添加的技能目录、~/.forge/skills 与 FORGE 自带的内置技能（只读）；同名时排在前面的来源生效。改动在下次重载提示词或新开会话时生效。</value>
   </data>
   <data name="settings.skills.empty" feature="instruments" xml:space="preserve">
     <value>没有发现技能</value>
@@ -4357,6 +4357,9 @@
   </data>
   <data name="mermaid.internal" feature="mermaid" xml:space="preserve">
     <value>渲染器无法处理这张图</value>
+  </data>
+  <data name="mermaid.evicted" feature="mermaid" xml:space="preserve">
+    <value>图在显示前已被渲染缓存回收</value>
   </data>
   <data name="mermaid.line" feature="mermaid" xml:space="preserve">
     <value>第 {0} 行</value>
@@ -7815,7 +7818,7 @@
     <value>回滚行数</value>
   </data>
   <data name="terminal.settings.hint" feature="terminal" xml:space="preserve">
-    <value>Shell 留空时用平台默认值；参数按空格切分，双引号可分组（例如 "-l -i"）。回滚行数取 1000–100000，默认 10000。</value>
+    <value>Shell 留空时用平台默认值；参数按空格切分，双引号可分组（例如 "-l -i"）。回滚行数取 1000–100000，默认 1000；每个终端另有 32 MB 预算，宽终端保留的行会少一些。</value>
   </data>
   <data name="timeline.name.user" feature="timeline" xml:space="preserve">
     <value>用户消息</value>
@@ -8552,5 +8555,77 @@
   </data>
   <data name="environment.cleanup.failed" feature="environment" xml:space="preserve">
     <value>删除失败:{0}</value>
+  </data>
+  <data name="skills.group.project" feature="skills" xml:space="preserve">
+    <value>项目</value>
+  </data>
+  <data name="skills.group.imported" feature="skills" xml:space="preserve">
+    <value>已加入</value>
+  </data>
+  <data name="skills.group.global" feature="skills" xml:space="preserve">
+    <value>全局</value>
+  </data>
+  <data name="skills.group.builtin" feature="skills" xml:space="preserve">
+    <value>内置</value>
+  </data>
+  <data name="skills.summary" feature="skills" xml:space="preserve">
+    <value>{0} 个技能 · {1} 个启用 · {2} 个已加入</value>
+  </data>
+  <data name="skills.sources" feature="skills" xml:space="preserve">
+    <value>项目 {0} · 已加入 {1} · 全局 {2} · 内置 {3}</value>
+  </data>
+  <data name="skills.sourcesReadOnly" feature="skills" xml:space="preserve">
+    <value>只读</value>
+  </data>
+  <data name="skills.add" feature="skills" xml:space="preserve">
+    <value>添加技能…</value>
+  </data>
+  <data name="skills.add.heading" feature="skills" xml:space="preserve">
+    <value>添加技能</value>
+  </data>
+  <data name="skills.add.hint" feature="skills" xml:space="preserve">
+    <value>选一个目录：目录本身有 SKILL.md 就是一个技能，否则把下一层每个含 SKILL.md 的子目录列出来。技能正文会进入模型提示词；它的脚本仍只能经 bash 或 run_code 按原有审批运行。</value>
+  </data>
+  <data name="skills.add.addable" feature="skills" xml:space="preserve">
+    <value>可加入</value>
+  </data>
+  <data name="skills.add.added" feature="skills" xml:space="preserve">
+    <value>已加入</value>
+  </data>
+  <data name="skills.add.taken" feature="skills" xml:space="preserve">
+    <value>与 {0} 同名（不会加入）</value>
+  </data>
+  <data name="skills.add.cancel" feature="skills" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="skills.add.none" feature="skills" xml:space="preserve">
+    <value>该目录及其下一层都没有 SKILL.md。</value>
+  </data>
+  <data name="skills.root.regular" feature="skills" xml:space="preserve">
+    <value>常规会话</value>
+  </data>
+  <data name="skills.root.main" feature="skills" xml:space="preserve">
+    <value>主 Agent</value>
+  </data>
+  <data name="skills.workflow" feature="skills" xml:space="preserve">
+    <value>工作流</value>
+  </data>
+  <data name="skills.shadowed" feature="skills" xml:space="preserve">
+    <value>未生效：{0}</value>
+  </data>
+  <data name="skills.missing" feature="skills" xml:space="preserve">
+    <value>路径不存在：{0}</value>
+  </data>
+  <data name="skills.remove" feature="skills" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="skills.reveal" feature="skills" xml:space="preserve">
+    <value>在文件管理器中显示</value>
+  </data>
+  <data name="skills.row.enabledHint" feature="skills" xml:space="preserve">
+    <value>关闭后不再进索引，/ 不再列出，skill 工具也读不到。</value>
+  </data>
+  <data name="skills.add.confirmCount" feature="skills" xml:space="preserve">
+    <value>确认加入（{0}）</value>
   </data>
 </root>

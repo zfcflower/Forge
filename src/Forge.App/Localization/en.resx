@@ -3637,7 +3637,7 @@ Try again once it is idle.</value>
     <value>The approvals database cannot be read</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
-    <value>Skills found in the workspace's .forge/skills, in the user directory's skills and in the skills shipped with Forge (built-in, read-only); a workspace or user copy of the same name shadows the built-in one.</value>
+    <value>Skills are read from the workspace's .forge/skills, the skill folders you added, ~/.forge/skills and the skills shipped with Forge (built-in, read-only); when two sources name the same skill the earlier one wins. A change applies to the next host build or to a prompt reload.</value>
   </data>
   <data name="settings.skills.empty" feature="instruments" xml:space="preserve">
     <value>No skills discovered</value>
@@ -4332,6 +4332,9 @@ Try again once it is idle.</value>
   </data>
   <data name="mermaid.internal" feature="mermaid" xml:space="preserve">
     <value>The renderer could not draw this diagram</value>
+  </data>
+  <data name="mermaid.evicted" feature="mermaid" xml:space="preserve">
+    <value>The diagram was released by the render cache before it could be shown</value>
   </data>
   <data name="mermaid.line" feature="mermaid" xml:space="preserve">
     <value>line {0}</value>
@@ -7784,7 +7787,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Scrollback lines</value>
   </data>
   <data name="terminal.settings.hint" feature="terminal" xml:space="preserve">
-    <value>An empty shell means the platform default; arguments are split on spaces and double quotes group (for example "-l -i"). Scrollback takes 1000–100000 lines (10000 by default).</value>
+    <value>An empty shell means the platform default; arguments are split on spaces and double quotes group (for example "-l -i"). Scrollback takes 1000–100000 lines (1000 by default), capped at 32 MB per terminal, so a wide terminal keeps fewer lines.</value>
   </data>
   <data name="timeline.name.user" feature="timeline" xml:space="preserve">
     <value>User message</value>
@@ -8516,5 +8519,77 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="environment.cleanup.failed" feature="environment" xml:space="preserve">
     <value>Could not delete: {0}</value>
+  </data>
+  <data name="skills.group.project" feature="skills" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="skills.group.imported" feature="skills" xml:space="preserve">
+    <value>Added</value>
+  </data>
+  <data name="skills.group.global" feature="skills" xml:space="preserve">
+    <value>Global</value>
+  </data>
+  <data name="skills.group.builtin" feature="skills" xml:space="preserve">
+    <value>Built-in</value>
+  </data>
+  <data name="skills.summary" feature="skills" xml:space="preserve">
+    <value>{0} skills · {1} enabled · {2} added</value>
+  </data>
+  <data name="skills.sources" feature="skills" xml:space="preserve">
+    <value>Project {0} · Added {1} · Global {2} · Built-in {3}</value>
+  </data>
+  <data name="skills.sourcesReadOnly" feature="skills" xml:space="preserve">
+    <value>read-only</value>
+  </data>
+  <data name="skills.add" feature="skills" xml:space="preserve">
+    <value>Add skills…</value>
+  </data>
+  <data name="skills.add.heading" feature="skills" xml:space="preserve">
+    <value>Add skills</value>
+  </data>
+  <data name="skills.add.hint" feature="skills" xml:space="preserve">
+    <value>Pick a folder: if it holds a SKILL.md it is one skill, otherwise every subfolder with a SKILL.md is offered. A skill's text becomes part of the model's prompt; its scripts still run through bash or run_code with the usual approval.</value>
+  </data>
+  <data name="skills.add.addable" feature="skills" xml:space="preserve">
+    <value>Can be added</value>
+  </data>
+  <data name="skills.add.added" feature="skills" xml:space="preserve">
+    <value>Already added</value>
+  </data>
+  <data name="skills.add.taken" feature="skills" xml:space="preserve">
+    <value>Same name as {0} (will not be added)</value>
+  </data>
+  <data name="skills.add.cancel" feature="skills" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="skills.add.none" feature="skills" xml:space="preserve">
+    <value>No SKILL.md in that folder or one level below it.</value>
+  </data>
+  <data name="skills.root.regular" feature="skills" xml:space="preserve">
+    <value>Regular session</value>
+  </data>
+  <data name="skills.root.main" feature="skills" xml:space="preserve">
+    <value>Main agent</value>
+  </data>
+  <data name="skills.workflow" feature="skills" xml:space="preserve">
+    <value>workflow</value>
+  </data>
+  <data name="skills.shadowed" feature="skills" xml:space="preserve">
+    <value>Not in effect: {0}</value>
+  </data>
+  <data name="skills.missing" feature="skills" xml:space="preserve">
+    <value>Path not found: {0}</value>
+  </data>
+  <data name="skills.remove" feature="skills" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="skills.reveal" feature="skills" xml:space="preserve">
+    <value>Show in file manager</value>
+  </data>
+  <data name="skills.row.enabledHint" feature="skills" xml:space="preserve">
+    <value>When off, the skill is not indexed, not offered by / and not readable with the skill tool.</value>
+  </data>
+  <data name="skills.add.confirmCount" feature="skills" xml:space="preserve">
+    <value>Add selected ({0})</value>
   </data>
 </root>

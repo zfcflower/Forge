@@ -140,7 +140,7 @@ internal sealed class CompactionSettingsStore
             section.Remove("keepRecentTokens");
             section.Remove("targetPercent");
             root[SectionName] = section;
-            var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            var json = root.ToJsonString(SettingsJson.Indented);
             AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
         }
 

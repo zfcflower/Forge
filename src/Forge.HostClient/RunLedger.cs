@@ -15,42 +15,50 @@ internal sealed class RunLedger
     /// <summary>Lines kept in the appended ledger; the rest are counted, not listed.</summary>
     internal const int MaxLines = 50;
 
+    // At most MaxLines entries are kept and every later call is only counted: a script that calls a tool in a loop can make
+    // thousands of calls, and the ledger is updated once per call, so the list must not grow with the call count.
     private readonly List<InnerToolCall> calls = [];
+    private int total;
 
     internal void Add(InnerToolCall call)
     {
         lock (calls)
         {
-            calls.Add(call);
+            total++;
+            if (calls.Count < MaxLines)
+            {
+                calls.Add(call);
+            }
         }
     }
 
     /// <summary><paramref name="content"/> with the ledger appended, or unchanged when the script made no call.</summary>
     internal string AppendTo(string content)
     {
-        InnerToolCall[] snapshot;
+        InnerToolCall[] kept;
+        int count;
         lock (calls)
         {
-            snapshot = [.. calls];
+            kept = [.. calls];
+            count = total;
         }
 
-        if (snapshot.Length == 0)
+        if (count == 0)
         {
             return content;
         }
 
-        var text = new StringBuilder(content.Length + 64 + (Math.Min(snapshot.Length, MaxLines) * 48));
+        var text = new StringBuilder(content.Length + 64 + (kept.Length * 48));
         text.Append(content);
         if (content.Length > 0 && content[^1] != '\n')
         {
             text.Append('\n');
         }
 
-        text.Append("[calls] ").Append(snapshot.Length.ToString(CultureInfo.InvariantCulture)).Append('\n');
-        var listed = Math.Min(snapshot.Length, MaxLines);
-        for (var index = 0; index < listed; index++)
+        text.Append("[calls] ").Append(count.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        for (var index = 0; index < kept.Length; index++)
         {
-            var call = snapshot[index];
+            var call = kept[index];
             text.Append(call.Name).Append(" · ").Append(InnerCallText.Word(call.Outcome));
             var summary = InnerCallText.Summary(call);
             if (summary.Length > 0)
@@ -61,9 +69,9 @@ internal sealed class RunLedger
             text.Append('\n');
         }
 
-        if (snapshot.Length > listed)
+        if (count > kept.Length)
         {
-            text.Append("... ").Append((snapshot.Length - listed).ToString(CultureInfo.InvariantCulture)).Append(" more\n");
+            text.Append("... ").Append((count - kept.Length).ToString(CultureInfo.InvariantCulture)).Append(" more\n");
         }
 
         return text.ToString();

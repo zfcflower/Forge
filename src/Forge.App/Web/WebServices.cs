@@ -98,7 +98,7 @@ internal sealed class WebSettingsStore
         web["searxngUrl"] = normalized.SearxngUrl;
         web["allowPrivateNetwork"] = normalized.AllowPrivateNetwork;
         root[SectionName] = web;
-        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var json = root.ToJsonString(SettingsJson.Indented);
         AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
         lock (gate)
         {
