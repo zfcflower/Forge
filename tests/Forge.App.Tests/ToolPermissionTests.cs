@@ -470,7 +470,8 @@ public sealed class ToolPermissionTests : IDisposable
         var session = new SessionInfo("session-unattended", workspace, "Unattended", DateTimeOffset.UnixEpoch);
         var queue = new ApprovalQueue(new InlineDispatcher());
         using var handler = new SessionApprovalHandler(
-            queue, session, notifications: null, mcpToolInfo: null, childSessions: null, isUnattended: () => true);
+            queue, session, notifications: null, mcpToolInfo: null, childSessions: null,
+            isUnattended: id => id == "session-unattended");
         var outside = new ApprovalRequest(
             "write",
             JsonSerializer.Serialize(new { path = Path.Combine(root, "outside", "x.txt"), content = "x" }),
@@ -480,6 +481,41 @@ public sealed class ToolPermissionTests : IDisposable
 
         Assert.Equal(ApprovalDecision.Deny, await handler.RequestAsync(outside, TestContext.Current.CancellationToken));
         Assert.Empty(queue.Items);
+    }
+
+    [Fact]
+    public async Task Only_the_session_whose_turn_is_unattended_is_refused()
+    {
+        // One runtime serves the root and its agent tabs, and they can run turns at the same time: the flag is asked about the
+        // session the card belongs to, so a user working in a child tab while an automation runs on the root is still asked.
+        var session = new SessionInfo("session-root", workspace, "Root", DateTimeOffset.UnixEpoch);
+        var queue = new ApprovalQueue(new InlineDispatcher());
+        using var handler = new SessionApprovalHandler(
+            queue, session, notifications: null, mcpToolInfo: null, childSessions: new ChildScope("session-child"),
+            isUnattended: id => id == "session-root");
+        var outside = new ApprovalRequest(
+            "write",
+            JsonSerializer.Serialize(new { path = Path.Combine(root, "outside", "x.txt"), content = "x" }),
+            ToolSideEffect.Write,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
+
+        ToolApprovalCardViewModel? shown = null;
+        queue.CardAdded += card => shown = card as ToolApprovalCardViewModel;
+        var asked = handler.RequestAsync(outside, "session-child", TestContext.Current.CancellationToken).AsTask();
+        Assert.NotNull(shown);
+        shown.DenyCommand.Execute(null);
+        Assert.Equal(ApprovalDecision.Deny, await asked);
+    }
+
+    /// <summary>A runtime with one user-driven child session, enough for the handler's owner resolution.</summary>
+    private sealed class ChildScope(string childId) : Forge.App.Approval.IAgentSessionScope
+    {
+        public string? CurrentChildSessionId => null;
+
+        public string? ChildSessionTitle(string sessionId) => sessionId == childId ? "Child" : null;
+
+        public IReadOnlyList<string> ChildSessionIds => [childId];
     }
 
     [Fact]

@@ -26,10 +26,11 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
     private readonly IAgentSessionScope? childSessions;
 
     /// <summary>
-    /// True while the turn running now was started by an automation: nobody is in front of the window, so a question card
-    /// would wait for a person who is not there. Null (a handler built without a runtime) is "someone may be looking".
+    /// Whether the turn of one session was started by an automation: nobody is in front of the window, so a question card
+    /// would wait for a person who is not there. Asked with the session the card belongs to (see
+    /// <see cref="SessionApprovalHandler"/>). Null (a handler built without a runtime) is "someone is looking".
     /// </summary>
-    private readonly Func<bool>? isUnattended;
+    private readonly Func<string, bool>? isUnattended;
 
     private bool disposed;
 
@@ -38,7 +39,7 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         SessionInfo session,
         INotifications? notifications = null,
         IAgentSessionScope? childSessions = null,
-        Func<bool>? isUnattended = null)
+        Func<string, bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
@@ -63,10 +64,6 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
 
         // The same rule the tool cards follow: an automation turn has nobody to answer, so the question is declined instead
         // of queued - the automation reports a reason rather than stalling on a card nobody opens.
-        if (isUnattended?.Invoke() == true)
-        {
-            return UserQuestionResponse.Declined;
-        }
 
         // The question stays with the session that asked: a user-driven child session keeps its own id (the card is docked in
         // that tab), a model-spawned child's question and the root's own stay on the root, exactly as before.
@@ -75,6 +72,11 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
             request.SessionId,
             SessionId,
             SessionTitle);
+        if (isUnattended?.Invoke(cardSessionId) == true)
+        {
+            return UserQuestionResponse.Declined;
+        }
+
         var card = new UserQuestionCardViewModel(request with { SessionId = cardSessionId }, cardTitle);
         try
         {

@@ -74,10 +74,12 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
     private readonly IAgentSessionScope? childSessions;
 
     /// <summary>
-    /// True while the turn running now was started by an automation: nobody is in front of the window, so a card would wait
-    /// for a person who is not there. Null (a handler built without a runtime) is "someone may be looking".
+    /// Whether the turn of one session was started by an automation: nobody is in front of the window, so a card there would
+    /// wait for a person who is not there. Asked with the session the card belongs to, never with the runtime alone, because
+    /// one runtime serves the root's tab and every agent tab of it. Null (a handler built without a runtime) is "someone is
+    /// looking".
     /// </summary>
-    private readonly Func<bool>? isUnattended;
+    private readonly Func<string, bool>? isUnattended;
 
     private bool disposed;
 
@@ -87,7 +89,7 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         INotifications? notifications = null,
         Func<string, McpApprovalServer?>? mcpToolInfo = null,
         IAgentSessionScope? childSessions = null,
-        Func<bool>? isUnattended = null)
+        Func<string, bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
@@ -136,14 +138,21 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         // and the automation would report a stall instead of a reason. It is refused instead - after a directory the user
         // allowed for this session, which is a human answer the automation can still benefit from. Claude Code takes the same
         // position (`permissions.denyInsteadOfPrompting`, `dontAsk`): an unattended run does not wait on a prompt.
-        if (isUnattended?.Invoke() == true)
+        // The question is asked about the session the card belongs to, so a user working in another tab of the same runtime is
+        // still asked.
+        var owner = AgentSessionCardOwner.Resolve(
+            childSessions,
+            requesterSessionId ?? childSessions?.CurrentChildSessionId,
+            SessionId,
+            SessionTitle);
+        if (isUnattended?.Invoke(owner.SessionId) == true)
         {
             AppLogs.Approval.ZLogInformation(
-                $"{SessionId}: '{request.ToolName}' was refused because an automation turn has nobody to ask");
+                $"{owner.SessionId}: '{request.ToolName}' was refused because an automation turn has nobody to ask");
             return ApprovalDecision.Deny;
         }
 
-        return await AskAsync(request, requesterSessionId, ct).ConfigureAwait(false);
+        return await AskAsync(request, owner, ct).ConfigureAwait(false);
     }
 
     /// <summary>Withdraws this session's cards as a denial; the waiting agent loops then report an ordinary denial.</summary>
@@ -171,18 +180,15 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         }
     }
 
-    private async Task<ApprovalDecision> AskAsync(ApprovalRequest request, string? requesterSessionId, CancellationToken ct)
+    private async Task<ApprovalDecision> AskAsync(
+        ApprovalRequest request, (string SessionId, string Title) owner, CancellationToken ct)
     {
         var outside = request.Scope == ToolCallScope.OutsideWorkspace;
         var offeredDirectories = outside ? OutsideDirectoryGrants.Offer(request) : null;
 
         // The card names the session that asked - a user-driven child session when the request came from one - while the
         // policy stays the root's (this handler's).
-        var (cardSessionId, cardTitle) = AgentSessionCardOwner.Resolve(
-            childSessions,
-            requesterSessionId ?? childSessions?.CurrentChildSessionId,
-            SessionId,
-            SessionTitle);
+        var (cardSessionId, cardTitle) = owner;
         var card = new ToolApprovalCardViewModel(
             new ToolApprovalCardRequest(
                 cardSessionId,
