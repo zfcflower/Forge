@@ -62,9 +62,6 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
             return UserQuestionResponse.Cancelled;
         }
 
-        // The same rule the tool cards follow: an automation turn has nobody to answer, so the question is declined instead
-        // of queued - the automation reports a reason rather than stalling on a card nobody opens.
-
         // The question stays with the session that asked: a user-driven child session keeps its own id (the card is docked in
         // that tab), a model-spawned child's question and the root's own stay on the root, exactly as before.
         var (cardSessionId, cardTitle) = AgentSessionCardOwner.Resolve(
@@ -72,6 +69,10 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
             request.SessionId,
             SessionId,
             SessionTitle);
+
+        // The same rule the tool cards follow: an automation turn has nobody to answer, so the question is declined instead
+        // of queued - the automation reports a reason rather than stalling on a card nobody opens. Asked about the session the
+        // card belongs to, so a user working in another tab of the same runtime is still asked.
         if (isUnattended?.Invoke(cardSessionId) == true)
         {
             return UserQuestionResponse.Declined;
