@@ -185,7 +185,7 @@ public sealed record AgentHostOptions
 /// Facade over one agent runtime: builds the loop, the tool set and the sub-agent scheduler, and exposes
 /// a run as one interleaved event stream of the root and every sub-agent it spawns.
 /// </summary>
-public sealed class AgentHost
+public sealed class AgentHost : IDisposable
 {
     private readonly AgentOptions options;
     private readonly AgentCatalog catalog;
@@ -223,6 +223,9 @@ public sealed class AgentHost
     /// turn is there to take it at a tool-batch boundary or whether it belongs in the history.
     /// </summary>
     private int rootRunning;
+
+    /// <summary>Whether <see cref="Dispose"/> already ran; the exchange makes it idempotent.</summary>
+    private int disposed;
 
     public AgentHost(AgentHostOptions options)
     {
@@ -350,6 +353,26 @@ public sealed class AgentHost
             options.TurnLedger,
             options.WorkingTree));
         scheduler.Runner = loop.RunAsync;
+    }
+
+    /// <summary>
+    /// Releases the primitives this host owns outright: the loop's approval gate and the messenger's stop gate. It stops
+    /// nothing - ending runs is the stop paths' job (<see cref="StopBackgroundChildren"/>, <see cref="StopUserChildren"/>,
+    /// the app's released approval handler) - and both gates hand themselves over only once the last turn that touches
+    /// them has unwound, so a run that is still draining sees what a stopped host shows today: approvals are denied,
+    /// deliveries keep their token and finish. Idempotent.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 1)
+        {
+            return;
+        }
+
+        // The loop first: a delivery that is still unwinding on the messenger holds the loop's approval gate while it
+        // runs, so the gate it shares with the whole tree is closed before the one only its own workers hold.
+        loop.Dispose();
+        messenger.Dispose();
     }
 
     /// <summary>
