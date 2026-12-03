@@ -50,7 +50,7 @@
     </Button.Content>
     <Button.Flyout>
       <Flyout Placement="BottomEdgeAlignedRight">
-        <!-- A menu, not a list box: no selection survives the click, so the rows are buttons and the flyout closes on one. -->
+        <!-- A menu, not a list box: no selection survives the click, so a row is a full-width MenuRow and the flyout closes on one. -->
         <ScrollViewer Classes="menu-body">
           <ItemsControl ItemsSource="{Binding Items}"
                         MinWidth="260"
