@@ -2219,7 +2219,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         // Armed before the sources are read: an edit made while this build runs marks the snapshot stale instead of getting lost.
         StartPromptWatch();
-        var handler = services.Approvals?.CreateHandler(Session, this);
+        var handler = services.Approvals?.CreateHandler(Session, this, () => UnattendedTurn?.Invoke() == true);
 
         // A retried build (the first resume failed) replaces the handler; the old one must not keep a dead wait alive.
         approvalHandler?.Dispose();
@@ -3108,6 +3108,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// the settings page reaches a running session without a restart.
     /// </summary>
     private IApprovalPolicy? policy;
+
+    /// <summary>
+    /// Set by the tab while a turn it started for an automation runs (see <c>SessionWorkspace.RunAutomationTurnAsync</c>):
+    /// such a turn has nobody in front of the window, so an approval card would wait for a person who is not there and the
+    /// handler refuses instead (see <see cref="Approval.SessionApprovalHandler"/>).
+    /// </summary>
+    internal Func<bool>? UnattendedTurn { get; set; }
+
 
     private IApprovalPolicy Policy => policy ??= CreatePolicy(services.ToolPermissionMode);
 

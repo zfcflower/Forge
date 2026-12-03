@@ -292,15 +292,36 @@ internal static class BashPolicy
     /// approved like the read tools (forge-io "<c>bash</c> 的只读行"); anything else is an execution and keeps its boundary
     /// check, so the judgment can only err towards asking.
     /// </summary>
+    /// <summary>
+    /// Readers whose options act on files, so an unquoted wildcard could expand into one: <c>find . -delete</c> deletes
+    /// because a file named <c>-delete</c> exists in the directory the glob covers. A line of these keeps asking while it
+    /// carries a wildcard (Claude Code reaches the same conclusion for find, sort, sed and git).
+    /// </summary>
+    private static readonly HashSet<string> GlobRiskyReaders = new(StringComparer.Ordinal) { "find" };
+
     public static bool IsReadOnly(string commandText, string? workdir = null)
     {
         ArgumentNullException.ThrowIfNull(commandText);
-        return !IsShare(workdir) && commandText.Split('|').All(static stage =>
-            !stage.Contains("//", StringComparison.Ordinal) && !stage.Contains("\\\\", StringComparison.Ordinal)
-            && CommandLine.TryParseSimple(stage, out var argv, allowGlobs: true)
-            && argv[0].IndexOfAny(['/', '\\', '.']) < 0
-            && Readers.Contains(argv[0].ToLowerInvariant())
-            && !argv.Skip(1).Any(static argument => ActingOptions.Any(option => argument.StartsWith(option, StringComparison.Ordinal))));
+        return !IsShare(workdir) && commandText.Split('|').All(static stage => ReadsOnly(stage));
+    }
+
+    private static bool ReadsOnly(string stage)
+    {
+        if (stage.Contains("//", StringComparison.Ordinal) || stage.Contains("\\\\", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!CommandLine.TryParseSimple(stage, out var argv, allowGlobs: true))
+        {
+            return false;
+        }
+
+        var name = argv[0];
+        return name.IndexOfAny(['/', '\\', '.']) < 0
+               && Readers.Contains(name.ToLowerInvariant())
+               && !(GlobRiskyReaders.Contains(name.ToLowerInvariant()) && stage.AsSpan().IndexOfAny("*?[") >= 0)
+               && !argv.Skip(1).Any(static argument => ActingOptions.Any(option => argument.StartsWith(option, StringComparison.Ordinal)));
     }
 
     private static bool IsShare(string? path) =>

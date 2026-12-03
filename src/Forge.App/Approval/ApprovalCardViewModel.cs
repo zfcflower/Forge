@@ -82,7 +82,8 @@ internal abstract class ApprovalCardViewModel : NotifyingObject, IDisposable
     /// <summary>The main session that produced the card; a plugin card from a previous run has no session.</summary>
     public string SessionTitle { get; }
 
-    /// <summary>When the card was raised; the session watch reports approvals left waiting too long.</summary>
+    /// <summary>When the card was raised; the session watch reports approvals left waiting too long, and the card shows how
+    /// long it has been waiting.</summary>
     public DateTimeOffset CreatedAt => createdAt;
 
     public string CreatedAtText => createdAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);

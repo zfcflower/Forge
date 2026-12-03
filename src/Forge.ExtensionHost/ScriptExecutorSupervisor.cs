@@ -30,8 +30,12 @@ namespace Forge.ExtensionHost;
 /// </summary>
 internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
 {
-    /// <summary>Largest script budget the main program may send; larger values are clamped to it.</summary>
-    internal const int MaxScriptTimeoutMilliseconds = 600_000;
+    /// <summary>
+    /// Largest timeout the main program may send for a script run; larger values are clamped to it. It is larger than the
+    /// largest budget a run may have (600 s) because the number the main program sends is a safety net - budget plus the
+    /// approval waiting it forgives - and the host must never be the timer that ends a script whose card was answered.
+    /// </summary>
+    internal const int MaxScriptTimeoutMilliseconds = 1_200_000;
 
     /// <summary>Budget used when a request carries none.</summary>
     internal const int DefaultScriptTimeoutMilliseconds = 60_000;

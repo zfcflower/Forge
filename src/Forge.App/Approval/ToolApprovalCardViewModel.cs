@@ -120,6 +120,36 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     /// <summary>Side effect of the call in the current language.</summary>
     public string SideEffectText => ApprovalText.SideEffect(request.SideEffect);
 
+    /// <summary>How many whole minutes this card has been waiting; kept current by the queue's ticker.</summary>
+    public int WaitingMinutes
+    {
+        get => waitingMinutes;
+        private set
+        {
+            if (!SetAndNotify(ref waitingMinutes, value, nameof(WaitingText)))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasWaiting));
+        }
+    }
+
+    private int waitingMinutes;
+
+    /// <summary>Whether the waiting line has anything to show: under a minute there is nothing to say.</summary>
+    public bool HasWaiting => waitingMinutes > 0;
+
+    /// <summary>The waiting line in the current language; a forgotten card is the one thing this is for.</summary>
+    public string WaitingText => ExtensionsStrings.ExtensionsToolWaiting(waitingMinutes);
+
+    /// <summary>Recomputes the waiting line against <paramref name="now"/>; the queue calls this on a ticker, not per paint.</summary>
+    internal void RefreshWait(DateTimeOffset now)
+    {
+        var elapsed = now - CreatedAt;
+        WaitingMinutes = elapsed > TimeSpan.Zero ? (int)elapsed.TotalMinutes : 0;
+    }
+
     /// <summary>True for the extension deletion confirmation, which replaces the generic tool-call heading.</summary>
     public bool IsDelete => string.Equals(request.ToolName, ExtensionToolNames.Delete, StringComparison.Ordinal);
 

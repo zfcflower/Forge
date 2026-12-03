@@ -636,12 +636,17 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             return new ToolResult("The script was not run: the Extension Host connection changed.", IsError: true);
         }
 
-        var milliseconds = (int)Math.Clamp(Math.Ceiling(timeout.TotalMilliseconds), 1, int.MaxValue);
+        // The host and the executor only get a safety net: the run's real deadline is the RunBudget below, which forgives the
+        // approval waiting this line knows about - the harness and the supervisor cannot see a card, so their timers must
+        // never be the one that ends a script whose card was answered a minute ago.
+        var milliseconds = (int)Math.Clamp(
+            Math.Ceiling((timeout + RunBudget.ApprovalWaitCap).TotalMilliseconds), 1, int.MaxValue);
+        var budget = run!.AttachBudget(timeout);
         try
         {
             var request = new Sdk.CodeExecutionRequest(
                 code,
-                WireContext(run!, origin),
+                WireContext(run, origin),
                 milliseconds,
                 declarations,
                 execution);
@@ -649,7 +654,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             try
             {
                 response = await SendAsync(
-                        active, Sdk.ExtensionProtocol.CodeExecute, request, run.AttachBudget(timeout), run.Token)
+                        active, Sdk.ExtensionProtocol.CodeExecute, request, budget, run.Token)
                     .ConfigureAwait(false);
             }
             catch (IpcRemoteException ex)
@@ -658,10 +663,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (IpcTimeoutException)
             {
-                return WithLedger(
-                    run,
-                    $"The script was stopped after {Seconds(timeout)} s (run_code timeout). Narrow the work, raise timeout_seconds, or split it into several calls.",
-                    isError: true);
+                return WithLedger(run, CodeTimeoutText(timeout, budget.Waited), isError: true);
             }
 
             if (!HostAnswerRules.TryRead<Sdk.CodeExecutionResult>(response, out var result, out var detail))
@@ -2190,6 +2192,14 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
     private static string Seconds(TimeSpan value) =>
         value.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+
+    /// <summary>The one timeout message of a script run; the waiting it was forgiven is named only when there was some, so a
+    /// plain overrun reads as it always did.</summary>
+    private static string CodeTimeoutText(TimeSpan budget, TimeSpan waited) =>
+        waited > TimeSpan.Zero
+            ? $"The script was stopped after {Seconds(budget)} s of running ({Seconds(waited)} s of it waiting for approval; "
+              + $"at most {Seconds(RunBudget.ApprovalWaitCap)} s per run is forgiven). Narrow the work, raise timeout_seconds, or split it into several calls."
+            : $"The script was stopped after {Seconds(budget)} s (run_code timeout). Narrow the work, raise timeout_seconds, or split it into several calls.";
 
     private static Task RespondToolOutputAsync(IpcPeer active, long requestId, string content, bool isError) =>
         active.IsClosed ? Task.CompletedTask : RespondAsync(active, requestId, content, isError);

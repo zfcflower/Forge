@@ -344,21 +344,24 @@ public sealed class ToolPermissionTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Get-ChildItem -Path ../outside -Directory", true)]
-    [InlineData("Select-String -Path ../outside/notes.md -Pattern todo", true)]
     [InlineData("cp ../outside/a.txt in.txt", true)]
-    [InlineData("pwsh -Command Get-ChildItem ../outside", true)]
+    [InlineData("rm -r ../outside/junk", true)]
+    [InlineData("mkdir ../outside/new", true)]
+    [InlineData("Set-Content ../outside/x.txt y", true)]
+    [InlineData("Out-File ../outside/list.txt", true)]
     [InlineData("dotnet run --file ../outside/app.cs", false)]
-    [InlineData("pwsh -File ../outside/build.ps1", false)]
-    [InlineData("bash ../outside/build.sh", false)]
+    [InlineData("../outside/tool.ps1", false)]
+    [InlineData("& ../outside/tool.ps1", false)]
+    [InlineData("../outside/build.cmd", false)]
+    [InlineData("source ../outside/env.sh", false)]
+    [InlineData("make -f ../outside/Makefile", false)]
+    [InlineData("msbuild ../outside/x.csproj", false)]
+    [InlineData("dotnet ../outside/app.dll", false)]
+    [InlineData("git -C ../outside/repo status", false)]
     [InlineData("python ../outside/tool.py", false)]
-    [InlineData("python3.12 -c \"print(1)\"", false)]
-    [InlineData("py ../outside/tool.py", false)]
-    [InlineData("node ../outside/tool.js", false)]
-    [InlineData("ruby ../outside/tool.rb", false)]
-    [InlineData("Get-ChildItem ../outside > ../outside/list.txt", false)]
-    [InlineData("Get-ChildItem ../outside 2>&1", false)]
-    public void A_shell_line_offers_its_directories_only_when_its_text_names_every_place_it_touches(string command, bool offered)
+    [InlineData("cp ../outside/a.txt ../outside/b.txt > ../outside/log.txt", false)]
+    [InlineData("cp ../outside/a.txt in.txt 2>&1", false)]
+    public void A_shell_line_offers_its_directories_only_when_every_program_is_a_file_operation(string command, bool offered)
     {
         var request = new ApprovalRequest(
             "bash",
@@ -368,6 +371,25 @@ public sealed class ToolPermissionTests : IDisposable
             ToolCallScope.OutsideWorkspace);
 
         Assert.Equal(offered, OutsideDirectoryGrants.Offer(request) is { Count: > 0 });
+    }
+
+    [Theory]
+    [InlineData("cp a.txt b.txt", true)]
+    [InlineData("mkdir build && touch build/marker", true)]
+    [InlineData("Remove-Item -Recurse build", true)]
+    [InlineData("cp a.txt b.txt | tee c.txt", true)]
+    [InlineData("cat a.txt", false)]
+    [InlineData("find . -name *.cs", false)]
+    [InlineData("python -c print(1)", false)]
+    [InlineData("git status", false)]
+    [InlineData("git -C . status", false)]
+    [InlineData("dotnet build x.csproj", false)]
+    [InlineData("tool.ps1", false)]
+    [InlineData("source env.sh", false)]
+    [InlineData("cp a.txt b.txt > log.txt", false)]
+    public void Only_a_line_made_of_file_operations_is_bounded_by_the_places_it_names(string command, bool bounded)
+    {
+        Assert.Equal(bounded, BashReach.NamesEverythingItTouches(command));
     }
 
     [Fact]
@@ -411,6 +433,42 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.NotNull(shown);
         shown.DenyCommand.Execute(null);
         Assert.Equal(ApprovalDecision.Deny, await second);
+    }
+
+    [Fact]
+    public void A_card_shows_how_long_it_has_been_waiting()
+    {
+        using var card = new ToolApprovalCardViewModel(
+            new ToolApprovalCardRequest("session", "Title", "write", ToolSideEffect.Write, workspace, "{}"),
+            new InlineDispatcher());
+
+        Assert.False(card.HasWaiting);
+
+        card.RefreshWait(card.CreatedAt.AddSeconds(59));
+        Assert.False(card.HasWaiting);
+
+        card.RefreshWait(card.CreatedAt.AddMinutes(3).AddSeconds(20));
+        Assert.True(card.HasWaiting);
+        Assert.Equal(3, card.WaitingMinutes);
+        Assert.Contains("3", card.WaitingText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_turn_nobody_watches_refuses_instead_of_waiting_for_a_card()
+    {
+        var session = new SessionInfo("session-unattended", workspace, "Unattended", DateTimeOffset.UnixEpoch);
+        var queue = new ApprovalQueue(new InlineDispatcher());
+        using var handler = new SessionApprovalHandler(
+            queue, session, notifications: null, mcpToolInfo: null, childSessions: null, isUnattended: () => true);
+        var outside = new ApprovalRequest(
+            "write",
+            JsonSerializer.Serialize(new { path = Path.Combine(root, "outside", "x.txt"), content = "x" }),
+            ToolSideEffect.Write,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
+
+        Assert.Equal(ApprovalDecision.Deny, await handler.RequestAsync(outside, TestContext.Current.CancellationToken));
+        Assert.Empty(queue.Items);
     }
 
     [Fact]

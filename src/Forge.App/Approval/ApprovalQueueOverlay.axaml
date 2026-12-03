@@ -80,6 +80,11 @@
                        Text="{Binding [extensions.tool.mcpKeysOnly], Source={x:Static loc:Loc.Instance}}" />
           </StackPanel>
 
+          <TextBlock Classes="caption"
+                     Margin="0,4,0,0"
+                     IsVisible="{Binding HasWaiting}"
+                     Text="{Binding WaitingText}"
+                     AutomationProperties.AutomationId="approval-waiting" />
           <Border Classes="notice" IsVisible="{Binding HasNote}" Margin="0,4,0,0">
             <TextBlock Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" />
           </Border>

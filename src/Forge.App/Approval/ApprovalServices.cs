@@ -134,11 +134,12 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
     /// Registers the session title and returns the handler the session's host injects. <paramref name="childSessions"/> is the
     /// runtime's list of user-driven child sessions, so their cards name the child instead of the root.
     /// </summary>
-    public SessionApprovalHandler CreateHandler(SessionInfo session, IAgentSessionScope? childSessions = null)
+    public SessionApprovalHandler CreateHandler(
+        SessionInfo session, IAgentSessionScope? childSessions = null, Func<bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         Sessions.Register(session.Id, session.Title);
-        return new SessionApprovalHandler(Queue, session, Notifications, McpToolInfo, childSessions);
+        return new SessionApprovalHandler(Queue, session, Notifications, McpToolInfo, childSessions, isUnattended);
     }
 
     /// <summary>The <c>ask_user</c> handler of one session; its cards share the approval queue and its notifications.</summary>
