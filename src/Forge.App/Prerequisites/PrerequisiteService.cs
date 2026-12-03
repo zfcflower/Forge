@@ -10,7 +10,7 @@ namespace Forge.App.Prerequisites;
 /// <para>It also owns L1 — downloading a prerequisite into the data root — because the report, the adoption and the
 /// install are one story: after an install the report is re-probed and the new tree is what the app resolves from.</para>
 /// </summary>
-internal sealed class PrerequisiteService
+internal sealed class PrerequisiteService : IDisposable
 {
     /// <summary>How long a host start waits for the startup probe before falling back to plain <c>dotnet</c>.</summary>
     private static readonly TimeSpan ProbeWait = TimeSpan.FromSeconds(5);
@@ -58,11 +58,15 @@ internal sealed class PrerequisiteService
         pipeline.Published += OnPublished;
 
         // The font row's level follows the UI language, so a language switch is a new report.
-        Loc.Instance.LanguageChanged += (_, _) => _ = Refresh();
+        Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
     /// <summary>Raised on a pool thread after every refresh that produced a report.</summary>
     public event Action<EnvironmentReport>? Changed;
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => _ = Refresh();
+
+    private int disposed;
 
     /// <summary>The last report; <see cref="EnvironmentReport.Empty"/> until the first probe lands.</summary>
     public EnvironmentReport Current => pipeline.Current;
@@ -110,6 +114,24 @@ internal sealed class PrerequisiteService
         {
             return (catalog ??= DependencySource.LoadAsync(catalogHttp, CancellationToken.None)).WaitAsync(ct);
         }
+    }
+
+    /// <summary>
+    /// The composition root's teardown edge. <see cref="Loc.Instance"/> outlives the graph, so a service that kept its
+    /// language handler would stay rooted (with the installer it holds) after the composition is gone — the same rule
+    /// the settings sections follow. The installer's own gate is closed by <see cref="DependencyInstaller.Dispose"/>;
+    /// the <c>catalogHttp</c> client is not this service's to dispose (its creator hands the same client to the
+    /// installer's fetches), and the process exit that follows the composition teardown releases it.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        installer.Dispose();
     }
 
     /// <summary>

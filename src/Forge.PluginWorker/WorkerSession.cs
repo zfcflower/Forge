@@ -9,7 +9,7 @@ namespace Forge.PluginWorker;
 /// concurrently behind one bounded gate and a failing tool never terminates the session. Scripts are not served here:
 /// they run in a single-use <c>Forge.ScriptExecutor</c> process, so this process never compiles or runs script code.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "WorkerSession is the whole lifetime of one plugin worker process: it serves until worker.stop or a disconnect and the process then exits, so there is no owner left to hand a disposed session to. executionGate is waited on asynchronously only and never allocates a kernel handle.")]
+    Justification = "The session's owner already performs the real teardown before the process exits (WorkerServer.RunAsync's finally awaits ReleasePluginAsync, which unloads the plugin, and the peer is disposed by the same method's await-using); the only owned disposable beyond that is executionGate, waited on asynchronously only so it never allocates a kernel handle. A Dispose there would release nothing the process exit does not.")]
 internal sealed class WorkerSession
 {
     private readonly IIpcPeer peer;

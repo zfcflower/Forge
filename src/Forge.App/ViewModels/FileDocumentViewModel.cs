@@ -18,7 +18,7 @@ namespace Forge.App.ViewModels;
 /// string table, and both are read when the property is read.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The mirror is disposed at the exact moment the editor detaches (FileDocumentViewModel.Editing replaces or drops it), not at the view model's end of life; an IDisposable would duplicate that path and invite disposing a mirror a re-opened editor still uses.")]
+    Justification = "Every disposable this view model creates is tied to the open document, not to the view model's own death: the mirror is disposed at each transition (FileDocumentViewModel.Editing attaches or releases it), and the owner already ends the view model's life with ReleaseDocumentAsync (MainWindowViewModel.OnTabClosed and the open-failure path), which drops the mirror and cancels the LSP source. An IDisposable would duplicate that path and invite disposing a mirror a re-opened editor still uses.")]
 internal sealed partial class FileDocumentViewModel : NotifyingObject
 {
     private readonly GrammarRegistry? grammars;

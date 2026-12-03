@@ -58,15 +58,16 @@ internal sealed record ModelCatalogRefreshResult(
 /// sentences of the ones that did not, and the catalog that did arrive is kept either way.
 /// </para>
 /// </remarks>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The refresh service is owned by the composition root for the whole window lifetime, with no disposal point to hand it to; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
-internal sealed class ModelCatalogRefreshService
+internal sealed class ModelCatalogRefreshService : IDisposable
 {
     private readonly ProviderServices providers;
     private readonly HttpClient http;
     private readonly TimeProvider time;
     private readonly SemaphoreSlim gate = new(1, 1);
     private volatile bool busy;
+    private int disposed;
+    /// <summary>Refreshes between entry and exit, so <see cref="Dispose"/> never pulls the gate out from under one.</summary>
+    private int active;
 
     public ModelCatalogRefreshService(ProviderServices providers, HttpClient http, TimeProvider? time = null)
     {
@@ -75,6 +76,25 @@ internal sealed class ModelCatalogRefreshService
         this.providers = providers;
         this.http = http;
         this.time = time ?? TimeProvider.System;
+    }
+
+    /// <summary>
+    /// The composition root's teardown edge. The gate is closed only when no refresh is inside it — it is waited on
+    /// asynchronously only, so one a refresh still holds releases nothing, and that refresh finishes on its own
+    /// exactly as it would today. The <c>http</c> client is not this service's to dispose; its creator shares it with
+    /// the providers.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref active) == 0)
+        {
+            gate.Dispose();
+        }
     }
 
     /// <summary>Raised when a refresh starts or ends; the UI marshals to its own thread.</summary>
@@ -100,11 +120,18 @@ internal sealed class ModelCatalogRefreshService
     /// </summary>
     public async Task<ModelCatalogRefreshResult> RefreshAsync(ModelCatalogRefreshMode mode, CancellationToken ct)
     {
-        // Single flight: the startup check, the daily run and a user pressing the button can all meet here.
-        if (!await gate.WaitAsync(0, ct).ConfigureAwait(false))
+        // Single flight: the startup check, the daily run and a user pressing the button can all meet here. The active
+        // count is taken before the disposed check and Dispose reads it after setting its own flag, so a refresh that
+        // passed the check is always inside the count a concurrent Dispose sees — the gate is only ever closed while
+        // nothing can still be waiting on or releasing it. A disposed service answers exactly like a busy one: Skipped.
+        Interlocked.Increment(ref active);
+        try
         {
-            return Finish(new ModelCatalogRefreshResult(ModelCatalogRefreshOutcome.Skipped));
-        }
+            if (Volatile.Read(ref disposed) != 0 ||
+                !await gate.WaitAsync(0, ct).ConfigureAwait(false))
+            {
+                return Finish(new ModelCatalogRefreshResult(ModelCatalogRefreshOutcome.Skipped));
+            }
 
         busy = true;
         RaiseChanged();
@@ -168,6 +195,11 @@ internal sealed class ModelCatalogRefreshService
             busy = false;
             gate.Release();
             RaiseChanged();
+        }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref active);
         }
     }
 

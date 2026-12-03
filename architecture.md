@@ -23,7 +23,7 @@ depends-on: [forge-goal]
 | `Forge.Plugin.Sdk` | 供插件源码引用的稳定 SDK 与契约,独立版本化,不依赖 Core |
 | `Forge.Approval` | 用户插件的源码哈希审批引擎:纯逻辑求值 + SQLite 持久化;AOT 兼容 |
 | `Forge.Core` | Agent 循环、会话、模型提供商(OpenAI 兼容、Anthropic、Responses)、SubAgent 调度与提示词缓存、提示词三层合成、网络栈、自动化引擎 |
-| `Forge.Workspace` | Git 与 Worktree、规格图(spec-graph)读写、评审意见存储 |
+| `Forge.Workspace` | Git 与 Worktree、规格图(spec-graph)读写、评审意见存储。规格图扫描在任何深度都跳过 `.thinkrail/` 产物目录,该跳过由扫描器固定、`SpecGraphOptions` 配置不掉:Agent 的工作文件写在那里,一份误带 frontmatter 的规格摘录不能因此让图校验失败 |
 | `Forge.Mcp` | MCP 客户端与服务器管理 |
 | `Forge.Editor` | 文本缓冲、LSP 客户端(含语义 token)、TextMate 着色、补全、Diff 模型;不含 UI |
 | `Forge.Workflows` | 声明式工作流引擎(L0):JSON 步骤、`after` 依赖、并行、JSON 路径映射;工具调用经 `IHostFacade`,不持注册表、不审批、不落盘 |
@@ -40,11 +40,12 @@ depends-on: [forge-goal]
 
 ## 诊断与吞异常
 
-捕获了就必须留下痕迹,**全产品只有一套日志实现**:`Forge.Abstractions` 的 `ForgeLog`(`Create`/`Info`/`Warn`/`Error`/`Report`/`Use`)是唯一门面,`ForgeLogStart.Start(role, dataRoot, workspace)` 是唯一写入器。四个进程各调一次(角色 `app`/`host`/`worker`/`executor`),各写一个文件:App 在 `<数据根>/logs/`,Host 与它拉起的 Worker/执行器在 `<数据根>/extension-host/logs/`(`--data` 就是那个目录);文件名 `forge-<role>-<yyyyMMdd>_<pid>_<序号>.log` 带 pid,因为一个角色不是一个进程 —— 同一个插件可以并行跑多个 Worker,`--script-workers` 默认也是 4 个执行器。
+捕获了就必须留下痕迹,**全产品只有一套日志实现**:`Forge.Abstractions` 的 `ForgeLog`(`Create`/`Info`/`Warn`/`Error`/`Report`/`Use`/`Scope`)是唯一门面,`ForgeLogStart.Start(role, dataRoot, workspace)` 是唯一写入器。四个进程各调一次(角色 `app`/`host`/`worker`/`executor`),各写一个文件:App 在 `<数据根>/logs/`,Host 与它拉起的 Worker/执行器在 `<数据根>/extension-host/logs/`(`--data` 就是那个目录);文件名 `forge-<role>-<yyyyMMdd>_<pid>_<序号>.log` 带 pid,因为一个角色不是一个进程 —— 同一个插件可以并行跑多个 Worker,`--script-workers` 默认也是 4 个执行器。
 
-- 一行一条 `本地时间(毫秒) 级别缩写 类别 消息`,异常按 ZLogger 默认格式接在后面(本地调试带 `file:line`,发布产物不带 `.pdb` 就没有行号);
+- 一行一条 `本地时间(毫秒) 级别缩写 [session=<id>] 类别 消息`,异常按 ZLogger 默认格式接在后面(本地调试带 `file:line`,发布产物不带 `.pdb` 就没有行号);
+- **`session=<id>` 是写入器渲染的一列,不是调用点写在消息里的习惯**:`ForgeLog.Scope(sessionId)` 包住一段异步流(`SessionRuntime` 把根回合、Agent 会话回合与后台子 Agent 各包一层),这段流里——UI 线程、`await` 之后、Core 回路与其工具、`catch` 里的 `Report`——写的每一行都在级别和类别之间带上这一列;无作用域的行逐字节不变。机制是 `AsyncLocal`(MEL 作用域栈):跨 `await` 跟随执行上下文,不会漏到复用线程上后来开始的无关回合;嵌套安全,最内层胜(内层释放后落回外层,不是落到无)。成本:无作用域的行只多一次池化快照(ZLogger `IncludeScopes`,零分配,列不渲染);有作用域的行多一条小字符串(列本身),这是唯一的按行开销;
 - 类别就是 `area`/领域名(`mcp.start`、`usage`、`worktree`、`host`),不再是自由文本;
-- **同类别+同级别+同文本+同异常在 1 分钟内只写一行,下一次出现时带 `(xN)`**——一个渲染器警告刷 200 行和一个连接每分钟重试都压成一条,计数照常兑现。唯一的例外是极端情况:一分钟内互异行超过 512 条时只丢折叠计数,行本身照写;
+- **同类别+同级别+同文本+同异常在 1 分钟内只写一行,下一次出现时带 `(xN)`**——一个渲染器警告刷 200 行和一个连接每分钟重试都压成一条,计数照常兑现。唯一的例外是极端情况:一分钟内互异行超过 512 条时只丢折叠计数,行本身照写。折叠键不含 `session` 列(键是消息文本,列在消息之外),所以两个会话同名失败仍会折成一行——跨程序集失败那三处调用点(`agent.routing`、`session.touch`、`todo.commit-result`)因此仍把 `session=<id>` 写进消息,让去重按会话分开;这些行在回合作用域里也会同时带上 `session` 列,两处 id 同值。)
 - 启动时写一行横幅:`forge <版本> role=<角色> pid=… data=<数据根> workspace=… level=… runtime=… os=…`,这份日志是哪一版、哪个工作区写的从此可查(级别高于 Information 时按设计没有横幅);
 - 保留期 14 天、按天滚动、单文件 10 MB;日志目录不可写时整个写入器退化成空操作,进程照常启动。
 
@@ -52,7 +53,7 @@ depends-on: [forge-goal]
 
 `catch (Exception)` / 裸 `catch` 的空 body 一律不允许:要么收窄成具体异常类型,要么调 `ForgeLog.Report`,要么在 body 里写一行说明这一种吞为什么不需要回报(清理/关闭路径、事件订阅者隔离、或另有失败通道)。该禁令由 `tests/Forge.App.Tests/SpecContractTests.cs` 对**整个 `src/`**(`bin/`、`obj/` 除外)机械检查——禁令针对的是形状,不是哪个程序集。
 
-出口不是每个项目都能用:`Forge.Ipc`、`Forge.Editor`、`Forge.Approval` 不引用 `Forge.Abstractions`(它们的依赖闭包是刻意的),所以那里的空 catch 只能是清理/隔离或另有一个失败通道,不能报给日志;要报就得先改依赖图,而那不是一行注释能决定的事。
+出口不是每个项目都能用,但不引用 `Forge.Abstractions` 的那三个程序集(`Forge.Ipc`、`Forge.Editor`、`Forge.Approval`,依赖闭包是刻意的)也并非只能沉默:它们不走 `ForgeLog`,而是走 `System.Diagnostics.Trace`——`ForgeLogStart` 的桥接每个进程都装,消息开头的 `[tag]` 就是类别,`TraceWarning`/`TraceError` 映射为 Warning/Error,零新增依赖。判据与门面同一条:会掩盖用户可见失败(丢一帧、一次没送到的应答)的空 catch 必须报一条;清理/隔离/取消路径仍只写注释不报,否则关机时会刷屏。引用 `Abstractions` 的程序集照旧用 `ForgeLog.Report`,形状不变。
 
 ## 静态分析
 

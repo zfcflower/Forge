@@ -25,13 +25,14 @@ internal sealed record InstalledDependency(DependencyKind Kind, string Version, 
 /// shared framework for a runtime, <c>cmd/git</c> for git) before one rename makes it visible. A failed download or
 /// extraction leaves no half-installed tree.</para>
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The installer is owned by the composition root for the whole window lifetime, with no disposal point to hand it to; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
-internal sealed class DependencyInstaller
+internal sealed class DependencyInstaller : IDisposable
 {
     private readonly HttpClient http;
     private readonly string dataRoot;
     private readonly SemaphoreSlim gate = new(1, 1);
+    private int disposed;
+    /// <summary>Installs between entry and exit, so <see cref="Dispose"/> never pulls the gate out from under one.</summary>
+    private int active;
 
     public DependencyInstaller(HttpClient http, string dataRoot)
     {
@@ -39,6 +40,26 @@ internal sealed class DependencyInstaller
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
         this.http = http;
         this.dataRoot = Path.GetFullPath(dataRoot);
+    }
+
+    /// <summary>
+    /// The composition root's teardown edge (through <see cref="PrerequisiteService.Dispose"/>). The gate is closed only
+    /// when no install is inside it — it is waited on asynchronously only, so one an install still holds releases
+    /// nothing — and the <c>http</c> client is not the installer's to dispose (its creator shares it with the catalog
+    /// fetch). An install that arrives after is refused through the <see cref="IOException"/> channel that already
+    /// reports every other install failure, not by an ObjectDisposedException.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref active) == 0)
+        {
+            gate.Dispose();
+        }
     }
 
     /// <summary>The RID used to pick payloads and to check the runtime tree; the app's own RID is the right one.</summary>
@@ -61,60 +82,76 @@ internal sealed class DependencyInstaller
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        Interlocked.Increment(ref active);
         try
         {
-            var home = HomeOf(kind);
-            var target = Path.Combine(home, SafeVersion(entry.Version));
-            if (IsUsable(kind, target))
+            if (Volatile.Read(ref disposed) != 0)
             {
-                return target;
+                throw new IOException("the installer is gone with the app that owned it");
             }
 
-            // Leftovers of an earlier run (a crash mid-download, a tree that could not be deleted) go first; the gate makes
-            // this the only install, so nothing under .staging is in use.
-            TryDelete(StagingDirectory);
-            var staging = Path.Combine(StagingDirectory, Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(staging);
+            // The active count is taken before the disposed check and Dispose reads it after setting its own flag, so
+            // an install that passed the check is always inside the count a concurrent Dispose sees: the gate is only
+            // ever closed while nothing can still be waiting on or releasing it.
+            await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var archive = Path.Combine(staging, "payload" + ArchiveSuffix(entry.Url));
-                _ = await PayloadFetcher.FetchAsync(http, entry, archive, progress, ct).ConfigureAwait(false);
-
-                // The update package's extractor: no absolute paths, no `..`, no links or devices, size/count/ratio bounds,
-                // Unix modes kept (a muxer without its execute bit is not a runtime).
-                var tree = Path.Combine(staging, "tree");
-                UpdatePackages.Extract(archive, tree);
-                foreach (var extra in entry.Extra)
+                var home = HomeOf(kind);
+                var target = Path.Combine(home, SafeVersion(entry.Version));
+                if (IsUsable(kind, target))
                 {
-                    var extraArchive = Path.Combine(staging, "extra" + ArchiveSuffix(extra.Url));
-                    _ = await PayloadFetcher.FetchAsync(http, extra, extraArchive, progress: null, ct).ConfigureAwait(false);
-                    UpdatePackages.Extract(extraArchive, ExtraDirectory(kind, tree));
+                    return target;
                 }
 
-                if (!IsUsable(kind, tree))
+                // Leftovers of an earlier run (a crash mid-download, a tree that could not be deleted) go first; the gate makes
+                // this the only install, so nothing under .staging is in use.
+                TryDelete(StagingDirectory);
+                var staging = Path.Combine(StagingDirectory, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(staging);
+                try
                 {
-                    throw new PayloadFetchException(PayloadFailure.Empty, 0, null, "the payload does not contain the expected files");
-                }
+                    var archive = Path.Combine(staging, "payload" + ArchiveSuffix(entry.Url));
+                    _ = await PayloadFetcher.FetchAsync(http, entry, archive, progress, ct).ConfigureAwait(false);
 
-                Directory.CreateDirectory(home);
-                if (Directory.Exists(target))
+                    // The update package's extractor: no absolute paths, no `..`, no links or devices, size/count/ratio bounds,
+                    // Unix modes kept (a muxer without its execute bit is not a runtime).
+                    var tree = Path.Combine(staging, "tree");
+                    UpdatePackages.Extract(archive, tree);
+                    foreach (var extra in entry.Extra)
+                    {
+                        var extraArchive = Path.Combine(staging, "extra" + ArchiveSuffix(extra.Url));
+                        _ = await PayloadFetcher.FetchAsync(http, extra, extraArchive, progress: null, ct).ConfigureAwait(false);
+                        UpdatePackages.Extract(extraArchive, ExtraDirectory(kind, tree));
+                    }
+
+                    if (!IsUsable(kind, tree))
+                    {
+                        throw new PayloadFetchException(PayloadFailure.Empty, 0, null, "the payload does not contain the expected files");
+                    }
+
+                    Directory.CreateDirectory(home);
+                    if (Directory.Exists(target))
+                    {
+                        // A tree that failed verification earlier: move it out of the way (atomically) rather than leaving both.
+                        Directory.Move(target, Path.Combine(staging, "replaced"));
+                    }
+
+                    Directory.Move(tree, target);
+                    return target;
+                }
+                finally
                 {
-                    // A tree that failed verification earlier: move it out of the way (atomically) rather than leaving both.
-                    Directory.Move(target, Path.Combine(staging, "replaced"));
+                    TryDelete(staging);
                 }
-
-                Directory.Move(tree, target);
-                return target;
             }
             finally
             {
-                TryDelete(staging);
+                gate.Release();
             }
         }
         finally
         {
-            gate.Release();
+            Interlocked.Decrement(ref active);
         }
     }
 

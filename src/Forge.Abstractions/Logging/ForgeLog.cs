@@ -10,11 +10,20 @@ namespace Forge.Abstractions.Logging;
 /// <para>The factory defaults to <see cref="NullLoggerFactory"/> so a test host or a tool writes nothing until someone
 /// installs a sink; a logger obtained before that still reaches the right sink afterwards, because it resolves the
 /// factory at call time. Nothing here throws: a logging failure must never change the caller's outcome.</para>
+/// <para>A turn that knows its session wraps itself in <see cref="Scope"/>, and every line the flow writes — the loop, its
+/// tools, a failure reported out of a <c>catch</c> — then carries that session as a column, with no per-call-site habit
+/// left to keep the id in the message.</para>
 /// </summary>
 public static class ForgeLog
 {
     private static readonly Lock Gate = new();
     private static ILoggerFactory current = NullLoggerFactory.Instance;
+
+    /// <summary>The category of the logger <see cref="Scope"/> pushes through; no line is ever written under it.</summary>
+    private const string ScopeCategory = "diagnostics.scope";
+
+    /// <summary>Pushes session scopes into whichever factory is installed at call time, exactly like a write does.</summary>
+    private static readonly ILogger SessionScopes = Create(ScopeCategory);
 
     /// <summary>The factory installed right now; tests capture lines by installing their own through <see cref="Use"/>.</summary>
     public static ILoggerFactory Current => Volatile.Read(ref current);
@@ -61,6 +70,41 @@ public static class ForgeLog
         return new Restore(factory, previous);
     }
 
+    /// <summary>
+    /// The scope key <see cref="Scope"/> pushes its session id under; the writer (<see cref="ForgeLogStart"/>) reads the same
+    /// name when it renders the session column, so key and renderer cannot drift apart.
+    /// </summary>
+    public const string SessionScopeKey = "session";
+
+    /// <summary>
+    /// Marks every line this async flow logs — across awaits, from worker threads, out of the agent loop and its tools — as
+    /// belonging to the session <paramref name="sessionId"/>: the writer renders it as a <c>session=&lt;id&gt;</c> column between the
+    /// level and the category, and only when one is set, so a line written outside any scope stays byte for byte what it
+    /// always was. The context is <see cref="AsyncLocal"/> flow, not a property of a thread: a scope opened on the UI thread
+    /// travels into a <c>Task.Run</c> the turn starts, and it does not leak into an unrelated turn that begins later on the
+    /// same pooled thread.
+    /// <para>Dispose the handle in the flow that opened it — the <c>using</c> a turn's own body gives it. Scopes nest safely:
+    /// the innermost wins (a nested <c>Scope("child")</c> hides an outer <c>Scope("parent")</c> until it is disposed), and both
+    /// stay on the stack, so disposing the inner one falls back to the outer rather than to none. A scope belongs to the
+    /// factory installed when it was opened; a later <see cref="Use"/> does not carry it into the new factory's lines.
+    /// Nothing here throws: a factory whose <c>BeginScope</c> fails yields a no-op handle and the lines carry no session.</para>
+    /// </summary>
+    public static IDisposable Scope(string sessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        try
+        {
+            // The push reaches whichever factory is installed at call time and lands on the scope stack that factory's own
+            // loggers snapshot at write time, so any logger — not the one that pushed — sees it on the lines it writes.
+            return SessionScopes.BeginScope(new KeyValuePair<string, object?>(SessionScopeKey, sessionId)) ?? NoScope.Instance;
+        }
+        catch (Exception)
+        {
+            // The same never-throws contract as Write: a broken factory must not turn a scope open into a caller failure.
+            return NoScope.Instance;
+        }
+    }
+
     /// <summary>The category a blank area collapses to; named here because the contract names it.</summary>
     public const string InvalidArea = "diagnostics.invalid";
 
@@ -103,6 +147,17 @@ public static class ForgeLog
                     Volatile.Write(ref current, previous);
                 }
             }
+        }
+    }
+
+    /// <summary>What a scope degrades to when no sink can hold one (the default factory, or one that refused the push):
+    /// disposing it costs nothing and no line carries a session.</summary>
+    private sealed class NoScope : IDisposable
+    {
+        public static readonly NoScope Instance = new();
+
+        public void Dispose()
+        {
         }
     }
 

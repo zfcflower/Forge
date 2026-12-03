@@ -53,6 +53,11 @@ public sealed record SpecRefreshResult(int FilesScanned, int SpecsIndexed, int A
 
 public sealed record SpecGraphOptions
 {
+    /// <summary>
+    /// Directory names the scan never enters, at any depth. <c>.thinkrail</c> is deliberately not one of them: the
+    /// scanner skips that name itself (SpecGraph.EnumerateSpecFiles), so a caller building its own options cannot
+    /// index the agents' artifacts folder back in.
+    /// </summary>
     public IReadOnlyList<string> SkippedDirectories { get; init; } =
         [".git", "bin", "obj", "node_modules", ".forge-worktrees", ".vs", ".idea", "dist", "target"];
 

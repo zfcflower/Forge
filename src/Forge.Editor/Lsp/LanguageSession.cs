@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Forge.Editor.Folding;
@@ -286,7 +287,12 @@ public sealed class LanguageSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
             {
-                // The server's own state for a closed editor is of no consequence to the session's outcome.
+                // The server's own state for a closed editor is of no consequence to the session's outcome, so the swallow
+                // stands. The missed notification is still traced: nothing else would say why the server's view went stale.
+                if (!ct.IsCancellationRequested)
+                {
+                    Trace.TraceWarning($"[lsp] textDocument/didClose for '{document.Path}' was not delivered: {ex.GetType().Name}: {ex.Message}");
+                }
             }
         }
         finally
@@ -317,7 +323,12 @@ public sealed class LanguageSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
             {
-                // A server that missed the save event simply re-syncs on the next open; the editor holds the truth.
+                // A server that missed the save event simply re-syncs on the next open; the editor holds the truth, so the
+                // swallow stands. The miss is still traced: until that reopen the user sees only stale diagnostics.
+                if (!ct.IsCancellationRequested)
+                {
+                    Trace.TraceWarning($"[lsp] textDocument/didSave for '{document.Path}' was not delivered: {ex.GetType().Name}: {ex.Message}");
+                }
             }
         }
         finally

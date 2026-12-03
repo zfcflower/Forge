@@ -16,7 +16,7 @@ internal sealed record PluginLoadout(PluginContributionSet Contributions, ToolDe
 /// <summary>Owns the one plugin this worker runs. Loading a second plugin unloads the first; the load
 /// context is reachable only from <see cref="LoadedPlugin"/>, so dropping that reference releases it.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "PluginHost lives inside one WorkerSession of one short-lived JIT process; the worker exits when the session ends, and mutation is waited on asynchronously only so it never allocates a kernel handle. A Dispose would have no caller before the process that owns it is gone.")]
+    Justification = "The plugin's real resource — the collectible load context — is already released by UnloadAsync, which the worker's owner calls before the process exits (WorkerServer.RunAsync's finally awaits ReleasePluginAsync); the only other owned disposable is the mutation gate, waited on asynchronously only, so it never allocates a kernel handle. A Dispose would release nothing that path does not.")]
 internal sealed class PluginHost
 {
     private static readonly JsonElement EmptyObject = ParseEmptyObject();

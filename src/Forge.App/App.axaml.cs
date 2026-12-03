@@ -20,7 +20,7 @@ namespace Forge.App;
 /// waited for), and only then does the desktop lifetime shut down.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "App is the process-lifetime Avalonia application object; the desktop lifetime never disposes it, so there is no point after the documented shutdown order at which a caller could dispose the view model. The window and the composition own the real teardown.")]
+    Justification = "App is the process-lifetime Avalonia Application object; neither Avalonia nor this app ever disposes an Application. The instance lock it owns is released by ShutdownAsync's own finally (and by process death when the graceful shutdown never runs), so an IDisposable here would have no caller and add nothing to that path.")]
 public partial class App : Application
 {
     private AppComposition? composition;

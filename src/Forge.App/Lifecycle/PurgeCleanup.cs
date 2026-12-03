@@ -11,26 +11,36 @@ namespace Forge.App.Lifecycle;
 /// so this file is the only place such an id survives a restart. Every write replaces the file whole (temp file, then a
 /// move), so a crash leaves the old or the new list, never half of one. Lines that cannot be a session id are ignored.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The journal is owned by the purge flow's composition-lifetime holder, which has no disposal point; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
-internal sealed class PurgeCleanupJournal(string path)
+internal sealed class PurgeCleanupJournal(string path) : IDisposable
 {
     private readonly SemaphoreSlim gate = new(1, 1);
+    private int disposed;
+    /// <summary>Operations between entry and exit, so <see cref="Dispose"/> never pulls the gate out from under one.</summary>
+    private int active;
 
     public string FilePath => path;
 
-    public async Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct)
+    /// <summary>
+    /// The composition root's teardown edge. The gate is closed only when no read or write is inside it (it is waited
+    /// on asynchronously only, so a gate left open by an in-flight write releases nothing with the process); a call that
+    /// arrives after is told the journal is gone through the <see cref="IOException"/> channel every caller of this
+    /// type already degrades on (a warning, an id kept for the next start) instead of an ObjectDisposedException.
+    /// </summary>
+    public void Dispose()
     {
-        await gate.WaitAsync(ct).ConfigureAwait(false);
-        try
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
         {
-            return await ReadUnlockedAsync(ct).ConfigureAwait(false);
+            return;
         }
-        finally
+
+        if (Volatile.Read(ref active) == 0)
         {
-            gate.Release();
+            gate.Dispose();
         }
     }
+
+    public async Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct) =>
+        await UnderGateAsync<List<string>>(ReadUnlockedAsync, ct).ConfigureAwait(false);
 
     public Task AddAsync(string sessionId, CancellationToken ct)
     {
@@ -79,35 +89,68 @@ internal sealed class PurgeCleanupJournal(string path)
         return true;
     }
 
-    private async Task UpdateAsync(Func<List<string>, bool> change, CancellationToken ct)
+    private Task UpdateAsync(Func<List<string>, bool> change, CancellationToken ct) =>
+        UnderGateAsync(
+            async token =>
+            {
+                var ids = await ReadUnlockedAsync(token).ConfigureAwait(false);
+                if (!change(ids))
+                {
+                    return;
+                }
+
+                if (ids.Count == 0)
+                {
+                    File.Delete(path);
+                    return;
+                }
+
+                if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                var temp = path + ".tmp";
+                await File.WriteAllLinesAsync(temp, ids, token).ConfigureAwait(false);
+                File.Move(temp, path, overwrite: true);
+            },
+            ct);
+
+    /// <summary>
+    /// Runs one serialized operation. The active count is taken before the disposed check and <see cref="Dispose"/> reads it
+    /// after setting its own flag, so an operation that passed the check is always inside the count a concurrent Dispose
+    /// sees — the gate is only ever closed while nothing can still be waiting on or releasing it.
+    /// </summary>
+    private async Task UnderGateAsync(Func<CancellationToken, Task> work, CancellationToken ct) =>
+        await UnderGateAsync<object?>(async token =>
+        {
+            await work(token).ConfigureAwait(false);
+            return null;
+        }, ct).ConfigureAwait(false);
+
+    private async Task<T> UnderGateAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken ct)
     {
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        Interlocked.Increment(ref active);
         try
         {
-            var ids = await ReadUnlockedAsync(ct).ConfigureAwait(false);
-            if (!change(ids))
+            if (Volatile.Read(ref disposed) != 0)
             {
-                return;
+                throw new IOException($"'{path}' is gone with the app that owned it");
             }
 
-            if (ids.Count == 0)
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                File.Delete(path);
-                return;
+                return await work(ct).ConfigureAwait(false);
             }
-
-            if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+            finally
             {
-                Directory.CreateDirectory(directory);
+                gate.Release();
             }
-
-            var temp = path + ".tmp";
-            await File.WriteAllLinesAsync(temp, ids, ct).ConfigureAwait(false);
-            File.Move(temp, path, overwrite: true);
         }
         finally
         {
-            gate.Release();
+            Interlocked.Decrement(ref active);
         }
     }
 
@@ -144,8 +187,11 @@ internal sealed class PurgeCleanupJournal(string path)
 internal sealed class PurgeCleanup(
     PurgeCleanupJournal journal,
     Func<string, CancellationToken, Task> deleteFiles,
-    Func<string, CancellationToken, Task<bool>> sessionExists)
+    Func<string, CancellationToken, Task<bool>> sessionExists) : IDisposable
 {
+    /// <summary>The composition root's teardown edge for the journal this cleanup owns; see
+    /// <see cref="PurgeCleanupJournal.Dispose"/> for what it releases and what it deliberately leaves alone.</summary>
+    public void Dispose() => journal.Dispose();
     /// <summary>The cleanup <see cref="RemovalFlow"/> runs per purged id; a failure is thrown (and the id kept for the retry).</summary>
     public async Task CleanUpAsync(string sessionId, CancellationToken ct)
     {

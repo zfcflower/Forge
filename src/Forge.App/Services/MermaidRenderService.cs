@@ -136,7 +136,7 @@ internal sealed class MermaidPicture
 /// compile together on the thread pool.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The render service is owned by the composition root for the whole window lifetime, with no disposal point to hand it to; gate is waited on asynchronously only, so it never allocates a kernel handle.")]
+    Justification = "The service is reached through the process-wide static Current, which views use without a composition edge and which outlives the composition teardown — disposing it there would leave straggller views calling a disposed service, and no other owner exists before process death. The gate is waited on asynchronously only (it never allocates a kernel handle) and the cached pictures are reference-counted, released by Release/ClearCache on eviction and theme purge.")]
 internal sealed partial class MermaidRenderService
 {
     /// <summary>Sources longer than this are not rendered: they are a wall of text, not a diagram, and the timeout would be spent parsing it.</summary>

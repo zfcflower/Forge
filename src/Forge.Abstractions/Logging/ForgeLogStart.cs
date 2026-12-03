@@ -57,6 +57,11 @@ public static class ForgeLogStart
                     options.FilePathSelector = (openedAt, sequence) => Path.Combine(directory, FileName(role, openedAt, sequence, processId));
                     options.RollingInterval = RollingInterval.Day;
                     options.RollingSizeKB = RollSizeKilobytes;
+                    // The snapshot of open scopes that carries a session id to the formatter (see ConfigureFormatter). The
+                    // state is pooled, so a line without a scope pays one queue round trip and no allocation; a line inside a
+                    // ForgeLog.Scope additionally pays one small string for its session column — the column is the only per-line
+                    // cost the feature has.
+                    options.IncludeScopes = true;
                     options.UsePlainTextFormatter(ConfigureFormatter);
                 }));
         }
@@ -204,12 +209,49 @@ public static class ForgeLogStart
         thread.Start();
     }
 
-    // "2026-11-13 10:16:19.123 INF category message": ZLogger writes the stamp, level and category as UTF-8 straight into
-    // its buffer, so a line costs no string. Exceptions use its default (the full text on the following lines).
+    // "2026-11-13 10:16:19.123 INF session=abc renderer message": ZLogger writes the stamp, level and category as UTF-8 straight
+    // into its buffer, so a line costs no string. A line written inside a ForgeLog.Scope carries the session as a column
+    // between the level and the category — the one place the id belongs, instead of some call sites' habit of putting
+    // session=<id> in the message; a line without a scope renders exactly the old header, byte for byte. Scopes nest; the
+    // innermost session wins. Exceptions use ZLogger's default (the full text on the following lines).
     private static void ConfigureFormatter(ZLogger.Formatters.PlainTextZLoggerFormatter formatter)
         => formatter.SetPrefixFormatter(
             $"{0:local-longdate} {1:short} {2} ",
-            static (in MessageTemplate template, in LogInfo info) => template.Format(info.Timestamp, info.LogLevel, info.Category));
+            static (in MessageTemplate template, in LogInfo info) =>
+            {
+                if (SessionOf(in info) is { } session)
+                {
+                    // One small string per in-scope line only; the category alone still renders straight from its UTF-8.
+                    template.Format(info.Timestamp, info.LogLevel, $"{ForgeLog.SessionScopeKey}={session} {info.Category}");
+                    return;
+                }
+
+                template.Format(info.Timestamp, info.LogLevel, info.Category);
+            });
+
+    /// <summary>
+    /// The session id a line's scopes carry, or null when they carry none. The snapshot lists scopes outermost first, so the
+    /// innermost <see cref="ForgeLog.SessionScopeKey"/> wins — the session the closest turn named, and the outer one again
+    /// once that inner scope is disposed.
+    /// </summary>
+    private static string? SessionOf(in LogInfo info)
+    {
+        if (info.ScopeState is not { IsEmpty: false } scopes)
+        {
+            return null;
+        }
+
+        string? session = null;
+        foreach (var (key, value) in scopes.Properties)
+        {
+            if (key == ForgeLog.SessionScopeKey && value is string id)
+            {
+                session = id;
+            }
+        }
+
+        return session;
+    }
 
     private sealed class NoLogging : IDisposable
     {

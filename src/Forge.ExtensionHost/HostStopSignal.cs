@@ -12,7 +12,7 @@ namespace Forge.ExtensionHost;
 /// </para>
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "HostStopSignal is the host's shutdown fence: it is cancelled when stopping begins and the host process exits right after the drain, so no code path exists after its useful life that could dispose it. source is timer-less and cancel-only, so nothing is held that a Dispose would release.")]
+    Justification = "The token is linked (CallDeadline) into the worker tool, command and prompt request paths that DisposeAsync waits for only within its bounded connection-close window: a call still answering after that window keeps a registration on source, so disposing it would throw under a live caller. Begin cancels it once, irrevocably — the fence's whole job — and the source is timer-less, so nothing is left that a Dispose would release.")]
 internal sealed class HostStopSignal
 {
     private readonly CancellationTokenSource source = new();

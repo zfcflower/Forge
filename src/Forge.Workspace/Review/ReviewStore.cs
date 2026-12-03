@@ -10,9 +10,7 @@ namespace Forge.Workspace;
 /// writer. The schema is one idempotent script (<c>CREATE TABLE IF NOT EXISTS</c>), so a table added by a later wave appears
 /// on the next open of an existing database and no version number has to be bumped; nothing here drops or rewrites a column.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
-    Justification = "ReviewStore's owner is the composition root, which holds it for the whole window and has no disposal point to hand it to; initGate is waited on asynchronously only and never allocates a kernel handle, so a Dispose method would have no caller and release nothing.")]
-public sealed partial class ReviewStore
+public sealed partial class ReviewStore : IDisposable
 {
     public const string DatabaseFileName = "reviews.db";
     private const int CommandTimeoutSeconds = 30;
@@ -78,6 +76,30 @@ public sealed partial class ReviewStore
     private readonly string dataDirectory;
     private readonly SemaphoreSlim initGate = new(1, 1);
     private readonly string connectionString;
+    private int disposed;
+    /// <summary>First opens between entry and exit, so <see cref="Dispose"/> never pulls the gate out from under one.</summary>
+    private int active;
+
+    /// <summary>
+    /// The owner's teardown edge (the app's workspace services dispose the store they hold). The gate guards the once-only
+    /// schema run; it is closed only when that run is not inside — it is waited on asynchronously only, so an open one
+    /// releases nothing — and a store that is already initialized keeps answering exactly as before: only a <em>first</em>
+    /// open after this point is refused, through the <see cref="IOException"/> channel its callers already degrade on.
+    /// The pooled SQLite connections stay the process pool's to clear (the forge.db stores do that during their own
+    /// teardown), so there is nothing else a Dispose here could release.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref active) == 0)
+        {
+            initGate.Dispose();
+        }
+    }
     private bool initialized;
 
     public ReviewStore(string dataDirectory)
@@ -455,27 +477,43 @@ public sealed partial class ReviewStore
             return;
         }
 
-        await initGate.WaitAsync(ct).ConfigureAwait(false);
+        // The active count is taken before the disposed check and Dispose reads it after setting its own flag, so a
+        // first open that passed the check is always inside the count a concurrent Dispose sees — the gate is only ever
+        // closed while nothing can still be waiting on or releasing it.
+        Interlocked.Increment(ref active);
         try
         {
-            if (initialized)
+            if (Volatile.Read(ref disposed) != 0)
             {
-                return;
+                throw new IOException("the review store is gone with its owner");
             }
 
-            Directory.CreateDirectory(dataDirectory);
-            await using var connection = new SqliteConnection(connectionString);
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            command.CommandText = SchemaSql;
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            initialized = true;
+            await initGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (initialized)
+                {
+                    return;
+                }
+
+                Directory.CreateDirectory(dataDirectory);
+                await using var connection = new SqliteConnection(connectionString);
+                await connection.OpenAsync(ct).ConfigureAwait(false);
+                await using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                command.CommandText = SchemaSql;
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                initialized = true;
+            }
+            finally
+            {
+                initGate.Release();
+            }
         }
         finally
         {
-            initGate.Release();
+            Interlocked.Decrement(ref active);
         }
     }
 

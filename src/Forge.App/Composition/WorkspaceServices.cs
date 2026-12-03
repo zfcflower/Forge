@@ -44,13 +44,13 @@ internal sealed class WorkspaceServices : IDisposable
     }
 
     /// <summary>
-    /// Nothing here can be disposed directly: Git runs one child process per call and waits for it, the spec graph holds
-    /// an in-memory index, and <see cref="ReviewStore"/> implements neither <see cref="IDisposable"/> nor
-    /// <see cref="IAsyncDisposable"/>. Its pooled SQLite connections are released by the process-wide pool clear the
-    /// forge.db stores perform during their own teardown (<see cref="AppComposition.DisposeAsync"/>), so the empty
-    /// method is the complete teardown at this layer.
+    /// Git runs one child process per call and waits for it and the spec graph holds an in-memory index, so neither has
+    /// a teardown at this layer. The review store's gate is the one thing here a Dispose releases; its pooled SQLite
+    /// connections stay the process pool's to clear (the forge.db stores do that during their own teardown,
+    /// <see cref="AppComposition.DisposeAsync"/>).
     /// </summary>
     public void Dispose()
     {
+        Reviews.Dispose();
     }
 }
