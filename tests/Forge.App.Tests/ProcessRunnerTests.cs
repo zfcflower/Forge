@@ -53,4 +53,33 @@ public sealed class ProcessRunnerTests : IDisposable
         // signals at all, so the same kill there must leave the signal empty rather than invent one.
         Assert.Equal(OperatingSystem.IsWindows() ? null : PosixSignal.SIGKILL, result.Signal);
     }
+
+    // forge-io/R8
+    [Fact]
+    public async Task Arguments_reach_the_child_as_a_vector_not_as_a_command_line()
+    {
+        var init = await RunAsync(Command("git", "init", "--quiet"));
+        Assert.True(init.Success, init.Stderr);
+
+        var spaced = Path.Combine(workspace, "a file with spaces.txt");
+        File.WriteAllText(spaced, "x");
+
+        var add = await RunAsync(Command("git", "add", "a file with spaces.txt"));
+        Assert.True(add.Success, add.Stderr);
+
+        var status = await RunAsync(Command("git", "status", "--porcelain"));
+        Assert.Contains("a file with spaces.txt", status.Stdout, StringComparison.Ordinal);
+    }
+
+    // forge-io/R8
+    [Fact]
+    public async Task Output_beyond_the_cap_is_cut_but_the_child_still_finishes()
+    {
+        var result = await RunAsync(Command("dotnet", "--info") with { MaxStdoutBytes = 32 });
+
+        Assert.True(result.StdoutTruncated);
+        Assert.True(result.StdoutBytes >= 32);
+        Assert.Equal(ProcessEndReason.Exited, result.EndReason);
+        Assert.Equal(0, result.ExitCode);
+    }
 }

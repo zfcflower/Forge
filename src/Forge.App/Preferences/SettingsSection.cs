@@ -127,10 +127,10 @@ internal static class SettingsSectionIds
     /// <summary>Prompt templates: commands, agents and the built-in prompt slots, with the user's overrides.</summary>
     public const string Prompts = "prompts";
 
-    // The sections of the thinkrail-gap waves. The ids and orders are allocated here once so no wave edits this file; the
-    // wave that owns a section registers it (its Composition module) and picks the group.
+    // The sections of the settings pages. The ids and orders are allocated here once so no page edits this file; the
+    // feature that owns a section registers it (its Composition module) and picks the group.
 
-    /// <summary>The per-provider request/token budget and the automation gap (wave W15).</summary>
+    /// <summary>The per-provider request/token budget and the automation gap.</summary>
     public const string RateLimit = "rate-limit";
 
     /// <summary>Sub-agent limits (wave W1).</summary>
