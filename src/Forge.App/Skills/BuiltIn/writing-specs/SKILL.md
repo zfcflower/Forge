@@ -30,7 +30,9 @@ about a path the spec owns, so it is the part read most; the reasons and details
 Write one rule per line as `- **R1** …`, `- **R2** …`. A number names its rule for good: when a rule is deleted its
 number is not reused, so a stale reference cannot quietly point at a different rule. A test that protects a rule names
 it in a comment as the spec id and the number joined by `/R` (for a spec `billing`, rule 3 is `billing/R3`), so a reader
-can go from a rule to its test and back, and a rule no test names is visibly unprotected.
+can go from a rule to its test and back. A rule no automated test can protect ends its line with `(人工验收)`, and the
+body says what a person checks by hand; a rule with neither a test nor that marker is unprotected, and writing one is a
+defect rather than a shortcut.
 
 ## What goes in
 
