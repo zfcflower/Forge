@@ -12,11 +12,11 @@ depends-on: [forge-ipc, forge-plugin-sdk, forge-script-runtime]
 
 ## Rules
 
-- **R1** 一次性是构造性的:第二次 `load`/`run` 是协议错误(`already_loaded`/`already_ran`),进程用完即弃。(人工验收)
-- **R2** 只依赖 Ipc、Ipc.Protocol、Plugin.Sdk、ScriptRuntime:发布闭包里没有 Roslyn 与 `Forge.Scripting`。(人工验收)
-- **R3** 无 P/Invoke;不写临时 DLL/PDB,映像只以内存流装载,不用 `Assembly.Load`/`Assembly.LoadFrom`。(人工验收)
-- **R4** 不校验通过就不装载:描述与字节不符、或来自另一份 globals/运行时的产物一律拒收。(人工验收)
-- **R5** 未 `load` 的 `run` 以 `not_loaded` 拒绝,缺 context/runId 以 `invalid_arguments` 拒绝,插件与其余操作以 `unsupported_operation` 拒绝。(人工验收)
+- **R1** 一次性是构造性的:第二次 `load`/`run` 是协议错误(`already_loaded`/`already_ran`),进程用完即弃。(manual)
+- **R2** 只依赖 Ipc、Ipc.Protocol、Plugin.Sdk、ScriptRuntime:发布闭包里没有 Roslyn 与 `Forge.Scripting`。(manual)
+- **R3** 无 P/Invoke;不写临时 DLL/PDB,映像只以内存流装载,不用 `Assembly.Load`/`Assembly.LoadFrom`。(manual)
+- **R4** 不校验通过就不装载:描述与字节不符、或来自另一份 globals/运行时的产物一律拒收。(manual)
+- **R5** 未 `load` 的 `run` 以 `not_loaded` 拒绝,缺 context/runId 以 `invalid_arguments` 拒绝,插件与其余操作以 `unsupported_operation` 拒绝。(manual)
 
 ## 责任
 

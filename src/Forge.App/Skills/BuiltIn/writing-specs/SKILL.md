@@ -27,12 +27,15 @@ A `module-design` or `submodule-design` spec opens with a `## Rules` section: th
 must keep, each one checkable, in at most 1500 characters. `spec_get` hands this section to every agent that asks
 about a path the spec owns, so it is the part read most; the reasons and details stay in the sections below it.
 
-Write one rule per line as `- **R1** …`, `- **R2** …`. A number names its rule for good: when a rule is deleted its
-number is not reused, so a stale reference cannot quietly point at a different rule. A test that protects a rule names
-it in a comment as the spec id and the number joined by `/R` (for a spec `billing`, rule 3 is `billing/R3`), so a reader
-can go from a rule to its test and back. A rule no automated test can protect ends its line with `(人工验收)`, and the
-body says what a person checks by hand; a rule with neither a test nor that marker is unprotected, and writing one is a
-defect rather than a shortcut.
+Write one rule per line as `- **R1** …`, `- **R2** …`. Numbers are permanent: a deleted rule's number is never
+reused, so a stale reference can never point at a different rule.
+
+A rule is protected by a test. The test names it in a comment as `<spec id>/R<n>` — rule 3 of `billing` is
+`billing/R3` — so a reader can go from the rule to its test and back.
+
+Some rules no test can reach, such as a window's layout or a manual smoke step. Those end with the literal marker
+`(manual)`, and the body says what a person does to check them. A rule with neither a test nor the marker is
+unprotected: unfinished work, not a shortcut.
 
 ## What goes in
 

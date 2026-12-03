@@ -11,12 +11,12 @@ parent: forge-architecture
 
 ## Rules
 
-- **R1** 一帧 = 4 字节小端长度前缀 + `IpcHeader` + 至多一个 MessagePack 负载;单帧上限 16 MiB,零长度与超限帧在读侧拒绝并跳帧重同步,写侧拒绝不发送。(人工验收)
-- **R2** 每个被丢弃的入站帧都上报一次 `IpcProtocolException`(传输层与对端各一次),连接保持可用、后续合法帧照常派发。(人工验收)
-- **R3** 请求按 id 精确关联,截止期限覆盖发送与等待;连接关闭使全部在途请求以 `IpcConnectionClosedException` 失败;`ping` 自动应答。(人工验收)
-- **R4** 错误按类型分层:线上违反 = `IpcProtocolException`,远程业务错误 = `IpcRemoteException`,超时 = `IpcTimeoutException`,断连 = `IpcConnectionClosedException`,版本不匹配 = `IpcVersionMismatchException`(只拒该帧,连接可用)。(人工验收)
-- **R5** 入站帧体解帧时一律复制成私有数组:消费者拿到的切片不引用会被 `ArrayPool` 回收复用的段。(人工验收)
-- **R6** 放弃的连接尝试必须取消并观察到结束,不能只放弃等待——否则服务端会把这次连接当成对端离开。(人工验收)
+- **R1** 一帧 = 4 字节小端长度前缀 + `IpcHeader` + 至多一个 MessagePack 负载;单帧上限 16 MiB,零长度与超限帧在读侧拒绝并跳帧重同步,写侧拒绝不发送。(manual)
+- **R2** 每个被丢弃的入站帧都上报一次 `IpcProtocolException`(传输层与对端各一次),连接保持可用、后续合法帧照常派发。(manual)
+- **R3** 请求按 id 精确关联,截止期限覆盖发送与等待;连接关闭使全部在途请求以 `IpcConnectionClosedException` 失败;`ping` 自动应答。(manual)
+- **R4** 错误按类型分层:线上违反 = `IpcProtocolException`,远程业务错误 = `IpcRemoteException`,超时 = `IpcTimeoutException`,断连 = `IpcConnectionClosedException`,版本不匹配 = `IpcVersionMismatchException`(只拒该帧,连接可用)。(manual)
+- **R5** 入站帧体解帧时一律复制成私有数组:消费者拿到的切片不引用会被 `ArrayPool` 回收复用的段。(manual)
+- **R6** 放弃的连接尝试必须取消并观察到结束,不能只放弃等待——否则服务端会把这次连接当成对端离开。(manual)
 
 ## 边界
 

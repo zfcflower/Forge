@@ -11,13 +11,13 @@ MCP(Model Context Protocol)客户端与服务器管理。自写 JSON-RPC 与传�
 
 ## Rules
 
-- **R1** 自写 JSON-RPC 与传输,不引 MCP SDK;只依赖 Abstractions 与 BCL。(人工验收)
+- **R1** 自写 JSON-RPC 与传输,不引 MCP SDK;只依赖 Abstractions 与 BCL。(manual)
 - **R2** 服务器声明 `annotations.readOnlyHint: true` 或配置 `readOnlyTools` 点名的工具是 `ReadOnly`,其余工具默认 `Execute`,其余注解不读。
 - **R3** 服务器发起的请求队列上限 64,来不及应答时直接丢弃并计数,不排队。
 - **R4** 断连前已到达的答复仍交给调用方;任何路径都不把 `JsonDocument` 及其池化缓冲留给 GC。
-- **R5** 配置原文态与展开态分离:写文件只能用原文态(不展开 `${VAR}`、注释不保留),运行只能用展开态。(人工验收)
-- **R6** OAuth 只对可流式 HTTP;每个端点必须 https(loopback 回调例外);401 每请求最多用新 token 重试一次,并发 401 只刷新一次;不静默弹浏览器。(人工验收)
-- **R7** 工具暴露名由 (serverName, toolName) 的稳定哈希消歧,不依赖列表顺序,管理器生命周期内不重新绑定。(人工验收)
+- **R5** 配置原文态与展开态分离:写文件只能用原文态(不展开 `${VAR}`、注释不保留),运行只能用展开态。(manual)
+- **R6** OAuth 只对可流式 HTTP;每个端点必须 https(loopback 回调例外);401 每请求最多用新 token 重试一次,并发 401 只刷新一次;不静默弹浏览器。(manual)
+- **R7** 工具暴露名由 (serverName, toolName) 的稳定哈希消歧,不依赖列表顺序,管理器生命周期内不重新绑定。(manual)
 
 ## 边界
 

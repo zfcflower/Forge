@@ -184,7 +184,7 @@ public sealed class SpecContractTests
     }
 
     /// <summary>A rule no automated test protects, marked in its own line as verified by hand.</summary>
-    private const string ManualVerification = "(人工验收)";
+    private const string ManualVerification = "(manual)";
 
     private const int RulesBudget = 1500;
 
