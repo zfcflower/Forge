@@ -151,14 +151,12 @@ public sealed class SpecContractTests
 
     /// <summary>
     /// AGENTS.md 「规则与架构」: a spec a task reads end to end stays within the line limit, and a larger one is split into
-    /// submodule specs. The specs that predate the limit keep a ceiling they may not grow past, and leave the list once
-    /// they are back within the limit.
+    /// submodule specs.
     /// </summary>
     [Fact]
     public async Task A_spec_stays_within_the_line_limit()
     {
         var problems = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in await new SpecGraph(RepositoryRoot).ListAsync(TestContext.Current.CancellationToken))
         {
             if (node.Type == "task-spec")
@@ -166,20 +164,13 @@ public sealed class SpecContractTests
                 continue;
             }
 
-            seen.Add(node.Id);
             var lines = File.ReadAllLines(Path.Combine(RepositoryRoot, node.Path)).Length;
-            var ceiling = OversizedSpecs.GetValueOrDefault(node.Id, SpecLineLimit);
-            if (lines > ceiling)
+            if (lines > SpecLineLimit)
             {
-                problems.Add($"{node.Path}: {lines} lines, over {ceiling}");
-            }
-            else if (ceiling > SpecLineLimit && lines <= SpecLineLimit)
-            {
-                problems.Add($"{node.Path}: back within {SpecLineLimit} lines - take it off {nameof(OversizedSpecs)}");
+                problems.Add($"{node.Path}: {lines} lines, over {SpecLineLimit}");
             }
         }
 
-        problems.AddRange(OversizedSpecs.Keys.Except(seen).Select(static id => $"{id}: no such spec - take it off {nameof(OversizedSpecs)}"));
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
@@ -195,11 +186,6 @@ public sealed class SpecContractTests
 
     /// <summary>A kebab-case spec id followed by a rule number, as a test names the rule it protects.</summary>
     private static readonly Regex RuleReference = new(@"\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+/R[0-9]+\b", RegexOptions.CultureInvariant);
-
-    /// <summary>The specs written past the line limit, with the ceiling each may not grow past.</summary>
-    private static readonly Dictionary<string, int> OversizedSpecs = new(StringComparer.Ordinal)
-    {
-    };
 
     private static async Task<List<SpecNodeView>> DesignSpecsAsync()
     {
