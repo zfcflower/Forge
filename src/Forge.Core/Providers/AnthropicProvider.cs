@@ -214,9 +214,10 @@ public sealed class AnthropicProvider : HttpChatProvider
 
     /// <summary>
     /// A uuid shaped from a session id: the id itself when it already is one, else a name-based uuid — SHA-256 over the id,
-    /// first 16 bytes, with the version and variant bits set. The hash is not a security primitive here (the value only
-    /// labels the session on the wire), but it is a cryptographic one anyway so nothing has to reason about that: MD5 was
-    /// used before 2026-12-03, and the value therefore changed once for ids that are not guids.
+    /// first 16 bytes, with the version and variant bits set — read big-endian, so the version nibble really is <c>3</c> in
+    /// the rendered uuid. The hash is not a security primitive here (the value only labels the session on the wire), but it
+    /// is a cryptographic one anyway so nothing has to reason about that: MD5 with a little-endian guid was used before
+    /// 2026-12-03, so ids that are not guids get a different header value once.
     /// </summary>
     internal static string SessionUuid(string sessionId)
     {
@@ -228,9 +229,11 @@ public sealed class AnthropicProvider : HttpChatProvider
         Span<byte> hash = stackalloc byte[32];
         System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sessionId), hash);
         var uuid = hash[..16].ToArray();
+        // The version nibble stays 0x3 (the name-based shape MD5 produced) on purpose: SHA-256 could justify 0x5, but that
+        // would move the header of every non-guid session a second time for no gain on the wire.
         uuid[6] = (byte)((uuid[6] & 0x0F) | 0x30);
         uuid[8] = (byte)((uuid[8] & 0x3F) | 0x80);
-        return new Guid(uuid).ToString("D");
+        return new Guid(uuid, bigEndian: true).ToString("D");
     }
 
     private static string OperatingSystemName() =>

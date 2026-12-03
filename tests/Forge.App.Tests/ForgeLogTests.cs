@@ -145,6 +145,15 @@ public sealed class ForgeLogTests
                 using (ForgeLog.Scope("s1"))
                 {
                     ForgeLog.Warn("renderer", "a scoped line names its session");
+
+                    // Nesting is decided by the writer's own scope walk, so the innermost value has to win here and the
+                    // outer one has to come back - the fake logger in this file cannot prove that.
+                    using (ForgeLog.Scope("s2"))
+                    {
+                        ForgeLog.Warn("renderer", "an inner scope wins");
+                    }
+
+                    ForgeLog.Warn("renderer", "the outer scope is back");
                 }
             }
 
@@ -156,6 +165,8 @@ public sealed class ForgeLogTests
             // and the category.
             Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} WRN renderer no scope carries no column$", lines[0]);
             Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} WRN session=s1 renderer a scoped line names its session$", lines[1]);
+            Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} WRN session=s2 renderer an inner scope wins$", lines[2]);
+            Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} WRN session=s1 renderer the outer scope is back$", lines[3]);
         }
         finally
         {
