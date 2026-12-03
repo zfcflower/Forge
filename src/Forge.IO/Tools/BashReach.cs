@@ -61,13 +61,15 @@ public static class BashReach
 
     /// <summary>
     /// True when every program this line runs is a file operation, so the line's reach is the places it names. False when
-    /// the line hides a place or a program: <c>$NAME</c> and <c>`…`</c> (a target the line does not show), <c>&lt;</c> and
-    /// <c>&gt;</c> (a redirection to one), any program that is not on the list - which covers wrappers and interpreters,
+    /// the line hides a place or a program: <c>$NAME</c>, <c>`…`</c> and cmd's <c>%NAME%</c> (a target the line does not
+    /// show), <c>&lt;</c> and <c>&gt;</c> (a redirection to one), any program that is not on the list - which covers wrappers and interpreters,
     /// because neither is - and a one-file C# app, whose behaviour is the file's.
     /// </summary>
     public static bool NamesEverythingItTouches(string commandText)
     {
-        if (string.IsNullOrWhiteSpace(commandText) || commandText.AsSpan().IndexOfAny("$`<>") >= 0)
+        // `$NAME`/`${…}`/`$()` (bash, pwsh), a backtick (either) and `%NAME%` (cmd, the fallback dialect on Windows) all name a
+        // place the line does not show; a redirection names one too.
+        if (string.IsNullOrWhiteSpace(commandText) || commandText.AsSpan().IndexOfAny("$`%<>") >= 0)
         {
             return false;
         }
