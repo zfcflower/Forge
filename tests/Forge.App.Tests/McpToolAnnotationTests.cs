@@ -9,6 +9,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class McpToolAnnotationTests
 {
+    // forge-mcp/R2
     [Fact]
     public async Task A_tool_the_server_declares_read_only_is_listed_as_read_only_and_no_other_is()
     {

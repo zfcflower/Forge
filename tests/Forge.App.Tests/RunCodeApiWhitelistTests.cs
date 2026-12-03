@@ -23,6 +23,7 @@ public sealed class RunCodeApiWhitelistTests
     private static string Error(ScriptCompilation compilation) =>
         Assert.IsType<string>(compilation.Error);
 
+    // forge-scripting/R7
     [Fact]
     public async Task Path_string_arithmetic_compiles_inside_the_banned_namespace()
     {

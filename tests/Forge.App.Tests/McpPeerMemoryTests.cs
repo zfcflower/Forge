@@ -11,6 +11,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class McpPeerMemoryTests
 {
+    // forge-mcp/R3
     [Fact]
     public async Task Server_requests_beyond_the_bound_are_dropped_instead_of_queued()
     {
@@ -87,6 +88,7 @@ public sealed class McpPeerMemoryTests
         Assert.Equal(0, peer.PendingRequestCount);
     }
 
+    // forge-mcp/R4
     [Fact]
     public async Task A_reply_that_arrived_before_the_connection_closed_still_reaches_the_caller()
     {

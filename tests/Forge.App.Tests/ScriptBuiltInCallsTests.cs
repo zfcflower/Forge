@@ -32,6 +32,7 @@ public sealed class ScriptBuiltInCallsTests
 
     private static ToolDeclaration Declared(string name) => new(name, name, "{}", Forge.Plugin.Sdk.ToolSideEffect.Write);
 
+    // forge-script-runtime/R6
     [Fact]
     public async Task Built_in_calls_reach_the_host_with_the_tools_own_argument_names()
     {
@@ -68,6 +69,7 @@ public sealed class ScriptBuiltInCallsTests
     /// A script's log is part of its result and is bounded only by the result's own transport bound: a log cut far below it
     /// is text the model can never read back, so it re-runs the same search in smaller pieces - one wasted request per cut.
     /// </summary>
+    // forge-script-runtime/R5
     [Fact]
     public async Task A_long_log_reaches_the_result_whole()
     {

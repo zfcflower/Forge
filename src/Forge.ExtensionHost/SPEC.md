@@ -10,10 +10,20 @@ depends-on: [forge-ipc, forge-scripting, forge-script-runtime, forge-script-exec
 
 常驻 JIT 进程,主程序(Native AOT)的插件代理:发现、编译、审批把关、Worker 管理。主程序是它唯一的 IPC 客户端;协议见 `Forge.Plugin.Sdk/ExtensionProtocol.cs`。
 
+## Rules
+
+- **R1** 常驻 JIT 代理:不加载插件代码、不运行脚本,插件一律交 `PluginWorker`、脚本一律交一次性执行器。(人工验收)
+- **R2** 审批以磁盘字节为准:每次执行重读并重算哈希,内容变更需 `plugins.refresh` 并重新审批,不匹配即 `plugin_not_approved`。(人工验收)
+- **R3** 审批变更与执行按插件闸门串行:revoke 在闸门内作废批准、注销工具、杀 Worker 进程树,并有界等待在途归零(超时如实返回,不无限挂起)。(人工验收)
+- **R4** 闸门按根令牌归属:嵌套调用只在闸门空闲或同一根持有时进入,否则 `plugin_busy`;同根兄弟排队,跨根即拒。(人工验收)
+- **R5** 失败预算:4 次异常事件后拒绝一切执行,只由 `plugins.refresh` 或一次真正成功的调用清零。(人工验收)
+- **R6** 进程归属 fail-closed:Job 创建/分配或 POSIX 组归属失败一律 `worker_start_failed`,绝不在归属之外运行插件代码;清理结果必须可验证。(人工验收)
+- **R7** 关闭栅栏:升起后新请求一律 `host_stopping`,关闭单飞,`DisposeAsync` 返回后没有可验证的残留 Worker。(人工验收)
+
 ## 边界
 
 - 依赖 Ipc、Plugin.Sdk、Scripting、ScriptRuntime、Approval;不引用 Core、Abstractions。不加载插件代码:插件执行一律交给每插件一个的 `PluginWorker` 进程,脚本执行一律交给每次调用一个的 `Forge.ScriptExecutor` 进程(本进程只编译,不运行脚本)。
-- 命令行:`--pipe`(必需)、`--plugins`、`--data`、`--bundled`、`--builtin`、`--dotnet`、`--worker`、`--executor`、`--tool-timeout`、`--concurrency`、`--script-workers`。`--bundled <dir>` 与 `--builtin <dir>` 为 W10a 可选开关(目录不存在时主程序不传);`--bundled` 里的插件在首启复制进插件目录并记 Bundled,`--builtin` 目录只读发现、不可删除/禁用。Worker 定位:`--worker` → `FORGE_PLUGIN_WORKER` → 与 Host 同目录 → 开发布局兄弟目录;执行器定位同理:`--executor` → `FORGE_SCRIPT_EXECUTOR` → 与 Host 同目录 → 兄弟项目输出(进程内构造的 Host 留空时也按同一规则查找)。**显式给出的执行器路径不回落发现链**:`--executor` 或 `FORGE_SCRIPT_EXECUTOR` 指名了一个不存在/不是文件的路径时,调用以 `executor_missing` fail-closed 失败(消息带上该路径),不会退而启动另一个“碰巧找到”的执行器;只有完全没给出时才做目录/兄弟项目发现。`--dotnet` 只用于启动 `.dll` 形态的子进程(命令行=`<runtime> <dll> --pipe <name>`),不传给子进程——插件 Worker 只接受 `--pipe`/`--max-concurrency`,执行器只接受 `--pipe`。
+- 命令行:`--pipe`(必需)、`--plugins`、`--data`、`--bundled`、`--builtin`、`--dotnet`、`--worker`、`--executor`、`--tool-timeout`、`--concurrency`、`--script-workers`。`--bundled <dir>` 与 `--builtin <dir>` 为 W10a 可选开关(目录不存在时主程序不传);`--bundled` 里的插件在首启复制进插件目录并记 Bundled,`--builtin` 目录只读发现、不可删除/禁用。Worker 定位:`--worker` → `FORGE_PLUGIN_WORKER` → 与 Host 同目录 → 开发布局兄弟目录;执行器定位同理:`--executor` → `FORGE_SCRIPT_EXECUTOR` → 与 Host 同目录 → 兄弟项目输出(进程内构造的 Host 留空时也按同一规则查找)。**显式给出的执行器路径不回落发现链**:`--executor` 或 `FORGE_SCRIPT_EXECUTOR` 指名了一个不存在/不是文件的路径时,调用以 `executor_missing` fail-closed 失败(消息带上该路径),不会退而启动另一个“碰巧找到”的执行器;只有完全没给出时才做目录/兄弟项目发现。`--dotnet` 只用于启动 `.dll` 形态的子进程(命令行=`<runtime> <dll> --pipe <name> --data <dir>`),不传给子进程——插件 Worker 接受 `--pipe`/`--max-concurrency`/`--data`,执行器接受 `--pipe`/`--data`;`--data` 就是 Host 自己的状态目录,子进程据此写各自的 `forge-worker-*.log` / `forge-executor-*.log`。
 
 ## 关键决策
 

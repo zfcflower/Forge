@@ -10,6 +10,15 @@ depends-on: [forge-ipc, forge-scripting]
 
 独立 JIT 进程:加载并执行一个插件,可被 Host 整体终止。一个进程一个插件。
 
+## Rules
+
+- **R1** 一个进程一个插件,不做权限检查:所有宿主工具调用经 `host.tool_call` 由 Host 转主程序审批。(人工验收)
+- **R2** `host.tool_call` 只发 `{runId,name,args}`;session、工作目录与深度由 Host 的绑定表决定,Worker 既不发送也不可信。(人工验收)
+- **R3** 加载前校验:入口程序集只读一次,先按同一份字节比对 `assemblySha256`,再创建加载上下文;`files` 里每个文件必须存在且哈希一致,目录中未被声明的文件、越界的相对名、缺 `assemblySha256`/`files` 一律 `load_failed`。(人工验收)
+- **R4** 已验证进程内不装载本地库:按文件头识别 ELF/Mach-O/无 CLI 头的 PE,`LoadUnmanagedDll` 抛异常而不回退到磁盘或系统探测,扩展名不构成放行依据。(人工验收)
+- **R5** 注册期 `RequirePermission` 必须是 manifest 的子集,否则 `load_failed`;任何注册项不合法都指名失败、不静默丢弃。(人工验收)
+- **R6** 超时只结束该次调用并注明由 Host 杀进程树收尾;本模块不含 P/Invoke,也不自管进程组。(人工验收)
+
 ## 边界
 
 - 依赖 Ipc、Plugin.Sdk、Scripting(`PluginLoadContext`);**不做权限检查**——所有对宿主工具的调用经 `host.tool_call` 走同一管道,由 Host 转主程序审批。
@@ -29,7 +38,7 @@ depends-on: [forge-ipc, forge-scripting]
 - **权限需求必须是 manifest 子集。** `worker.load` 下发 Host 批准前读到的 manifest 权限;注册期 `RequirePermission` 出现 manifest 未声明的项时加载以 `load_failed` 拒绝,不隐式授权也不丢项。
 - **加载结果与卸载。** `worker.load` 返回 `{tools, contributions}`;运行期 `LoadedPlugin` 同时保留工具、命令体、提示词体与完整声明快照,`worker.unload` 一并丢弃,卸载后任何注册项都不可再调用。
 - **超时。** 每次插件调用按请求的 `timeoutMilliseconds` 建协作式取消预算,预算用完返回错误结果并注明由 Host 杀进程树收尾——Worker 自身不承诺能停下不合作的代码。
-- **命令行与并发。** `--pipe <name>` 与可选 `--max-concurrency <n>`;`--dotnet <path>` 仅为兼容旧 Host 而接受并忽略(Worker 不启动子进程),其余未知参数仍是退出码 2;并发上限默认 8;工具异常只返回错误结果、不拖垮进程,取消向上抛出而不回复。
+- **命令行与并发。** `--pipe <name>`、可选 `--max-concurrency <n>` 与 `--data <dir>`(Host 总是传,用来写这个进程自己的 `forge-worker-*.log`;默认值与 Host 的状态目录相同);`--dotnet <path>` 仅为兼容旧 Host 而接受并忽略(Worker 不启动子进程),其余未知参数仍是退出码 2;并发上限默认 8;工具异常只返回错误结果、不拖垮进程,取消向上抛出而不回复。
 - **入口类型。** 唯一公开 `IPlugin` 实现;多个则按 `Info.Id` 匹配,零或多匹配即 `load_failed`。
 - 连接先订阅处理器再连管道,避免 Host 在接入瞬间发出的 `worker.load` 丢失。
 - **不含 P/Invoke,也不自管进程组。** 原生进程归属全在 Host 侧 `forge-extension-host`(`posix_spawn` + `POSIX_SPAWN_SETPGROUP`):Worker 不再调用 `setpgid`(原 `WorkerProcessGroup` 已删除),本项目没有 `DllImport`/`LibraryImport`、没有 `Marshal`、没有 unsafe,启动时也不做任何平台相关动作——进程组在 spawn 系统调用内建立,子进程执行第一条指令时已是组长,Host 用 `kill(-pgid, SIGKILL)` 整组清理并自管收割循环。这个组**不是硬边界**:插件代码可自行 `setsid`/`setpgid` 脱离,Host 被强杀时 POSIX 侧没有 KILL_ON_JOB_CLOSE 等价物;Windows 上 Worker 仍自动继承 Host 的 Job Object。
