@@ -10,10 +10,10 @@
       },
       "MessagePack": {
         "type": "Transitive",
-        "resolved": "4.0.0-rc.1",
-        "contentHash": "mc1yKzZ5otdkLVMUcVuZ9Vk4O1zviA0jmO8QJXxVboAZZjKTX9jCM3paKtdZwayZwfU2oIs0rQmaR50Y+bASBA==",
+        "resolved": "4.0.0",
+        "contentHash": "19yf1A4OnyYMhcen5HCf5dK9nSmLgblyNt2QHDfVhugev99CnH7aC3/CZAxxGMqckSTZPHktQfhI1JzVja71ag==",
         "dependencies": {
-          "SerializerFoundation": "1.4.1"
+          "SerializerFoundation": "1.4.2"
         }
       },
       "Microsoft.Extensions.DependencyInjection": {
@@ -31,8 +31,8 @@
       },
       "SerializerFoundation": {
         "type": "Transitive",
-        "resolved": "1.4.1",
-        "contentHash": "GNkJvi4x32yGPvhScUw869EuGRhf+roovJeB2kwDPZrSCG3TjZZputaDAHXQGu39IQi8hyg0ensxYS68leFiqA=="
+        "resolved": "1.4.2",
+        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
       },
       "System.IO.Hashing": {
         "type": "Transitive",
@@ -64,7 +64,7 @@
       "forge.ipc": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.0.0-rc.1, )"
+          "MessagePack": "[4.0.0, )"
         }
       },
       "forge.ipc.protocol": {
@@ -72,13 +72,13 @@
         "dependencies": {
           "Forge.Ipc": "[0.0.1, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.0.0-rc.1, )"
+          "MessagePack": "[4.0.0, )"
         }
       },
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.0.0-rc.1, )"
+          "MessagePack": "[4.0.0, )"
         }
       }
     }

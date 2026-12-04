@@ -185,10 +185,10 @@
       },
       "MessagePack": {
         "type": "Transitive",
-        "resolved": "4.0.0-rc.1",
-        "contentHash": "mc1yKzZ5otdkLVMUcVuZ9Vk4O1zviA0jmO8QJXxVboAZZjKTX9jCM3paKtdZwayZwfU2oIs0rQmaR50Y+bASBA==",
+        "resolved": "4.0.0",
+        "contentHash": "19yf1A4OnyYMhcen5HCf5dK9nSmLgblyNt2QHDfVhugev99CnH7aC3/CZAxxGMqckSTZPHktQfhI1JzVja71ag==",
         "dependencies": {
-          "SerializerFoundation": "1.4.1"
+          "SerializerFoundation": "1.4.2"
         }
       },
       "MicroCom.Runtime": {
@@ -239,8 +239,8 @@
       },
       "SerializerFoundation": {
         "type": "Transitive",
-        "resolved": "1.4.1",
-        "contentHash": "GNkJvi4x32yGPvhScUw869EuGRhf+roovJeB2kwDPZrSCG3TjZZputaDAHXQGu39IQi8hyg0ensxYS68leFiqA=="
+        "resolved": "1.4.2",
+        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
       },
       "ShimSkiaSharp": {
         "type": "Transitive",
@@ -258,8 +258,8 @@
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Transitive",
-        "resolved": "4.151.1",
-        "contentHash": "4FM5fSV6W3nMOeawrxkgu3sf3uWUfQEizZ+ww6kcByf9XERiSbZftf5dyJxOUFDLcrtj9aslN2Jb7uZsO/lfWw=="
+        "resolved": "4.159.0",
+        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
@@ -440,7 +440,7 @@
           "Forge.Workspace": "[0.0.1, )",
           "Mermaider": "[0.19.0, )",
           "Microsoft.Extensions.Logging": "[11.*, )",
-          "SkiaSharp.NativeAssets.Linux": "[4.151.1, )",
+          "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "Svg.Skia": "[5.2.5, )",
           "ZLinq": "[1.6.1, )",
           "ZLogger": "[2.6.2, )"
@@ -483,7 +483,7 @@
       "forge.ipc": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.0.0-rc.1, )"
+          "MessagePack": "[4.0.0, )"
         }
       },
       "forge.ipc.protocol": {
@@ -491,7 +491,7 @@
         "dependencies": {
           "Forge.Ipc": "[0.0.1, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.0.0-rc.1, )"
+          "MessagePack": "[4.0.0, )"
         }
       },
       "forge.mcp": {
@@ -503,7 +503,7 @@
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.0.0-rc.1, )"
+          "MessagePack": "[4.0.0, )"
         }
       },
       "forge.workspace": {

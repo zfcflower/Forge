@@ -3,7 +3,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="MessagePack" Version="4.0.0-rc.1" />
+    <PackageReference Include="MessagePack" Version="4.0.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Ipc\Forge.Ipc.csproj" />
