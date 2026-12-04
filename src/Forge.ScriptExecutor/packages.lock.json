@@ -64,7 +64,7 @@
       "forge.ipc.protocol": {
         "type": "Project",
         "dependencies": {
-          "Forge.Ipc": "[1.0.0, )",
+          "Forge.Ipc": "[0.0.1, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
           "MessagePack": "[4.0.0-rc.1, )"
         }

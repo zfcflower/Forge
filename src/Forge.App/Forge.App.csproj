@@ -3,6 +3,11 @@
     <OutputType>WinExe</OutputType>
     <IsAotCompatible>true</IsAotCompatible>
     <PublishAot>true</PublishAot>
+    <!-- The RIDs this product ships for (the release matrix, plus whatever a developer publishes locally). A
+         self-contained project's restore otherwise takes its RID from the machine it runs on, which makes a committed
+         packages.lock.json platform-specific and turns a locked restore red on the other two OSes; declaring the set
+         makes the locked graph identical everywhere. -->
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\forge.ico</ApplicationIcon>
