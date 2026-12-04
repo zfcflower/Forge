@@ -11,9 +11,10 @@ name: CI
 #       1. build-cache    - one locked restore + build per OS (the build IS the analyze pass: AnalysisMode=Recommended
 #                           with TreatWarningsAsErrors is on in Directory.Build.props, so one analyzer warning fails it;
 #                           there is deliberately no second analyzer invocation), then the bin/obj tree is cached.
-#       2. test           - the cached build is NOT rebuilt: 4 class-hash shards run `dotnet test --no-build` per OS,
-#                           each wrapped in dotnet-coverage to collect cobertura line data.
-#       3. coverage       - merges every shard's cobertura and fails below the stated line-coverage floor.
+#       2. test           - the cached build is NOT rebuilt: 4 class-hash shards run `dotnet test --no-build` per OS. Ubuntu
+#                           and windows wrap each shard in dotnet-coverage to collect cobertura line data; macOS runs the
+#                           same shards without it (its profiler never attaches - see the collector step's comment).
+#       3. coverage       - merges the eight shard cobertura files and fails below the stated line-coverage floor.
 #   * a three-OS Native AOT publish smoke check (windows / ubuntu / macos): the AOT analyzer warnings are errors and
 #     each platform's own artifact must exist. macOS/Linux publish runs nowhere else.
 # The POSIX process-ownership, PTY and shell paths, and the macOS-only branches, are only ever executed by the
@@ -141,7 +142,14 @@ jobs:
       # refuses to run without it), so the dotnet-coverage TOOL wraps the test run instead - a profiler-based collector
       # that needs no repo package reference and emits cobertura directly. Major pinned: 18.x is what the pipeline was
       # wired and locally verified against.
+      #
+      # Not on macOS: there the collector's CLR profiler never attaches to the test host (every shard's cobertura came back
+      # as a 178-byte skeleton and the tool said "Profiler was not initialized"), so those legs would contribute nothing to
+      # the merge while failing its "no Forge.* data means a broken collector" guard - which is exactly what it is there for.
+      # macOS therefore runs the same shards without a collector, and the merged rate is unchanged: macOS never contributed
+      # a line to it.
       - name: Install dotnet-coverage
+        if: runner.os != 'macOS'
         run: dotnet tool install --global dotnet-coverage --version 18.*
       # Shard selection: list the test classes from the cached host, hash each class name and keep this shard's share.
       # Hashing (not ranges) keeps new test classes self-assigning, and every class lands in exactly one shard per OS,
@@ -173,12 +181,18 @@ jobs:
       # unquoted on purpose: word splitting rebuilds the --filter-class argument list the runner expects (class names
       # carry no spaces).
       - name: Test shard with coverage
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           dotnet-coverage collect \
             -o coverage-${{ matrix.os }}-shard${{ matrix.shard }}.cobertura -f cobertura -- \
             dotnet test Forge.slnx --no-build --no-restore --output normal -- --long-running 300 $FILTERS
+      - name: Test shard
+        if: runner.os == 'macOS'
+        shell: bash
+        run: dotnet test Forge.slnx --no-build --no-restore --output normal -- --long-running 300 $FILTERS
       - name: Upload shard coverage
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v6
         with:
           name: coverage-${{ matrix.os }}-shard${{ matrix.shard }}
@@ -187,9 +201,13 @@ jobs:
   # Stage 3: the coverage check. Counting rule (must stay in sync with the step below): take every cobertura file the
   # shard legs uploaded; consider only packages named Forge.* except Forge.App.Tests (the suite itself), and within
   # them only source files outside obj/ (XAML/.g.cs and other generated code excluded); a line counts as covered when
-  # ANY shard on ANY OS reported hits > 0 for it, and the rate is covered / all lines so reported. Local baseline for
-  # the full suite on Windows: 38.6% - the floor sits below it with margin. The merge also fails if any shard produced
-  # no Forge line data at all, so a silently broken collector cannot pass as 100% of nothing.
+  # ANY shard on ANY OS reported hits > 0 for it, and the rate is covered / all lines so reported. Local baseline for the
+  # merged ubuntu+windows shards: 39.4% - the floor sits below it with margin. The merge also fails if a shard file is
+  # missing or produced no Forge line data at all, so a silently broken collector (or a leg that quietly stopped
+  # uploading) cannot pass as 100% of nothing.
+  #
+  # Four shards on two collecting OSes: macOS runs the same shards without a collector (see the test job), so eight files
+  # are expected. The number is part of the check on purpose - a missing artifact would otherwise just narrow the union.
   coverage:
     name: coverage check
     if: inputs.jobs != 'aot'
@@ -221,6 +239,10 @@ jobs:
               return p
 
           files = sorted(glob.glob("coverage-*.cobertura"))
+          EXPECTED = 8  # four shards x the two OSes that collect (macOS runs them without a collector)
+          if len(files) != EXPECTED:
+              print(f"expected {EXPECTED} shard cobertura files, found {len(files)}: {files}")
+              sys.exit(1)
           if not files:
               print("no cobertura files found"); sys.exit(1)
 
