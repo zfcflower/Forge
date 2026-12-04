@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using Forge.HostClient;
 using Forge.Plugin.Sdk;
 using Forge.Scripting;
 using Forge.ScriptRuntime;
@@ -64,10 +65,15 @@ public sealed class ScriptBuiltInCallsTests
             var found = await Grep("retryPolicy", path: "src", regex: true, totalChars: 4000);
             var positional = await Grep("Retry", "src", "*.cs", true, false, 2);
             var around = await Read("src/a.cs", pattern: "maxAttempts", context: 2, maxChars: 4000);
+            var files = await Find("*.cs", "src", 3, 50);
+            var built = await Sh("dotnet build", workdir: "src");
+            var page = await WebFetch("https://example.com/docs", maxChars: 5000);
+            var results = await WebSearch("script tool surface", count: 7);
+            var entries = await Ls("src", 1);
             return edited + "|" + listed;
             """,
             host,
-            [Declared("edit"), Declared("bash"), Declared("grep"), Declared("read")]);
+            [Declared("edit"), Declared("bash"), Declared("grep"), Declared("read"), Declared("find"), Declared("web_fetch"), Declared("web_search"), Declared("ls")]);
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal("edit ok|bash ok", result.Content);
@@ -80,8 +86,86 @@ public sealed class ScriptBuiltInCallsTests
                 // Positions follow the grep schema (pattern, path, glob, regex, case_sensitive, context, ...).
                 ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"case_sensitive":false,"context":2}"""),
                 ("read", """{"path":"src/a.cs","pattern":"maxAttempts","context":2,"max_chars":4000}"""),
+                // The appended calls prove the new parameters travel under the tool's own names, and that the optionals
+                // the script did not give (bash timeout_seconds here) are absent from the JSON.
+                ("find", """{"pattern":"*.cs","path":"src","depth":3,"limit":50}"""),
+                ("bash", """{"command":"dotnet build","workdir":"src"}"""),
+                ("web_fetch", """{"url":"https://example.com/docs","maxChars":5000}"""),
+                ("web_search", """{"query":"script tool surface","count":7}"""),
+                ("ls", """{"path":"src","depth":1}"""),
             ],
             host.Calls);
+    }
+
+    // forge-script-runtime/R6: a parameter the description does not name is a call the model cannot write from the
+    // schema it knows, so every public tool method and parameter of ScriptGlobals appears in the run_code description.
+    [Fact]
+    public void Every_one_line_call_and_its_parameters_are_documented_in_the_run_code_description()
+    {
+        var text = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
+
+        // The proof is per signature, not per whole text: short names like "path" or "to" appear all over the
+        // prose, so a whole-text Contains stays green while a signature loses one - and the model writes the call from
+        // that signature. One signature span "Name( ... )" must name every parameter; the row "Copy/Move(from, to,
+        // overwrite?)" lets Copy share Move's span, and the least-documented span is what gets reported.
+        var missing = new List<string>();
+        foreach (var method in typeof(ScriptGlobals).GetMethods(
+                     BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+        {
+            // The compiler-generated property accessors (get_Tools, get_Cancellation) are not script-facing calls;
+            // IsSpecialName is the cut. The properties themselves are listed as members in the description's table.
+            if (method.IsSpecialName)
+            {
+                continue;
+            }
+            var documented = false;
+            string? leastAbsent = null;
+            var fewestAbsent = int.MaxValue;
+            for (var at = text.IndexOf(method.Name, StringComparison.Ordinal); at >= 0;
+                 at = text.IndexOf(method.Name, at + 1, StringComparison.Ordinal))
+            {
+                // Only a name followed by "(" - or "/" for the shared Copy/Move row - opens a signature.
+                var after = at + method.Name.Length;
+                if (after >= text.Length || (text[after] != '(' && text[after] != '/'))
+                {
+                    continue;
+                }
+
+                var close = text.IndexOf(')', at);
+                if (close < 0)
+                {
+                    break;
+                }
+
+                documented = true;
+                var absent = method.GetParameters()
+                    .Select(parameter => parameter.Name ?? "")
+                    .Where(name => !text[at..close].Contains(name, StringComparison.Ordinal))
+                    .ToList();
+                if (absent.Count == 0)
+                {
+                    leastAbsent = null;
+                    break;
+                }
+
+                if (absent.Count < fewestAbsent)
+                {
+                    fewestAbsent = absent.Count;
+                    leastAbsent = method.Name + "'s parameter(s) " + string.Join(", ", absent);
+                }
+            }
+
+            if (!documented)
+            {
+                missing.Add(method.Name);
+            }
+            else if (leastAbsent is not null)
+            {
+                missing.Add(leastAbsent);
+            }
+        }
+
+        Assert.True(missing.Count == 0, "not in the run_code description: " + string.Join(", ", missing));
     }
 
     /// <summary>

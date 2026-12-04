@@ -31,8 +31,9 @@ public class ScriptGlobals
     // The built-in tools as one-line calls, so a single edit in a script is no longer than the direct call it replaces:
     // `await Edit("a.cs", "3", "5")`. Fixed text (no per-run generation), so the run_code description and the compile cache
     // never vary with them; each is exactly Tools.CallJson with the tool's own argument names, omitting what was not given.
-    // Read and Grep take every scalar argument of their tool's schema, in the schema's order and under its camelCase name:
-    // a model writes these calls from the schema it knows, and a subset or a reordering was a compile error per turn.
+    // Every call takes every scalar argument of its tool's schema, in the schema's order and under its camelCase name;
+    // the array arguments (read's paths, the several sources of copy/move/delete) stay on Tools.Call. A model writes
+    // these calls from the schema it knows, and a subset or a reordering was a compile error per turn.
 
     public Task<string> Read(
         string path,
@@ -70,8 +71,8 @@ public class ScriptGlobals
     public Task<string> Ls(string? path = null, int? depth = null) =>
         Call("ls", ("path", path), ("depth", depth));
 
-    public Task<string> Find(string pattern, string? path = null) =>
-        Call("find", ("pattern", pattern), ("path", path));
+    public Task<string> Find(string pattern, string? path = null, int? depth = null, int? limit = null) =>
+        Call("find", ("pattern", pattern), ("path", path), ("depth", depth), ("limit", limit));
 
     public Task<string> Grep(
         string pattern,
@@ -97,12 +98,13 @@ public class ScriptGlobals
             ("max_per_file", maxPerFile),
             ("total_chars", totalChars));
 
-    public Task<string> Sh(string command, int? timeoutSeconds = null) =>
-        Call("bash", ("command", command), ("timeout_seconds", timeoutSeconds));
+    public Task<string> Sh(string command, int? timeoutSeconds = null, string? workdir = null) =>
+        Call("bash", ("command", command), ("timeout_seconds", timeoutSeconds), ("workdir", workdir));
 
-    public Task<string> WebFetch(string url) => Call("web_fetch", ("url", url));
+    // web_fetch caps its answer as "maxChars" - already camelCase in its own schema, so it is forwarded under that name.
+    public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("maxChars", maxChars));
 
-    public Task<string> WebSearch(string query) => Call("web_search", ("query", query));
+    public Task<string> WebSearch(string query, int? count = null) => Call("web_search", ("query", query), ("count", count));
 
     private Task<string> Call(string toolName, params (string Name, object? Value)[] arguments)
     {

@@ -50,10 +50,10 @@ Whatever the outcome, the result ends with a `[calls]` ledger: each call the scr
 
 API: one-line built-ins `Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?)`, `Edit(path, oldText, newText, replaceAll?)`,
 `Write(path, content, append?)`, `Copy`/`Move(from, to, overwrite?)`, `Delete(path, recursive?)`, `Ls(path?, depth?)`,
-`Find(pattern, path?)`, `Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?)` (Read and
-Grep follow their tool's schema: same order, camelCase names),
-`Sh(command, timeoutSeconds?)`, `WebFetch(url)`,
-`WebSearch(query)` — each `await`ed, each returns the tool's text; any other tool through
+`Find(pattern, path?, depth?, limit?)`, `Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?)`
+(each one-line call follows its tool's schema: same order, camelCase names; array arguments only through `Tools.Call`),
+`Sh(command, timeoutSeconds?, workdir?)`, `WebFetch(url, maxChars?)`,
+`WebSearch(query, count?)` — each `await`ed, each returns the tool's text; any other tool through
 `await Tools.Call("name", new { … })`, its arguments from `Tools.Describe("name")`; `Tools.Json<T>(text)`, `Log(value)`.
 Multi-line text goes in a raw string `"""…"""`. Limits: 60 s by default (600 s at most), 8 inner calls in flight,
 20 000 characters per inner result; a long result — `Log` output included — is kept whole as an artifact (head and
