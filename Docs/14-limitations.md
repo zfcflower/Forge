@@ -12,7 +12,7 @@
 | JIT 组件随发布分发 | **已接线，三平台待 CI 首跑** | `dotnet publish src/Forge.App -c Release` 把三个 JIT 组件框架依赖地发布进 `<publish>/jit`（win-x64 本机实测：发布产物启动后 Host 从 `jit/` 拉起）；仍要求用户机装 .NET 11 运行时（见 13.7） |
 | 依赖安装与分发 | **自检与 L1 已接线，安装器/签名未做** | 启动自检与解析、按需下载安装（`deps/` + 快照/远端清单 + SHA-256 + 清理入口）、tag 触发的打包与两份清单上传已实现（`Docs/13` §13.9）。**未做**：L2 包管理器、安装器（Inno/DMG/`install.sh`）、签名与公证、更新器保留安装器自有文件与 macOS `.app` 整体替换（在此之前 macOS 包不进 `updates.json`）；管线尚无 tag 运行记录 |
 | 三平台 AOT `publish` 矩阵 | **已接线，待首次运行** | `publish-aot` 在 windows/ubuntu/macos 各发布一次，断言本平台产物存在且 >10 MB；产物随 runner 丢弃（不打包、不签名、不上传），也从未启动过；下次 CI 绿之前，macOS/Linux 的 publish 仍是历史空白 |
-| 测试项目与 CI 运行时覆盖 | **部分接线** | `tests/Forge.App.Tests` 在 CI 三 OS 矩阵里真跑：存储 schema/purge、git 探针与 diff 账本、bash 门禁、三个流式适配器、转录 VM 与 headless 面板均有运行时覆盖；仓内 `artifacts/app-tests-run.log` 记录一次失败运行（3 失败 / 5938 通过 / 0 跳过 / 5941 总计），不是当前全绿证明；POSIX 进程归属、PTY/终端、`ExtensionHost` 拉起、MCP 传输、AOT 产物行为与提示词来源的信号侧仍无测试宿主 |
+| 测试项目与 CI 运行时覆盖 | **部分接线** | `tests/Forge.App.Tests` 在 CI 三 OS 矩阵里真跑：存储 schema/purge、git 探针与 diff 账本、bash 门禁、三个流式适配器、转录 VM 与 headless 面板均有运行时覆盖；本机最新一次全量为 1772 通过 / 0 失败 / 0 跳过（2026-12-04，Windows），不是长期全绿证明；覆盖率只在 ubuntu 与 windows 的分片上收集（macOS 的剖析器不附着），合并比率 39.4%，门禁 35%；POSIX 进程归属、PTY/终端、`ExtensionHost` 拉起、MCP 传输、AOT 产物行为与提示词来源的信号侧仍无测试宿主 |
 | macOS 从 Dock 启动的语言检测 | 已知会落到英文 | 无 `LANG` 时的退路 |
 
 ## 14.2 明确未实现的产品功能
