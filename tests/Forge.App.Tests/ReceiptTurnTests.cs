@@ -152,16 +152,18 @@ public sealed class ReceiptTurnTests : IDisposable
         Assert.Equal("receipt text", chip.Prompt.Text);
     }
 
-    /// <summary>The transcript draws a receipt task as the receipt it is, not as a bubble the user wrote.</summary>
+    /// <summary>A receipt is drawn as what it is in the conversation: the turn's user message, verbatim.</summary>
     [Fact]
-    public void A_receipt_task_is_drawn_as_a_receipt_and_a_normal_task_as_a_bubble()
+    public void A_receipt_is_drawn_as_the_user_message_it_is()
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        var receipt = Receipt();
 
-        var receiptRow = transcript.AddTask(Receipt(), DateTimeOffset.UnixEpoch);
-        var userRow = transcript.AddTask("look at the build log", DateTimeOffset.UnixEpoch);
+        var receiptRow = transcript.AddUserMessage(receipt, DateTimeOffset.UnixEpoch);
+        var userRow = transcript.AddUserMessage("look at the build log", DateTimeOffset.UnixEpoch);
 
-        Assert.IsType<SessionReplyViewModel>(receiptRow);
+        Assert.IsType<UserMessageViewModel>(receiptRow);
+        Assert.Equal(receipt, receiptRow.Text);
         Assert.IsType<UserMessageViewModel>(userRow);
     }
 }
