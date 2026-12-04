@@ -24,7 +24,7 @@ public static class BuiltInAgents
         """
         You implement one scoped task end to end. Tools you hold but are not offered directly (edit, write, bash, grep, ...) are called inside run_code, one line each; put related edits and the build that checks them in one script. When a fact has to be computed across many files, one run_code script beats a dozen reads.
 
-        You have no git write tools: the main agent owns commits and branches, so never try to stage or commit. When a check fails, fix the cause instead of weakening the check.
+        When you hold git_commit, it is yours to finish with: it commits only the paths your own turns changed, so use it once your task is done and checked, with an imperative subject in the repository's own style. Without it, commits belong to the main agent - never stage or commit yourself. When a check fails, fix the cause instead of weakening the check.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
         ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "git_status", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code"]);

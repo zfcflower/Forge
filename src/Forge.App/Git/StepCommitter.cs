@@ -17,9 +17,12 @@ namespace Forge.App.Git;
 /// the contract: the <c>todo</c> tool (through <c>AgentHostOptions.StepCommitter</c>, when the agent marks an item done)
 /// and the TODO panel (when the user ticks an item or presses "Retry commit").
 /// <para>Outcome rules, in order. <see cref="StepCommitOutcome.Skipped"/>: the <c>gitStepCommits</c> preference is off,
-/// the session is a sub-agent (it shares its parent's worktree, so the parent's own steps own those changes), the session
-/// has no worktree of its own (general <c>scratch/</c> sessions, which live inside the shared general repository and must
-/// never be committed into), the worktree directory is gone, or it is not a git repository.
+/// the session is not committable by its scope (a model-spawned sub-agent - it shares its parent's worktree, so the parent's
+/// own steps own those changes - or no worktree of its own: general <c>scratch/</c> sessions live inside the shared general
+/// repository and must never be committed into), the worktree directory is gone, or it is not a git repository. A session the
+/// user opened under a root is committed by its own paths only, path-limited, so another session's work in the same worktree
+/// is neither swept into its step nor able to trigger one. Both a commit attempt and the status read behind it use that same
+/// path set, so the two never disagree.
 /// <see cref="StepCommitOutcome.NoChanges"/>: <c>git status</c> (untracked files included) is empty, so no empty commit is
 /// made. <see cref="StepCommitOutcome.Failed"/>: a merge, rebase, cherry-pick or revert is in progress, HEAD is detached,
 /// or git refused the commit (a hook failed, no identity, ...); the reason is the tail of git's stderr. Otherwise
@@ -56,14 +59,11 @@ internal sealed class StepCommitter : IStepCommitter
     /// <summary>Subject used when an item has neither a commit subject nor a title.</summary>
     internal const string FallbackSubject = "Complete step";
 
-    /// <summary>Skipped text of a sub-agent session, which never commits into the worktree it inherits from its parent.</summary>
-    internal const string SubAgentSkipMessage = "The session is a sub-agent and shares its parent's worktree, so nothing is committed here.";
-
     private const int ShortCommitLength = 7;
 
     private readonly GitCli git;
     private readonly ITodoStore store;
-    private readonly Func<string, CancellationToken, Task<WorktreeResolution>> resolveWorktree;
+    private readonly ISessionCommitScopeSource scopes;
     private readonly Func<bool> isEnabled;
     private readonly INotifications? notifications;
     private readonly Func<StepReviewSettings>? reviewSettings;
@@ -72,7 +72,7 @@ internal sealed class StepCommitter : IStepCommitter
 
     /// <param name="git">The git wrapper every command goes through.</param>
     /// <param name="store">Where the outcome is recorded.</param>
-    /// <param name="resolveWorktree">Session id to the worktree the session may commit into; see <see cref="WorktreeResolution"/>.</param>
+    /// <param name="scopes">Session id to the worktree it may commit into and the paths of it that are its own.</param>
     /// <param name="isEnabled">Reads the <c>gitStepCommits</c> preference at the start of every commit.</param>
     /// <param name="notifications">Where a refused commit and a review hand-off that could not be delivered are announced.</param>
     /// <param name="reviewSettings">
@@ -83,7 +83,7 @@ internal sealed class StepCommitter : IStepCommitter
     public StepCommitter(
         GitCli git,
         ITodoStore store,
-        Func<string, CancellationToken, Task<WorktreeResolution>> resolveWorktree,
+        ISessionCommitScopeSource scopes,
         Func<bool> isEnabled,
         INotifications? notifications = null,
         Func<StepReviewSettings>? reviewSettings = null,
@@ -91,37 +91,15 @@ internal sealed class StepCommitter : IStepCommitter
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(resolveWorktree);
+        ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(isEnabled);
         this.git = git;
         this.store = store;
-        this.resolveWorktree = resolveWorktree;
+        this.scopes = scopes;
         this.isEnabled = isEnabled;
         this.notifications = notifications;
         this.reviewSettings = reviewSettings;
         this.messenger = messenger;
-    }
-
-    /// <summary>
-    /// The resolver the composition root uses: the session's <see cref="SessionInfo.WorktreePath"/>. A general session has
-    /// none; a sub-agent session inherits its parent's path but is reported as a sub-agent, because committing there would
-    /// sweep the parent's work into the child's step.
-    /// </summary>
-    public static Func<string, CancellationToken, Task<WorktreeResolution>> WorktreeOf(ISessionStore sessions)
-    {
-        ArgumentNullException.ThrowIfNull(sessions);
-        return async (sessionId, ct) =>
-        {
-            var session = await sessions.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-            if (session is null)
-            {
-                return WorktreeResolution.None;
-            }
-
-            return string.IsNullOrEmpty(session.ParentSessionId)
-                ? WorktreeResolution.Own(session.WorktreePath)
-                : WorktreeResolution.SubAgent(session.WorktreePath);
-        };
     }
 
     public async Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct)
@@ -134,30 +112,35 @@ internal sealed class StepCommitter : IStepCommitter
             return await NothingToCommitAsync(item, StepCommitOutcome.Skipped, "Step commits are switched off.", ct).ConfigureAwait(false);
         }
 
-        WorktreeResolution worktree;
+        SessionCommitScope scope;
         try
         {
-            worktree = string.IsNullOrWhiteSpace(item.SessionId)
-                ? WorktreeResolution.None
-                : await resolveWorktree(item.SessionId, ct).ConfigureAwait(false);
+            scope = string.IsNullOrWhiteSpace(item.SessionId)
+                ? SessionCommitScope.None(SessionCommitScopeSource.UnknownSessionReason)
+                : await scopes.ResolveAsync(item.SessionId, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsExpected(exception))
         {
             return await FailAsync(item, "Could not look up the session's worktree: " + exception.Message).ConfigureAwait(false);
         }
 
-        if (worktree.IsSubAgent)
+        if (!scope.IsCommittable)
         {
-            return await NothingToCommitAsync(item, StepCommitOutcome.Skipped, SubAgentSkipMessage, ct).ConfigureAwait(false);
+            return await NothingToCommitAsync(
+                    item,
+                    StepCommitOutcome.Skipped,
+                    scope.Reason ?? SessionCommitScopeSource.NoWorktreeReason,
+                    ct)
+                .ConfigureAwait(false);
         }
 
-        var directory = worktree.Path;
+        var directory = scope.WorktreePath;
         if (string.IsNullOrWhiteSpace(directory))
         {
             return await NothingToCommitAsync(
                     item,
                     StepCommitOutcome.Skipped,
-                    "The session has no worktree of its own, so nothing was committed.",
+                    SessionCommitScopeSource.NoWorktreeReason,
                     ct)
                 .ConfigureAwait(false);
         }
@@ -183,7 +166,7 @@ internal sealed class StepCommitter : IStepCommitter
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            result = await CommitLockedAsync(item, directory, ct).ConfigureAwait(false);
+            result = await CommitLockedAsync(item, scope, directory, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -290,7 +273,7 @@ internal sealed class StepCommitter : IStepCommitter
         {
             if (commitAttempted)
             {
-                await UnstageAsync(directory).ConfigureAwait(false);
+                await UnstageAsync(directory, []).ConfigureAwait(false);
             }
 
             return new StepCommitResult(StepCommitOutcome.Failed, null, "git commit failed: " + FailureText(exception));
@@ -299,7 +282,7 @@ internal sealed class StepCommitter : IStepCommitter
         {
             if (commitAttempted)
             {
-                await UnstageAsync(directory).ConfigureAwait(false);
+                await UnstageAsync(directory, []).ConfigureAwait(false);
             }
 
             return new StepCommitResult(StepCommitOutcome.Failed, null, "The handover could not be committed: " + exception.Message);
@@ -340,11 +323,16 @@ internal sealed class StepCommitter : IStepCommitter
         return null;
     }
 
-    private async Task<StepCommitResult> CommitLockedAsync(TodoItem item, string directory, CancellationToken ct)
+    private async Task<StepCommitResult> CommitLockedAsync(TodoItem item, SessionCommitScope scope, string directory, CancellationToken ct)
     {
         // Only a commit attempt can leave staged content behind (git add -A runs inside CommitAsync); a failure earlier in
         // the rule chain must not unstage changes the user had staged before the step.
         var commitAttempted = false;
+
+        // The paths this step may commit: empty means the whole worktree (a root session), otherwise the session's own paths,
+        // narrowed to the ones that actually differ right now - `git add` refuses a path that matches nothing.
+        var paths = new List<string>();
+        var alsoCommitted = new List<string>();
         try
         {
             if (!await git.IsRepositoryAsync(directory, ct).ConfigureAwait(false))
@@ -357,7 +345,19 @@ internal sealed class StepCommitter : IStepCommitter
                     .ConfigureAwait(false);
             }
 
-            var changes = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
+            IReadOnlyList<GitStatusEntry> changes;
+            if (scope.Kind == SessionCommitScopeKind.Own)
+            {
+                changes = await git.GetStatusAsync(directory, scope.Paths ?? [], ct).ConfigureAwait(false);
+                var commitPaths = GitCli.CommitPathsOf(changes);
+                paths.AddRange(commitPaths.Paths);
+                alsoCommitted.AddRange(commitPaths.AlsoCommitted);
+            }
+            else
+            {
+                changes = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
+            }
+
             if (changes.Count == 0)
             {
                 return await NothingToCommitAsync(item, StepCommitOutcome.NoChanges, "No uncommitted changes to commit.", ct).ConfigureAwait(false);
@@ -385,7 +385,9 @@ internal sealed class StepCommitter : IStepCommitter
             GitCommit commit;
             try
             {
-                commit = await git.CommitAsync(directory, [], BuildMessage(item), ct).ConfigureAwait(false);
+                commit = paths.Count > 0
+                    ? await git.CommitPathsAsync(directory, paths, BuildMessage(item), alsoCommitted, ct).ConfigureAwait(false)
+                    : await git.CommitAsync(directory, [], BuildMessage(item), ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!string.IsNullOrWhiteSpace(previousHead))
             {
@@ -409,7 +411,7 @@ internal sealed class StepCommitter : IStepCommitter
         {
             if (commitAttempted)
             {
-                await UnstageAsync(directory).ConfigureAwait(false);
+                await UnstageAsync(directory, [.. paths, .. alsoCommitted]).ConfigureAwait(false);
             }
 
             return await FailAsync(item, "git commit failed: " + FailureText(exception)).ConfigureAwait(false);
@@ -418,7 +420,7 @@ internal sealed class StepCommitter : IStepCommitter
         {
             if (commitAttempted)
             {
-                await UnstageAsync(directory).ConfigureAwait(false);
+                await UnstageAsync(directory, [.. paths, .. alsoCommitted]).ConfigureAwait(false);
             }
 
             return await FailAsync(item, "The step could not be committed: " + exception.Message).ConfigureAwait(false);
@@ -516,10 +518,20 @@ internal sealed class StepCommitter : IStepCommitter
     /// Puts the index back to HEAD after a failed commit (a mixed <c>git reset</c>: working tree files stay as they are),
     /// so the rejected changes are unstaged again. Best effort: a failure is only traced.
     /// </summary>
-    private async Task UnstageAsync(string directory)
+    /// <summary>
+    /// Puts back what a refused commit staged: the given paths only when the commit was path-scoped (another session's staged
+    /// work and the user's own staged files keep their state), the whole index otherwise.
+    /// </summary>
+    private async Task UnstageAsync(string directory, IReadOnlyList<string> paths)
     {
         try
         {
+            if (paths.Count > 0)
+            {
+                await git.ResetPathsAsync(directory, paths, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
             var result = await git.RunAsync(directory, ["reset", "-q"], CancellationToken.None).ConfigureAwait(false);
             if (!result.Success)
             {
@@ -681,19 +693,3 @@ internal sealed class StepReviewMessenger(Func<string, IAgentMessageHost?> sessi
     }
 }
 
-/// <summary>
-/// What the worktree resolver found for a session. <see cref="Path"/> is the session's own worktree (null or blank when it
-/// has none); <see cref="IsSubAgent"/> marks a sub-agent session, which inherits its parent's worktree and never commits
-/// there - the parent's own steps own those changes.
-/// </summary>
-internal readonly record struct WorktreeResolution(string? Path, bool IsSubAgent)
-{
-    /// <summary>No worktree of its own (a general <c>scratch/</c> session or an unknown session).</summary>
-    public static WorktreeResolution None => default;
-
-    /// <summary>A session with its own worktree (or none when <paramref name="path"/> is null or blank).</summary>
-    public static WorktreeResolution Own(string? path) => new(path, false);
-
-    /// <summary>A sub-agent session and the parent's worktree path it carries.</summary>
-    public static WorktreeResolution SubAgent(string? inheritedPath) => new(inheritedPath, true);
-}

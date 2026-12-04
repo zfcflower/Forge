@@ -327,6 +327,9 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public IStepCommitter TodoStepCommitter { get; private set; } = null!;
 
+    /// <summary>Where a session may commit and over which paths: the one answer the step committer, the gate and the git tools read.</summary>
+    public ISessionCommitScopeSource CommitScopes { get; private set; } = null!;
+
     /// <summary>
     /// The handover sequence (lifecycle 6.2) over the real store, git, step committer, provider and review store; set by
     /// <see cref="Create"/>. Settable so the handover can run against substitutes.
@@ -685,13 +688,16 @@ internal sealed class AppComposition : IAsyncDisposable
         var artifacts = new FileArtifactStore(Path.Combine(paths.UserDataDirectory, "artifacts"), sessions.ConnectionString);
         var checkpoints = new TurnCheckpointService(git, turnCheckpoints, turnMetrics);
         var worktrees = new WorktreeService(git);
+        // Where a session may commit and over which paths: one answer for the step committer, the step gate, the review change
+        // set and git_commit, so a commit and the gate that guards it can never disagree about a session's own changes.
+        var commitScopes = new SessionCommitScopeSource(sessions, turnCheckpoints, git);
 
         // 8. The per-session agent runtimes. The git tools are built once for the whole app: they are stateless, take the
         //    session's worktree from each call's ToolContext, and read the live git preferences on every call.
         //    The review ledger is shared: git_diff records the reviewed HEAD that pr_create's self-review gate checks.
         var gitToolSettings = GitToolPreferences.ToolSettings(preferences.Current);
         var reviewLedger = new GitReviewLedger();
-        var gitTools = new GitTools(git, gitToolSettings, reviewLedger);
+        var gitTools = new GitTools(git, gitToolSettings, reviewLedger, commitScopes);
         // The gh executable is a preference that is loaded after this graph is built and can change while the app runs, so
         // gh, the platform and the poller timing are all resolved from the live preferences on each use.
         var gh = new ConfiguredGh(() => preferences.Current.GitGhPath, git, gitToolSettings.NetworkTimeout);
@@ -792,7 +798,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var stepCommitter = new StepCommitter(
             git,
             todos,
-            StepCommitter.WorktreeOf(sessions),
+            commitScopes,
             () => preferences.Current.GitStepCommits,
             notifications,
             StepReviewSettings.Live(preferences.Current),
@@ -800,11 +806,12 @@ internal sealed class AppComposition : IAsyncDisposable
                 sessionId => created?.SessionMessageHost(sessionId),
                 DispatcherUiThread.Instance));
         runtimeServices.StepCommitter = stepCommitter;
-        // Core has no git: the review change set is built here over the app's git layer and handed to the host.
-        runtimeServices.Reviews = new ReviewChangeSetSource(git);
-        // The step-completion gate's git side, over the same worktree resolution the step committer uses: a session with
-        // no worktree of its own (general scratch) and a sub-agent session are not gated, because they never commit a step.
-        runtimeServices.StepChanges = new GitStepChangeProbe(git, StepCommitter.WorktreeOf(sessions));
+        // Core has no git: the review change set is built here over the app's git layer and handed to the host. A session the
+        // user drives under a root reviews only its own paths - the same ones its commit takes.
+        runtimeServices.Reviews = new ReviewChangeSetSource(git, commitScopes);
+        // The step-completion gate's git side, over the same scope the step committer uses: a session with no worktree of its
+        // own (general scratch) and a model-spawned sub-agent session are not gated, because they never commit a step.
+        runtimeServices.StepChanges = new GitStepChangeProbe(git, commitScopes);
         // What a command changed on disk, for the turn's evidence (a build, a one-file app): the same git layer, read around
         // each call that runs a command.
         runtimeServices.WorkingTreeChanges = new GitWorkingTreeChanges(git);
@@ -883,6 +890,7 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.ToolInventory = runtimeServices.Inventory;
         composition.AgentDefaults = runtimeServices.AgentDefaults;
         composition.TodoStepCommitter = stepCommitter;
+        composition.CommitScopes = commitScopes;
         composition.Gh = gh;
         var reviews = workspace?.Reviews;
         composition.Handover = new HandoverFlow(

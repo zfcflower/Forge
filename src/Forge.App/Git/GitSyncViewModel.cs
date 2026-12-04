@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Notifications;
 using Forge.App.ViewModels;
@@ -50,6 +51,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly Action<int>? openChecks;
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Func<string, Task<string?>>? suggestCommitMessage;
+    private readonly ISessionCommitScopeSource? commitScopes;
     private readonly RelayCommand[] commands;
 
     /// <summary>The thread the row was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -66,11 +68,27 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private PanelContext context = PanelContext.Empty;
 
     /// <summary>
-    /// Whether the attached session may change git. An agent-session tab is read-only here: only the root session owns the
-    /// branch and the remote, so that tab keeps the branch, the numbers, fetch and the pull-request state and hides every
-    /// write (pull, push, publish, the pull-request menu).
+    /// Whether the attached session may change the branch and the remote. An agent-session tab is read-only here: only the root
+    /// session owns the branch, so that tab keeps the branch, the numbers, fetch and the pull-request state and hides the
+    /// remote writes (pull, push, publish, the pull-request menu).
     /// </summary>
-    private bool gitWrites = true;
+    private bool fullWrites = true;
+
+    /// <summary>
+    /// Whether the attached session may commit. True for the root's tab and for a session the user opened under it: that
+    /// session's steps and its <c>git_commit</c> tool commit only its own paths, so the commit form belongs there too.
+    /// </summary>
+    private bool commitWrites = true;
+
+    /// <summary>
+    /// True when the attached session shares its worktree with its root and may commit only its own paths: the dock then counts,
+    /// shows and commits that path set instead of everything uncommitted in the worktree. Set from the context, resolved by
+    /// <see cref="ISessionCommitScopeSource"/> on every change read.
+    /// </summary>
+    private bool ownScoped;
+
+    /// <summary>The attached session's own paths while <see cref="ownScoped"/>; null when the whole worktree is the scope.</summary>
+    private IReadOnlyList<string>? ownPaths;
     private WorktreeState current;
     private GitSnapshot snapshot = GitSnapshot.Empty;
     /// <summary>The shell's notification entry; null (a row built on its own) means nothing is announced.</summary>
@@ -109,6 +127,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// Moves a path to the trash. Null leaves 丢弃全部改动 disabled: a new file cannot be thrown away without a way back.
     /// </param>
     /// <param name="suggestCommitMessage">The subject the commit form starts with for a session; null or an empty answer starts it blank.</param>
+    /// <param name="commitScopes">
+    /// Where the attached session may commit and over which paths; null (a row built on its own) commits the whole worktree.
+    /// </param>
     public GitSyncViewModel(
         GitCli git,
         GitPanelSettings settings,
@@ -121,7 +142,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         Func<Task<string?>>? describePullRequest = null,
         Action<int>? openChecks = null,
         Func<string, CancellationToken, Task>? trash = null,
-        Func<string, Task<string?>>? suggestCommitMessage = null)
+        Func<string, Task<string?>>? suggestCommitMessage = null,
+        ISessionCommitScopeSource? commitScopes = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -138,6 +160,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.openChecks = openChecks;
         this.trash = trash;
         this.suggestCommitMessage = suggestCommitMessage;
+        this.commitScopes = commitScopes;
         current = emptyState;
 
         RefreshCommand = new RelayCommand(() => Launch(ReadOnlyAsync), CanRead);
@@ -206,9 +229,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// False in an agent-session tab: the sync verbs, the publish pill and the pull-request menu are its write half and only
-    /// the root session changes git. The reads (branch, ahead/behind, fetch, the row's own state) stay.
+    /// the root session owns the branch. The reads (branch, ahead/behind, fetch, the row's own state) stay.
     /// </summary>
-    public bool ShowsWriteActions => gitWrites;
+    public bool ShowsWriteActions => fullWrites;
 
     /// <summary>The branch name, or <c>HEAD@3f2a1c9</c> for a detached head; empty outside a repository.</summary>
     public string BranchLabel
@@ -379,7 +402,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>True while the branch is published (it has an upstream) and the platform says it has no pull request.</summary>
     public bool CanComposePullRequest =>
-        gitWrites
+        fullWrites
         && pullRequests is not null
         && composePullRequest is not null
         && HasUpstream
@@ -499,15 +522,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>True when a local merge is possible in principle: there is a root checkout and a different default branch.</summary>
     public bool CanMergeLocally() =>
-        gitWrites && context.ProjectRoot is { Length: > 0 } && defaultBranch is { Length: > 0 }
+        fullWrites && context.ProjectRoot is { Length: > 0 } && defaultBranch is { Length: > 0 }
         && !string.Equals(defaultBranch, snapshot.Status?.Branch, StringComparison.Ordinal);
 
     /// <summary>A draft pull request can be marked ready; every other state has nothing to take out of draft.</summary>
-    public bool CanMarkPullRequestReady => gitWrites && pullRequests is not null && pullRequestPhase == PullRequestPhase.Draft;
+    public bool CanMarkPullRequestReady => fullWrites && pullRequests is not null && pullRequestPhase == PullRequestPhase.Draft;
 
     /// <summary>A pull request can be merged when it is open, not a draft, and the platform says it is mergeable.</summary>
     public bool CanMergePullRequest =>
-        gitWrites
+        fullWrites
         && pullRequests is not null
         && composeMerge is not null
         && pullRequestPhase == PullRequestPhase.Open
@@ -515,7 +538,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <summary>The remote branch may be cleaned up once the work is in the base branch (merged or closed for good).</summary>
     public bool CanDeleteRemoteBranch =>
-        gitWrites
+        fullWrites
         && pullRequestPhase is PullRequestPhase.Merged or PullRequestPhase.Closed
         && HasRemote
         && snapshot.Status?.Branch is { Length: > 0 } branch
@@ -1216,8 +1239,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
         var previous = this.context;
         this.context = context;
-        gitWrites = context.GitWrites;
-        if (previous.GitWrites != context.GitWrites)
+        fullWrites = context.GitWrites;
+        commitWrites = context.GitCommits;
+        var scoped = !context.GitWrites && context.GitCommits && commitScopes is not null;
+        if (scoped != ownScoped)
+        {
+            ownScoped = scoped;
+            ownPaths = null;
+        }
+        if (previous.GitWrites != context.GitWrites || previous.GitCommits != context.GitCommits)
         {
             // Root and agent-session tabs of one worktree share every read; only the write policy differs.
             dockMode = DockMode.Idle;
@@ -1682,14 +1712,14 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// verb on it would leave the one action that brings the commits in unreachable until something else fetched. The
     /// number on the button is information; the command is the user's call. Only the root session pulls.
     /// </summary>
-    private bool CanPullRow() => gitWrites && CanOperate() && HasUpstream;
+    private bool CanPullRow() => fullWrites && CanOperate() && HasUpstream;
 
     /// <summary>
     /// Push needs a remote and a branch — same reasoning as pull: the ahead count is as stale as the last fetch, so it
     /// never gates the verb. With nothing to send git answers "Everything up-to-date", which is a truthful result. Only the
     /// root session pushes.
     /// </summary>
-    private bool CanPushRow() => gitWrites && CanOperate() && HasRemote && !IsDetached;
+    private bool CanPushRow() => fullWrites && CanOperate() && HasRemote && !IsDetached;
 
     private void NotifyCommands()
     {

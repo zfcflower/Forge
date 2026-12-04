@@ -18,7 +18,8 @@ namespace Forge.IO.Tools;
 /// </summary>
 internal static class BashPolicy
 {
-    private static readonly string[] GitTools = ["git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync"];
+    private static readonly string[] GitTools =
+        ["git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", GitToolNames.Commit];
 
     private static readonly Dictionary<string, string> FileOwners = BuildFileOwners();
 
@@ -559,6 +560,10 @@ internal static class BashPolicy
                 return (Owned(subcommand, "git_sync", tools), null);
             case "lfs" when rest.Contains("push"):
                 return (Owned("lfs push", "git_sync", tools), null);
+            case "add" or "commit" when Holds(tools, GitToolNames.Commit):
+                // The commit tool carries the session's own path list and stages only what it commits; the raw command would
+                // take whatever else is staged in the shared worktree.
+                return ($"bash does not run 'git {subcommand}': use the {GitToolNames.Commit} tool, which commits only the paths this session's own turns changed.", null);
             default:
                 // What no tool covers (add, commit, stash, reset, restore, ...) needs a write tool.
                 return (HoldsWriteGitTool(tools)
