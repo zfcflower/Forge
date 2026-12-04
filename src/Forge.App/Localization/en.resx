@@ -37,12 +37,6 @@
   <data name="agentSession.delivery.from" feature="agentSession" xml:space="preserve">
     <value>Delivered by "{0}" (its receipt arrives later)</value>
   </data>
-  <data name="agentSession.reply.copy" feature="agentSession" xml:space="preserve">
-    <value>Copy the receipt</value>
-  </data>
-  <data name="agentSession.reply.openReport" feature="agentSession" xml:space="preserve">
-    <value>Open the full report</value>
-  </data>
   <data name="agents.section" feature="agentSettings" xml:space="preserve">
     <value>Chat &amp; sub-agents</value>
   </data>
@@ -7248,9 +7242,6 @@ Try again once it is idle.</value>
   </data>
   <data name="session.mentions.row" feature="session" xml:space="preserve">
     <value>Delivered to "{0}" #{1} · {2}</value>
-  </data>
-  <data name="session.reply.caption" feature="session" xml:space="preserve">
-    <value>{0} · reply #{1} · {2}</value>
   </data>
   <data name="turn.user.round" feature="session" xml:space="preserve">
     <value>Turn {0}</value>

@@ -37,12 +37,6 @@
   <data name="agentSession.delivery.from" feature="agentSession" xml:space="preserve">
     <value>来自「{0}」的投递(回执稍后到达)</value>
   </data>
-  <data name="agentSession.reply.copy" feature="agentSession" xml:space="preserve">
-    <value>复制回执</value>
-  </data>
-  <data name="agentSession.reply.openReport" feature="agentSession" xml:space="preserve">
-    <value>打开完整报告</value>
-  </data>
   <data name="agents.section" feature="agentSettings" xml:space="preserve">
     <value>对话与子 Agent</value>
   </data>
@@ -7272,9 +7266,6 @@
   </data>
   <data name="session.mentions.row" feature="session" xml:space="preserve">
     <value>已投递给「{0}」#{1} · {2}</value>
-  </data>
-  <data name="session.reply.caption" feature="session" xml:space="preserve">
-    <value>{0} · 回复 #{1} · {2}</value>
   </data>
   <data name="turn.user.round" feature="session" xml:space="preserve">
     <value>第 {0} 轮</value>

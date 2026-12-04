@@ -28,7 +28,7 @@ public sealed class TranscriptRoundTripTests : IDisposable
     }
 
     [Fact]
-    public async Task Every_round_shows_the_clock_model_and_step_it_ran_with_despite_receipts_and_steering()
+    public async Task Every_round_shows_the_clock_model_and_step_it_ran_with_despite_steering()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -48,11 +48,6 @@ public sealed class TranscriptRoundTripTests : IDisposable
         card1.AppendText("first answer");
         live.EndTurn(TimeSpan.FromSeconds(96.2), null);
         liveCards.Add(card1);
-
-        // The receipt: stored as a user message (that is what the next turn reads), shown live as a card that opens no turn.
-        var receipt = "[会话回复 #probe · 来自 worker · 状态:completed · 任务:thing]\n改动: 1 个文件 (+2/−0)\n报告: done";
-        await store.AppendAsync(root.Id, ChatMessage.User(receipt), null, CancellationToken.None);
-        live.AddSessionReply(receipt, At0.AddSeconds(30));
 
         // Turn two runs to completion; its last persisted message is the assistant after the steering, and that seq is
         // the position its row must name.
@@ -101,9 +96,8 @@ public sealed class TranscriptRoundTripTests : IDisposable
         var load = await TranscriptReplay.ReadPageAsync(store, metrics, root.Id, long.MaxValue, 100, CancellationToken.None);
         var (replayed, _) = TranscriptReplay.ReplayPage(load);
 
-        // The receipt draws as the reply card it is and opens no turn; the steering message lands as the notice inside
-        // turn two, never a card of its own — so the transcript carries exactly the three turns' dividers.
-        Assert.Single(replayed.FlatRows().OfType<SessionReplyViewModel>());
+        // The steering message lands as the notice inside turn two, never a card of its own - so the transcript carries
+        // exactly the three turns' dividers.
         var dividers = replayed.FlatRows().OfType<TurnDividerViewModel>().ToList();
         Assert.Equal(3, dividers.Count);
         Assert.All(dividers, row => Assert.NotNull(row.Card.UserMessage));

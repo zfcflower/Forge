@@ -125,13 +125,6 @@ internal static partial class SessionStrings
         SessionMentionsDelivered(LocText.Literal(target), TextFormat.Id(dispatch));
 
     /// <summary>
-    /// "Agent会话 · 回复 #7 · 完成" / "Agent session · reply #7 · completed": the caption above a receipt bubble - who answered,
-    /// which dispatch it belongs to and how it ended.
-    /// </summary>
-    public static string ReplyCaption(string from, string dispatch, string status) =>
-        SessionReplyCaption(LocText.Literal(from), LocText.Literal(dispatch), LocText.Literal(status));
-
-    /// <summary>
     /// "已投递给「Agent会话」#7 · 看一下 build 日志" / "Delivered to \"Agent session\" #7 · look at the build log": a delivery
     /// call's row - the target, the dispatch number the receipt opens with, and the first line of what was sent.
     /// </summary>
