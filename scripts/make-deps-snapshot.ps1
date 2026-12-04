@@ -34,19 +34,32 @@ try {
     $release = $metadata.releases[0]
     $runtimeVersion = $release.runtime.version
     $targets = [ordered]@{
-        "win-x64"   = "win-x64.zip"
-        "linux-x64" = "linux-x64.tar.gz"
-        "osx-arm64" = "osx-arm64.tar.gz"
+        "win-x64"   = ".zip"
+        "linux-x64" = ".tar.gz"
+        "osx-arm64" = ".tar.gz"
     }
 
     foreach ($rid in $targets.Keys) {
-        $fileName = "dotnet-runtime-$runtimeVersion-$($targets[$rid])"
-        $file = $release.runtime.files | Where-Object { $_.name -eq $fileName } | Select-Object -First 1
-        if ($null -eq $file) { throw "no runtime file $fileName in the $Channel metadata" }
+        # The metadata's file names carry no version ("dotnet-runtime-win-x64.zip"); the version is a field of the release
+        # and only the download URL spells it out. So the archive is picked by RID and extension, never by a built name.
+        $extension = $targets[$rid]
+        $file = $release.runtime.files |
+            Where-Object {
+                $_.rid -eq $rid -and
+                $_.name.StartsWith("dotnet-runtime-", [System.StringComparison]::Ordinal) -and
+                $_.name.EndsWith($extension, [System.StringComparison]::Ordinal)
+            } |
+            Select-Object -First 1
+        if ($null -eq $file) { throw "no dotnet-runtime$extension archive for $rid in the $Channel metadata" }
 
-        # The metadata carries SHA-512; the app verifies SHA-256, so the payload is hashed once here.
-        $local = Join-Path $temp $fileName
+        # The metadata carries SHA-512; the app verifies SHA-256, so the payload is hashed once here - after checking it
+        # against what .NET published, so a snapshot never ships a hash of a truncated download.
+        $local = Join-Path $temp $file.name
         Invoke-WebRequest $file.url -OutFile $local
+        if ($file.hash -and -not (Get-FileHash $local -Algorithm SHA512).Hash.Equals($file.hash, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "$($file.name) does not match the SHA-512 the $Channel metadata publishes for it"
+        }
+
         $sha = (Get-FileHash $local -Algorithm SHA256).Hash.ToLowerInvariant()
         $runtimes[$rid] = [ordered]@{
             version   = $runtimeVersion
@@ -79,25 +92,26 @@ try {
 
     # Git Credential Manager is what makes HTTPS private clones work inside an app with no console to prompt on. The app
     # unpacks this extra into MinGit's exec path (mingw64/libexec/git-core) and selects it with credential.helper=manager.
-    $gcmRelease = Invoke-RestMethod "https://api.github.com/repos/git-credential-manager/git-credential-manager/releases/latest"
-    $gcm = $gcmRelease.assets | Where-Object { $_.name -eq "gcm-win-x86-$($gcmRelease.tag_name.TrimStart('v')).zip" } | Select-Object -First 1
-    if ($null -eq $gcm) {
-        $gcm = $gcmRelease.assets | Where-Object { $_.name -like "gcm-win-*.zip" } | Select-Object -First 1
-    }
+    # The project moved to the git-ecosystem org, and 3.x publishes x64 and arm64 only: the archive has to match MinGit's
+    # architecture (both are the 64-bit Windows build), and a symbols zip must never be picked as the payload.
+    $gcmRelease = Invoke-RestMethod "https://api.github.com/repos/git-ecosystem/git-credential-manager/releases/latest"
+    $gcmVersion = $gcmRelease.tag_name.TrimStart('v')
+    $gcm = $gcmRelease.assets |
+        Where-Object { $_.name -eq "gcm-win-x64-$gcmVersion.zip" } |
+        Select-Object -First 1
+    if ($null -eq $gcm) { throw "no gcm-win-x64-$gcmVersion.zip in the latest git-credential-manager release" }
 
-    if ($null -ne $gcm) {
-        $local = Join-Path $temp $gcm.name
-        Invoke-WebRequest $gcm.browser_download_url -OutFile $local
-        # The app drops an extra entry without a version, so this must be GCM's own, never empty.
-        $tools["git:win-x64"].extra = @([ordered]@{
-            version   = $gcmRelease.tag_name.TrimStart('v')
-            url       = $gcm.browser_download_url
-            sha256    = (Get-FileHash $local -Algorithm SHA256).Hash.ToLowerInvariant()
-            sizeBytes = (Get-Item $local).Length
-        })
-        Remove-Item $local -Force
-        Write-Host "win-x64 Git Credential Manager"
-    }
+    $local = Join-Path $temp $gcm.name
+    Invoke-WebRequest $gcm.browser_download_url -OutFile $local
+    # The app drops an extra entry without a version, so this must be GCM's own, never empty.
+    $tools["git:win-x64"].extra = @([ordered]@{
+        version   = $gcmVersion
+        url       = $gcm.browser_download_url
+        sha256    = (Get-FileHash $local -Algorithm SHA256).Hash.ToLowerInvariant()
+        sizeBytes = (Get-Item $local).Length
+    })
+    Remove-Item $local -Force
+    Write-Host "win-x64 Git Credential Manager $gcmVersion"
 
     $snapshot = [ordered]@{
         schema      = 1
