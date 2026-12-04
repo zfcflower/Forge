@@ -293,4 +293,23 @@ public sealed class TranscriptRoundsTests
         var moved = Assert.IsType<ToolOpenViewModel>(group.Items[^1]);
         Assert.Same(fifth, moved.Tool);
     }
+
+    // forge-app-sessions/R5
+    [Fact]
+    public void A_result_that_overtakes_its_calls_start_shows_the_call_once()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("read it", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall("t1", "read", """{"path":"a.cs"}""");
+
+        // The timeline rides the frame coalescer, so a result can land before the call's own start event. The row the result
+        // opened is the row; a second one here would be the same call twice, on the card and in the turn's count.
+        card.CompleteTool(call, new ToolResult([new TextBlock("ok")]));
+        var row = card.AddTool(call);
+
+        Assert.Same(row, Assert.Single(card.Blocks));
+        Assert.Equal("ok", row.Result);
+        Assert.Equal(1, card.ToolCount);
+    }
 }

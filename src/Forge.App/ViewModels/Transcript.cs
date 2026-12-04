@@ -757,8 +757,9 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     internal bool HasDivider => !IsRunning;
 
     /// <summary>
-    /// The card's own tool-call count (every start, never de-duplicated — the same口径 the metrics table records).
-    /// A replay that recorded no call but has a metrics row falls back to that row's count.
+    /// The card's own tool-call count: one per call, whatever order its start and its result arrived in (see <see
+    /// cref="AddTool"/>), which is the count the metrics table records. A replay that recorded no call but has a metrics row
+    /// falls back to that row's count.
     /// </summary>
     internal int ToolCount => toolCallsTotal > 0 ? toolCallsTotal : seededToolCalls ?? 0;
 
@@ -944,6 +945,13 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>Adds a running tool call's row and hands it back: the session attaches the live state (wave W8).</summary>
     public ToolRowViewModel AddTool(ToolCall call)
     {
+        // A result can overtake the call's own start event: CompleteTool already showed that row, and adding a second one here
+        // would show one call twice - the live card is where the user counts them, and the turn's tool count would say two.
+        if (finishedRows.TryGetValue(call.Id, out var settled))
+        {
+            return settled;
+        }
+
         SealText();
         SealThinking();
         var row = new ToolRowViewModel(call.Name, call.ArgumentsJson);
