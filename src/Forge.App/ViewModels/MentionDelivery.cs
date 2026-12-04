@@ -12,17 +12,14 @@ namespace Forge.App.ViewModels;
 /// model is told for the turn, which targets still owe a delivery, and the mark the message's bubble wears once one happened.
 /// <para>
 /// The mention is the user's authorization, not a dispatch: the message itself is delivered by the model through
-/// <c>message_session</c> (see the app spec, "会话点名"). This type carries the turn's instruction - the verbatim text per
-/// target as the requirement rather than as the wire text, so the sender writes the task itself - and reads the tool's answer
-/// back to mark the bubble and to say, at the
+/// <c>message_session</c> (see the app spec, "会话点名"). This type carries the turn's instruction - who was pointed at, and
+/// that the sender writes the task itself from the user's own message right above it - and reads the tool's answer back to
+/// mark the bubble and to say, at the turn's end, which target nothing was sent to. No delivery is started here.
 /// turn's end, which target nothing was sent to. No delivery is started here.
 /// </para>
 /// </summary>
 internal sealed partial class MentionDelivery
 {
-    /// <summary>How long a target's body may be in the instruction: a whole reply is fine, a pasted log is cut with a marker.</summary>
-    private const int BodyLimit = 6_000;
-
     private readonly UserMessageViewModel row;
     private readonly List<Target> targets;
 
@@ -38,12 +35,11 @@ internal sealed partial class MentionDelivery
 
     /// <summary>
     /// The deliveries <paramref name="mentions"/> owe for one outgoing message, or null when the user pointed at nothing.
-    /// Each target's body is the message with that target's own <c>@name</c> token dropped - the token addresses the message,
-    /// it is not part of what the target should read.
+    /// Nothing of the message is copied into the note: it names the targets, and the words to work from are the user message
+    /// above it.
     /// </summary>
-    public static MentionDelivery? Begin(IReadOnlyList<SessionMention>? mentions, string text, UserMessageViewModel row)
+    public static MentionDelivery? Begin(IReadOnlyList<SessionMention>? mentions, UserMessageViewModel row)
     {
-        ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(row);
         if (mentions is not { Count: > 0 })
         {
@@ -58,7 +54,7 @@ internal sealed partial class MentionDelivery
                 continue;
             }
 
-            targets.Add(new Target(mention, Body(text, mention.Token)));
+            targets.Add(new Target(mention));
         }
 
         return targets.Count == 0 ? null : new MentionDelivery(row, targets, Instruction(targets));
@@ -142,15 +138,6 @@ internal sealed partial class MentionDelivery
         return missing is null ? [] : missing;
     }
 
-    /// <summary>The message without the token that named <paramref name="target"/>; one token, first occurrence.</summary>
-    private static string Body(string text, string token)
-    {
-        var at = token.Length == 0 ? -1 : text.IndexOf(token, StringComparison.Ordinal);
-        var body = at < 0 ? text : text.Remove(at, token.Length);
-        body = body.Trim();
-        return body.Length <= BodyLimit ? body : body[..BodyLimit] + "\n[truncated]";
-    }
-
     /// <summary>
     /// What the model reads for this turn: who was pointed at, that the authorization is in place, the exact body to send and
     /// what to do afterwards. One block per target, so a message pointing at two sessions delivers to both.
@@ -159,29 +146,25 @@ internal sealed partial class MentionDelivery
     {
         var note = new StringBuilder();
         note.AppendLine(
-            "The user's message points at another session with the @ picker. Before you answer, deliver to every session listed "
-            + "below with `message_session`.");
+            "The user's message that opened this turn names other sessions with @ tokens. A token is an address, not text to "
+            + "pass on: what you deliver is your own message, never the user's words copied through.");
+        note.AppendLine();
+        note.AppendLine("Before you answer, deliver to each session below with `message_session`:");
         foreach (var target in targets)
         {
-            note.AppendLine();
             note.AppendLine($"- target: \"{target.Mention.Name}\"");
-            note.AppendLine("  what the user said, as the requirement (not the text to send, and without the @ token):");
-            note.AppendLine("  <<<");
-            foreach (var line in target.Body.Split('\n'))
-            {
-                note.AppendLine("  " + line);
-            }
-
-            note.AppendLine("  >>>");
-            note.AppendLine("  message: write the task yourself - say what that session should do, in your own words, with as much detail as it needs to start.");
-            note.AppendLine("  Keep for yourself whatever the user asked *you* to do (review, check, report back): that part is not that session's task.");
         }
 
         note.AppendLine();
         note.Append(
-            "Every call answers with a dispatch number (\"delivered #7\"); the receipt that follows opens with the same number. "
-            + "Then say one short line with the number and status of each delivery and stop - the target sessions answer, not you. "
-            + "Call it once per target: a second identical call in the same turn is answered from the first one and would be a duplicate.");
+            "For each one, write the task yourself: what it should achieve, what to produce, and anything it needs to start. "
+            + "When several are named, give each only the part meant for it. Keep for yourself whatever the user asked *you* "
+            + "to do (review, check, report back); that is not their task.");
+        note.AppendLine();
+        note.Append(
+            "Every call answers with a dispatch number (\"delivered #7\") that the receipt repeats. Call it once per target: a "
+            + "second identical call in the same turn is answered from the first one and would be a duplicate. Then say one short "
+            + "line with the number and status of each delivery and stop - the target sessions answer, not you.");
         return note.ToString();
     }
 
@@ -213,5 +196,5 @@ internal sealed partial class MentionDelivery
     [GeneratedRegex(@"#(\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex Dispatch();
 
-    private sealed record Target(SessionMention Mention, string Body, bool Delivered = false);
+    private sealed record Target(SessionMention Mention, bool Delivered = false);
 }

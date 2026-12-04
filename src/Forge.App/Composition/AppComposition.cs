@@ -536,7 +536,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var workspaceProblem = default(LocText);
         try
         {
-            workspace = WorkspaceServices.Create(paths);
+            workspace = WorkspaceServices.Create(paths, ToolPreferences.From(preferences.Current));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {

@@ -415,7 +415,7 @@ internal sealed partial class SessionWorkspaceViewModel
         Interlocked.Exchange(ref agentTurnCompleted, 0);
         turnToolCalls = 0;
         var task = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
-        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, text, task);
+        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, task);
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
 

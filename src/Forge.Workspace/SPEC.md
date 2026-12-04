@@ -56,7 +56,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 
 **按轮次改动。** `SnapshotTreeAsync` 把本 worktree 真实索引复制到 `<系统临时目录>/forge-snapshot-<pid>-<guid>.index`,以 `GIT_INDEX_FILE` + `GIT_OPTIONAL_LOCKS=0` 执行 `add --all` + `write-tree`,`finally` 删除副本:用户索引、HEAD、分支、refs、stash 不变,唯一副作用是未引用对象(gc 回收);同内容同哈希。文件名带进程号,因为 `dotnet test` 会并行跑多个测试程序集并共用同一个系统临时目录,按进程归属才能断言本进程没有残留,而不会把别的进程(例如 App 测试里 `TurnCheckpointService` 的在途快照)算成泄漏。本仓约 70 ms,一万文件约 80–120 ms。轮次改动 = 相邻两棵树的 diff(`GetTreeDiffAsync`/`GetTreeDiffTextAsync`/`GetTreeChangesAsync`)。每轮改动文件数**不入 `turn_metrics`**：树对树 diff 是权威，UI 需要时按 `(session_id, turn)` join 懒算（git-only，General 会话无此读数，不落库不复制）。
 
-**规格只读。** `SpecGraph` 只读索引(按文件大小 + 修改时间发现变化),不创建、不改写、不删除规格文件;规格由 Agent 经 `edit`/`write` 修改。 索引范围是工作区根下的 `.md`,但跳过 `.git`/`bin`/`obj`/`node_modules`/`.vs`/`.idea`/`dist`/`target`、构建出来的 `.forge-worktrees`,以及**产品自己的产物目录 `.forge/`**——Agent 的交付物与摘录写在那里,一份带着 `id` frontmatter 的规格副本不能因此变成第二个节点(重复 id 会让 `spec_validate` 与仓库门槛测试同时变红)。
+**规格只读。** `SpecGraph` 只读索引(按文件大小 + 修改时间发现变化),不创建、不改写、不删除规格文件;规格由 Agent 经 `edit`/`write` 修改。 索引范围是工作区根下的 `.md`,跳过规则与其他遍历**同一条**(见 `forge-io`):工作区自己的 `.gitignore` 加上`ToolOptions.IgnoredDirectories` 这份用户偏好(缺省含 `bin`/`obj`/`.forge`/`.forge-worktrees` 等);带 `ReparsePoint` 的目录与文件永不跟随。Agent 的交付物写在 `.forge/context/`(产品在那里种了 `*` 的 `.gitignore`),一份带 `id` frontmatter 的规格副本因此不会变成第二个节点。
 
 **规格按需读取,不整份读。** `spec_get` 取 `id` 或 `path` 之一(两者都给或都不给即报错):
 
