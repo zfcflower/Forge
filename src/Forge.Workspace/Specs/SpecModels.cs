@@ -76,7 +76,7 @@ public sealed record SpecGraphOptions
 {
     /// <summary>Directory names the scan never enters, at any depth.</summary>
     public IReadOnlyList<string> SkippedDirectories { get; init; } =
-        [".git", "bin", "obj", "node_modules", ".forge-worktrees", ".thinkrail", ".vs", ".idea", "dist", "target"];
+        [".git", "bin", "obj", "node_modules", ".forge-worktrees", ".vs", ".idea", "dist", "target"];
 
     public string Extension { get; init; } = ".md";
 

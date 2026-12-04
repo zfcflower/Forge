@@ -23,7 +23,7 @@ depends-on: [forge-goal]
 | `Forge.Plugin.Sdk` | 供插件源码引用的稳定 SDK 与契约,独立版本化,不依赖 Core |
 | `Forge.Approval` | 用户插件的源码哈希审批引擎:纯逻辑求值 + SQLite 持久化;AOT 兼容 |
 | `Forge.Core` | Agent 循环、会话、模型提供商(OpenAI 兼容、Anthropic、Responses)、SubAgent 调度与提示词缓存、提示词三层合成、网络栈、自动化引擎 |
-| `Forge.Workspace` | Git 与 Worktree、规格图(spec-graph)读写、评审意见存储。规格图扫描跳过 `.thinkrail/` 产物目录(任意深度,它是 `SpecGraphOptions.SkippedDirectories` 的缺省值;产品里所有调用点都用缺省,自建 options 可以覆盖):Agent 的工作文件写在那里,一份误带 frontmatter 的规格摘录不能因此让图校验失败 |
+| `Forge.Workspace` | Git 与 Worktree、规格图(spec-graph)读写、评审意见存储 |
 | `Forge.Mcp` | MCP 客户端与服务器管理 |
 | `Forge.Editor` | 文本缓冲、LSP 客户端(含语义 token)、TextMate 着色、补全、Diff 模型;不含 UI |
 | `Forge.Workflows` | 声明式工作流引擎(L0):JSON 步骤、`after` 依赖、并行、JSON 路径映射;工具调用经 `IHostFacade`,不持注册表、不审批、不落盘 |
