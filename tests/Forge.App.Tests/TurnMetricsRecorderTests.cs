@@ -127,21 +127,43 @@ public sealed class TurnMetricsRecorderTests
     [Fact]
     public async Task Closing_abandons_the_rows_a_stalled_database_still_holds()
     {
+        var clock = new ManualTimeProvider(TimeSpan.FromMilliseconds(100));
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var store = new FakeTurnMetricsStore { OnWrite = _ => gate.Task };
-        var recorder = new TurnMetricsRecorder(store);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new FakeTurnMetricsStore
+        {
+            OnWrite = _ =>
+            {
+                entered.TrySetResult();
+                return gate.Task;
+            },
+        };
+        var reported = new List<string>();
+        var recorder = new TurnMetricsRecorder(store, reported.Add, clock);
         await recorder.Probed;
         for (var turn = 1; turn <= 3; turn++)
         {
             recorder.Record(Row(turn));
         }
 
-        // Bounded, not unbounded: the drain budget (2 s) plus the in-flight grace (3 s), and a second for the close itself.
-        await recorder.DisposeAsync().AsTask()
-            .WaitAsync(TimeSpan.FromSeconds(6), TestContext.Current.CancellationToken);
+        // The writer has to be *inside* its first store write before the close: a close that wins the race would drain an
+        // empty queue and abandon nothing, which is a different case (and the one below).
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Wedged there, the close spends both budgets: the drain gives up on the queue, then the in-flight grace gives up on
+        // that write. Both run on the clock below - moving it past each budget is what proves the close is bounded, without
+        // waiting out the two seconds plus three it bounds.
+        var closing = recorder.DisposeAsync().AsTask();
+        await clock.WaitForTimerAsync(TestContext.Current.CancellationToken);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await clock.WaitForTimerAsync(TestContext.Current.CancellationToken);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await closing.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.Equal(1, store.WriteAttempts);
         Assert.Empty(store.Written);
+        // The abandonment is said out loud: a close that returned because the write failed instead would look the same.
+        Assert.Contains(reported, line => line.Contains("the rest are abandoned", StringComparison.Ordinal));
 
         // Let the stalled write finish so the abandoned writer exits at its next row boundary.
         gate.SetResult();

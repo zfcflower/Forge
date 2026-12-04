@@ -357,6 +357,7 @@ internal sealed class TurnMetricsRecorder : IAsyncDisposable
 
     private readonly ITurnMetricsStore store;
     private readonly Action<string>? diagnostic;
+    private readonly TimeProvider time;
     private readonly Channel<TurnMetricsRow> queue;
     private readonly TaskCompletionSource probeDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task writer;
@@ -377,11 +378,14 @@ internal sealed class TurnMetricsRecorder : IAsyncDisposable
     /// <param name="store">Where the rows go; the recorder only ever calls <see cref="ITurnMetricsStore.ExistsAsync"/> and
     /// <see cref="ITurnMetricsStore.WriteAsync"/>, and never on the caller's thread.</param>
     /// <param name="diagnostic">Receives every line instead of the usage log (a host without a log ring).</param>
-    public TurnMetricsRecorder(ITurnMetricsStore store, Action<string>? diagnostic = null)
+    /// <param name="time">The clock the close budgets run on. A real close spends seconds of it, so the case that proves the
+    /// abandonment hands over a clock it moves instead of waiting.</param>
+    public TurnMetricsRecorder(ITurnMetricsStore store, Action<string>? diagnostic = null, TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
         this.diagnostic = diagnostic;
+        this.time = time ?? TimeProvider.System;
         queue = Channel.CreateBounded<TurnMetricsRow>(new BoundedChannelOptions(Capacity)
         {
             // TryWrite is the only entry point, so the caller never waits: a full queue refuses the row instead.
@@ -437,7 +441,7 @@ internal sealed class TurnMetricsRecorder : IAsyncDisposable
             // left it unwatched) and changes nothing about the drain.
             try
             {
-                await writer.WaitAsync(DrainBudget).ConfigureAwait(false);
+                await writer.WaitAsync(DrainBudget, time).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {
@@ -447,7 +451,7 @@ internal sealed class TurnMetricsRecorder : IAsyncDisposable
                 Report($"closing with turn metrics still queued (capacity {Capacity}); the rest are abandoned");
                 try
                 {
-                    await writer.WaitAsync(InFlightGrace).ConfigureAwait(false);
+                    await writer.WaitAsync(InFlightGrace, time).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {

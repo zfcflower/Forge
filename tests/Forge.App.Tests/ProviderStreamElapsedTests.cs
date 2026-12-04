@@ -12,10 +12,10 @@ namespace Forge.App.Tests;
 /// one-shot downgrade resends over the same streaming path so its answer is measured like any other - the refused
 /// attempt contributed nothing. All three adapters are driven through the same fake SSE transport (<see cref="FakeSse"/>).
 /// </summary>
-// The degradation table is process-wide: these four classes add entries and clear the whole table in Dispose, so
-// they must not run beside each other (xunit v3 interleaves them, and one class's Clear() erases another's entry
-// mid-test). The collection serialises them; nothing else touches ProviderDegradations.
-[Collection("provider-degradations")]
+// The degradation table is process-wide: this class adds entries and clears the whole table in Dispose, and a
+// ProviderServices.Reload clears it too (the composer, the model-metadata window, the reopen statistics all call one).
+// See ProviderDegradationsCollection for why that collection runs alone.
+[Collection(ProviderDegradationsCollection.Name)]
 public sealed class ProviderStreamElapsedTests : IDisposable
 {
     private const string BaseUrl = "https://gateway.example/v1";

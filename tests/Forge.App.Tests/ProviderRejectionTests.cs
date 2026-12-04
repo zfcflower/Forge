@@ -12,10 +12,10 @@ namespace Forge.App.Tests;
 /// the body it came from kept for the phrase rules and for support. Two bodies here are pasted verbatim from this app's
 /// <c>turn_metrics</c> — the OpenCode gateway's opaque 400 and its deprecated-model 410.
 /// </summary>
-// The degradation table is process-wide: these four classes add entries and clear the whole table in Dispose, so
-// they must not run beside each other (xunit v3 interleaves them, and one class's Clear() erases another's entry
-// mid-test). The collection serialises them; nothing else touches ProviderDegradations.
-[Collection("provider-degradations")]
+// The degradation table is process-wide: this class adds entries and clears the whole table in Dispose, and a
+// ProviderServices.Reload clears it too (the composer, the model-metadata window, the reopen statistics all call one).
+// See ProviderDegradationsCollection for why that collection runs alone.
+[Collection(ProviderDegradationsCollection.Name)]
 public sealed class ProviderRejectionTests : IDisposable
 {
     private const string GatewayInvalidRequest =
