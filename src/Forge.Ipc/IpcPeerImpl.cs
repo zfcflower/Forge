@@ -450,9 +450,13 @@ public sealed class IpcPeer : IIpcPeer
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException)
         {
-            // The pipe is going away; a ping that cannot be answered ends in the close, not here. The swallow stands, but
-            // the miss is still worth a line: the pinging side otherwise learns of it only as a timeout, the generic disconnect.
-            Trace.TraceWarning($"[ipc] ping reply was not delivered: {ex.GetType().Name}: {ex.Message}");
+            // The pipe is going away; a ping that cannot be answered ends in the close, not here - and when the peer is
+            // already closed that is the normal shutdown, not a miss worth a line. While it is still open the miss is
+            // reported: the pinging side otherwise learns of it only as a timeout, the generic disconnect.
+            if (!IsClosed)
+            {
+                Trace.TraceWarning($"[ipc] ping reply was not delivered: {ex.GetType().Name}: {ex.Message}");
+            }
         }
     }
 
@@ -466,8 +470,12 @@ public sealed class IpcPeer : IIpcPeer
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or IpcConnectionClosedException)
         {
             // The error reply needs a live pipe; when it is gone the close event is the failure the caller sees - but only
-            // as a generic disconnect. The swallow stands; the undelivered reply is traced so the error it carried is on record.
-            Trace.TraceWarning($"[ipc] error reply '{error.Code}' was not delivered: {ex.GetType().Name}: {ex.Message}");
+            // as a generic disconnect. A peer that is already closed is the shutdown path and stays silent; otherwise the
+            // undelivered reply is traced so the error it carried is on record.
+            if (!IsClosed)
+            {
+                Trace.TraceWarning($"[ipc] error reply '{error.Code}' was not delivered: {ex.GetType().Name}: {ex.Message}");
+            }
         }
     }
 

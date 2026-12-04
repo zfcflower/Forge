@@ -717,9 +717,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         string? turnNote = null,
         bool receiptTurn = false)
     {
-        // Everything this turn logs — on the UI thread, across awaits, from the Core loop and every tool it runs — carries
-        // the session it belongs to as a column of its own (see ForgeLog.Scope); one scope instead of per-line session ids.
-        using var turnScope = ForgeLog.Scope(SessionId);
         ArgumentNullException.ThrowIfNull(userText);
         ArgumentNullException.ThrowIfNull(attachments);
         if (attachments.Count == 0)
@@ -753,6 +750,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // not the instruction the composer wrapped around it.
             await DeriveTitleAsync(OrchestrationDirective.Strip(userText), ct).ConfigureAwait(false);
         }
+
+        // Opened here, after the first await, so the caller's own flow does not inherit it (see ForgeLog.Scope): from this
+        // point everything this turn logs — on the UI thread, across awaits, from the Core loop and every tool it runs —
+        // carries the session it belongs to as a column of its own.
+        using var turnScope = ForgeLog.Scope(SessionId);
 
         // set_title has one window: the turn that starts this session's first user message. The store says whether that turn
         // ever started, asked again every turn so a first turn that never wrote a message (cancelled, or failed before the
@@ -855,8 +857,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     public async Task<ChildAgentResult> SpawnChildAsync(string kind, string task, Action<AgentEvent> sink, CancellationToken ct)
     {
-        // A background child runs under this session's root, so its lines name the session the user is looking at.
-        using var childScope = ForgeLog.Scope(SessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentException.ThrowIfNullOrWhiteSpace(task);
         ArgumentNullException.ThrowIfNull(sink);
@@ -870,6 +870,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         try
         {
             var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
+
+            // A background child runs under this session's root, so its lines name the session the user is looking at.
+            using var childScope = ForgeLog.Scope(SessionId);
             var forward = new ForwardingSink(value =>
             {
                 TrackSubAgent(value);
@@ -974,12 +977,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         bool receiptTurn = false)
     {
         ArgumentNullException.ThrowIfNull(child);
-
-        // The run's session id is known before the run starts, so its whole flow — Core loop, tools, failures — logs under it.
-        using var turnScope = ForgeLog.Scope(child.SessionId);
-        ArgumentNullException.ThrowIfNull(child);
         ArgumentNullException.ThrowIfNull(sink);
         var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
+
+        // Opened after the first await (see ForgeLog.Scope), so the caller's flow keeps its own column: from here the run's
+        // whole flow — Core loop, tools, failures — logs under the session it belongs to.
+        using var turnScope = ForgeLog.Scope(child.SessionId);
         var message = UserMessage(text, attachments);
         child.TurnNote = turnNote;
         child.ReceiptTurn = receiptTurn;
