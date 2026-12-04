@@ -4,6 +4,8 @@ name: Release
 # unit (see scripts/pack-release.ps1); installers are added by a later wave. Nothing here signs yet, so the release notes say
 # every artifact is unsigned — the file names may not carry it, because the RID in `Forge-<version>-<rid>.zip` is what
 # `scripts/make-update-manifest.ps1` parses.
+# The version is not chosen here either: `Directory.Build.props` declares it, and a tag only has to agree with it (the
+# version step fails otherwise), so what a release ships and what a build says about itself cannot drift apart.
 on:
   push:
     tags: ["v*"]
@@ -61,27 +63,63 @@ jobs:
         with:
           name: deps-snapshot
           path: src/Forge.App/Prerequisites
-      # A tag stamps the release version; anything else is a development build and says so in its own version string.
+      # The version itself lives in Directory.Build.props; this step only makes the act that publishes (a tag) name the same
+      # version, and stamps a development build when the run was dispatched by hand instead.
       - name: Stamp the version
         id: version
         shell: pwsh
         run: |
+          $declared = [regex]::Match((Get-Content Directory.Build.props -Raw),
+            '<Version>([^<]+)</Version>').Groups[1].Value.Trim()
+          if (-not $declared) { throw 'Directory.Build.props declares no <Version>' }
           $version = if ("${{ github.ref_type }}" -eq "tag") {
-            "${{ github.ref_name }}".TrimStart("v")
+            $tagged = "${{ github.ref_name }}".TrimStart("v")
+            if ($tagged -ne $declared) {
+              throw "tag ${{ github.ref_name }} does not match the declared product version $declared"
+            }
+            $tagged
           } else {
             "0.0.0-ci.${{ github.run_number }}"
           }
           "value=$version" >> $env:GITHUB_OUTPUT
+      # Locked restore, at the level where a lock can actually be enforced: the committed lock files carry no RID target
+      # for linux-x64/osx-arm64 (only Forge.App's win-x64 one, left by a local publish), so a locked *RID* restore fails
+      # with NU1004 on two of the three runners. A solution-wide RID-less restore needs no RID and still fails on a lock
+      # the projects outgrew, and the publish below then honours the versions this proved.
+      - name: Restore (locked)
+        shell: pwsh
+        run: dotnet restore Forge.slnx --locked-mode
       - name: Publish (Native AOT)
         shell: pwsh
         run: dotnet publish src/Forge.App -c Release -p:Version=${{ steps.version.outputs.value }}
-      - name: Pack
+      # A release never packages an artifact nobody looked at: ci.yml is manual and may never have run for this commit,
+      # and `jit/` is what carries plugins, the terminal and run_code. Same floor as ci.yml (10 MB), so a publish that
+      # produced only native libraries fails here instead of shipping.
+      - name: Verify the published payload
+        id: payload
         shell: pwsh
         run: |
           $publish = Get-ChildItem -Path src/Forge.App/bin/Release -Recurse -Directory -Filter publish |
             Where-Object { $_.FullName -like "*${{ matrix.rid }}*" } | Select-Object -First 1
           if ($null -eq $publish) { throw "no publish directory for ${{ matrix.rid }}" }
-          ./scripts/pack-release.ps1 -PublishDirectory $publish.FullName -Rid ${{ matrix.rid }} `
+          "dir=$($publish.FullName)" >> $env:GITHUB_OUTPUT
+          $name = if ($IsWindows) { 'Forge.App.exe' } else { 'Forge.App' }
+          $exe = Get-Item (Join-Path $publish.FullName $name) -ErrorAction SilentlyContinue
+          if ($null -eq $exe) { throw "no $name in $($publish.FullName)" }
+          "{0} ({1:N1} MiB)" -f $exe.FullName, ($exe.Length / 1MB) | Write-Host
+          if ($exe.Length -lt 10MB) { throw "published executable is implausibly small: $($exe.Length) bytes" }
+          $jit = Join-Path $publish.FullName 'jit'
+          foreach ($name in 'Forge.ExtensionHost', 'Forge.PluginWorker', 'Forge.ScriptExecutor') {
+            foreach ($ext in 'dll', 'runtimeconfig.json', 'deps.json') {
+              $file = Join-Path $jit "$name.$ext"
+              if (-not (Test-Path $file)) { throw "missing $file" }
+            }
+          }
+          "jit components present in $jit" | Write-Host
+      - name: Pack
+        shell: pwsh
+        run: |
+          ./scripts/pack-release.ps1 -PublishDirectory '${{ steps.payload.outputs.dir }}' -Rid ${{ matrix.rid }} `
             -Version ${{ steps.version.outputs.value }} -DistDirectory dist
       - uses: actions/upload-artifact@v7
         with:

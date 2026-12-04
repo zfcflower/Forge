@@ -37,7 +37,7 @@
 - 解析：1 MiB 上限、深度 16、`schema` 必须为 1、任一渠道字段坏即整体失败、`url` 必须绝对 http(s)、`sha256` 必须 64 位十六进制、`sizeBytes` 可有可无。**所选渠道缺失不是失败**——那是“用户这档没有新版”，回已是最新。版本按 SemVer 优先级比较（数字段 → 预发布逐标识，`beta.2 < beta.10`，预发布先于发布，`+sha` 忽略）。
 - 下载：流式 64 KiB 缓冲、进度、可取消、2 GiB 上限；声明 `sizeBytes` 就比体积，空包与哈希不符都拒；通过后暂存 `<数据根>/updates/<version>/` 且只留这一版。
 - 安装并重启：解包到该目录的 `app/`，再从 `<数据根>/updates/.applier-<guid>` 副本启动新的可执行当应用器——**App 自己从不 rename 或替换安装目录**。之后的换树、确认、回滚与 `.old-<version>` / `.failed-<version>` 命名、`install.log` 记录，逐步契约见 `src/Forge.App/SPEC.md`「自动更新」，此处不重复。
-- **发布管线未接**：只有脚本本身，没有 tag 触发的 workflow 去按 RID 打包、算哈希、把 `updates.json` 推上滚动 tag；默认地址下没有可解析资产，更新只在手工发版、手工跑脚本并手工上传时生效（见 14）。
+- **发布侧由发布管线生产，App 只消费**：按 RID 打包、算哈希、把 `updates.json` 推上滚动 tag 都在 `.github/workflows/release.yml` 里（机制见 §13.9），产品里没有生成清单的代码。首个 tag 运行之前，默认地址下没有可解析资产，更新检查会如实报失败（不是“已是最新”）；运行之后才生效。
 
 ## 13.5 CI 与构建矩阵
 
@@ -142,7 +142,8 @@ Debug 构建把每个模型请求（每次 attempt，降级重发各算一次）
 - **不碰系统环境。** 不写注册表与用户 PATH、不要管理员、不要求重启；运行时以显式 `RuntimePath` 并在每次 Host 启动时重新解析（装好后重启 Host 即生效），同一路径作为 `--dotnet` 传给 Host。Host 子进程带 `DOTNET_ROLL_FORWARD=Major`，压得住用户全局设的 `Disable`。
 - **呈现在两处，一个实例。** 设置 › 环境（SYSTEM 组，order 880）每项一行：缺什么（含版本、路径、查过的位置）、失去什么、以及实际有用的按钮（下载页；`jit/` 缺件时是“打开安装目录”和“重新下载完整包”）。首启向导在语言之后、提供商之前插入“环境自检”一步（第 2 步，共 4 步），**全部就绪时整步跳过**，内容就是同一个视图模型。非首启不弹模态：标题栏主机读数旁在有一项阻断/建议项未就绪时出现一枚 `⚠ n 项依赖未就绪` chip。
 - **L1 已接线：按需下载装到数据根。** `deps/dotnet/<版本>/` 与 `deps/git/<版本>/`，载荷是上游官方归档（.NET runtime zip/tar.gz、Git for Windows 的 MinGit + Git Credential Manager），固定版本 + SHA-256，经统一网络栈流式下载（可取消、体积上限、哈希不符即失败），解压前校验条目不出目标目录、解压后校验文件集（muxer `host/fxr`/`shared` 或 `cmd/git`）才原子改名就位。装完立刻重解析：git 前插到本进程 PATH、有 GCM 时经 `-c credential.helper=manager` 注入（GCM 放在 MinGit 的 exec path 里，不涉及路径引号；不改用户全局 git config），运行时重启扩展宿主生效。清单是「内置快照 + 远端 `deps.json` 覆盖」，远端文件须带能用内置公钥验过的 `deps.json.sig` 才采信，否则用快照、不报错（签名约定见 `forge-app`「环境自检与依赖解析」）。设置页的「已下载的依赖」可逐项删除（整棵先改名移出再删，在用时整体失败、不留半棵；删运行时前先停宿主、删完重启）。
-- **发布管线已接线（待首次 tag 运行）。** `.github/workflows/release.yml`：tag 触发 → 预生成依赖快照（`scripts/make-deps-snapshot.ps1`）→ 三平台 AOT `publish`（`-p:Version` 盖章）→ `scripts/pack-release.ps1` 打包（去 `.pdb`、带 `LICENSE.txt` 与第三方声明、macOS 组 `.app`、产物名严格 `Forge-<版本>-<rid>`，未签名只写在发布说明里）→ 上传 Release → 用 `scripts/make-update-manifest.ps1` 生成 `updates.json`（macOS 包暂不登记，理由见 `forge-app`「环境自检与依赖解析」）、连同 `deps.json` 推到滚动 `manifest` tag。
+- **发布管线已接线（待首次 tag 运行）。** `.github/workflows/release.yml`：tag 触发 → 预生成依赖快照（`scripts/make-deps-snapshot.ps1`）→ 整仓锁定还原 → 三平台 AOT `publish`（`-p:Version` 盖章）→ 打包前先验产物（可执行文件存在且 >10 MB、`jit/` 三件齐全，与 `ci.yml` 的 `publish-aot` 同一口径）→ `scripts/pack-release.ps1` 打包（去 `.pdb`、带 `LICENSE.txt` 与第三方声明、macOS 组 `.app`、产物名严格 `Forge-<版本>-<rid>`，未签名只写在发布说明里）→ 上传 Release → 用 `scripts/make-update-manifest.ps1` 生成 `updates.json`（macOS 包暂不登记，理由见 `forge-app`「环境自检与依赖解析」）、连同 `deps.json` 推到滚动 `manifest` tag。锁定还原只做到整仓（RID 无关）那一层：锁文件里没有 linux-x64/osx-arm64 的 RID 目标，带 RID 的锁定还原会在两个平台上以 NU1004 失败（所以 `publish-aot` 也不带 `-p:RestoreLockedMode`）。
+- **产品版本单点声明。** `Directory.Build.props` 的 `<Version>` 是产品版本唯一的一处声明：程序集 `InformationalVersion`（App 报出的版本、更新检查比较的那一个）、`FileVersion`/`ProductVersion` 与 `Forge-<版本>-<rid>` 包名都由它派生。发布 tag 必须是 `v<该版本>`，不一致时 `release.yml` 在盖章那一步直接失败——否则包内版本、文件名与 `updates.json` 地址会各说一套。手工触发的非 tag 运行盖 `0.0.0-ci.<run>` 章，那才是开发构建（即 §13.4 里“只许手动检查”的判据）。
 - **仍未做。** L2 代跑 winget/brew（按设计排最后）、安装器（Inno / DMG / `install.sh`）、签名与公证、更新器「保留安装器自有文件」与 macOS `.app` 整体替换：见 `14-limitations.md` 14.2。macOS 数据根本来就在 `~/Library/Application Support/Forge`（`LocalApplicationData`），无需迁移。
 
 相关文档：[03-providers-and-network.md](03-providers-and-network.md)（网络与提供商设置）、[12-storage-and-data.md](12-storage-and-data.md)（数据目录）、[14-limitations.md](14-limitations.md)（未接线项）。

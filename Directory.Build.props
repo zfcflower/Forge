@@ -10,6 +10,14 @@
          would rename contract vocabulary are turned off in .editorconfig, with the reason there. -->
     <InvariantGlobalization>true</InvariantGlobalization>
     <Deterministic>true</Deterministic>
+    <!-- The product version, declared once. Everything a version reaches is derived from it: the assembly's
+         InformationalVersion (what the app reports and the update checker compares), FileVersion/ProductVersion, and the
+         `Forge-<version>-<rid>` package names `make-update-manifest.ps1` parses. A release tag must be `v<this value>` —
+         `.github/workflows/release.yml` fails when it is not, because a tag that disagrees with the build would publish a
+         package whose embedded version, file name and updates.json URL tell three different stories. Non-tag CI builds
+         override it with `-p:Version=0.0.0-ci.<run>` (a development build the updater only ever checks by hand).
+         Forge.Plugin.Sdk keeps its own version on purpose: it versions the plugin contract, not the product. -->
+    <Version>0.0.1</Version>
     <!-- Floating versions (Microsoft.* 11.*, Roslyn 5.*) are allowed, so the resolved graph is pinned by the committed
          packages.lock.json instead: two machines restore the same bits, and an upgrade becomes a diff. CI restores in
          locked mode (see the restore step) so a stale lock fails the build instead of silently re-resolving. -->
