@@ -15,12 +15,17 @@
          `Forge-<version>-<rid>` package names `make-update-manifest.ps1` parses. A release tag must be `v<this value>` —
          `.github/workflows/release.yml` fails when it is not, because a tag that disagrees with the build would publish a
          package whose embedded version, file name and updates.json URL tell three different stories. Non-tag CI builds
-         override it with `-p:Version=0.0.0-ci.<run>` (a development build the updater only ever checks by hand).
+         override it with `-p:Version=0.0.0-ci.<run>` (a development build the updater only ever checks by hand). It also
+         feeds the project-reference ranges recorded in every `packages.lock.json` (`"Forge.X": "[0.0.1, )"`), so a version
+         change means re-locking: `dotnet restore Forge.slnx -p:RestoreForceEvaluate=true`, and commit the lock files with it.
          Forge.Plugin.Sdk keeps its own version on purpose: it versions the plugin contract, not the product. -->
     <Version>0.0.1</Version>
     <!-- Floating versions (Microsoft.* 11.*, Roslyn 5.*) are allowed, so the resolved graph is pinned by the committed
          packages.lock.json instead: two machines restore the same bits, and an upgrade becomes a diff. CI restores in
-         locked mode (see the restore step) so a stale lock fails the build instead of silently re-resolving. -->
+         locked mode (see the restore step) so a stale lock fails the build instead of silently re-resolving.
+         Forge.App is self-contained, so its restore would otherwise take a RID from whatever machine it runs on and make
+         its lock platform-specific; that project declares its release RIDs instead (see Forge.App.csproj), which is what
+         lets one locked graph hold on all three OSes. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <!-- FORGE_RUN=1 puts Forge.App's output in the single, git-ignored artifacts/run/ so a running app never locks src/Forge.App/bin/. -->

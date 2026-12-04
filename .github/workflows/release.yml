@@ -82,10 +82,10 @@ jobs:
             "0.0.0-ci.${{ github.run_number }}"
           }
           "value=$version" >> $env:GITHUB_OUTPUT
-      # Locked restore, at the level where a lock can actually be enforced: the committed lock files carry no RID target
-      # for linux-x64/osx-arm64 (only Forge.App's win-x64 one, left by a local publish), so a locked *RID* restore fails
-      # with NU1004 on two of the three runners. A solution-wide RID-less restore needs no RID and still fails on a lock
-      # the projects outgrew, and the publish below then honours the versions this proved.
+      # Locked restore once, for the whole solution: it fails on a lock the projects outgrew, and the publish below then
+      # honours the versions this proved. It needs no RID - Forge.App declares its release RIDs (RuntimeIdentifiers), so one
+      # lock holds the same three RID graphs on every OS. Without that, the self-contained project would take the host RID
+      # at restore time and the committed lock could only ever match one platform (NU1004 on the other two).
       - name: Restore (locked)
         shell: pwsh
         run: dotnet restore Forge.slnx --locked-mode

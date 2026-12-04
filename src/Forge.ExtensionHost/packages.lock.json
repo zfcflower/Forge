@@ -165,7 +165,7 @@
       "forge.ipc.protocol": {
         "type": "Project",
         "dependencies": {
-          "Forge.Ipc": "[1.0.0, )",
+          "Forge.Ipc": "[0.0.1, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
           "MessagePack": "[4.0.0-rc.1, )"
         }
@@ -180,7 +180,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "Forge.ScriptRuntime": "[1.0.0, )",
+          "Forge.ScriptRuntime": "[0.0.1, )",
           "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
           "Microsoft.CodeAnalysis.CSharp.Scripting": "[5.*, )"
         }

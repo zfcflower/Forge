@@ -287,10 +287,9 @@ jobs:
           restore-keys: nuget-
       # No -r: PublishAot implies SelfContained, so the publish takes its RID from the runner it runs on. An explicit
       # RID per matrix entry would be one more thing to keep in step with whatever architecture a -latest image ships.
-      # No -p:RestoreLockedMode here either: the committed lock files carry no RID target for linux-x64/osx-arm64, so a
-      # locked RID restore fails with NU1004 on two of the three legs. The lock still decides the versions (restore honours
-      # the file and only rewrites it when the dependency set really changed); a stale lock is caught by the locked
-      # solution restore of stage 1.
+      # No -p:RestoreLockedMode here: a locked restore for the whole solution already ran (stage 1), and repeating it for the
+      # publish's RID would state the same fact twice. The lock file still decides the versions - restore honours it and only
+      # rewrites it when the dependency set really changed.
       - name: Publish Forge.App (Native AOT)
         run: dotnet publish src/Forge.App -c Release
       - name: Verify the published executable (windows)
