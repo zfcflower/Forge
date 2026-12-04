@@ -2508,8 +2508,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
         Instruments.RefreshCounters();
-        var task = Transcript.AddTask(text, turnStartedAt, prompt.Attachments);
-        mentionDelivery = task is UserMessageViewModel userRow ? MentionDelivery.Begin(prompt.Mentions, text, userRow) : null;
+        var task = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
+        mentionDelivery = MentionDelivery.Begin(prompt.Mentions, text, task);
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
 

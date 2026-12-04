@@ -1218,9 +1218,10 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
         + "message and then writes a receipt back to you (status, the files it changed and its full report), which you see at your next tool "
         + "batch or that lands in the transcript while you are idle. Call it once per message: a second call with the same "
         + "target and the same words in the same turn is answered from the first one and is not delivered again. "
-        + "When the user's own message names a session with @ - that token is how the picker writes a pick - deliver it before you "
-        + "answer: call this tool with that session's name as target and the user's words as message, verbatim except that the "
-        + "@name token naming the target is dropped. Do not paraphrase, summarise, shorten or add to their words. The answer "
+        + "When the user's own message names a session with @ - that token is how the picker writes a pick - deliver to it before "
+        + "you answer: call this tool with that session's name as target and a task you wrote yourself, saying what that session "
+        + "should do as you understand the request. The user's words are the requirement, not the message to send: do not copy "
+        + "them through. Keep whatever the user asked you to do (review, check, report back) for yourself. The answer "
         + "carries the dispatch number and the receipt that follows opens with the same number. Then say one short line with that "
         + "number and status and stop: the target session answers, not you. You may also call this tool on your own initiative "
         + "for any active session of this tree - no pick is needed first, and nothing expires.";

@@ -363,15 +363,6 @@ internal static class TranscriptReplay
             case MessageRole.User:
                 var text = OrchestrationDirective.Strip(TextOf(message, skipAttachments: true));
                 var attachments = AttachmentsOf(message);
-                if (SessionReplyViewModel.IsReply(text))
-                {
-                    // A receipt is stored as a user message (that is what the next turn reads) but never opened a live
-                    // turn — not between turns, not inside one at a tool-batch boundary — so the replay draws it as the
-                    // reply card it is and leaves the current turn's card current.
-                    transcript.AddSessionReply(text, at);
-                    return ReplayMessage.None;
-                }
-
                 if (text.Length == 0 && attachments.Count == 0)
                 {
                     return ReplayMessage.None;
