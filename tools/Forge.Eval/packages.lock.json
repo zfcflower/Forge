@@ -258,8 +258,8 @@
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Transitive",
-        "resolved": "3.119.4",
-        "contentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw=="
+        "resolved": "4.151.1",
+        "contentHash": "4FM5fSV6W3nMOeawrxkgu3sf3uWUfQEizZ+ww6kcByf9XERiSbZftf5dyJxOUFDLcrtj9aslN2Jb7uZsO/lfWw=="
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
@@ -440,6 +440,7 @@
           "Forge.Workspace": "[0.0.1, )",
           "Mermaider": "[0.19.0, )",
           "Microsoft.Extensions.Logging": "[11.*, )",
+          "SkiaSharp.NativeAssets.Linux": "[4.151.1, )",
           "Svg.Skia": "[5.2.5, )",
           "ZLinq": "[1.6.1, )",
           "ZLogger": "[2.6.2, )"
