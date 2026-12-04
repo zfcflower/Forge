@@ -13,7 +13,8 @@ namespace Forge.App.ViewModels;
 /// <para>
 /// The mention is the user's authorization, not a dispatch: the message itself is delivered by the model through
 /// <c>message_session</c> (see the app spec, "会话点名"). This type carries the turn's instruction - the verbatim text per
-/// target, so the model has nothing to paraphrase - and reads the tool's answer back to mark the bubble and to say, at the
+/// target as the requirement rather than as the wire text, so the sender writes the task itself - and reads the tool's answer
+/// back to mark the bubble and to say, at the
 /// turn's end, which target nothing was sent to. No delivery is started here.
 /// </para>
 /// </summary>
@@ -158,13 +159,13 @@ internal sealed partial class MentionDelivery
     {
         var note = new StringBuilder();
         note.AppendLine(
-            "The user's message points at another session with the @ picker, which is the authorization to deliver to it. "
-            + "Before you answer, call `message_session` for every session listed below.");
+            "The user's message points at another session with the @ picker. Before you answer, deliver to every session listed "
+            + "below with `message_session`.");
         foreach (var target in targets)
         {
             note.AppendLine();
             note.AppendLine($"- target: \"{target.Mention.Name}\"");
-            note.AppendLine("  message: exactly the text between the markers, verbatim - do not paraphrase, summarise, shorten or add anything:");
+            note.AppendLine("  what the user said, as the requirement (not the text to send, and without the @ token):");
             note.AppendLine("  <<<");
             foreach (var line in target.Body.Split('\n'))
             {
@@ -172,14 +173,15 @@ internal sealed partial class MentionDelivery
             }
 
             note.AppendLine("  >>>");
+            note.AppendLine("  message: write the task yourself - say what that session should do, in your own words, with as much detail as it needs to start.");
+            note.AppendLine("  Keep for yourself whatever the user asked *you* to do (review, check, report back): that part is not that session's task.");
         }
 
         note.AppendLine();
         note.Append(
             "Every call answers with a dispatch number (\"delivered #7\"); the receipt that follows opens with the same number. "
             + "Then say one short line with the number and status of each delivery and stop - the target sessions answer, not you. "
-            + "Call it once per target: a second identical call in the same turn is answered from the first one and would be a duplicate. "
-            + "If a call reports that there is no authorization, tell the user to pick that session in the @ picker.");
+            + "Call it once per target: a second identical call in the same turn is answered from the first one and would be a duplicate.");
         return note.ToString();
     }
 
