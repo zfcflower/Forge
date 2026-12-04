@@ -106,9 +106,10 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes their calls into the
     /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
     /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back. A session the user drives
-    /// (<paramref name="userSession"/>) also keeps <c>ask_user</c>, <c>todo</c> and <c>set_title</c>: the user is there to
-    /// answer, the checklist is how the work is shown to them, and the tab is a conversation of its own that the model may
-    /// name.</para>
+    /// (<paramref name="userSession"/>) also keeps <c>ask_user</c>, <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the user
+    /// is there to answer, the checklist is how the work is shown to them, the tab is a conversation of its own that the model
+    /// may name, and its work is its own to commit. Anyone else loses <c>git_commit</c> even when the registry holds it: a root
+    /// commits through its steps, a model-spawned child through its parent.</para>
     /// </summary>
     public ToolRegistry Select(
         IReadOnlyList<string>? toolNames,
@@ -125,7 +126,8 @@ public sealed class ToolRegistry : IToolRegistry
             {
                 if ((canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(tool.Definition.Name))
-                    && (canMessage || !IsSessionMessageTool(tool.Definition.Name)))
+                    && (canMessage || !IsSessionMessageTool(tool.Definition.Name))
+                    && (userSession || !IsUserSessionTool(tool.Definition.Name)))
                 {
                     selected.Add(tool);
                 }
@@ -159,7 +161,8 @@ public sealed class ToolRegistry : IToolRegistry
                 var name = tool.Definition.Name;
                 if (allowed.Contains(name) && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(name))
-                    && (canMessage || !IsSessionMessageTool(name)))
+                    && (canMessage || !IsSessionMessageTool(name))
+                    && (userSession || !IsUserSessionTool(name)))
                 {
                     selected.Add(tool);
                 }
@@ -214,7 +217,15 @@ public sealed class ToolRegistry : IToolRegistry
     /// What a session the user drives keeps on top of its kind's allow-list: a kind's whitelist is about its work in a
     /// sub-agent row, not about a conversation the user opened, typed into and sees as a tab.
     /// </summary>
-    private static readonly string[] UserSessionTools = [AskUserTool.Name, TodoTool.Name, SetTitleTool.Name];
+    private static readonly string[] UserSessionTools = [AskUserTool.Name, TodoTool.Name, SetTitleTool.Name, GitToolNames.Commit];
+
+    /// <summary>
+    /// Tools only a session the user drives may be offered: <c>git_commit</c> commits the session's own turns' paths, and a
+    /// root already commits through its steps, while a model-spawned child shares its parent's worktree and must never commit
+    /// into it. It is dropped for both, even when the registry holds it and their allow-list is unrestricted.
+    /// </summary>
+    private static bool IsUserSessionTool(string name) =>
+        string.Equals(name, GitToolNames.Commit, StringComparison.Ordinal);
 
     private static bool IsExtensionTool(string name) =>
         name is ExtensionToolNames.List or ExtensionToolNames.Create or ExtensionToolNames.Update

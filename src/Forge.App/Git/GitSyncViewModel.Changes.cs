@@ -69,10 +69,10 @@ internal sealed partial class GitSyncViewModel
 
     private void CreateChangeCommands()
     {
-        BeginCommitCommand = new RelayCommand(() => Launch(BeginCommitAsync), () => CanWriteChanges());
+        BeginCommitCommand = new RelayCommand(() => Launch(BeginCommitAsync), () => CanOpenCommitForm());
         CancelDockCommand = new RelayCommand(() => SetDock(DockMode.Idle), () => dockMode != DockMode.Idle);
         CommitCommand = new RelayCommand(() => Launch(() => CommitAsync(push: false), GitAction.Commit), CanCommit);
-        CommitAndPushCommand = new RelayCommand(() => Launch(() => CommitAsync(push: true), GitAction.Commit), () => CanCommit() && HasRemote && !IsDetached);
+        CommitAndPushCommand = new RelayCommand(() => Launch(() => CommitAsync(push: true), GitAction.Commit), () => fullWrites && CanCommit() && HasRemote && !IsDetached);
         AmendCommand = new RelayCommand(() => Launch(AmendAsync), CanAmend);
         StashCommand = new RelayCommand(() => Launch(StashAsync), CanStash);
         BeginDiscardCommand = new RelayCommand(() => SetDock(DockMode.ConfirmingDiscard), CanDiscard);
@@ -268,14 +268,20 @@ internal sealed partial class GitSyncViewModel
     {
         get
         {
-            if (!gitWrites || !HasRepository || HasOperation || HasUnmergedFiles)
+            if (!HasRepository || HasOperation || HasUnmergedFiles)
             {
                 return GitPrimary.None;
             }
 
+            // The commit is the one write an agent-session tab has; everything after it needs the branch and the remote.
             if (HasChanges)
             {
-                return GitPrimary.Commit;
+                return commitWrites ? GitPrimary.Commit : GitPrimary.None;
+            }
+
+            if (!fullWrites)
+            {
+                return GitPrimary.None;
             }
 
             if (HasRemote && !IsDetached && (!HasUpstream || Ahead > 0))
@@ -352,8 +358,11 @@ internal sealed partial class GitSyncViewModel
 
     public bool MenuIsConfirming => menuMode == DockMode.ConfirmingDiscard;
 
-    /// <summary>The dock exists only for a session that may write: an agent-session tab keeps the readouts, not the verbs.</summary>
-    public bool ShowsDock => gitWrites && HasRepository;
+    /// <summary>
+    /// The dock exists for a session that may write. An agent-session tab has the commit half only, and shows nothing at all
+    /// while its own paths hold no change: there is no verb left for it to offer.
+    /// </summary>
+    public bool ShowsDock => HasRepository && (fullWrites || (commitWrites && HasChanges));
 
     private void RaiseDockTexts()
     {
@@ -398,7 +407,8 @@ internal sealed partial class GitSyncViewModel
             return;
         }
 
-        if (read is not null && read.Describes(context.WorkingDirectory) && read.Started > changesSince)
+        // A read the file panel made is the whole worktree's; an owned scope cannot use it and reads its own paths below.
+        if (read is not null && !ownScoped && read.Describes(context.WorkingDirectory) && read.Started > changesSince)
         {
             ApplyChanges(read.Entries);
             return;
@@ -411,10 +421,18 @@ internal sealed partial class GitSyncViewModel
     {
         var directory = context.WorkingDirectory;
         var generation = changesGeneration;
+        var sessionId = context.SessionId;
+        var scoped = ownScoped;
         IReadOnlyList<GitStatusEntry> read;
         try
         {
-            read = await Task.Run(() => git.GetStatusAsync(directory, lifetime.Token), lifetime.Token).ConfigureAwait(true);
+            var own = scoped ? await OwnPathsAsync(sessionId, lifetime.Token).ConfigureAwait(true) : null;
+            read = await Task.Run(
+                    () => own is null
+                        ? git.GetStatusAsync(directory, lifetime.Token)
+                        : git.GetStatusAsync(directory, own, lifetime.Token),
+                    lifetime.Token)
+                .ConfigureAwait(true);
         }
         catch (Exception exception) when (IsGitFailure(exception))
         {
@@ -456,7 +474,18 @@ internal sealed partial class GitSyncViewModel
     /// </summary>
     private bool HasUnmergedFiles => changes.Any(static entry => entry.Kind == GitStatusKind.Unmerged);
 
-    private bool CanWriteChanges() => gitWrites && CanOperate() && HasScope && !HasOperation && !HasUnmergedFiles;
+    /// <summary>The commit form opens wherever a commit may land, so an agent-session tab can commit the work it made.</summary>
+    private bool CanOpenCommitForm() => (fullWrites || commitWrites) && CanOperate() && HasScope && !HasOperation && !HasUnmergedFiles;
+
+    /// <summary>Rewriting the shared worktree (discard, amend, stash) stays with the root session: it owns the tree.</summary>
+    private bool CanWriteChanges() => fullWrites && CanOperate() && HasScope && !HasOperation && !HasUnmergedFiles;
+
+    /// <summary>The whole change set of an owned scope as pathspecs: its paths, and the old side of every rename among them.</summary>
+    private (List<string> Paths, List<string> Renamed) OwnScopePaths()
+    {
+        var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
+        return ([.. changes.Select(static entry => entry.Path)], [.. changes.Select(entry => RenamedFrom(entry, dirty)).OfType<string>()]);
+    }
 
     /// <summary>Throwing changes away is a reset to HEAD: with no commit yet there is nothing to reset to.</summary>
     private bool CanDiscard() => CanWriteChanges() && trash is not null && snapshot.Status?.HeadCommit is not null;
@@ -514,6 +543,30 @@ internal sealed partial class GitSyncViewModel
         }
     }
 
+    /// <summary>
+    /// The attached session's own paths while it has an owned scope; null means the whole worktree. A scope that cannot be resolved
+    /// leaves the dock with nothing to show rather than with the worktree's other sessions' changes.
+    /// </summary>
+    private async Task<IReadOnlyList<string>?> OwnPathsAsync(string sessionId, CancellationToken ct)
+    {
+        if (!ownScoped || commitScopes is null || string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var scope = await commitScopes.ResolveAsync(sessionId, ct).ConfigureAwait(true);
+            var paths = scope.Kind == Forge.Abstractions.SessionCommitScopeKind.Own ? scope.Paths ?? [] : null;
+            ownPaths = paths;
+            return paths;
+        }
+        catch (Exception exception) when (IsGitFailure(exception))
+        {
+            return [];
+        }
+    }
+
     private async Task CommitAsync(bool push)
     {
         if (busy)
@@ -524,21 +577,25 @@ internal sealed partial class GitSyncViewModel
         var message = commitMessage.Trim();
         var state = current;
         var paths = ScopePaths();
+        // An owned scope never falls back to the whole worktree, even when the path set could not be read (it is then empty, so
+        // there is nothing to commit and the commit fails on its own pathspec rather than sweeping another session's work).
+        var own = ownScoped ? ownPaths ?? [] : null;
         await RunOperationAsync(async (directory, token) =>
             {
-                if (paths is null)
+                var root = await RootOfAsync(directory, token).ConfigureAwait(false);
+                if (own is not null)
+                {
+                    // An owned scope always commits by pathspec: everything else staged in this worktree is another session's.
+                    var scoped = paths ?? OwnScopePaths();
+                    await git.CommitPathsAsync(root, scoped.Paths, message, scoped.Renamed, token).ConfigureAwait(false);
+                }
+                else if (paths is null)
                 {
                     await git.CommitAsync(directory, [], message, token).ConfigureAwait(false);
                 }
                 else
                 {
-                    await git.CommitPathsAsync(
-                            await RootOfAsync(directory, token).ConfigureAwait(false),
-                            paths.Value.Paths,
-                            message,
-                            paths.Value.Renamed,
-                            token)
-                        .ConfigureAwait(false);
+                    await git.CommitPathsAsync(root, paths.Value.Paths, message, paths.Value.Renamed, token).ConfigureAwait(false);
                 }
 
                 // An empty success: the commit speaks for itself in the toast below, with the subject, so the write's own

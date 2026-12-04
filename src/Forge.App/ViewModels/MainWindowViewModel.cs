@@ -313,7 +313,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             DescribePullRequestAsync,
             OpenChecksForPullRequest,
             (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
-            SuggestCommitMessageAsync);
+            SuggestCommitMessageAsync,
+            composition.CommitScopes);
         // One clipboard for both inspector trees: a report copied in the artifacts page pastes beside a source file.
         fileClipboard = new FileClipboard();
         Files = new FilesPanelViewModel(
@@ -3163,9 +3164,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             : null;
 
         // The panels follow the tab: an agent-session tab hands them the child session's own id (never the root's), so the
-        // review comments, the turn list and the changed-file tree are that session's alone. Only the root changes git, so
-        // the git row of a child's tab keeps its reads and hides its writes.
-        var context = new PanelContext(session.SessionId, session.WorkDir, projectRoot) { GitWrites = !session.IsAgentSession };
+        // review comments, the turn list and the changed-file tree are that session's alone. Only the root changes the branch
+        // and the remote, so a child's tab keeps the git reads and the commit form and hides the rest of the writes.
+        var context = new PanelContext(session.SessionId, session.WorkDir, projectRoot)
+        {
+            GitWrites = !session.IsAgentSession,
+            GitCommits = true,
+        };
         Changes.Attach(context);
         Files.Attach(context);
         Todos.Attach(session.SessionId);

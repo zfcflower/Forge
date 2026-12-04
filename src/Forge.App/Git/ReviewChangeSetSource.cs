@@ -1,10 +1,15 @@
+using Forge.Abstractions;
 using Forge.Core.Tools;
 using Forge.Workspace;
 
 namespace Forge.App.Git;
 
-/// <summary>Builds the git side of a review request: what changed, in which commits, as the raw unified diff.</summary>
-internal sealed class ReviewChangeSetSource(GitCli git)
+/// <summary>
+/// Builds the git side of a review request: what changed, in which commits, as the raw unified diff. A request from a session
+/// the user drives under a root is narrowed to that session's own paths - the same ones its commit would take - so the gate's
+/// fingerprint and the diff the reviewer reads describe one change set instead of the shared worktree's whole state.
+/// </summary>
+internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSource scopes)
     : IReviewChangeSetSource
 {
     /// <summary>
@@ -31,11 +36,29 @@ internal sealed class ReviewChangeSetSource(GitCli git)
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        var narrowing = await NarrowAsync(request, ct).ConfigureAwait(false);
         var directory = request.WorkingDirectory;
         if (string.IsNullOrWhiteSpace(directory))
         {
             return ReviewChangeSetResult.Failed("The session has no working directory, so there is nothing to review.");
         }
+
+        // A session whose own paths are empty has nothing of its own to review, and an empty path list in a change set means
+        // "the whole worktree" - so this cannot be expressed by narrowing and has to be answered here, before git reads the
+        // shared worktree. The step gate treats the same state as clean, so the two agree.
+        if (narrowing.Empty)
+        {
+            return ReviewChangeSetResult.Ok(
+                new ReviewChangeSet
+                {
+                    WorkingDirectory = directory,
+                    Files = [],
+                    Commits = [],
+                    DiffText = string.Empty,
+                });
+        }
+
+        var paths = narrowing.Paths;
 
         try
         {
@@ -79,7 +102,7 @@ internal sealed class ReviewChangeSetSource(GitCli git)
                     // even when the repository does not contain it.
                     From = baseRevision ?? GitCli.EmptyTreeSha,
                     To = commit.Sha,
-                    Paths = request.Paths,
+                    Paths = paths,
                 };
                 commits = [new ReviewCommit(commit.Sha, commit.Subject)];
                 head = commit.Sha;
@@ -129,7 +152,7 @@ internal sealed class ReviewChangeSetSource(GitCli git)
                     // From the merge-base to the working tree in one read: that is the branch's commits plus everything
                     // uncommitted, without a second diff of committed-then-uncommitted.
                     From = baseRevision,
-                    Paths = request.Paths,
+                    Paths = paths,
                     // git has no diff text for a file it does not track; the file list adds synthetic add-diffs for them.
                     IncludeUntracked = true,
                     MaxUntrackedBytes = UntrackedProbeBytes,
@@ -137,7 +160,7 @@ internal sealed class ReviewChangeSetSource(GitCli git)
 
                 var history = head is null || baseRevision is null
                     ? []
-                    : await ReadCommitsAsync(directory, baseRevision, head, request.Paths, ct).ConfigureAwait(false);
+                    : await ReadCommitsAsync(directory, baseRevision, head, paths, ct).ConfigureAwait(false);
                 commitsTruncated = history.Count > commitCap;
                 commits = commitsTruncated ? [.. history.Take(commitCap)] : history;
             }
@@ -157,7 +180,7 @@ internal sealed class ReviewChangeSetSource(GitCli git)
                     HeadCommit = head,
                     Base = baseRevision,
                     SingleCommit = singleCommit,
-                    Paths = request.Paths,
+                    Paths = paths,
                     Files = changed,
                     Commits = commits,
                     CommitsTruncated = commitsTruncated,
@@ -207,6 +230,33 @@ internal sealed class ReviewChangeSetSource(GitCli git)
 
         return commits;
     }
+
+    /// <summary>
+    /// The paths this review is narrowed to. The model's own <c>paths</c> argument wins - it asked for a narrower review than
+    /// the one this would build. A session the user drives under a root otherwise gets its own paths, because it shares the
+    /// root's worktree: reviewing the whole tree there would show it (and count towards the gate) other sessions' work. Such a
+    /// session that has not changed anything yet is <see cref="Narrowing.Empty"/> - an empty path list would mean "everything".
+    /// </summary>
+    private async Task<Narrowing> NarrowAsync(ReviewChangeSetRequest request, CancellationToken ct)
+    {
+        if (request.Paths.Count > 0)
+        {
+            return new Narrowing(request.Paths, Empty: false);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.SessionId))
+        {
+            return new Narrowing([], Empty: false);
+        }
+
+        var scope = await scopes.ResolveAsync(request.SessionId, ct).ConfigureAwait(false);
+        return scope.Kind == SessionCommitScopeKind.Own
+            ? new Narrowing(scope.Paths ?? [], Empty: scope.Paths is not { Count: > 0 })
+            : new Narrowing([], Empty: false);
+    }
+
+    /// <summary>What one review is narrowed to, and whether a session the user drives has nothing of its own to review.</summary>
+    private readonly record struct Narrowing(IReadOnlyList<string> Paths, bool Empty);
 
     /// <summary>The lower-case status word a review package lists a file under.</summary>
     private static string StatusWord(FileDiffStatus status) => status switch

@@ -92,7 +92,7 @@ public sealed class GitDockTests : IDisposable
         }
     }
 
-    private GitSyncViewModel NewSync(List<string> trashed, string? suggestion = null, INotifications? notifications = null) => new(
+    private GitSyncViewModel NewSync(List<string> trashed, string? suggestion = null, INotifications? notifications = null, Forge.Abstractions.ISessionCommitScopeSource? commitScopes = null) => new(
         git,
         new GitPanelSettings(() => GitPullStrategy.FastForwardOnly, () => TimeSpan.FromSeconds(30)),
         notifications: notifications,
@@ -102,7 +102,8 @@ public sealed class GitDockTests : IDisposable
             File.Delete(path);
             return Task.CompletedTask;
         },
-        suggestCommitMessage: _ => Task.FromResult(suggestion));
+        suggestCommitMessage: _ => Task.FromResult(suggestion),
+        commitScopes: commitScopes);
 
     private static T Find<T>(Window window, string automationId)
         where T : Control =>
@@ -289,7 +290,9 @@ public sealed class GitDockTests : IDisposable
         Assert.True(sync.ShowsDock);
         Assert.True(sync.BeginCommitCommand.CanExecute(null));
 
-        sync.Attach(root with { SessionId = "agent", GitWrites = false });
+        // Neither half of the writes: the branch stays the root's and this tab may not commit either (a model-spawned
+        // child's tab). The commit half now lives on GitCommits, so GitWrites = false alone keeps the commit form.
+        sync.Attach(root with { SessionId = "agent", GitWrites = false, GitCommits = false });
 
         Assert.False(sync.ShowsDock);
         Assert.Equal(GitPrimary.None, sync.PrimaryKind);
@@ -298,6 +301,33 @@ public sealed class GitDockTests : IDisposable
         sync.Attach(root);
         Assert.True(sync.ShowsDock);
         Assert.True(sync.BeginCommitCommand.CanExecute(null));
+    });
+
+    // forge-core-sessions/R3
+    [Fact]
+    public Task An_agent_tab_with_commit_rights_offers_the_commit_form_but_no_remote_writes() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        using var sync = NewSync([], commitScopes: new FixedCommitScopes(Forge.Abstractions.SessionCommitScope.Own(repo, ["a.txt"])));
+        sync.Attach(new PanelContext("agent", repo, null) { GitWrites = false, GitCommits = true });
+        await UntilAsync(sync, () => sync.HasChanges && !sync.IsBusy);
+
+        // The commit form is offered for the session's own paths ...
+        Assert.True(sync.ShowsDock);
+        Assert.Equal(GitPrimary.Commit, sync.PrimaryKind);
+        Assert.True(sync.BeginCommitCommand.CanExecute(null));
+        // ... while the branch and the remote stay the root's: no write actions, no push.
+        Assert.False(sync.ShowsWriteActions);
+        Assert.False(sync.PushCommand.CanExecute(null));
+
+        // The other session's change alone is not this tab's change: with its own paths clean the dock goes away.
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "one");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "another session's work");
+        sync.NotifyWorkingTreeChanged();
+        await UntilAsync(sync, () => !sync.HasChanges && !sync.IsBusy);
+
+        Assert.False(sync.ShowsDock);
+        Assert.False(sync.BeginCommitCommand.CanExecute(null));
     });
 
     [Fact]

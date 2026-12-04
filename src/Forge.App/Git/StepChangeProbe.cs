@@ -1,34 +1,38 @@
+using Forge.Abstractions;
 using Forge.Core.Tools;
 using Forge.Workspace;
 
 namespace Forge.App.Git;
 
 /// <summary>
-/// Answers the step completion gate (<see cref="IStepChangeProbe"/>) from the app's git layer: whether the session's own
-/// worktree holds uncommitted changes right now. The session-to-worktree resolution is
-/// <see cref="StepCommitter.WorktreeOf"/>, the same one step commits use, so the gate and the commit always agree on which
-/// directory a step belongs to.
+/// Answers the step completion gate (<see cref="IStepChangeProbe"/>) from the app's git layer: whether the session's own work -
+/// the whole worktree for a root, only its own paths for a session the user opened under it - holds uncommitted changes right
+/// now. The session-to-scope resolution is <see cref="ISessionCommitScopeSource"/>, the same one step commits use, so the gate
+/// and the commit always agree on which directory a step belongs to and over which paths it reaches.
 /// <para>Answers. <see cref="StepChangeState.NotApplicable"/>: nothing of this step's own can be committed there - a general
-/// <c>scratch/</c> session (no worktree of its own), a sub-agent session (it shares its parent's worktree, so the parent's
-/// steps own those changes), a worktree directory that is gone, or a directory that is not a git repository.
-/// <see cref="StepChangeState.Clean"/>: <c>git status</c> is empty, untracked files included. <see cref="StepChangeState.Dirty"/>:
-/// it is not; both carry the worktree's content fingerprint (<see cref="StepChangeProbe.Tree"/>, <c>GitCli.SnapshotTreeAsync</c>).
+/// <c>scratch/</c> session (no worktree of its own), a model-spawned sub-agent session (it shares its parent's worktree and
+/// never commits into it), a worktree directory that is gone, or a directory that is not a git repository.
+/// <see cref="StepChangeState.Clean"/>: <c>git status</c> is empty, untracked files included (for an owned scope: empty over
+/// its own paths, so another session's work never counts). <see cref="StepChangeState.Dirty"/>: it is not; both carry the
+/// content fingerprint of what they looked at - the whole worktree (<c>GitCli.SnapshotTreeAsync</c>) for a root session, only
+/// the session's own paths (<c>GitCli.SnapshotPathsTreeAsync</c>) for an owned one, so a commit or an edit elsewhere in the
+/// shared worktree never moves the fingerprint the reviewed verdict is bound to.
 /// <see cref="StepChangeState.Unknown"/>: the worktree could not be resolved or git failed; the gate then refuses
 /// the step (fail closed). Expected failures are answers, never exceptions; only cancellation throws, and it propagates.</para>
 /// </summary>
 internal sealed class GitStepChangeProbe : IStepChangeProbe
 {
     private readonly GitCli git;
-    private readonly Func<string, CancellationToken, Task<WorktreeResolution>> resolveWorktree;
+    private readonly ISessionCommitScopeSource scopes;
 
     /// <param name="git">The git wrapper every command goes through.</param>
-    /// <param name="resolveWorktree">Session id to the worktree the session's steps live in; see <see cref="StepCommitter.WorktreeOf"/>.</param>
-    public GitStepChangeProbe(GitCli git, Func<string, CancellationToken, Task<WorktreeResolution>> resolveWorktree)
+    /// <param name="scopes">Session id to the worktree its steps live in and the paths that are its own.</param>
+    public GitStepChangeProbe(GitCli git, ISessionCommitScopeSource scopes)
     {
         ArgumentNullException.ThrowIfNull(git);
-        ArgumentNullException.ThrowIfNull(resolveWorktree);
+        ArgumentNullException.ThrowIfNull(scopes);
         this.git = git;
-        this.resolveWorktree = resolveWorktree;
+        this.scopes = scopes;
     }
 
     /// <param name="sessionId">The session whose worktree the step belongs to.</param>
@@ -39,12 +43,12 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
     /// <param name="ct">Cancels the git call; a cancellation throws instead of answering.</param>
     public async Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct)
     {
-        WorktreeResolution worktree;
+        SessionCommitScope scope;
         try
         {
-            worktree = string.IsNullOrWhiteSpace(sessionId)
-                ? WorktreeResolution.None
-                : await resolveWorktree(sessionId, ct).ConfigureAwait(false);
+            scope = string.IsNullOrWhiteSpace(sessionId)
+                ? SessionCommitScope.None(SessionCommitScopeSource.UnknownSessionReason)
+                : await scopes.ResolveAsync(sessionId, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -55,15 +59,15 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
             return new StepChangeProbe(StepChangeState.Unknown, "Could not look up the session's worktree: " + exception.Message);
         }
 
-        if (worktree.IsSubAgent)
+        if (!scope.IsCommittable)
         {
-            return new StepChangeProbe(StepChangeState.NotApplicable, StepCommitter.SubAgentSkipMessage);
+            return new StepChangeProbe(StepChangeState.NotApplicable, scope.Reason ?? SessionCommitScopeSource.NoWorktreeReason);
         }
 
-        var directory = worktree.Path;
+        var directory = scope.WorktreePath;
         if (string.IsNullOrWhiteSpace(directory))
         {
-            return new StepChangeProbe(StepChangeState.NotApplicable, "The session has no worktree of its own.");
+            return new StepChangeProbe(StepChangeState.NotApplicable, SessionCommitScopeSource.NoWorktreeReason);
         }
 
         try
@@ -80,6 +84,8 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
             return new StepChangeProbe(StepChangeState.NotApplicable, "The session's worktree no longer exists.");
         }
 
+        var owned = scope.Kind == SessionCommitScopeKind.Own;
+        var paths = scope.Paths ?? [];
         try
         {
             // A directory that is not a repository would make `git status` fail with git's own fatal line; it is a session
@@ -89,13 +95,18 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
                 return new StepChangeProbe(StepChangeState.NotApplicable, "The session's worktree is not a git repository.");
             }
 
-            var changes = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
+            var changes = owned
+                ? await git.GetStatusAsync(directory, paths, ct).ConfigureAwait(false)
+                : await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
 
-            // The content fingerprint of the whole worktree (a temporary index: the user's index, HEAD and refs stay untouched).
+            // The content fingerprint of what this session may commit, from a temporary index: the user's index, HEAD and refs
+            // stay untouched.
             string? tree = null;
             try
             {
-                tree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
+                tree = owned
+                    ? await git.SnapshotPathsTreeAsync(directory, paths, ct).ConfigureAwait(false)
+                    : await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
             }
             catch (Exception snapshotFailure) when (IsExpected(snapshotFailure))
             {
@@ -104,13 +115,14 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
                 // on it, and a verdict without one is simply never accepted by the gate.
             }
 
+            var where = owned ? "of the session's own paths" : "in the worktree";
             return changes.Count == 0
                 ? new StepChangeProbe(StepChangeState.Clean, Tree: tree)
                 : new StepChangeProbe(
                     StepChangeState.Dirty,
                     changes.Count == 1
-                        ? "1 uncommitted change in the worktree."
-                        : changes.Count + " uncommitted changes in the worktree.",
+                        ? "1 uncommitted change " + where + "."
+                        : changes.Count + " uncommitted changes " + where + ".",
                     tree);
         }
         catch (Exception exception) when (IsExpected(exception))
@@ -119,6 +131,7 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
         }
     }
 
-    /// <summary>A failure the gate turns into "unknown" instead of an exception; only cancellation and OOM are not expected.</summary>
-    private static bool IsExpected(Exception exception) => exception is not (OperationCanceledException or OutOfMemoryException);
+    /// <summary>Everything except cancellation and process-fatal errors is an expected failure of the environment.</summary>
+    private static bool IsExpected(Exception exception) =>
+        exception is not (OperationCanceledException or OutOfMemoryException);
 }

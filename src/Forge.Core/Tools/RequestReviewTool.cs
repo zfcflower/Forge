@@ -154,14 +154,15 @@ public sealed class RequestReviewTool : ITool
         var request = new ReviewChangeSetRequest
         {
             WorkingDirectory = context.WorkingDirectory,
+            SessionId = context.SessionId,
             Base = step is null ? arguments.Base : null,
             Commit = step?.CommitId,
             Paths = arguments.Paths,
         };
 
-        // The fingerprint covers the whole worktree and is taken before the change set is read, so an edit landing in between is
-        // never inside the fingerprint without being in the diff. A review narrowed with paths saw only part of the worktree,
-        // so it carries no fingerprint and the step gate never accepts it.
+        // The fingerprint covers what the session may commit and is taken before the change set is read, so an edit landing in
+        // between is never inside the fingerprint without being in the diff. A review narrowed with paths saw only part of
+        // that, so it carries no fingerprint and the step gate never accepts it.
         var tree = arguments.StepId is not null && arguments.Paths.Count == 0
             ? await TakeTreeAsync(context, ct).ConfigureAwait(false)
             : null;

@@ -21,10 +21,17 @@ internal sealed record PanelContext(string SessionId, string WorkingDirectory, s
     public bool HasSession => SessionId.Length > 0;
 
     /// <summary>
-    /// False for an agent-session tab: only the root session changes git (branch, sync, pull request), so the git row there
-    /// keeps its reads and hides its writes (forge-app "Agent 会话的界面与接线").
+    /// False for an agent-session tab: only the root session owns the branch and the remote, so the git row there keeps its
+    /// reads, its commit form and hides pull, push, the pull request menu, discard, amend and stash (forge-app "Agent 会话的
+    /// 界面与接线"). A session the user drives commits its own paths - see <see cref="GitCommits"/>.
     /// </summary>
     public bool GitWrites { get; init; } = true;
+
+    /// <summary>
+    /// Whether the git row offers the commit form. True wherever a commit can land at all: the root's tab and a session the
+    /// user opened under it, whose steps and <c>git_commit</c> tool commit only its own paths.
+    /// </summary>
+    public bool GitCommits { get; init; } = true;
 }
 
 // ---------------------------------------------------------------- files

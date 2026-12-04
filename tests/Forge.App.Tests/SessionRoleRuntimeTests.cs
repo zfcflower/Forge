@@ -156,4 +156,33 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             [AskUserTool.Name, "read", ReadArtifactTool.Name, ReadContextTool.Name, ReadHistoryTool.Name, TodoTool.Name],
             Names(userSession));
     }
+
+    // forge-core-sessions/R3
+    [Fact]
+    public void Git_commit_reaches_only_a_session_the_user_drives()
+    {
+        var registry = new ToolRegistry(
+        [
+            new ProbeTool("read"),
+            new ProbeTool(GitToolNames.Commit),
+        ]);
+
+        var userSession = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
+        Assert.Contains(GitToolNames.Commit, Names(userSession));
+
+        // A root commits through its steps and a model-spawned child through its parent: both lose git_commit even
+        // when the registry holds it and their allow-list is unrestricted.
+        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true, canMessage: false);
+        Assert.DoesNotContain(GitToolNames.Commit, Names(root));
+
+        var modelChild = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        Assert.DoesNotContain(GitToolNames.Commit, Names(modelChild));
+
+        // Naming it in the allow-list does not bring it back without the user session.
+        var listed = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        Assert.DoesNotContain(GitToolNames.Commit, Names(listed));
+
+        var listedUser = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
+        Assert.Contains(GitToolNames.Commit, Names(listedUser));
+    }
 }

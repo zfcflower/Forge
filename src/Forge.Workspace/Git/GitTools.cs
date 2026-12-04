@@ -187,8 +187,13 @@ public sealed class GitTools
     public const string FetchName = "git_fetch";
     public const string BranchName = "git_branch";
     public const string SyncName = "git_sync";
+    public const string CommitName = GitToolNames.Commit;
 
-    public GitTools(GitCli git, GitToolSettings settings, GitReviewLedger ledger)
+    /// <param name="commitScopes">
+    /// Where a session may commit and over which paths; null leaves <c>git_commit</c> unregistered, which is what a host without
+    /// a session store (a test, a standalone tool set) gets.
+    /// </param>
+    public GitTools(GitCli git, GitToolSettings settings, GitReviewLedger ledger, ISessionCommitScopeSource? commitScopes = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -200,7 +205,8 @@ public sealed class GitTools
         Fetch = new GitFetchTool(git, settings);
         Branch = new GitBranchTool(git);
         Sync = new GitSyncTool(git, settings);
-        All = [Status, Log, Diff, Fetch, Branch, Sync];
+        Commit = commitScopes is null ? null : new GitCommitTool(git, commitScopes);
+        All = Commit is null ? [Status, Log, Diff, Fetch, Branch, Sync] : [Status, Log, Diff, Fetch, Branch, Sync, Commit];
     }
 
     /// <summary>
@@ -250,6 +256,13 @@ public sealed class GitTools
     /// </summary>
     public ITool Sync { get; }
 
-    /// <summary>All six, for registration.</summary>
+    /// <summary>
+    /// <c>{"subject": string, "body"?: string}</c> → commits the paths this session's own turns changed (only those, pathspec
+    /// limited), with the subject as the message's first line. Absent when the host has no session commit scope to resolve,
+    /// and Core only shows it to a session the user drives.
+    /// </summary>
+    public ITool? Commit { get; }
+
+    /// <summary>Every tool of this set, for registration.</summary>
     public IReadOnlyList<ITool> All { get; }
 }

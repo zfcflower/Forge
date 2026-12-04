@@ -689,3 +689,16 @@ public interface IApprovalHandler
 {
     ValueTask<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct);
 }
+
+/// <summary>
+/// Names of the git tools whose contract lives outside <c>Forge.Workspace</c>'s assembly (Core decides who is shown them, the
+/// workspace project defines them), so the name is written once.
+/// </summary>
+public static class GitToolNames
+{
+    /// <summary>
+    /// <c>git_commit</c>: the one git write a session the user drives under a root may make on its own behalf, over the paths
+    /// its own turns changed (see <see cref="ISessionCommitScopeSource"/>). Never shown to a root or a model-spawned child.
+    /// </summary>
+    public const string Commit = "git_commit";
+}

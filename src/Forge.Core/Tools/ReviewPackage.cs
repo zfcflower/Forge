@@ -10,6 +10,12 @@ public sealed record ReviewChangeSetRequest
     /// <summary>The session's worktree; the change set is read there and nowhere else.</summary>
     public required string WorkingDirectory { get; init; }
 
+    /// <summary>
+    /// The session asking for the review. A session the user drives under a root shares the root's worktree, so its change set
+    /// is narrowed to its own paths; for every other session this is only a label.
+    /// </summary>
+    public string? SessionId { get; init; }
+
     /// <summary>Commit or ref to compare against; null means the repository's default branch. Ignored when <see cref="Commit"/> is set.</summary>
     public string? Base { get; init; }
 
@@ -17,8 +23,7 @@ public sealed record ReviewChangeSetRequest
     public string? Commit { get; init; }
 
     /// <summary>Compare only these paths; empty means the whole change set.</summary>
-    public IReadOnlyList<string> Paths { get; init; } = [];
-}
+    public IReadOnlyList<string> Paths { get; init; } = [];}
 
 /// <summary>One file of a change set. <see cref="Status"/> is <c>added</c>, <c>modified</c>, <c>deleted</c>, <c>renamed</c> or <c>copied</c>.</summary>
 public sealed record ReviewChangedFile(string Path, string Status, bool IsBinary);
