@@ -39,6 +39,24 @@ public sealed class SpecGraphSkippedDirectoriesTests : IDisposable
         Assert.Empty((await graph.ValidateAsync(ct)).Issues);
     }
 
+    /// <summary>
+    /// The product's own artifacts folder is part of the scan scope the product decides: agents write deliverables and
+    /// excerpts into <c>.forge/context/</c>, and one of them carrying an <c>id</c> frontmatter would become a second node.
+    /// </summary>
+    [Fact]
+    public async Task The_default_options_skip_the_products_own_artifacts_folder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Write("src/Foo/SPEC.md", "foo");
+        Write(".forge/context/spec-head.md", "foo");
+
+        var graph = new SpecGraph(root);
+
+        var node = Assert.Single(await graph.ListAsync(ct));
+        Assert.Equal("src/Foo/SPEC.md", node.Path);
+        Assert.Empty((await graph.ValidateAsync(ct)).Issues);
+    }
+
     [Fact]
     public async Task The_same_excerpt_outside_the_skipped_directory_is_still_a_duplicate_id()
     {
