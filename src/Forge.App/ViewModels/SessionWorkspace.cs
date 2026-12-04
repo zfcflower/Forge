@@ -741,6 +741,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.ClearDynamicContext(this);
         runtime.TitleNamed -= OnTitleNamed;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
+        // The funnel this tab registered from its runs: closed, read-only or taken over means no view to deliver to, and a
+        // background child's next event must not reach a released view model. A draft never registered its own id; an agent
+        // session registers its row's id, which is what both of these cover.
+        runtime.ClearSessionSink(Info.Id);
+        if (agentChildSessionId is { Length: > 0 } child)
+        {
+            runtime.ClearSessionSink(child);
+        }
     }
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>
@@ -3891,7 +3899,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void FinishSubAgent(AgentSubAgentFinished finishedEvent)
     {
-        if (Find(finishedEvent.AgentId) is not { } agent)
+        // One run ends exactly once. The tab still does not assume delivery happened once: a second terminal event for a row
+        // that already ended is dropped here instead of being processed - the first pass consumed the run's baseline, so a
+        // second one would difference against `default`, and it would overwrite a real ending (its stamp, status, error) with
+        // whatever the duplicate claims. `MarkResumed` clears the finished state before a resumed run starts, so a live row
+        // never looks ended here.
+        if (Find(finishedEvent.AgentId) is not { } agent || agent.IsFinished)
         {
             return;
         }
@@ -4458,6 +4471,10 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         error = default;
         outcomeUnknown = false;
         FinishedAt = null;
+        // Not finished any more, from this line on: a resumed run queues for a slot, and leaving the last run's status in
+        // place would read as "ended" until its first event arrives (and would be indistinguishable from a duplicate
+        // terminal event in FinishSubAgent).
+        Status = SubAgentStatus.Queued;
         SetStatusNote(default);
         OnPropertyChanged(nameof(Error));
         StopCommand.NotifyCanExecuteChanged();

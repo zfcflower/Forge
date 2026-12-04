@@ -735,10 +735,16 @@ public sealed class AgentHost : IDisposable
             sessionId,
             directory,
             0,
-            ComposePrompt(kind.Prompt));
-        // The host now knows its main session: a user-driven child session is started under this one.
+            ComposePrompt(kind.Prompt))
+        {
+            OwningSession = sessionId,
+        };
+        // The host now knows its main session: a user-driven child session is started under this one, and the scheduler scopes
+        // its reuse pool to the trees this id is the top of.
         Volatile.Write(ref rootSession, new RootSession(sessionId, directory));
         Volatile.Write(ref rootInstance, root);
+        scheduler.RootSessionId = sessionId;
+        scheduler.RootAgentId = id;
         return root;
     }
 

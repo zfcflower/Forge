@@ -155,8 +155,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
 
     /// <summary>
     /// The live view of a session, opened in the background when it has none: a delivered message runs in the session's own
-    /// tab (its transcript, its checkpoint numbering, its stop button), so a closed tab is opened first and the session the
-    /// user is looking at is put back in front afterwards.
+    /// tab (its transcript, its checkpoint numbering, its stop button), and so does a sub-agent's receipt, so a closed tab is
+    /// opened first and the session the user is looking at is put back in front afterwards.
     /// </summary>
     private async Task<SessionWorkspaceViewModel?> FindOrOpenSessionForDeliveryAsync(string sessionId)
     {
@@ -436,23 +436,68 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
             // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work. The flag
             // marks the turn as the receipt's own: it answers, and cannot deliver back.
-            if (sessions.TryGetValue(initiatorSessionId, out var session) && session.TryQueueMessage(text, receipt: true))
-            {
-                if (!ReferenceEquals(session, activeSession))
-                {
-                    RefreshTreeAgents();
-                }
-
-                return true;
-            }
+            //
+            // A tab that is not open is opened first (through the delivery path's own rule: Active only, the session the user is
+            // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
+            // turn of the session that sent the work instead of a row nobody is told about.
+            await DeliverReceiptAsync(
+                    initiatorSessionId,
+                    text,
+                    id => sessions.TryGetValue(id, out var open) ? open : null,
+                    FindOrOpenSessionForDeliveryAsync,
+                    row =>
+                    {
+                        if (!ReferenceEquals(row, activeSession))
+                        {
+                            RefreshTreeAgents();
+                        }
+                    },
+                    // No tab this window can open (archived, removed, unreadable, or a window already closing): the row in the store
+                    // is what a later reopen replays as the receipt it is. A store that refuses it throws, and the messenger keeps the
+                    // receipt itself - that is the one outcome where answering "kept" would lose it for good.
+                    () => composition.Sessions.AppendAsync(
+                        initiatorSessionId,
+                        ChatMessage.User(text),
+                        null,
+                        CancellationToken.None))
+                .ConfigureAwait(true);
+            return true;
         }
 
-        // No tab here, a tab that cannot take a turn any more, or a window already closing: the row in the store is what a later
-        // reopen replays as the receipt it is. A store that refuses it throws, and the messenger keeps the receipt itself - that
-        // is the one outcome where answering "kept" would lose it for good.
+        // The window is closing: no view may take it, so the row is the only destination left.
         await composition.Sessions.AppendAsync(initiatorSessionId, ChatMessage.User(text), null, CancellationToken.None)
             .ConfigureAwait(true);
         return true;
+    }
+
+    /// <summary>
+    /// Where a receipt goes, in the order Core's contract names it: the session's own tab (opened when it is not open), and the
+    /// store row only when no tab can take it. Exactly one of the two happens - a receipt that ran in a tab must not also leave a
+    /// row, or the next reopen replays it a second time. <paramref name="find"/> and <paramref name="findOrOpen"/> are the same
+    /// look-then-open pair a delivered message uses, so a receipt and a delivery never disagree about which sessions may be opened.
+    /// <para>Returns whether a tab took it; false means <paramref name="keepInStore"/> ran.</para>
+    /// </summary>
+    internal static async Task<bool> DeliverReceiptAsync(
+        string sessionId,
+        string text,
+        Func<string, SessionWorkspaceViewModel?> find,
+        Func<string, Task<SessionWorkspaceViewModel?>> findOrOpen,
+        Action<SessionWorkspaceViewModel> delivered,
+        Func<Task> keepInStore)
+    {
+        ArgumentNullException.ThrowIfNull(find);
+        ArgumentNullException.ThrowIfNull(findOrOpen);
+        ArgumentNullException.ThrowIfNull(delivered);
+        ArgumentNullException.ThrowIfNull(keepInStore);
+        var session = find(sessionId) ?? await findOrOpen(sessionId).ConfigureAwait(false);
+        if (session is not null && session.TryQueueMessage(text, receipt: true))
+        {
+            delivered(session);
+            return true;
+        }
+
+        await keepInStore().ConfigureAwait(false);
+        return false;
     }
 
     /// <summary>

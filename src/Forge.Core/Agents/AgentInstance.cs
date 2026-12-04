@@ -90,6 +90,13 @@ public sealed class AgentInstance
 
     public string SessionId { get; }
 
+    /// <summary>
+    /// The session whose tab owns this instance and everything it spawns: the root session for the root and the agents it
+    /// derived, a user-driven session's own id for that session and the agents it derived. Reuse, continuation by id and the
+    /// model's steer/follow-up/stop never cross it - one host holds both trees, but they are two conversations.
+    /// </summary>
+    public string OwningSession { get; init; } = string.Empty;
+
     public string WorkingDirectory { get; }
 
     public int Depth { get; }

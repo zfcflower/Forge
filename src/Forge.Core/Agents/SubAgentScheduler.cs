@@ -137,6 +137,19 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private readonly Dictionary<string, int> counters = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
+    /// <summary>
+    /// The session this host's root runs as, which is the owning session of everything the root derived. Set when the host
+    /// creates its root; empty only for a scheduler driven without one.
+    /// </summary>
+    internal string RootSessionId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The agent id this host's root answers to (<see cref="AgentHost.CreateRoot"/> may name it something other than
+    /// <c>root</c>). The root is not in <see cref="instances"/>, so this is what tells a calling root apart from a child whose
+    /// start this scheduler never saw.
+    /// </summary>
+    internal string RootAgentId { get; set; } = "root";
+
     /// <summary>Where a child's id, kind, model and run end outlive the process; null when the store has no such table.</summary>
     private readonly ISubAgentStateStore? stateStore;
 
@@ -172,6 +185,36 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     internal Func<AgentInstance, ChatMessage, IAgentEventSink, CancellationToken, Task<AgentRunResult>> Runner { get; set; } =
         static (_, _, _, _) => Task.FromException<AgentRunResult>(new InvalidOperationException("No sub-agent runner is configured."));
+
+    /// <summary>
+    /// The session whose tree <paramref name="callerAgentId"/> spawns into: the root session, a user-driven session's own id
+    /// when the caller is one, and otherwise what the caller itself belongs to. <paramref name="callerSessionId"/> is the
+    /// caller's own session - the root's answer when <see cref="RootSessionId"/> was never set (a scheduler without a host).
+    /// </summary>
+    private string OwningSessionOf(string callerAgentId, string callerSessionId) =>
+        OwningSessionOrNull(callerAgentId, callerSessionId) ?? callerSessionId;
+
+    /// <summary>
+    /// The same answer for a caller whose own session id is unknown (the model's control tools see only its agent id): null
+    /// when nothing resolves it, which is what makes an unknown caller reach nothing rather than everything.
+    /// </summary>
+    private string? OwningSessionOrNull(string callerAgentId, string? callerSessionId)
+    {
+        if (string.Equals(callerAgentId, RootAgentId, StringComparison.Ordinal))
+        {
+            return RootSessionId.Length > 0 ? RootSessionId : callerSessionId;
+        }
+
+        lock (gate)
+        {
+            if (instances.TryGetValue(callerAgentId, out var caller))
+            {
+                return caller.IsUserSession ? caller.SessionId : caller.OwningSession;
+            }
+        }
+
+        return callerSessionId;
+    }
 
     public IReadOnlyList<AgentDefinition> Kinds => catalog.All;
 
@@ -770,6 +813,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentInstance? instance = null;
         var reused = false;
         var watch = Stopwatch.StartNew();
+        // One host holds the root's tree and every user-driven session's: which of them this spawn belongs to decides what it
+        // may continue, so it is resolved once, before anything is looked up.
+        var owningSession = OwningSessionOf(parentId, context.SessionId);
         try
         {
             if (resumeId is not null)
@@ -779,8 +825,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
                 }
 
-                // A user-owned session is not the model's to continue: it answers exactly like an unknown id.
+                // A user-owned session is not the model's to continue, and neither is an agent of another conversation: both
+                // answer exactly like an unknown id.
                 if (owner == AgentOwner.Model && OwnerOf(resumeId) != AgentOwner.Model)
+                {
+                    return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
+                }
+
+                if (!string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal))
                 {
                     return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
                 }
@@ -803,7 +855,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 // Nobody named an id, so the scheduler may hand the task to a child that just did this same work: its
                 // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.
-                foreach (var candidate in Reusable(definition.Name, task))
+                foreach (var candidate in Reusable(definition.Name, task, owningSession))
                 {
                     if (!candidate.TryAcquire())
                     {
@@ -819,7 +871,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (instance is null)
             {
                 var sessionId = await CreateSessionAsync(definition, task, context, ct).ConfigureAwait(false);
-                instance = NewInstance(definition, sessionId, context.WorkingDirectory, context.AgentDepth + 1, owner);
+                instance = NewInstance(definition, sessionId, context.WorkingDirectory, context.AgentDepth + 1, owner, owningSession);
                 Register(instance, owner);
                 if (!reuse)
                 {
@@ -860,13 +912,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// The children a spawn of <paramref name="kind"/> may continue, best first: same kind, the model's own, idle, and with
-    /// their last run ended inside the reuse window; ranked by <see cref="SubAgentAffinity"/> over the whole prose of their
-    /// history, then by how recently they ran, and only above the threshold - an unrelated task starts a fresh child rather
-    /// than joining somebody else's conversation. The gate is still taken by the caller, so two spawns racing for one child
-    /// cannot both win it.
+    /// The children a spawn of <paramref name="kind"/> may continue, best first: same kind, the model's own, in
+    /// <paramref name="owningSession"/>'s tree, idle, and with their last run ended inside the reuse window; ranked by
+    /// <see cref="SubAgentAffinity"/> over the whole prose of their history, then by how recently they ran, and only above the
+    /// threshold - an unrelated task starts a fresh child rather than joining somebody else's conversation. The gate is still
+    /// taken by the caller, so two spawns racing for one child cannot both win it.
     /// </summary>
-    private List<AgentInstance> Reusable(string kind, string task)
+    private List<AgentInstance> Reusable(string kind, string task, string owningSession)
     {
         var now = options.SubAgentReuseClock.GetUtcNow();
         var eligible = new List<(AgentInstance Instance, DateTimeOffset FinishedAt, AgentMessage[] History)>();
@@ -877,6 +929,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 if (!string.Equals(instance.Definition.Name, kind, StringComparison.OrdinalIgnoreCase)
                     || instance.IsAcquired
                     || notReusable.Contains(instance.Id)
+                    || !string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal)
                     || (owners.TryGetValue(instance.Id, out var owner) && owner != AgentOwner.Model)
                     || !lastFinishedAt.TryGetValue(instance.Id, out var finishedAt)
                     || now - finishedAt > options.SubAgentReuseWindow)
@@ -962,7 +1015,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var context = new ToolContext(rootSessionId, workingDirectory, 0);
         var sessionId = await CreateSessionAsync(definition, task, context, ct, sessionTitle, StorageSchema.ChildDriverUser)
             .ConfigureAwait(false);
-        var instance = NewInstance(definition, sessionId, context.WorkingDirectory, UserSessionDepth, AgentOwner.User);
+        var instance = NewInstance(definition, sessionId, context.WorkingDirectory, UserSessionDepth, AgentOwner.User, sessionId);
         instance.TurnNote = turnNote;
         Register(instance, AgentOwner.User);
 
@@ -1037,7 +1090,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return existing;
         }
 
-        var instance = NewInstance(definition, sessionId, Path.GetFullPath(workingDirectory), UserSessionDepth, AgentOwner.User);
+        var instance = NewInstance(definition, sessionId, Path.GetFullPath(workingDirectory), UserSessionDepth, AgentOwner.User, sessionId);
         if (RegisterUserSession(sessionId, instance) is { } raced)
         {
             return raced;
@@ -1343,7 +1396,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string sessionId,
         string workingDirectory,
         int depth,
-        AgentOwner owner) =>
+        AgentOwner owner,
+        string owningSession) =>
         new(
             NextId(definition.Name, owner),
             definition,
@@ -1354,6 +1408,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             // The tool surface reads this: only a user-driven session may deliver session messages (its root may too).
             IsUserSession = owner == AgentOwner.User,
+            OwningSession = owningSession,
         };
 
     private AgentInstance? FindUserSession(string sessionId)
@@ -1537,7 +1592,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     state.SessionId,
                     Path.GetFullPath(candidate.WorkingDirectory),
                     candidate.Depth,
-                    composer.Compose(new PromptInput(layers, definition.Prompt)));
+                    composer.Compose(new PromptInput(layers, definition.Prompt)))
+                {
+                    OwningSession = candidate.OwningSession,
+                };
                 instance.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, state.SessionId, ct, turnLedger).ConfigureAwait(false));
                 lock (gate)
                 {
@@ -1596,12 +1654,26 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private sealed class OwnerScopedControl(SubAgentScheduler scheduler) : ISubAgentControl
     {
         public SubAgentControlResult Steer(string agentId, string instruction) =>
-            scheduler.OwnerOf(agentId) == AgentOwner.Model ? scheduler.Steer(agentId, instruction) : SubAgentControlResult.NotFound;
+            Reach(agentId) ? scheduler.Steer(agentId, instruction) : SubAgentControlResult.NotFound;
 
         public SubAgentControlResult FollowUp(string agentId, string instruction) =>
-            scheduler.OwnerOf(agentId) == AgentOwner.Model ? scheduler.FollowUp(agentId, instruction) : SubAgentControlResult.NotFound;
+            Reach(agentId) ? scheduler.FollowUp(agentId, instruction) : SubAgentControlResult.NotFound;
 
         public SubAgentControlResult Stop(string agentId, string? reason) =>
-            scheduler.OwnerOf(agentId) == AgentOwner.Model ? scheduler.Stop(agentId, reason) : SubAgentControlResult.NotFound;
+            Reach(agentId) ? scheduler.Stop(agentId, reason) : SubAgentControlResult.NotFound;
+
+        /// <summary>
+        /// Whether the model's own tools may reach <paramref name="agentId"/>: a model's child in the caller's own tree. A
+        /// user-driven session, and anything another conversation derived, answers like an unknown id. The caller is the run
+        /// on this execution context - every tool the model calls runs inside one (see <see cref="AgentScope"/>).
+        /// </summary>
+        private bool Reach(string agentId) =>
+            AgentScope.Current is { } scope
+            && scheduler.OwnerOf(agentId) == AgentOwner.Model
+            && scheduler.TryGetInstance(agentId, out var target)
+            && string.Equals(
+                target.OwningSession,
+                scheduler.OwningSessionOrNull(scope.AgentId, callerSessionId: null),
+                StringComparison.Ordinal);
     }
 }

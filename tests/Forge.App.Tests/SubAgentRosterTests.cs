@@ -395,6 +395,40 @@ public sealed class SubAgentRosterTests : IDisposable
     }
 
     /// <summary>Drains the dispatcher, which the coalescer posts the queued agent events to.</summary>
+    /// <summary>
+    /// A run ends once, but the tab does not assume it was told once: a second terminal event for a row that already ended is
+    /// dropped, so the real ending (status, stamp, error, the baseline its usage was differenced against) survives. The
+    /// duplicate here is a conflicting one on purpose - if it were processed the row would read as failed.
+    /// (forge-app-sessions/R7)
+    /// </summary>
+    [Fact]
+    public Task A_terminal_event_that_arrives_twice_leaves_the_row_as_it_ended() => SharedUi.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var session = await SessionAsync(clock);
+        var startedAt = clock.GetUtcNow();
+
+        session.OnAgentEvent(new AgentSubAgentStarted(
+            "root", "Worker-1", "Worker", "Do the thing.", "test-model", "child-1", startedAt));
+        Pump();
+        session.OnAgentEvent(new AgentSubAgentFinished(
+            "Worker-1", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromMinutes(1), null, startedAt.AddMinutes(1)));
+        Pump();
+        var row = Assert.Single(session.SubAgents);
+        Assert.Equal(SubAgentStatus.Completed, row.Status);
+
+        session.OnAgentEvent(new AgentSubAgentFinished(
+            "Worker-1", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromMinutes(9), "late duplicate", startedAt.AddMinutes(5)));
+        Pump();
+
+        Assert.Same(row, Assert.Single(session.SubAgents));
+        Assert.Empty(session.Finished);
+        Assert.Equal(SubAgentStatus.Completed, row.Status);
+        Assert.Equal(startedAt.AddMinutes(1), row.FinishedAt);
+        Assert.Null(row.Error);
+        session.Dispose();
+    });
+
     private static void Pump()
     {
         for (var pass = 0; pass < 3; pass++)

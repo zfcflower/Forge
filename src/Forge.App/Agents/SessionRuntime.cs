@@ -348,10 +348,19 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private RootCounters turnBaseline = RootCounters.None;
 
     /// <summary>
-    /// The sink of the session this runtime drives, recorded as each turn starts (the tab's own event funnel). It outlives every turn,
-    /// which is what a background child's started/finished events need - the turn that spawned it is gone by then.
+    /// Which session's tab owns each agent, by agent id: the root session's id for the root and everything it spawned, a
+    /// user-driven session's id for its own instance and the children that one spawned. Filled from the events themselves (every
+    /// start names its parent), which is the only place both kinds of run pass through. Guarded by <see cref="gate"/>.
     /// </summary>
-    private Action<AgentEvent>? sessionSink;
+    private readonly Dictionary<string, string> agentOwners = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The event funnel of every session this runtime serves, by session id: a tab registers its own on attach and withdraws it
+    /// when it goes away, so an event never outlives the view that draws it (invoking a released view model is a leak, and a
+    /// crash once it has released its images and instruments). Guarded by <see cref="gate"/>.
+    /// </summary>
+    private readonly Dictionary<string, Action<AgentEvent>> sinks = new(StringComparer.Ordinal);
+
     private AgentDefinition? rootDefinition;
 
     /// <summary>The orchestration block of the host being built; empty when the default orchestration is off or has no router.</summary>
@@ -738,8 +747,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         var message = UserMessage(userText, attachments);
 
-        // The session's sink outlives this turn and is what a background child's events go to after this run's channel is done.
-        Volatile.Write(ref sessionSink, sink);
+        // This tab's funnel, registered by the session id its events are owned under: a background child outlives this turn, and
+        // its events must find the tab after the turn's own channel is gone.
+        SetSessionSink(SessionId, sink);
 
         // The first user message of an unnamed session is what its placeholder title describes: written here, before the host
         // is resolved, so the tab and the tree row already read as the task while the model streams its first token. A session
@@ -937,7 +947,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             var run = new UserChildRun();
             var forward = new ForwardingSink(value =>
             {
-                TrackUserChildRun(value, run, sessionTitle);
+                TrackUserChildRun(value, run, sessionTitle, sink);
                 sink(value);
             });
             var outer = currentUserChild.Value;
@@ -987,8 +997,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         child.TurnNote = turnNote;
         child.ReceiptTurn = receiptTurn;
 
-        // A later turn of a session this runtime already holds: the id is known before the run starts.
+        // A later turn of a session this runtime already holds: the id is known before the run starts, so the funnel is
+        // registered with it up front.
         var run = new UserChildRun { SessionId = child.SessionId };
+        SetSessionSink(child.SessionId, sink);
         var outer = currentUserChild.Value;
         currentUserChild.Value = run;
         try
@@ -998,7 +1010,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     {
                         await foreach (var value in agentHost.RunUserChildTurnAsync(child, message, ct).ConfigureAwait(false))
                         {
-                            TrackUserChildRun(value, run, title: null);
+                            TrackUserChildRun(value, run, title: null, sink);
                             sink(value);
                         }
                     },
@@ -1095,18 +1107,107 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// One event of a user-driven run. Its own start is emitted ahead of the loop, so the first one names this session: the
-    /// id is remembered (the card of a later approval or question belongs to it) and aliased to this runtime in the tool
-    /// router, exactly like a model-spawned child, so a plugin or workflow call of that session still resolves against the
-    /// root's tools, policy and approval handler. Later starts are the session's own children, which are ordinary sub-agents.
+    /// One event of a user-driven run. Its own start is emitted ahead of the loop, so that one names this session: the id is
+    /// remembered (the card of a later approval or question belongs to it), the session is registered as owning itself, and its
+    /// tab's funnel is keyed by the id it just learned. Everything after it is the session's own children, which are ordinary
+    /// sub-agents. The session's own start is the one whose child session <b>is</b> this run's session - not merely the first
+    /// start of a run that did not know its id yet: a resumed session knows it up front, and its own start must still claim the
+    /// session for itself, or everything it spawns inherits the root.
     /// </summary>
-    private void TrackUserChildRun(AgentEvent value, UserChildRun run, string? title)
+    private void TrackUserChildRun(AgentEvent value, UserChildRun run, string? title, Action<AgentEvent> sink)
     {
         TrackSubAgent(value);
-        if (run.SessionId is null && value is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started)
+        if (value is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started
+            && (run.SessionId is null || string.Equals(run.SessionId, started.ChildSessionId, StringComparison.Ordinal)))
         {
             run.SessionId = started.ChildSessionId;
             RegisterUserChild(started.ChildSessionId, title);
+            // The session is its own lowest common ancestor: its tab owns it, not the tab of the session that opened it.
+            NoteAgentOwner(started.ChildId, started.ChildId, sessionId: started.ChildSessionId);
+            // The tab's funnel is keyed by the session id, and this run announces it before any tool of the run can spawn a
+            // child - so the child's events find the tab from the very first one.
+            SetSessionSink(started.ChildSessionId, sink);
+        }
+    }
+
+    /// <summary>
+    /// Records which session's tab owns <paramref name="agentId"/>, inherited through the agent that spawned it (a
+    /// user-driven session owns itself, see <paramref name="sessionId"/>). Called under no lock: it takes
+    /// <see cref="gate"/> itself.
+    /// </summary>
+    private void NoteAgentOwner(string agentId, string parentAgentId, string? sessionId = null)
+    {
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            agentOwners[agentId] = sessionId
+                                   ?? (agentOwners.TryGetValue(parentAgentId, out var inherited) ? inherited : SessionId);
+        }
+    }
+
+    /// <summary>
+    /// The one funnel for an event of a run that outlives the turn that started it (every <c>spawn_agent</c>): it registers what
+    /// the event says about the tree, then delivers it - once - to the tab of the session that owns that agent. Registration comes
+    /// first: a plugin or workflow call of that agent resolves its scope through the same map, and the tab may act on the event
+    /// immediately (its stop button is the first thing that needs the alias).
+    /// <para>A tab that is not open owns nothing to deliver to: the event is dropped, and the record it was about is what the store
+    /// replays when that tab is opened again. Nothing is buffered here - a background child's events must not cost memory for a view
+    /// that may never exist.</para>
+    /// </summary>
+    private void OnSessionOwnedEvent(AgentEvent value)
+    {
+        TrackSubAgent(value);
+        Action<AgentEvent>? sink;
+        lock (gate)
+        {
+            sinks.TryGetValue(OwnerOf(value.AgentId), out sink);
+        }
+
+        sink?.Invoke(value);
+    }
+
+    /// <summary>
+    /// The session whose tab owns events about <paramref name="agentId"/>: the root session for the root and everything it
+    /// spawned, a user-driven session's own id for it and its children. An agent whose start this runtime never saw (a run that
+    /// began in another process) is the root's, the one session every runtime has a tab for. Called under <see cref="gate"/>.
+    /// </summary>
+    private string OwnerOf(string agentId)
+    {
+        if (string.Equals(agentId, "root", StringComparison.Ordinal))
+        {
+            return SessionId;
+        }
+
+        return agentOwners.TryGetValue(agentId, out var owned) ? owned : SessionId;
+    }
+
+    /// <summary>Registers the event funnel of one session's tab; called from the tab's attach.</summary>
+    internal void SetSessionSink(string sessionId, Action<AgentEvent> sink)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(sink);
+        lock (gate)
+        {
+            if (!disposed)
+            {
+                sinks[sessionId] = sink;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Withdraws it again: the tab closed, became read-only, or moved to another session id (an agent session whose row was
+    /// created mid-turn). Events arriving afterwards are dropped, not delivered to a view that no longer exists.
+    /// </summary>
+    internal void ClearSessionSink(string sessionId)
+    {
+        lock (gate)
+        {
+            sinks.Remove(sessionId);
         }
     }
 
@@ -1499,6 +1600,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     internal void TrackSubAgent(AgentEvent value)
     {
+        if (value is AgentSubAgentStarted { AgentId.Length: > 0, ChildId.Length: > 0 } spawned)
+        {
+            // Every start names the agent that issued it, which is how the whole tree gets an owner without asking the store.
+            NoteAgentOwner(spawned.ChildId, spawned.AgentId);
+        }
+
         var router = services.ToolRouter;
         if (router is null)
         {
@@ -2220,9 +2327,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 TurnLedger = services.TurnLedger,
                 Artifacts = services.Artifacts,
                 SessionMessages = services.SessionMessages,
-                // A background child outlives the turn that started it, so its events go to the session's own sink, not only to that
-                // turn's channel (which is completed as soon as the turn ends).
-                SessionEvents = value => Volatile.Read(ref sessionSink)?.Invoke(value),
+                // A background child outlives the turn that started it, so its events go to the session's own funnel rather than to
+                // this turn's channel (which is completed as soon as the turn ends). The funnel registers the tree and delivers each
+                // event once to the tab that owns it.
+                SessionEvents = OnSessionOwnedEvent,
                 Templates = templates,
                 Agents = DecorateAgents(ResolveAgentDefaults(templates), skills),
                 SpawnModels = services.SpawnModels,

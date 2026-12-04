@@ -42,7 +42,7 @@ public sealed class SpawnAgentTool : ITool
 
     /// <summary>
     /// The session's own event sink, which outlives the turn: a background child's started/finished events have to reach the tab
-    /// that shows it after the starting turn's channel is gone (see <see cref="DetachedEventSink"/>). Null for a host with no shell.
+    /// that shows it after the starting turn's channel is gone (see <see cref="SessionOwnedSink"/>). Null for a host with no shell.
     /// </summary>
     private readonly Action<AgentEvent>? sessionEvents;
 
@@ -205,7 +205,7 @@ public sealed class SpawnAgentTool : ITool
                 task,
                 resumeId,
                 context,
-                sessionEvents is null ? scope.Sink : new DetachedEventSink(scope.Sink, sessionEvents),
+                sessionEvents is null ? scope.Sink : new SessionOwnedSink(scope.Sink, sessionEvents),
                 scope.AgentId,
                 model: model,
                 ct: ct)
