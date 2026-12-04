@@ -4,29 +4,34 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The spec graph never indexes the <c>.thinkrail</c> artifacts folder (forge-workspace "规格图"): agents write their
-/// working files there, and one of them can be an excerpt of a real spec with its frontmatter still attached - a file
-/// that declares an id the graph already knows, which is exactly the duplicate that breaks validation. The same excerpt
-/// outside the folder is still indexed, so this suite cannot pass by scanning nothing. The skip is a default of
-/// <see cref="SpecGraphOptions.SkippedDirectories"/>; every call site in the product uses the defaults.
+/// <see cref="SpecGraphOptions.SkippedDirectories"/> is honoured at any depth, and it is what keeps a working folder full of
+/// documents out of the graph: such a folder can hold an excerpt of a real spec with its frontmatter still attached, which
+/// declares an id the graph already knows and breaks validation with a duplicate. The same excerpt outside the skipped
+/// folder is still indexed, so this suite cannot pass by scanning nothing.
 /// </summary>
-public sealed class SpecGraphArtifactsTests : IDisposable
+public sealed class SpecGraphSkippedDirectoriesTests : IDisposable
 {
-    private readonly string root = TempDirectories.Create("forge-spec-artifacts-");
+    private readonly string root = TempDirectories.Create("forge-spec-skipped-");
 
     public void Dispose() => TempDirectories.Delete(root);
 
+    /// <summary>The graph a caller builds for a workspace whose working folder must stay out of it.</summary>
+    private static SpecGraphOptions Skipping(params string[] directories) => new()
+    {
+        SkippedDirectories = [".git", "bin", "obj", .. directories],
+    };
+
     [Fact]
-    public async Task A_spec_excerpt_under_thinkrail_is_not_indexed_and_cannot_duplicate_an_id()
+    public async Task A_spec_excerpt_under_a_skipped_directory_is_not_indexed_and_cannot_duplicate_an_id()
     {
         var ct = TestContext.Current.CancellationToken;
         Write("src/Foo/SPEC.md", "foo");
-        Write(".thinkrail/context/spec-head.md", "foo");
-        Write("src/Foo/.thinkrail/excerpt.md", "foo");
+        Write("scratch/spec-head.md", "foo");
+        Write("src/Foo/scratch/excerpt.md", "foo");
 
-        var graph = new SpecGraph(root);
+        var graph = new SpecGraph(root, Skipping("scratch"));
 
-        // Both excerpts are skipped wherever the .thinkrail directory sits, so the real spec is the only node.
+        // Both excerpts are skipped wherever the directory sits, so the real spec is the only node.
         var node = Assert.Single(await graph.ListAsync(ct));
         Assert.Equal("foo", node.Id);
         Assert.Equal("src/Foo/SPEC.md", node.Path);
@@ -35,13 +40,13 @@ public sealed class SpecGraphArtifactsTests : IDisposable
     }
 
     [Fact]
-    public async Task The_same_excerpt_outside_thinkrail_is_still_a_duplicate_id()
+    public async Task The_same_excerpt_outside_the_skipped_directory_is_still_a_duplicate_id()
     {
         var ct = TestContext.Current.CancellationToken;
         Write("src/Foo/SPEC.md", "foo");
         Write("docs/spec-head.md", "foo");
 
-        var graph = new SpecGraph(root);
+        var graph = new SpecGraph(root, Skipping("scratch"));
         Assert.Equal(2, (await graph.ListAsync(ct)).Count);
 
         Assert.Equal(
