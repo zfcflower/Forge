@@ -24,17 +24,24 @@ internal sealed class ChannelEventSink(ChannelWriter<AgentEvent> writer) : IAgen
 }
 
 /// <summary>
-/// The sink of a run that outlives the turn which started it (every <c>spawn_agent</c> does): its events go to the run that
-/// started it <b>and</b> to the session's own long-lived sink, because the starting run's channel is completed when its turn ends and
-/// everything after that would be dropped - a background child would then never be reported as started or finished to the tab that
-/// shows it.
+/// The sink of a run that outlives the turn which started it (every <c>spawn_agent</c> does). Such a run's events belong to
+/// the <b>session</b>, not to the turn: the starting turn's channel is completed when that turn ends, and a child usually
+/// outlives it. So exactly one destination is picked, never both - the session's own sink when the host has one, the run's
+/// sink only as the fallback for a host with no shell (a script, a test), which otherwise would see nothing.
+/// <para>Delivery must stay exactly once: a terminal event processed twice loses the run's baseline on the second pass, and a
+/// text delta has no run identity to de-duplicate by, so a consumer cannot defend itself.</para>
 /// </summary>
-internal sealed class DetachedEventSink(IAgentEventSink run, Action<AgentEvent>? session) : IAgentEventSink
+internal sealed class SessionOwnedSink(IAgentEventSink run, Action<AgentEvent>? session) : IAgentEventSink
 {
     public void Emit(AgentEvent value)
     {
+        if (session is { } owned)
+        {
+            owned(value);
+            return;
+        }
+
         run.Emit(value);
-        session?.Invoke(value);
     }
 }
 

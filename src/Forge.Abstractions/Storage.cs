@@ -348,7 +348,7 @@ public sealed record SubAgentState(string SessionId, string AgentId, string Kind
 }
 
 /// <summary>One restorable child: its state, where it ran, and how deep under the root it sits (a direct child is 1).</summary>
-public sealed record RestorableSubAgent(SubAgentState State, string WorkingDirectory, int Depth);
+public sealed record RestorableSubAgent(SubAgentState State, string WorkingDirectory, int Depth, string OwningSession);
 
 /// <summary>
 /// Where spawned sub-agents outlive the process that ran them. A store that does not implement it cannot restore them, which

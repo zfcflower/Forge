@@ -29,16 +29,18 @@ public sealed partial class SqliteSessionStore
         await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         // The whole tree below the root: a child of a child is as continuable as a direct child, and the walk gives its depth
-        // (the one a resumed instance needs for its own spawning) and the directory it ran in.
+        // (the one a resumed instance needs for its own spawning), the directory it ran in, and the session whose tree it
+        // belongs to - a user-driven session owns itself and everything below it, everything else stays with the root.
         command.CommandText = """
-            WITH RECURSIVE tree(id, depth) AS (
-                SELECT $root, 0
+            WITH RECURSIVE tree(id, depth, owning) AS (
+                SELECT $root, 0, $root
                 UNION
-                SELECT sessions.id, tree.depth + 1
+                SELECT sessions.id, tree.depth + 1,
+                       CASE WHEN sessions.child_driver = 'user' THEN sessions.id ELSE tree.owning END
                 FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
                 WHERE tree.depth < 1024)
             SELECT state.session_id, state.agent_id, state.kind, state.model, state.provider, state.thinking,
-                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth
+                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth, tree.owning
             FROM sub_agent_state state
             JOIN tree ON tree.id = state.session_id
             JOIN sessions ON sessions.id = state.session_id
@@ -76,7 +78,8 @@ public sealed partial class SqliteSessionStore
             states.Add(new RestorableSubAgent(
                 state,
                 StorageDb.ReadText(reader, 9, "workspace_path", _databasePath, row),
-                (int)reader.GetInt64(10)));
+                (int)reader.GetInt64(10),
+                StorageDb.ReadText(reader, 11, "owning_session", _databasePath, row)));
         }
 
         return states;
