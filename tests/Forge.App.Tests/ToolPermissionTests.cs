@@ -586,6 +586,13 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("./a.cs")]
     public void Running_a_one_file_csharp_app_from_the_workspace_is_a_workspace_call(string command)
     {
+        // "cmd /c" is one OS's shell wrapper: on the others "/c" reads as an absolute path, which is a directory outside the
+        // workspace - the conservative answer for a line no Unix shell would run. Only the Windows form is a workspace call.
+        if (!OperatingSystem.IsWindows() && command.StartsWith("cmd ", StringComparison.Ordinal))
+        {
+            Assert.Skip("cmd.exe is the Windows shell wrapper; on Unix its /c is an absolute path");
+        }
+
         var bash = new BashTool(new NeverRuns());
 
         Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));

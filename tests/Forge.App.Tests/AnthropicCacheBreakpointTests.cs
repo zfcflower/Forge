@@ -11,7 +11,7 @@ namespace Forge.App.Tests;
 /// one is the point of this file - it is the only breakpoint whose bytes never move between turns, so without it a new turn
 /// has nothing stable to read back.
 /// </summary>
-[Collection("provider-degradations")]
+[Collection(ProviderDegradationsCollection.Name)]
 public sealed class AnthropicCacheBreakpointTests : IDisposable
 {
     private const string BaseUrl = "https://gateway.example/v1";

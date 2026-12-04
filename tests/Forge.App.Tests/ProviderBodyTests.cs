@@ -11,7 +11,7 @@ namespace Forge.App.Tests;
 /// repeated chunk, or a value larger than a chunk split wrong, is a request the server rejects or - worse - reads as a
 /// different history. Small bodies fit one chunk, so only a body of several chunks guards the seams.
 /// </summary>
-[Collection("provider-degradations")]
+[Collection(ProviderDegradationsCollection.Name)]
 public sealed class ProviderBodyTests : IDisposable
 {
     private readonly string id = "p-" + Guid.NewGuid().ToString("n");
