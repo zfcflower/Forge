@@ -306,7 +306,7 @@ internal static class RunCodeDescription
         ("""await Tools.Call("tool_name", new { arg = 1 })""", "tool result text; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("tool_name", new { arg = 1 })""", "result deserialized from JSON into T"),
         ("""await Tools.CallJson("tool_name", "{\"arg\":1}")""", "same as Call, for hand-written JSON"),
-        ("""await Edit(path, oldText, newText)""", "built-in tools as one-line calls, the tool's own text back: Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?), Edit(path, oldText, newText, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?), Sh(command, timeoutSeconds?), WebFetch(url), WebSearch(query); each throws unless Tools.List() names its tool"),
+        ("""await Edit(path, oldText, newText)""", "built-in tools as one-line calls, the tool's own text back: Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?), Edit(path, oldText, newText, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?, depth?, limit?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?), Sh(command, timeoutSeconds?, workdir?), WebFetch(url, maxChars?), WebSearch(query, count?); each throws unless Tools.List() names its tool"),
         ("Tools.List()", "names of the tools this script may call"),
         ("""Tools.Describe("tool_name")""", "one tool's side effect, description and argument schema"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -347,12 +347,19 @@ internal static class RunCodeDescription
             .Append("for paths only.\n");
         text.Append("  - Edit: oldText must match exactly once (whitespace and line ends included) unless replaceAll.\n");
         text.Append("  - Write: overwriting an existing file needs a read of it first, here or earlier; prefer Edit.\n");
+        text.Append("  - ls/find/grep: ls lists one directory, find matches paths by name or glob, grep matches file ")
+            .Append("contents. Not knowing the exact path is find's job, not grep's; find stops at its entry and depth ")
+            .Append("caps, ls at its depth cap, so narrow the search with pattern or path, or pass find's limit/depth ")
+            .Append("when the walk must go further.\n");
+        text.Append("  - Copy/Move/Delete are the tools that copy, move and delete paths when your Tools.List() names ")
+            .Append("them; do not run cp, mv or rm in Sh instead.\n");
         text.Append("  - Sh: prefer Read/Grep/Find/Ls/Edit/Write/WebFetch for what they do (bounded output, calls the harness records); ")
             .Append("the shell equivalents still run. Reading commands joined only by | (no redirection, glob or ~) ask nothing; ")
             .Append("other commands ask only for a path outside the workspace (the network never asks); non-trivial ")
             .Append("commands run one at a time per workspace.\n");
-        text.Append("  - Read and Grep take their tool's arguments in the schema's order, camelCase (max_chars -> maxChars); ")
-            .Append("Read's paths only through Tools.Call(\"read\", ...).\n");
+        text.Append("  - Each one-line call follows its tool's schema: same order, camelCase names (the schema's ")
+            .Append("max_chars is maxChars). Array arguments are the exception - read's paths and the several ")
+            .Append("sources of Copy/Move/Delete go through Tools.Call.\n");
         text.Append("  - Tools.Describe takes the tool's name (grep), not the call's (Grep), and returns a string (no await).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
