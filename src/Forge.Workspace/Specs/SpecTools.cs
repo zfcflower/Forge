@@ -18,6 +18,16 @@ public sealed class SpecTools
     {
     }
 
+    /// <summary>
+    /// The tools over graphs that walk with <paramref name="ignoredDirectories"/> on top of each workspace's own
+    /// <c>.gitignore</c> - the same preference the file and search tools take, so neither surface disagrees about what is
+    /// part of the project.
+    /// </summary>
+    public SpecTools(IReadOnlyList<string> ignoredDirectories)
+        : this(CreateCachingFactory(ignoredDirectories))
+    {
+    }
+
     public SpecTools(SpecGraph graph)
         : this(FixedFactory(graph))
     {
@@ -52,12 +62,23 @@ public sealed class SpecTools
         return _ => graph;
     }
 
-    private static Func<string, SpecGraph> CreateCachingFactory()
+    /// <summary>
+    /// One graph per working directory, each walking with the product's one ignore rule (the workspace's <c>.gitignore</c>
+    /// plus <see cref="Forge.IO.Tools.ToolOptions.DefaultIgnoredDirectories"/>) unless the caller supplied its own graph.
+    /// </summary>
+    private static Func<string, SpecGraph> CreateCachingFactory(IReadOnlyList<string>? ignoredDirectories = null)
     {
         var graphs = new ConcurrentDictionary<string, SpecGraph>(PathComparer);
         return workingDirectory => graphs.GetOrAdd(
             WorkspacePaths.Normalize(string.IsNullOrWhiteSpace(workingDirectory) ? Directory.GetCurrentDirectory() : workingDirectory),
-            static directory => new SpecGraph(directory));
+            directory => new SpecGraph(
+                directory,
+                new SpecGraphOptions
+                {
+                    PathFilter = new Forge.IO.SearchFilter(
+                        directory,
+                        ignoredDirectories ?? Forge.IO.Tools.ToolOptions.DefaultIgnoredDirectories),
+                }));
     }
 
     private abstract class SpecToolBase(Func<string, SpecGraph> resolve, string name, string description, string schema, ToolSideEffect sideEffect) : ITool

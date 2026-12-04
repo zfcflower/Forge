@@ -39,9 +39,14 @@ public sealed record ToolOptions
     /// otherwise can add it. Applied to every directory below the search start and never to the start itself, so naming
     /// <c>obj</c> still searches it.
     /// </summary>
+    /// <summary>
+    /// The directory names a walk never descends into, on top of the workspace's own <c>.gitignore</c> (see
+    /// <see cref="SearchFilter"/>). Build output, editor state, and the product's own folders: <c>.forge</c> holds the
+    /// agent's deliverables and <c>.forge-worktrees</c> the worktrees when they are not siblings of the repository.
+    /// </summary>
     public const string DefaultIgnoredDirectoryText =
         "bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, "
-        + ".tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea";
+        + ".tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea, .forge, .forge-worktrees";
 
     public const int DefaultFindMaxResults = 1000;
     public const int MaxFindMaxResults = 10000;

@@ -1,3 +1,5 @@
+using Forge.IO;
+using Forge.IO.Tools;
 using Forge.Workspace;
 
 namespace Forge.App.Composition;
@@ -32,14 +34,20 @@ internal sealed class WorkspaceServices : IDisposable
 
     public ReviewStore Reviews { get; }
 
-    public static WorkspaceServices Create(AppPaths paths)
+    /// <param name="toolOptions">
+    /// The user's file-tool preferences: the spec graph walks with the same “ignored directories” list the file and
+    /// search tools use (plus the workspace's own <c>.gitignore</c>), so “what is not part of the project” has one answer.
+    /// </param>
+    public static WorkspaceServices Create(AppPaths paths, ToolOptions toolOptions)
     {
+        ArgumentNullException.ThrowIfNull(toolOptions);
         var git = new GitCli();
+        var root = paths.WorkspaceDirectory;
         return new WorkspaceServices(
-            paths.WorkspaceDirectory,
+            root,
             git,
             new WorktreeManager(git),
-            new SpecGraph(paths.WorkspaceDirectory),
+            new SpecGraph(root, new SpecGraphOptions { PathFilter = new SearchFilter(root, toolOptions.IgnoredDirectories) }),
             new ReviewStore(Path.Combine(paths.UserDataDirectory, "reviews")));
     }
 

@@ -1,3 +1,5 @@
+using Forge.IO;
+using Forge.IO.Tools;
 using Forge.Workspace;
 
 namespace Forge.App.Services;
@@ -11,11 +13,6 @@ internal sealed record FileEntry(string Name, string RelativePath, bool IsDirect
 /// </summary>
 internal sealed class FileIndex
 {
-    private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".git", ".vs", "bin", "obj", "node_modules", ".idea", ".forge",
-    };
-
     private const int MaxWalkedFiles = 20000;
 
     private readonly Dictionary<string, List<FileEntry>> byDirectory = new(StringComparer.OrdinalIgnoreCase);
@@ -32,7 +29,15 @@ internal sealed class FileIndex
     /// <summary>Every indexed file as a '/'-separated path relative to the root, in index order.</summary>
     public IReadOnlyList<string> Files => files;
 
-    public static async Task<FileIndex> BuildAsync(string root, GitCli git, CancellationToken ct)
+    /// <param name="ignoredDirectories">
+    /// The user's file-tool preference for directory names a walk never enters; the same list every other walk takes, on
+    /// top of <c>.gitignore</c>. <see langword="null"/> uses the product default.
+    /// </param>
+    public static async Task<FileIndex> BuildAsync(
+        string root,
+        GitCli git,
+        CancellationToken ct,
+        IReadOnlyList<string>? ignoredDirectories = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         if (!Directory.Exists(root))
@@ -65,7 +70,7 @@ internal sealed class FileIndex
 
         if (!listed)
         {
-            Walk(root, paths, ct);
+            Walk(root, paths, new SearchFilter(root, ignoredDirectories ?? ToolOptions.DefaultIgnoredDirectories), ct);
         }
 
         return FromPaths(paths);
@@ -140,7 +145,7 @@ internal sealed class FileIndex
         }
     }
 
-    private static void Walk(string root, List<string> paths, CancellationToken ct)
+    private static void Walk(string root, List<string> paths, IPathFilter filter, CancellationToken ct)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -153,8 +158,7 @@ internal sealed class FileIndex
             {
                 foreach (var subdirectory in Directory.EnumerateDirectories(directory))
                 {
-                    var name = Path.GetFileName(subdirectory);
-                    if (SkippedDirectories.Contains(name))
+                    if (filter.IsIgnored(Path.GetRelativePath(root, subdirectory).Replace(Path.DirectorySeparatorChar, '/'), isDirectory: true))
                     {
                         continue;
                     }

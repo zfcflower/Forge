@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Forge.IO;
+using Forge.IO.Tools;
 
 namespace Forge.Workspace;
 
@@ -289,8 +290,13 @@ public sealed class SpecGraph
         return new SpecRefreshResult(scanned, next.Count, added, updated, removed);
     }
 
+    /// <summary>The '/'-separated path relative to the workspace root, which is what an <see cref="IPathFilter"/> reads.</summary>
+    private string Relative(DirectoryInfo directory, FileSystemInfo entry) =>
+        Path.GetRelativePath(WorkspaceRoot, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+
     private IEnumerable<FileInfo> EnumerateSpecFiles(CancellationToken ct)
     {
+        var filter = options.PathFilter ?? new SearchFilter(WorkspaceRoot, ToolOptions.DefaultIgnoredDirectories);
         var pending = new Stack<DirectoryInfo>();
         pending.Push(new DirectoryInfo(WorkspaceRoot));
         while (pending.Count > 0)
@@ -312,7 +318,7 @@ public sealed class SpecGraph
                 if (child is DirectoryInfo subdirectory)
                 {
                     if ((subdirectory.Attributes & FileAttributes.ReparsePoint) != 0
-                        || options.SkippedDirectories.Contains(subdirectory.Name, StringComparer.OrdinalIgnoreCase))
+                        || filter.IsIgnored(Relative(directory, subdirectory), isDirectory: true))
                     {
                         continue;
                     }
@@ -322,7 +328,8 @@ public sealed class SpecGraph
                 }
 
                 if (child is not FileInfo file
-                    || !string.Equals(file.Extension, options.Extension, StringComparison.OrdinalIgnoreCase))
+                    || !string.Equals(file.Extension, options.Extension, StringComparison.OrdinalIgnoreCase)
+                    || filter.IsIgnored(Relative(directory, file), isDirectory: false))
                 {
                     continue;
                 }

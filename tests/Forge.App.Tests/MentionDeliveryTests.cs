@@ -28,12 +28,15 @@ public sealed class MentionDeliveryTests
     public void The_note_carries_the_words_without_the_token_and_names_the_target()
     {
         const string text = "@Agent session look at the build log and report back";
-        var delivery = MentionDelivery.Begin([Mention()], text, Row(text));
+        var delivery = MentionDelivery.Begin([Mention()], Row(text));
 
         Assert.NotNull(delivery);
+        // The user's words are the message the model already has above the note, so the note does not copy them: it names the
+        // target and says the task is the sender's to write.
         Assert.Contains($"\"{Target}\"", delivery.Note);
-        Assert.Contains("look at the build log and report back", delivery.Note);
+        Assert.DoesNotContain("look at the build log", delivery.Note);
         Assert.DoesNotContain(Token, delivery.Note);
+        Assert.Contains("write the task yourself", delivery.Note);
         Assert.Equal([Target], delivery.Undelivered());
     }
 
@@ -42,8 +45,8 @@ public sealed class MentionDeliveryTests
     {
         const string text = "look at the build log";
 
-        Assert.Null(MentionDelivery.Begin([], text, Row(text)));
-        Assert.Null(MentionDelivery.Begin(null, text, Row(text)));
+        Assert.Null(MentionDelivery.Begin([], Row(text)));
+        Assert.Null(MentionDelivery.Begin(null, Row(text)));
     }
 
     [Fact]
@@ -51,7 +54,7 @@ public sealed class MentionDeliveryTests
     {
         const string text = "@Agent session look at the build log";
         var row = Row(text);
-        var delivery = MentionDelivery.Begin([Mention()], text, row)!;
+        var delivery = MentionDelivery.Begin([Mention()], row)!;
 
         delivery.Delivered(
             new ToolCall("call-1", "message_session", """{"target":"Agent session","message":"look at the build log"}"""),
@@ -67,7 +70,7 @@ public sealed class MentionDeliveryTests
     {
         const string text = "@Agent session look at the build log";
         var row = Row(text);
-        var delivery = MentionDelivery.Begin([Mention()], text, row)!;
+        var delivery = MentionDelivery.Begin([Mention()], row)!;
 
         delivery.Delivered(
             new ToolCall("call-1", "message_session", """{"target":"Agent session","message":"look at the build log"}"""),
@@ -84,7 +87,6 @@ public sealed class MentionDeliveryTests
         var row = Row(text);
         var delivery = MentionDelivery.Begin(
             [Mention(), Mention("root-1", "Review agent", "@Root session")],
-            text,
             row)!;
 
         delivery.Delivered(
@@ -122,7 +124,7 @@ public sealed class MentionDeliveryTests
     {
         const string text = "@Agent session look at the build log";
         var row = Row(text);
-        var delivery = MentionDelivery.Begin([Mention()], text, row)!;
+        var delivery = MentionDelivery.Begin([Mention()], row)!;
         var content = new ContentControl { Content = row };
         var window = new Window { Width = 640, Height = 320, Content = content };
         window.Show();

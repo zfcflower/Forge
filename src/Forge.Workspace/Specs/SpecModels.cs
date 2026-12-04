@@ -1,3 +1,4 @@
+using Forge.IO;
 namespace Forge.Workspace;
 
 public enum SpecEdgeKind { Parent, DependsOn, References, Implements, Covers }
@@ -74,9 +75,12 @@ public sealed record SpecRefreshResult(int FilesScanned, int SpecsIndexed, int A
 
 public sealed record SpecGraphOptions
 {
-    /// <summary>Directory names the scan never enters, at any depth.</summary>
-    public IReadOnlyList<string> SkippedDirectories { get; init; } =
-        [".git", "bin", "obj", "node_modules", ".forge", ".forge-worktrees", ".vs", ".idea", "dist", "target"];
+    /// <summary>
+    /// What the scan skips, or <see langword="null"/> for the product's one rule: the workspace's own <c>.gitignore</c> plus
+    /// <see cref="Forge.IO.Tools.ToolOptions.IgnoredDirectories"/>, i.e. the same <see cref="Forge.IO.SearchFilter"/> the file
+    /// and search tools walk with. A caller that needs something else passes its own filter; nothing keeps a second list.
+    /// </summary>
+    public IPathFilter? PathFilter { get; init; }
 
     public string Extension { get; init; } = ".md";
 
