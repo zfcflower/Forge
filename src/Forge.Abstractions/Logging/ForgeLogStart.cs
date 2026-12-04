@@ -198,10 +198,11 @@ public static class ForgeLogStart
             $"level={level} runtime={Environment.Version} os={RuntimeInformation.OSDescription}"));
 
     /// <summary>
-    /// The build's own version string. The informational version is the one the release pipeline stamps (a tag version,
-    /// or <c>0.0.0-ci.&lt;run&gt;</c> on the rolling channel), and it is what a log has to name for a report to be traced back
-    /// to a build: the assembly version is the same <c>0.0.0</c> for every CI build. The attribute is assembly-level, so it
-    /// survives trimming without keeping anything alive.
+    /// The build's own version string. The informational version is the one the build declares (`Directory.Build.props`'s
+    /// <c>&lt;Version&gt;</c>, overridden by the release pipeline with the tag's version, or with <c>0.0.0-ci.&lt;run&gt;</c> on a
+    /// development build), and it is what a log has to name for a report to be traced back to a build: the assembly version
+    /// repeats the same triplet for every build and identifies none. The attribute is assembly-level, so it survives
+    /// trimming without keeping anything alive.
     /// </summary>
     private static string Version()
     {

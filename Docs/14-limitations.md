@@ -39,8 +39,8 @@
 | 子 Agent 跨工作区派发、同父多子 Agent 抢 `obj/`/`bin/` | 另立任务 |
 | Worker 资源限制（CPU/内存/活动进程） | 受威胁模型决策门控，未实现；Windows 可设 Job Object 上限，其他平台不承诺 |
 | 预启动执行器池 | 未采用；只允许“取”不允许“还”，须由分段实测决定 |
-| 自动更新的发布管线 | 只有 `scripts/make-update-manifest.ps1`，没有 tag 触发的打包/哈希/上传 workflow |
-| 安装打包、签名、三平台发布产物 | 未做（只验证了 AOT 产物本身） |
+| 安装器、签名与公证 | 未做：发布产物是三平台归档（`pack-release.ps1`），没有 Inno/DMG/`install.sh`，也没有签名与公证 |
+| 发布管线的首次真实运行 | 尚无 tag 运行记录：`release.yml` 从未跑过，所以没有 `Forge-<版本>-<rid>` 归档，滚动 `manifest` tag 上也没有 `updates.json` |
 
 ## 14.3 已实现但有明确缺口的行为
 
