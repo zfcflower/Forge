@@ -121,7 +121,7 @@ depends-on: [forge-goal]
 
 agent-framework、MCP、编辑器/Git 及其他成熟三方包,均只取有用源码并改命名空间内化;署名按许可证要求保留,不要求则不保留(见 `forge-goal`)。
 
-**NuGet 引用规则:** 仅针对 Forge 主程序的开发。官方 .NET 库(`Microsoft.*`、`System.*`,即 dotnet 组织发布的包)一律在白名单内,无需逐个批准;三方(非 dotnet 官方)库以**包**为单位批准,下表列的是已批准的包与它们的使用约束,新增任何三方包仍须先经用户同意。**批准的是包、不是版本:下表的「当前版本」只是写作时的基线,可以浮动、直接取最新可用版(如 `11.*`、`5.*`),不逐个钉死**。浮动不免验收、也跨不过既有边界:仍须服从 Native AOT(本地 `publish` 0 警告 + CI 三平台 AOT 冒烟)与依赖方向约束;主版本被 SPEC 钉住的(如 `forge-ipc` 的 MessagePack-CSharp v4 线格式,故该行记作 `4.0.0-rc.1`)只允许在同一主版本内浮动,跨主版本属改 SPEC;某个包确实不能跟着走的(如生成器里的 Roslyn 受 SDK 自带编译器上限约束),就在该行写明理由钉住。
+**NuGet 引用规则:** 仅针对 Forge 主程序的开发。官方 .NET 库(`Microsoft.*`、`System.*`,即 dotnet 组织发布的包)一律在白名单内,无需逐个批准;三方(非 dotnet 官方)库以**包**为单位批准,下表列的是已批准的包与它们的使用约束,新增任何三方包仍须先经用户同意。**批准的是包、不是版本:下表的「当前版本」只是写作时的基线,可以浮动、直接取最新可用版(如 `11.*`、`5.*`),不逐个钉死**。浮动不免验收、也跨不过既有边界:仍须服从 Native AOT(本地 `publish` 0 警告 + CI 三平台 AOT 冒烟)与依赖方向约束;主版本被 SPEC 钉住的(如 `forge-ipc` 的 MessagePack-CSharp v4 线格式,故该行记作 `4.0.0`)只允许在同一主版本内浮动,跨主版本属改 SPEC;某个包确实不能跟着走的(如生成器里的 Roslyn 受 SDK 自带编译器上限约束),就在该行写明理由钉住。
 
 | 库 | 当前版本 | 用在 | 约束 |
 |---|---|---|---|
@@ -133,7 +133,7 @@ agent-framework、MCP、编辑器/Git 及其他成熟三方包,均只取有用�
 | Microsoft.Extensions.Logging | 11.* | `Forge.Abstractions`(唯一引用点)、`Forge.App` | 日志抽象;写入器与门面都在 `Abstractions`,其它库不直接引 MEL |
 | ZLogger | 2.6.2 | `Forge.Abstractions`(唯一引用点)、`Forge.App` | 诊断日志输出端:写入器在 `Forge.Abstractions`,App 沿用它,见 `architecture.md`「诊断与吞异常」 |
 | ZLinq | 1.6.1 | `Forge.App` | 只用在实测有分配的热路径,不启用 DropInGenerator |
-| MessagePack | 4.0.0-rc.1 | `Forge.Ipc`、`Forge.Ipc.Protocol`、`Forge.Plugin.Sdk`、`Forge.ScriptRuntime` | IPC 线格式,只用源生成格式化器,见 `forge-ipc` |
+| MessagePack | 4.0.0 | `Forge.Ipc`、`Forge.Ipc.Protocol`、`Forge.Plugin.Sdk`、`Forge.ScriptRuntime` | IPC 线格式,只用源生成格式化器,见 `forge-ipc` |
 | Mermaider | 0.19.0(发布;用户当日选择直接取最新,不再等“发布满两周”) | `Forge.App` 渲染层 | 有条件批准、 已落地:仅用于把聊天/diff 里的 ```mermaid 块本地解析、布局并输出 SVG(ASCII 退路未启用);不引 JS、不联网;图类型白名单可配 |
 | Svg.Skia | 5.2.5 | `Forge.App` 渲染层 | 有条件批准、 已落地;**AOT 验证口径(用户接受)**:Windows 本地 `publish` AOT 0 警告 + CI 的三平台 AOT `publish` 冒烟为门(只断言各平台产物存在,不启动产物),CI 测试矩阵(三 OS、JIT)里的真实渲染用例为运行时验证,AOT 产物里的实际渲染不单独起测试宿主。**它把 SkiaSharp 抬到 4.148.0、HarfBuzzSharp 抬到 14.2.0**:Avalonia.Skia 12.2.x 的程序集引用仍是 SkiaSharp 3.119.0.0,运行时按更高版本统一绑定。实测:AOT `publish` 0 警告、570 例全绿、`transcript.guard.panel-fields` 起真实窗口渲染通过(win-x64);**Linux/WebAssembly 的原生资产仍解析到旧版**(`SkiaSharp.NativeAssets.Linux` 3.119.4、`SkiaSharp.NativeAssets.WebAssembly` 3.119.4、`HarfBuzzSharp.NativeAssets.WebAssembly` 8.3.1.3,与 4.148.0/14.2.0 的托管程序集不同版),Linux 桌面渲染**未验证**。`Forge.App.csproj` 不显式引用 SkiaSharp(由 Avalonia.Skia 传递)。**传递依赖(用户追认批准范围:批准根包即批准其传递闭包,不单独引用、版本由还原锁定)**:Mermaider → Sugiyama 0.18.0、Microsoft.Extensions.ObjectPool 11.0.0(官方 .NET 库,白名单内);Svg.Skia → ExCSS 4.3.1、ShimSkiaSharp / Svg.Model / Svg.Custom / Svg.Animation / Svg.SceneGraph 5.2.3、SkiaSharp 4.148.0 与 HarfBuzzSharp 14.2.0(Win32/macOS/Linux 原生资产同版)。仅用于 Mermaider 输出的 SVG 解析成 `SKPicture`(矢量回放,不栅格化) |
 | Avalonia.Headless | 12.2.1 | `tests/Forge.App.Tests` | 仅测试用户批准恢复测试项目,现仅有 `tests/Forge.App.Tests`;仓内 `artifacts/app-tests-run.log` 为一次失败运行,当前全量结果以新测试输出为准,入仓门槛见 `AGENTS.md` §4 |
