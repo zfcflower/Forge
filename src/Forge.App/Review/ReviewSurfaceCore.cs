@@ -23,6 +23,9 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     private static readonly ConditionalWeakTable<ReviewStore, SemaphoreSlim> GateByStore = new();
 
     protected readonly List<ReviewDraft> drafts = [];
+
+    /// <summary>What the surface shows read-only: every comment of its scope that is no longer a draft.</summary>
+    protected readonly List<StoredReview> stored = [];
     protected LocText message;
     protected int generation;
     protected bool disposed;
@@ -34,6 +37,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     public event EventHandler? DocumentReset;
 
     public IReadOnlyList<ReviewDraft> Drafts => drafts;
+    public IReadOnlyList<StoredReview> Stored => stored;
     public bool IsBusy => busy || loading;
 
     public abstract TextDocument? Document { get; }
@@ -176,17 +180,20 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     {
     }
 
-    /// <summary>Reads the stored drafts into <see cref="drafts"/>; <paramref name="doc"/> is the document the reload started with.</summary>
+    /// <summary>
+    /// Reads the stored comments of this surface's scope into <see cref="drafts"/> and <see cref="stored"/>;
+    /// <paramref name="doc"/> is the document the reload started with.
+    /// </summary>
     protected abstract Task LoadAsync(int current, TextDocument? doc);
 
     /// <summary>
-    /// Reloads the drafts only when the stored ones are not the ones on screen. <see cref="ReviewStore.Changed"/> also
-    /// announces writes that leave this surface's drafts exactly as they were - a review mark toggled in the diff, a comment of
-    /// another file, the agent answering a comment of another one - and a reload releases every draft and raises
+    /// Reloads the comments only when the stored ones are not the ones on screen. <see cref="ReviewStore.Changed"/> also
+    /// announces writes that leave this surface's comments exactly as they were - a review mark toggled in the diff, a comment
+    /// of another file, the agent answering a comment of another one - and a reload releases every draft and raises
     /// <see cref="DocumentReset"/>, which closes the composer the user is typing in. A change that changes nothing here is
     /// therefore ignored; the read it costs is the read the reload would have done anyway.
     /// </summary>
-    /// <param name="read">Reads the drafts of this surface's own scope, in the store's order.</param>
+    /// <param name="read">Reads every comment of this surface's own scope, drafts and stored ones, in the store's order.</param>
     /// <param name="ct">Cancels the read.</param>
     protected async Task ReloadIfDraftsChangedAsync(Func<CancellationToken, Task<IReadOnlyList<ReviewComment>>> read, CancellationToken ct)
     {
@@ -196,18 +203,18 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
             return;
         }
 
-        IReadOnlyList<ReviewComment> stored;
+        IReadOnlyList<ReviewComment> comments;
         try
         {
-            stored = await Task.Run(() => read(ct), ct).ConfigureAwait(true);
+            comments = await Task.Run(() => read(ct), ct).ConfigureAwait(true);
         }
         catch (Exception exception) when (IsStoreFailure(exception))
         {
-            AppLogs.Review.ZLogWarning($"reading the drafts of a changed scope failed: {exception.Message}");
+            AppLogs.Review.ZLogWarning($"reading the comments of a changed scope failed: {exception.Message}");
             return;
         }
 
-        if (disposed || DraftsMatch(stored))
+        if (disposed || DraftsMatch(comments))
         {
             return;
         }
@@ -216,33 +223,48 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     }
 
     /// <summary>
-    /// True when <paramref name="stored"/> holds exactly the drafts on screen: the same ids, each with the same body, nothing
-    /// more and nothing less. Line numbers are left out on purpose - a draft's displayed lines are resolved from its stored
-    /// anchor (the diff's are new-file lines, the editor's are document lines), so comparing them would count a moved draft as a
-    /// change on every call; a change that only moved a draft therefore waits for the next reload.
+    /// True when <paramref name="comments"/> holds exactly what is on screen: the same drafts - each with the same body - and
+    /// the same stored comments, nothing more and nothing less.
+    /// <para>Line numbers are left out on purpose - a comment's displayed lines are resolved from its stored anchor (the
+    /// diff's are new-file lines, the editor's are document lines), so comparing them would count a moved comment as a change
+    /// on every call; a change that only moved one therefore waits for the next reload.</para>
+    /// <para>The stored comments are compared by id, not by content: this read now returns every comment of the scope, so
+    /// leaving them out would make the count never match and reload on every event - and a reload releases the drafts and
+    /// raises <see cref="DocumentReset"/>, which closes the composer somebody is typing in. What that costs is the other
+    /// direction: a resolve or a new answer to a stored comment of this file shows on its marker with the next reload instead
+    /// of this one. Editing a draft's body still reloads, because a draft is what this surface owns.</para>
     /// </summary>
-    private bool DraftsMatch(IReadOnlyList<ReviewComment> stored)
+    private bool DraftsMatch(IReadOnlyList<ReviewComment> comments)
     {
-        if (stored.Count != drafts.Count)
+        var listed = new Dictionary<long, ReviewComment>(comments.Count);
+        foreach (var comment in comments)
         {
-            return false;
+            listed[comment.Id] = comment;
         }
 
-        var known = new Dictionary<long, string>(drafts.Count);
+        var matched = 0;
         foreach (var draft in drafts)
         {
-            known[draft.Id] = draft.Body;
-        }
-
-        foreach (var comment in stored)
-        {
-            if (!known.TryGetValue(comment.Id, out var body) || !string.Equals(body, comment.Body, StringComparison.Ordinal))
+            if (!listed.TryGetValue(draft.Id, out var comment) || comment.Status != ReviewCommentStatus.Draft
+                || !string.Equals(draft.Body, comment.Body, StringComparison.Ordinal))
             {
                 return false;
             }
+
+            matched++;
         }
 
-        return true;
+        foreach (var item in stored)
+        {
+            if (!listed.TryGetValue(item.Comment.Id, out var comment) || comment.Status == ReviewCommentStatus.Draft)
+            {
+                return false;
+            }
+
+            matched++;
+        }
+
+        return matched == listed.Count;
     }
 
     /// <summary>Marks this surface's ids sent through <see cref="ReviewMarking" /> and shows what it reported.</summary>
@@ -371,6 +393,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         }
 
         drafts.Clear();
+        stored.Clear();
     }
 
     protected bool FailChanged()

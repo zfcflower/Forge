@@ -54,10 +54,39 @@ public enum ReviewCommentState
 }
 
 /// <summary>
-/// A review comment on one file of a workspace: a line or block range on the new side of the diff, tied to the base commit
-/// it was written against and, when known, a <see cref="DiffAnchor"/> that survives later diffs. The user writes some
-/// (<see cref="Author"/> is <see cref="ReviewAuthor.User"/>), a reviewer records its findings as the very same shape
-/// (<see cref="ReviewAuthor.Reviewer"/>), so the panel, the tools and the gate only ever read one kind of object.
+/// What a comment hangs on. The numeric values are the stored values of <c>review_comments.kind</c> and are fixed like
+/// <see cref="ReviewSeverity"/>'s. A <see cref="Review"/> comment is about the review as a whole and not about a line: it
+/// has no anchor, so it is stored with an empty <c>file_path</c> and lines 0, and the panel shows it without a position.
+/// </summary>
+public enum ReviewCommentKind
+{
+    /// <summary>A line or block range of one file, anchored by a <see cref="DiffAnchor"/> when one was known.</summary>
+    Line = 0,
+
+    /// <summary>The review itself, on no file and no line; it takes part in the gate exactly like a line comment.</summary>
+    Review = 1,
+}
+
+/// <summary>
+/// The side of the diff a comment is about. The numeric values are the stored values of <c>review_comments.side</c> and are
+/// fixed like <see cref="ReviewSeverity"/>'s. A <see cref="Base"/> comment is about the code as it was before the change and
+/// is meaningless without the commit it was written against, so <c>base_commit</c> is required for it.
+/// </summary>
+public enum ReviewCommentSide
+{
+    /// <summary>The new side: the working tree, the lines the change adds or keeps.</summary>
+    Worktree = 0,
+
+    /// <summary>The old side: the base commit, the lines the change removes or rewrites.</summary>
+    Base = 1,
+}
+
+/// <summary>
+/// A review comment of a workspace: a line or block range of one file on one side of the diff, tied to the base commit it
+/// was written against and, when known, a <see cref="DiffAnchor"/> that survives later diffs — or, when <see cref="Kind"/> is
+/// <see cref="ReviewCommentKind.Review"/>, a remark about the review as a whole with no file, no lines and no anchor. The
+/// user writes some (<see cref="Author"/> is <see cref="ReviewAuthor.User"/>), a reviewer records its findings as the very
+/// same shape (<see cref="ReviewAuthor.Reviewer"/>), so the panel, the tools and the gate only ever read one kind of object.
 /// </summary>
 public sealed record ReviewComment(
     long Id,
@@ -80,7 +109,10 @@ public sealed record ReviewComment(
     ReviewSeverity Severity = ReviewSeverity.Note,
     string? StepId = null,
     ReviewCommentState State = ReviewCommentState.None,
-    string? ResolvedBy = null)
+    string? ResolvedBy = null,
+    ReviewCommentKind Kind = ReviewCommentKind.Line,
+    ReviewCommentSide Side = ReviewCommentSide.Worktree,
+    DateTimeOffset? ArchivedAt = null)
 {
     /// <summary>
     /// Open means still to be dealt with: not resolved and not dismissed (a dismissed comment was rejected by the user and
@@ -88,6 +120,16 @@ public sealed record ReviewComment(
     /// deriving it again.
     /// </summary>
     public bool IsOpen => !IsResolved && State != ReviewCommentState.Dismissed;
+
+    /// <summary>
+    /// The user filed this comment away: it left the panel's open and resolved sections but is still a row, so the history
+    /// of a review round stays readable. Archiving writes nothing else, and <see cref="ReviewQuery"/> skips an archived
+    /// comment until a caller asks for it.
+    /// </summary>
+    public bool IsArchived => ArchivedAt is not null;
+
+    /// <summary>True when this comment is about the review and not about a line: no file, no lines, no anchor.</summary>
+    public bool IsReviewLevel => Kind == ReviewCommentKind.Review;
 
     /// <summary>Blocking means an open comment whose severity is <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/>: its step cannot complete.</summary>
     /// <summary>
@@ -106,6 +148,7 @@ public sealed record NewReviewComment
 
     public required string SessionId { get; init; }
 
+    /// <summary>The file the comment is on; a <see cref="ReviewCommentKind.Review"/> comment passes an empty one, since it is about no file.</summary>
     public required string FilePath { get; init; }
 
     public required int NewLineStart { get; init; }
@@ -127,6 +170,20 @@ public sealed record NewReviewComment
 
     /// <summary>The checklist step the comment belongs to, when the writer knows one.</summary>
     public string? StepId { get; init; }
+
+    /// <summary>
+    /// Whether the comment is about a line range or about the review as a whole. A review-level comment may pass an empty
+    /// <see cref="FilePath"/> and lines 0 and must carry no <see cref="Anchor"/> — an anchor is a position and it has none;
+    /// it is stored with an empty path and lines 0 whatever the caller passed, so a review-level row never lands in a file
+    /// group of the panel.
+    /// </summary>
+    public ReviewCommentKind Kind { get; init; }
+
+    /// <summary>
+    /// The side of the diff the comment is about; <see cref="ReviewCommentSide.Base"/> requires a <see cref="BaseCommit"/>,
+    /// because the old side only exists relative to the commit that was reviewed.
+    /// </summary>
+    public ReviewCommentSide Side { get; init; }
 }
 
 /// <summary>
@@ -155,8 +212,18 @@ public sealed record NewReviewFinding
     public string? BaseCommit { get; init; }
 }
 
-/// <summary>An open <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/> review comment, as the step gate reads it.</summary>
+/// <summary>
+/// An open <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/> review comment, as the step gate reads
+/// it. <see cref="FilePath"/> is empty for a review-level comment, which is about no file; its lines are 0.
+/// </summary>
 public sealed record BlockingReviewFinding(long Id, string FilePath, int StartLine, int EndLine, ReviewSeverity Severity);
+
+/// <summary>
+/// How many blocking comments one file still has, as the "done with this file" refusal names it. <see cref="FilePath"/> is
+/// empty for the review-level comments that belong to no file; that group is what a refusal names when the review itself is
+/// still holding the step.
+/// </summary>
+public sealed record FileBlockingCount(string FilePath, int Count);
 
 /// <summary>
 /// Raised once after a write to the review comments or marks committed. <see cref="WorkspacePath"/> and
@@ -183,6 +250,12 @@ public sealed record ReviewQuery
     public ReviewCommentStatus? Status { get; init; }
 
     public bool? IsResolved { get; init; }
+
+    /// <summary>
+    /// Whether archived comments are part of the answer. False by default: an archived comment left the panel, and a caller
+    /// that wants the history of a round asks for it by name.
+    /// </summary>
+    public bool IncludeArchived { get; init; }
 
     public int Limit { get; init; } = 500;
 

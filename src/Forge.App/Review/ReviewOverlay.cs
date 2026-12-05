@@ -2,8 +2,10 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using AvaloniaEdit;
@@ -11,8 +13,11 @@ using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
 using AvaloniaEdit.Rendering;
 using Forge.App.Localization;
-using ShapePath = Avalonia.Controls.Shapes.Path;
 using Forge.App.Logging;
+using Forge.Workspace;
+using Ellipse = Avalonia.Controls.Shapes.Ellipse;
+using Shape = Avalonia.Controls.Shapes.Shape;
+using ShapePath = Avalonia.Controls.Shapes.Path;
 using ZLogger;
 
 namespace Forge.App.Review;
@@ -38,20 +43,30 @@ internal sealed class ReviewOverlay : IDisposable
 {
     private const double IconSize = 26;
     private const double MarkerSize = 20;
+    private const double DotSize = 6;
     private const double Gap = 4;
     private const double Edge = 8;
+
+    /// <summary>
+    /// How far each further marker of the same line is shifted, so a line that carries several comments shows a fan of
+    /// markers instead of one drawn exactly on top of the others.
+    /// </summary>
+    private const double MarkerStep = 6;
     private const string GlyphData = "M4 5h16v11H9l-4 4v-4H4z";
     private readonly TextEditor editor;
     private readonly TextArea area;
     private readonly TextView textView;
     private readonly ReviewOverlayParts ui;
-    private readonly List<Button> markers = [];
+    private readonly List<ReviewMarker> markers = [];
     private IReviewSurface? controller;
     private PendingRange? pending;
     private bool pendingFromGutter;
     private IPointer? gutterPointer;
     private TextDocument? gutterDocument;
     private ReviewDraft? active;
+
+    /// <summary>The stored comment the popup shows read-only, or <c>null</c> while it shows a draft or nothing.</summary>
+    private StoredReview? viewing;
     private bool disposed;
     private double markerSize = MarkerSize;
 
@@ -162,7 +177,7 @@ internal sealed class ReviewOverlay : IDisposable
         ui.Composer.PropertyChanged -= OnComposerPropertyChanged;
         foreach (var marker in markers)
         {
-            marker.Click -= OnMarkerClick;
+            marker.Button.Click -= OnMarkerClick;
         }
     }
 
@@ -207,7 +222,7 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void OnSelectionChanged(object? sender, EventArgs e)
     {
-        if (disposed || controller is null || active is not null)
+        if (disposed || controller is null || active is not null || viewing is not null)
         {
             return;
         }
@@ -292,7 +307,7 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void HandleGutterClick(double y)
     {
-        if (disposed || active is not null)
+        if (disposed || active is not null || viewing is not null)
         {
             return;
         }
@@ -348,6 +363,13 @@ internal sealed class ReviewOverlay : IDisposable
             area.Focus();
             e.Handled = true;
         }
+        else if (viewing is not null)
+        {
+            // Read-only: nothing is in flight for it, so Escape always closes it - even while a send runs.
+            CloseComposer(discard: true);
+            area.Focus();
+            e.Handled = true;
+        }
         else if (pending is not null)
         {
             ClearPending();
@@ -356,13 +378,24 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && active is not null)
+        if (e.Key != Key.Escape)
+        {
+            return;
+        }
+
+        if (active is not null)
         {
             if (controller is { IsBusy: true })
             {
                 e.Handled = true;
                 return;
             }
+            CloseComposer(discard: true);
+            area.Focus();
+            e.Handled = true;
+        }
+        else if (viewing is not null)
+        {
             CloseComposer(discard: true);
             area.Focus();
             e.Handled = true;
@@ -379,9 +412,18 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void OnMarkerClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: ReviewDraft draft })
+        if (sender is not Button { Tag: { } tag })
+        {
+            return;
+        }
+
+        if (tag is ReviewDraft draft)
         {
             OpenComposer(draft);
+        }
+        else if (tag is StoredReview stored)
+        {
+            OpenReadOnly(stored);
         }
     }
 
@@ -396,6 +438,22 @@ internal sealed class ReviewOverlay : IDisposable
         Dispatcher.UIThread.Post(() => ui.BodyBox.Focus());
     }
 
+    /// <summary>
+    /// Opens a stored comment in the same card a draft uses, in read-only mode: the body keeps the draft's font, and the
+    /// card carries who wrote the comment, how heavy it is and what it waits for. No draft state is touched - nothing here
+    /// can be saved, sent or deleted, because the comment belongs to the review record.
+    /// </summary>
+    private void OpenReadOnly(StoredReview stored)
+    {
+        CloseComposer(discard: true);
+        viewing = stored;
+        ui.BodyBox.Text = stored.Comment.Body;
+        ui.Composer.IsVisible = true;
+        UpdateComposerState();
+        Layout();
+        Dispatcher.UIThread.Post(() => ui.CancelButton.Focus());
+    }
+
     private void CloseComposer(bool discard)
     {
         if (active is { Id: 0 } fresh && discard)
@@ -404,8 +462,24 @@ internal sealed class ReviewOverlay : IDisposable
         }
 
         active = null;
+        LeaveReadOnly();
         ui.Composer.IsVisible = false;
         Layout();
+    }
+
+    /// <summary>Puts the shared card back into its draft shape before it is hidden or handed to a draft.</summary>
+    private void LeaveReadOnly()
+    {
+        if (viewing is null)
+        {
+            return;
+        }
+
+        viewing = null;
+        ui.BodyBox.IsReadOnly = false;
+        ui.SaveButton.IsVisible = true;
+        ui.SendButton.IsVisible = true;
+        ui.CancelButton.Content = Loc.Instance[ReviewStrings.Keys.ReviewEditorCancel];
     }
 
     private void OnSaveClick(object? sender, RoutedEventArgs e) =>
@@ -416,7 +490,7 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void OnCancelClick(object? sender, RoutedEventArgs e)
     {
-        if (controller is { IsBusy: true })
+        if (active is not null && controller is { IsBusy: true })
         {
             return;
         }
@@ -488,6 +562,12 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void UpdateComposerState()
     {
+        if (viewing is { } storedComment)
+        {
+            UpdateReadOnlyState(storedComment);
+            return;
+        }
+
         if (active is not { } draft || controller?.Document is null)
         {
             return;
@@ -507,6 +587,41 @@ internal sealed class ReviewOverlay : IDisposable
         var (start, end) = draft.TryGetLines(out var s, out var e) ? (s, e) : (draft.StoredStart, draft.StoredEnd);
         ui.RangeText.Text = InspectorStrings.ReviewLine(start, end);
     }
+
+    /// <summary>
+    /// The card in read-only mode: the stored comment's text, who wrote it, how heavy it is, what it waits for and where it
+    /// sits, with Close as the only action. Deliberately leaves the draft state machine alone: <see cref="active"/> stays
+    /// null and no draft is created, saved or discarded while a stored comment is on screen.
+    /// </summary>
+    private void UpdateReadOnlyState(StoredReview storedComment)
+    {
+        var comment = storedComment.Comment;
+        ui.SaveButton.IsVisible = false;
+        ui.SendButton.IsVisible = false;
+        ui.DeleteButton.IsVisible = false;
+        ui.CancelButton.IsVisible = true;
+        ui.CancelButton.IsEnabled = true;
+        ui.CancelButton.Content = Loc.Instance[ReviewStrings.Keys.ReviewEditorClose];
+        ui.BodyBox.IsReadOnly = true;
+        ui.RangeText.Text = LineLabel(comment);
+        ui.ComposerStatus.Text = InspectorStrings.ReviewPanelMeta(
+            Describe(comment),
+            Loc.Instance[ReviewStrings.Keys.ReviewEditorReadOnly]);
+        ui.ComposerStatus.IsVisible = true;
+    }
+
+    /// <summary>
+    /// "已解决 · 已发送 · 评审 · 阻塞 · 待裁决": the same parts the review panel prints for one comment - its status, its
+    /// author, its severity and what it waits for - built from the keys the panel already uses.
+    /// </summary>
+    private static string Describe(ReviewComment comment) =>
+        InspectorStrings.ReviewPanelMeta(
+            InspectorStrings.ReviewStatusLine(comment.IsResolved, comment.Status == ReviewCommentStatus.Sent),
+            InspectorStrings.ReviewPanelMetaLine(comment.Author, comment.Severity, comment.State));
+
+    /// <summary>"L12" or "L12–14"; nothing for a comment that sits on no line at all.</summary>
+    private static string LineLabel(ReviewComment comment) =>
+        comment.NewLineStart >= 1 ? InspectorStrings.ReviewLine(comment.NewLineStart, comment.NewLineEnd) : string.Empty;
 
     private Rect? Viewport()
     {
@@ -547,7 +662,7 @@ internal sealed class ReviewOverlay : IDisposable
             ui.Icon.IsVisible = false;
             foreach (var marker in markers)
             {
-                marker.IsVisible = false;
+                marker.Button.IsVisible = false;
             }
 
             if (active is null)
@@ -566,7 +681,7 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void PlaceIcon(Rect viewport, TextDocument doc)
     {
-        if (active is not null || pending is not { } range)
+        if (active is not null || viewing is not null || pending is not { } range)
         {
             ui.Icon.IsVisible = false;
             return;
@@ -587,45 +702,94 @@ internal sealed class ReviewOverlay : IDisposable
 
     private void PlaceMarkers(Rect viewport, TextDocument doc)
     {
-        var shown = 0;
-        var perLine = new Dictionary<int, int>();
+        // One line can carry several comments. The marker of the smallest id comes first and every further one of the same
+        // line is shifted left by <see cref="MarkerStep"/>: a fan of markers rather than several drawn on top of each other.
+        // Only the lines on screen are collected, so a long history does not build a list of its whole length on every scroll.
+        var items = new List<MarkerItem>(markers.Count);
         foreach (var draft in controller!.Drafts)
         {
             var line = draft.TryGetLines(out var start, out _) ? start : draft.StoredStart;
-            var span = LineSpan(viewport, doc, line);
-            if (span.Bottom < viewport.Top || span.Top > viewport.Bottom)
+            if (OnScreen(viewport, doc, line))
             {
-                continue;
+                items.Add(new MarkerItem(line, draft.Id, controller.IsLost(draft) ? MarkerLook.Lost : MarkerLook.Draft, draft, null));
             }
+        }
 
+        foreach (var comment in controller.Stored)
+        {
+            // A stored comment is open while it still waits for something (an answer, a decision); a resolved or dismissed one
+            // was closed and folds to a point.
+            if (OnScreen(viewport, doc, comment.StartLine))
+            {
+                items.Add(new MarkerItem(
+                    comment.StartLine,
+                    comment.Comment.Id,
+                    comment.Comment.IsOpen ? MarkerLook.Sent : MarkerLook.Closed,
+                    null,
+                    comment));
+            }
+        }
+
+        items.Sort(static (a, b) => a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Id.CompareTo(b.Id));
+
+        var shown = 0;
+        var perLine = new Dictionary<int, int>();
+        foreach (var item in items)
+        {
             if (shown == markers.Count)
             {
                 markers.Add(CreateMarker());
             }
 
-            perLine.TryGetValue(line, out var stacked);
-            perLine[line] = stacked + 1;
-            var marker = markers[shown++];
-            marker.Tag = draft;
-            marker.Classes.Set("lost", controller.IsLost(draft));
-            ToolTip.SetTip(marker, FirstLine(draft.Body));
-            marker.Width = markerSize;
-            marker.Height = markerSize;
-            Canvas.SetLeft(marker, Math.Max(viewport.X, viewport.Right - Edge - markerSize - stacked * (markerSize + Gap)));
-            Canvas.SetTop(marker, Math.Clamp(span.Top + 1, viewport.Top, viewport.Bottom - markerSize));
-            marker.IsVisible = true;
+            perLine.TryGetValue(item.Line, out var stacked);
+            perLine[item.Line] = stacked + 1;
+            PlaceMarker(markers[shown++], item, viewport, LineSpan(viewport, doc, item.Line), stacked);
         }
 
         for (var i = shown; i < markers.Count; i++)
         {
-            markers[i].IsVisible = false;
-            markers[i].Tag = null;
+            markers[i].Button.IsVisible = false;
+            markers[i].Button.Tag = null;
         }
+    }
+
+    /// <summary>Whether the band of <paramref name="line"/> is inside the viewport at all.</summary>
+    private bool OnScreen(Rect viewport, TextDocument doc, int line)
+    {
+        var (top, bottom) = LineSpan(viewport, doc, line);
+        return bottom >= viewport.Top && top <= viewport.Bottom;
+    }
+
+    private void PlaceMarker(ReviewMarker marker, MarkerItem item, Rect viewport, (double Top, double Bottom) span, int stacked)
+    {
+        ApplyLook(marker, item.Look);
+        var button = marker.Button;
+        button.Tag = item.Draft ?? (object?)item.Stored;
+        var tip = item.Draft is { } draft
+            ? FirstLine(draft.Body)
+            : InspectorStrings.ReviewPanelMeta(Describe(item.Stored!.Comment), FirstLine(item.Stored.Comment.Body));
+        ToolTip.SetTip(button, tip);
+        AutomationProperties.SetName(button, tip);
+        button.Width = markerSize;
+        button.Height = markerSize;
+        Canvas.SetLeft(button, Math.Max(viewport.X, viewport.Right - Edge - markerSize - stacked * MarkerStep));
+        Canvas.SetTop(button, Math.Clamp(span.Top + 1, viewport.Top, viewport.Bottom - markerSize));
+        button.IsVisible = true;
     }
 
     private void PlaceComposer(Rect viewport, TextDocument doc)
     {
-        if (active is not { } draft)
+        int start;
+        int end;
+        if (viewing is { } storedComment)
+        {
+            (start, end) = (storedComment.StartLine, storedComment.EndLine);
+        }
+        else if (active is { } draft)
+        {
+            (start, end) = draft.TryGetLines(out var s, out var e) ? (s, e) : (draft.StoredStart, draft.StoredEnd);
+        }
+        else
         {
             return;
         }
@@ -636,7 +800,6 @@ internal sealed class ReviewOverlay : IDisposable
         ui.Composer.IsVisible = true;
         ui.Composer.Measure(new Size(width, ui.Composer.MaxHeight));
         var height = ui.Composer.DesiredSize.Height;
-        var (start, end) = draft.TryGetLines(out var s, out var e) ? (s, e) : (draft.StoredStart, draft.StoredEnd);
         var first = LineSpan(viewport, doc, start);
         var last = LineSpan(viewport, doc, end);
         var minY = viewport.Top + Gap;
@@ -653,21 +816,119 @@ internal sealed class ReviewOverlay : IDisposable
         Canvas.SetTop(ui.Composer, Math.Clamp(y, minY, maxY));
     }
 
-    private Button CreateMarker()
+    private ReviewMarker CreateMarker()
     {
-        var glyph = new ShapePath { Data = Geometry.Parse(GlyphData), Width = 9, Height = 9, Stretch = Stretch.Uniform };
+        var glyph = new ShapePath
+        {
+            Data = Geometry.Parse(GlyphData),
+            Width = 9,
+            Height = 9,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         glyph.Classes.Add("reviewGlyph");
-        var marker = new Button { Width = MarkerSize, Height = MarkerSize, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), Content = glyph, IsVisible = false };
-        marker.Classes.Add("reviewMarker");
-        marker.Click += OnMarkerClick;
-        ui.Layer.Children.Add(marker);
-        return marker;
+        var dot = new Ellipse
+        {
+            Width = DotSize,
+            Height = DotSize,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        dot.Bind(Shape.FillProperty, dot.GetResourceObservable("TextMutedBrush"));
+        var content = new Panel { Children = { glyph, dot } };
+        var button = new Button
+        {
+            Width = MarkerSize,
+            Height = MarkerSize,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Content = content,
+            IsVisible = false,
+        };
+        button.Classes.Add("reviewMarker");
+        button.Click += OnMarkerClick;
+        ui.Layer.Children.Add(button);
+        return new ReviewMarker { Button = button, Glyph = glyph, Dot = dot };
+    }
+
+    /// <summary>
+    /// How one marker reads. A draft keeps the card the overlay has always drawn; a sent comment is filled, so a comment that
+    /// left this surface looks unlike one it still owns; a resolved or dismissed one folds to a muted point that still says
+    /// this line was commented on. Colours come from the tokens through the button's own resource lookup, so a theme switch
+    /// recolours a marker without this class knowing either theme.
+    /// </summary>
+    private static void ApplyLook(ReviewMarker marker, MarkerLook look)
+    {
+        if (marker.Look == look)
+        {
+            return;
+        }
+
+        marker.Look = look;
+        var button = marker.Button;
+        switch (look)
+        {
+            case MarkerLook.Draft:
+            case MarkerLook.Lost:
+                button.ClearValue(TemplatedControl.BackgroundProperty);
+                button.ClearValue(TemplatedControl.BorderBrushProperty);
+                button.ClearValue(TemplatedControl.BorderThicknessProperty);
+                button.Classes.Set("lost", look == MarkerLook.Lost);
+                marker.Glyph.Bind(Shape.FillProperty, button.GetResourceObservable(
+                    look == MarkerLook.Lost ? "StatusErrorBrush" : "TextPrimaryBrush"));
+                marker.Glyph.IsVisible = true;
+                marker.Dot.IsVisible = false;
+                break;
+
+            case MarkerLook.Sent:
+                button.Classes.Set("lost", false);
+                button.Bind(TemplatedControl.BackgroundProperty, button.GetResourceObservable("BrandActionBrush"));
+                button.Bind(TemplatedControl.BorderBrushProperty, button.GetResourceObservable("BrandInteractiveBrush"));
+                button.BorderThickness = new Thickness(1);
+                marker.Glyph.Bind(Shape.FillProperty, button.GetResourceObservable("TextOnBrandBrush"));
+                marker.Glyph.IsVisible = true;
+                marker.Dot.IsVisible = false;
+                break;
+
+            case MarkerLook.Closed:
+                // A point, not a chip: no card, no border, only the muted dot and the full hit target around it.
+                button.Classes.Set("lost", false);
+                button.Background = Brushes.Transparent;
+                button.BorderThickness = default;
+                marker.Glyph.IsVisible = false;
+                marker.Dot.IsVisible = true;
+                break;
+        }
     }
 
     private static string FirstLine(string body)
     {
         var end = body.IndexOfAny(['\r', '\n']);
         return end < 0 ? body : body[..end];
+    }
+
+    /// <summary>One marker to place: a draft this surface owns, or a stored comment it only shows.</summary>
+    private readonly record struct MarkerItem(int Line, long Id, MarkerLook Look, ReviewDraft? Draft, StoredReview? Stored);
+
+    private enum MarkerLook { Draft, Lost, Sent, Closed }
+
+    /// <summary>
+    /// One pooled marker: the button that is clicked, the comment glyph a draft and a sent comment draw, and the muted dot a
+    /// closed one folds to. The two shapes swap inside the button, so the look can change without rebuilding the control.
+    /// </summary>
+    private sealed class ReviewMarker
+    {
+        public required Button Button { get; init; }
+
+        public required ShapePath Glyph { get; init; }
+
+        public required Ellipse Dot { get; init; }
+
+        /// <summary>The look the button currently carries, so switching looks only touches the bindings that changed.</summary>
+        public MarkerLook? Look { get; set; }
     }
 
     /// <summary>A pending review range and the document offset the floating icon hangs off (its bottom right).</summary>

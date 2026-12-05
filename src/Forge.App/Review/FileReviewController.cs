@@ -161,7 +161,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
 
     /// <summary>
     /// A review write in this preview's workspace and session - the panel resolving a comment, the agent answering one, the
-    /// reviewer's findings landing, another overlay saving a draft of the same file - may have changed the drafts this file
+    /// reviewer's findings landing, another overlay saving a draft of the same file - may have changed the comments this file
     /// shows. The event is raised on the thread that committed the write, so the check and the read are queued onto the UI
     /// thread the drafts are bound to.
     /// </summary>
@@ -178,11 +178,26 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                 && RelativePath() is { } path)
             {
                 _ = ReloadIfDraftsChangedAsync(
-                    token => svc.Store.GetDraftsAsync(scope.WorkspacePath, scope.SessionId, path, token),
+                    token => svc.Store.QueryAsync(CommentsOf(scope, path), token),
                     CancellationToken.None);
             }
         });
     }
+
+    /// <summary>
+    /// Every comment of one file in the owner's session, draft or not: the drafts stay editable here and the rest is shown
+    /// read-only. No status filter - the overlay draws the sent and resolved ones too - and archived comments stay out (the
+    /// default), which is what the review panel does. The limit is raised to the store's own cap, because a file's whole
+    /// comment history is what the markers are drawn from, not one page of it.
+    /// </summary>
+    private static ReviewQuery CommentsOf(ReviewOwner scope, string path) => new()
+    {
+        WorkspacePath = scope.WorkspacePath,
+        SessionId = scope.SessionId,
+        FilePath = path,
+        IncludeArchived = false,
+        Limit = int.MaxValue,
+    };
 
     private Task<bool> SendCoreAsync(IReadOnlyList<ReviewDraft> targets, ReviewDraft? edited, string? body, bool single) =>
         RunAsync(async (g, doc) =>
@@ -409,8 +424,8 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         }
 
         await RetryUnmarkedAsync(svc).ConfigureAwait(true);
-        var stored = await Task.Run(() => svc.Store.GetDraftsAsync(scope.WorkspacePath, scope.SessionId, path)).ConfigureAwait(true);
-        if (stored.Count == 0 || current != generation)
+        var comments = await Task.Run(() => svc.Store.QueryAsync(CommentsOf(scope, path))).ConfigureAwait(true);
+        if (comments.Count == 0 || current != generation)
         {
             return;
         }
@@ -420,7 +435,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         var resolved = await Task.Run(() =>
         {
             var lines = ReviewTextAnchors.SplitLines(snapshot);
-            return stored.Select(comment => ReviewTextAnchors.Resolve(comment, lines)).ToArray();
+            return comments.Select(comment => ReviewTextAnchors.Resolve(comment, lines)).ToArray();
         }).ConfigureAwait(true);
         if (current != generation)
         {
@@ -434,17 +449,28 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         }
 
         var unmarked = UnmarkedOf(svc.Store);
-        for (var i = 0; i < stored.Count; i++)
+        for (var i = 0; i < comments.Count; i++)
         {
+            var comment = comments[i];
             var found = resolved[i];
+            if (comment.Status != ReviewCommentStatus.Draft)
+            {
+                // Read-only: a lost anchor hands back the lines the comment was stored with, so it still marks the place it
+                // was written about instead of disappearing from the file.
+                stored.Add(new StoredReview(comment, found.Start, found.End));
+                continue;
+            }
+
             var draft = found.State == ReviewAnchorState.Lost
-                ? ReviewDraft.Detached(stored[i])
-                : ReviewDraft.Create(doc, found.Start, found.End, stored[i].Id, stored[i].Body);
-            draft.IsSent = unmarked.Contains(stored[i].Id);
+                ? ReviewDraft.Detached(comment)
+                : ReviewDraft.Create(doc, found.Start, found.End, comment.Id, comment.Body);
+            draft.IsSent = unmarked.Contains(comment.Id);
             drafts.Add(draft);
         }
 
         drafts.Sort(static (a, b) => a.StoredStart.CompareTo(b.StoredStart));
+        stored.Sort(static (a, b) =>
+            a.StartLine != b.StartLine ? a.StartLine.CompareTo(b.StartLine) : a.Comment.Id.CompareTo(b.Comment.Id));
     }
 
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)

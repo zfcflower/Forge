@@ -89,9 +89,9 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
     /// <summary>
     /// A review write in this diff's workspace and session - the panel resolving a comment, the agent answering one, the
-    /// reviewer's findings landing, the single-file editor saving a draft of one of these files - may have changed the drafts
-    /// this diff shows. The event is raised on the thread that committed the write, so the check and the read are queued onto
-    /// the UI thread the drafts are bound to.
+    /// reviewer's findings landing, the single-file editor saving a draft of one of these files - may have changed the
+    /// comments this diff shows. The event is raised on the thread that committed the write, so the check and the read are
+    /// queued onto the UI thread the drafts are bound to.
     /// </summary>
     private void OnStoreChanged(object? sender, ReviewChangedEventArgs e)
     {
@@ -107,19 +107,33 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 return;
             }
 
-            // Only the drafts of the files on screen are loaded by this surface, so only those can count as "ours changed".
+            // Only the comments of the files on screen are loaded by this surface, so only those can count as "ours changed".
             var shown = files;
             var services = scope.Services;
             var owner = scope.Owner;
             _ = ReloadIfDraftsChangedAsync(
                 async token => ShownOf(
                     shown,
-                    await services.Store.GetDraftsAsync(owner.WorkspacePath, owner.SessionId, token).ConfigureAwait(false)),
+                    await services.Store.QueryAsync(CommentsOf(owner), token).ConfigureAwait(false)),
                 CancellationToken.None);
         });
     }
 
-    /// <summary>The drafts of the files this diff shows; a comment of a file outside the loaded set is another surface's business.</summary>
+    /// <summary>
+    /// Every comment of the owner's session, draft or not: the drafts stay editable here and the rest is shown read-only. No
+    /// status filter - the overlay draws the sent and resolved ones too - and archived comments stay out (the default), which
+    /// is what the review panel does. The limit is raised to the store's own cap: the markers are drawn from the session's
+    /// whole comment history, not from one page of it.
+    /// </summary>
+    private static ReviewQuery CommentsOf(ReviewOwner owner) => new()
+    {
+        WorkspacePath = owner.WorkspacePath,
+        SessionId = owner.SessionId,
+        IncludeArchived = false,
+        Limit = int.MaxValue,
+    };
+
+    /// <summary>The comments of the files this diff shows; a comment of a file outside the loaded set is another surface's business.</summary>
     private static IReadOnlyList<ReviewComment> ShownOf(IReadOnlyList<IDiffFileItem> shown, IReadOnlyList<ReviewComment> stored)
     {
         var mine = new List<ReviewComment>(stored.Count);
@@ -495,15 +509,15 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         }
 
         await RetryUnmarkedAsync(svc).ConfigureAwait(true);
-        var stored = await Task.Run(() => svc.Store.GetDraftsAsync(scope.WorkspacePath, scope.SessionId)).ConfigureAwait(true);
-        if (stored.Count == 0 || current != generation)
+        var comments = await Task.Run(() => svc.Store.QueryAsync(CommentsOf(scope))).ConfigureAwait(true);
+        if (comments.Count == 0 || current != generation)
         {
             return;
         }
 
         var unmarked = UnmarkedOf(svc.Store);
         var resolvers = new DiffAnchorResolver?[shown.Count];
-        foreach (var comment in stored)
+        foreach (var comment in comments)
         {
             var file = IndexOf(shown, comment.FilePath);
             if (file < 0 || !rows.Contains(rows.HeaderLine(file)))
@@ -513,29 +527,44 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
             var resolver = resolvers[file] ??= new DiffAnchorResolver(shown[file].Diff);
             var match = comment.Anchor is { } anchor ? resolver.Resolve(anchor) : null;
-            ReviewDraft draft;
-            DraftInfo info;
-            if (match is null || match.State == DiffAnchorState.Stale || match.NewCount < 1)
+            var detached = match is null || match.State == DiffAnchorState.Stale || match.NewCount < 1;
+            int start;
+            int end;
+            int first;
+            int last;
+            if (detached)
             {
-                var header = rows.HeaderLine(file);
-                draft = ReviewDraft.Detached(comment with { NewLineStart = header, NewLineEnd = header });
-                info = new DraftInfo(file, comment.NewLineStart, comment.NewLineEnd, string.Empty);
+                // The code is gone or unrecognisable, or the comment carries no anchor: it hangs on the file's header, where
+                // a collapsed file's comments go as well, so it stays visible as history instead of leaving the diff.
+                first = rows.HeaderLine(file);
+                last = first;
+                start = comment.NewLineStart;
+                end = comment.NewLineEnd;
             }
             else
             {
-                var start = match.NewStart;
-                var end = match.NewStart + match.NewCount - 1;
-                var (first, last) = DisplayLines(rows, shown, file, start, end);
-                draft = ReviewDraft.Create(doc, first, last, comment.Id, comment.Body);
-                info = new DraftInfo(file, start, end, QuoteOf(shown, file, start, end));
+                start = match!.NewStart;
+                end = match.NewStart + match.NewCount - 1;
+                (first, last) = DisplayLines(rows, shown, file, start, end);
             }
 
+            if (comment.Status != ReviewCommentStatus.Draft)
+            {
+                stored.Add(new StoredReview(comment, first, last));
+                continue;
+            }
+
+            var draft = detached
+                ? ReviewDraft.Detached(comment with { NewLineStart = first, NewLineEnd = last })
+                : ReviewDraft.Create(doc, first, last, comment.Id, comment.Body);
             draft.IsSent = unmarked.Contains(comment.Id);
             drafts.Add(draft);
-            infos[draft] = info;
+            infos[draft] = new DraftInfo(file, start, end, detached ? string.Empty : QuoteOf(shown, file, start, end));
         }
 
         drafts.Sort(static (a, b) => a.StoredStart.CompareTo(b.StoredStart));
+        stored.Sort(static (a, b) =>
+            a.StartLine != b.StartLine ? a.StartLine.CompareTo(b.StartLine) : a.Comment.Id.CompareTo(b.Comment.Id));
     }
 
     /// <summary>
