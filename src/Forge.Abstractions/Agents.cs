@@ -50,6 +50,9 @@ public sealed record AgentCompacted(string AgentId, int TokensBefore, int Tokens
 /// <summary>Emitted by the parent when it spawns or resumes a child, before the child waits for a run slot.</summary>
 /// <param name="ProviderId">Which connected provider serves the child's model; null means the default one, the same
 /// resolution <c>ModelSettings.ProviderId</c> carries. The App's per-child readings price and match against it.</param>
+/// <param name="Thinking">The reasoning step the child runs with; null when nothing named one. The App prints it as the
+/// <c>provider/model:step</c> reference a round's model line and its round-end row show, so a live round and a replayed one
+/// (whose step comes from <c>turn_metrics</c>) read the same.</param>
 public sealed record AgentSubAgentStarted(
     string AgentId,
     string ChildId,
@@ -58,7 +61,8 @@ public sealed record AgentSubAgentStarted(
     string Model,
     string ChildSessionId,
     DateTimeOffset At,
-    string? ProviderId = null) : AgentEvent(AgentId);
+    string? ProviderId = null,
+    ThinkingEffort? Thinking = null) : AgentEvent(AgentId);
 /// <param name="StreamElapsed">How long the model spent streaming this turn's answers, first output increment to
 /// last, accumulated over every call the turn made (an instance-cumulative counter exactly like
 /// <paramref name="Usage"/>, so the turn's own share is the difference against the turn-start snapshot). Zero for a

@@ -155,6 +155,14 @@ internal static partial class SessionStrings
     public static string TurnDividerFailed(string status, string elapsed, int tools) =>
         TurnDividerFailed(status, elapsed, TextFormat.None, TextFormat.Number(tools));
 
+    /// <summary>
+    /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model line above a sub-agent round's task bubble - the reference the
+    /// round-end row prints, then the round's own clock. The clock says "running" while the round runs and how long it took
+    /// once it ended; an unknown side reads <see cref="TextFormat.None"/> like every other blank reading.
+    /// </summary>
+    public static string TurnHeaderLine(string model, string elapsed, bool running) =>
+        model + " · " + (running ? TurnHeaderRunning(elapsed) : TurnHeaderElapsed(elapsed));
+
     /// <summary>One word for how the turn ended, for the divider's line and tooltip.</summary>
     public static string TurnStatusText(TurnEndStatus status) =>
         Loc.Instance[status switch

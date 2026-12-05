@@ -427,6 +427,15 @@
       <Grid ColumnDefinitions="Auto,*">
         <views:TimelineGutter Kind="User" />
         <StackPanel Grid.Column="1" Margin="0,4,0,10" HorizontalAlignment="Left" Spacing="2">
+        <!-- A sub-agent round has no header row: the task bubble that opened it carries the round's model line instead -
+             which model runs it and how long it has been running (frozen at the time it took once the round ends). Only
+             these rows are attached to a turn, so a main-session message never draws the line. -->
+        <TextBlock Classes="caption"
+                   Margin="0,0,0,2"
+                   IsVisible="{Binding HasTurnHeader}"
+                   TextTrimming="CharacterEllipsis"
+                   Text="{Binding TurnHeader}"
+                   AutomationProperties.AutomationId="turn-header" />
         <!-- Attached images: small thumbnails above the bubble, aligned with it. -->
         <ItemsControl ItemsSource="{Binding Images}"
                       IsVisible="{Binding HasImages}"
@@ -491,10 +500,18 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <!-- The bubble caps its height at the thinking block's 240 and scrolls inside instead: a pasted stack of logs is one
+             message, and letting it grow without limit pushes the round it opened a screen or more away from its reply. The
+             scroll belongs to this bubble alone - the card ignores a press on a scroll bar and the follower ignores a wheel
+             inside a nested viewer, so neither the selection nor "follow the reply" is disturbed. -->
         <views:SelectableCard Classes="user-bubble" IsVisible="{Binding HasText}">
-          <views:SelectableBlock Text="{Binding Text}"
-                                  TextWrapping="Wrap"
-                                  Foreground="{DynamicResource TextPrimaryBrush}" />
+          <ScrollViewer MaxHeight="240"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+            <views:SelectableBlock Text="{Binding Text}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+          </ScrollViewer>
         </views:SelectableCard>
         <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left">
           <views:CopyTextButton Classes="ghost icon"

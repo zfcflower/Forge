@@ -7288,6 +7288,12 @@ Try again once it is idle.</value>
   <data name="turn.dividerTip.model" feature="session" xml:space="preserve">
     <value>Model: {0}</value>
   </data>
+  <data name="turn.header.running" feature="session" xml:space="preserve">
+    <value>Running {0}</value>
+  </data>
+  <data name="turn.header.elapsed" feature="session" xml:space="preserve">
+    <value>Took {0}</value>
+  </data>
   <data name="subagent.queued" feature="session" xml:space="preserve">
     <value>Queued</value>
   </data>

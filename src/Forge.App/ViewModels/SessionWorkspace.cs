@@ -3812,6 +3812,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             started.ProviderId)
         {
             IsAutomation = automationChildIds.TryRemove(started.ChildId, out _),
+            Thinking = started.Thinking,
         };
         // The task is a user message - Core persists it as one, so a replayed tab draws it - and the live tab draws it
         // here too: one transcript, the same rows live as replayed.
@@ -3838,6 +3839,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         resumed.IsReadOnly = false;
         resumed.MarkResumed();
+        // The new run was started with its own step (a resumed child may have been handed a different one): the rounds it
+        // begins from here name what this run actually runs with.
+        resumed.Thinking = started.Thinking;
         // A stored row the run pulls back out of history is a live tab of this app run from here on; its dot in the
         // menu has to say so after the next retire, not the colour of a recorded fate from before this process.
         resumed.MarkLiveThisRun();
@@ -4151,9 +4155,10 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         this.model = model;
         this.stopRequested = stopRequested;
         Transcript = new TranscriptViewModel(collapseOlderTurns: true);
-        // Every turn card this transcript begins names the model that ran it: the run's model from
-        // AgentSubAgentStarted, the same stamp the root's turns carry, so the turn's divider line reads the same.
-        Transcript.StampTurnModel = card => card.NoteModel(providerId, model.Length == 0 ? null : model);
+        // Every turn card this transcript begins names the model that ran it - and the reasoning step it ran with: the run's
+        // model from AgentSubAgentStarted, the same stamp the root's turns carry, so a round's model line above its task
+        // bubble and its round-end row read the same reference.
+        Transcript.StampTurnModel = card => card.NoteModel(providerId, model.Length == 0 ? null : model, Thinking);
         StopCommand = new RelayCommand(RequestStop, () => CanStop);
         // A sub-agent is its own session with its own spend, context window and account meter, so it reads them off the
         // same instruments the root's strip uses - one class, one rendering, one set of strings - scoped to this child's
@@ -4207,6 +4212,14 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     private string model;
 
     private string? providerId;
+
+    /// <summary>
+    /// The reasoning step the child runs with, as the start event carried it: without it a round's model line (and its
+    /// round-end row) could only print <c>provider/model</c>, while a replayed round prints <c>provider/model:step</c> from
+    /// its metrics row. A resumed run adopts the step the new run was started with; a stored row's comes from its own state.
+    /// Null when nothing named one.
+    /// </summary>
+    internal ThinkingEffort? Thinking { get; set; }
 
     public string TaskSummary => ToolRowViewModel.Compact(Task, 120);
 
@@ -4491,6 +4504,8 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         {
             elapsed = DateTimeOffset.Now - startedAt;
             OnPropertyChanged(nameof(ElapsedText));
+            // The running round's model line counts from the same beat: one clock per tab, not one timer per row.
+            Transcript.TickTurnClock();
         }
     }
 
@@ -4546,6 +4561,7 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         {
             IsReadOnly = true,
             FromStoredRow = true,
+            Thinking = state?.Model.Thinking,
         };
         var at = state?.FinishedAt ?? session.LastActiveAt;
         if (status is { } known)

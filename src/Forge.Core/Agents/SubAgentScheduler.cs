@@ -1332,7 +1332,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     instance.Definition.Model.Model,
                     instance.SessionId,
                     DateTimeOffset.UtcNow,
-                    instance.Definition.Model.ProviderId));
+                    instance.Definition.Model.ProviderId,
+                    instance.Definition.Model.Thinking));
             }
 
             var result = await Runner(instance, message, sink, run.Token).ConfigureAwait(false);
