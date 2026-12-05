@@ -77,16 +77,36 @@ public static class PlanApproval
     /// <summary>
     /// The model-facing refusal for a state that is not <see cref="PlanApprovalState.Approved"/>: what is missing, then
     /// what to do instead. Shared by the <c>todo</c> tool and <c>pr_create</c> so the two never tell the model different
-    /// stories. The pending text forbids <c>ask_user</c>: the approval is a button in the plan panel, and a question left
+    /// stories. Both texts forbid <c>ask_user</c>: the approval is a button in the plan panel, and a question left
     /// unanswered would queue the user's approval message behind it.
     /// </summary>
     public static string Refusal(PlanApprovalState state) => state switch
     {
         PlanApprovalState.NoSummary =>
             "The plan has no summary yet, so there is nothing for the user to approve.\n"
-            + "Write it with todo plan_summary_set (Summary, Changes and Testing sections), add every step of the plan to its group, then ask the user to approve the plan and end your turn.",
-        _ =>
+            + "Write it with todo plan_summary_set (Summary, Changes and Testing sections), add every step of the plan to its group, then tell the user the plan waits for approval in the plan panel and end your turn. Do not use ask_user to ask for it; the user's approval or rejection reaches you as their next message.",
+        PlanApprovalState.Pending =>
             "The plan is waiting for the user's approval: the plan summary or its steps changed since the last approval, or it was never approved.\n"
             + "Tell the user the plan is waiting for approval in the plan panel and end your turn. Do not use ask_user to ask for it; the user's approval or rejection reaches you as their next message.",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "An approved plan is never refused, and no other state exists."),
+    };
+
+    /// <summary>
+    /// One model-facing line saying whether a step of the plan may start now, or what stands in the way - the
+    /// <c>todo list</c> header carries it whenever the host requires approval. <see cref="Refusal"/> is read too late to be
+    /// useful: an agent learns that the plan waits for the user only when its first step is refused, which is after the
+    /// user has been staring at a checklist nothing moves on. Stated when the plan is laid out instead, the same fact says
+    /// to write the summary before starting anything. The two blocked lines carry the same <c>ask_user</c> ban as
+    /// <see cref="Refusal"/>: the header is where the model reads that the plan waits.
+    /// </summary>
+    public static string Status(PlanApprovalState state) => state switch
+    {
+        PlanApprovalState.NoSummary =>
+            "plan approval is required and there is no summary yet: no step can start - write the summary with plan_summary_set, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
+        PlanApprovalState.Pending =>
+            "plan approval is required and the plan is not approved: no step can start - tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
+        PlanApprovalState.Approved =>
+            "plan approval is required and the plan is approved: steps may start.",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No status line exists for this state."),
     };
 }

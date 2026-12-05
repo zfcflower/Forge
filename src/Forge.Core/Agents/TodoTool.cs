@@ -46,9 +46,14 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     /// <param name="gate">Checks that a step changing code was reviewed and verified before it can be done; null = no gate.</param>
     /// <param name="planApprovalRequired">
     /// Asked before every update that starts or finishes a step: true makes that update need the user's approval of the plan
-    /// (<see cref="PlanApproval"/>). Null or false = no approval gate, behaving as before it existed.
+    /// (<see cref="PlanApproval"/>), and makes <c>list</c> open with the line saying where the plan stands. Null or false =
+    /// no approval gate, behaving as before it existed.
     /// </param>
-    public TodoTool(ITodoStore store, IStepCommitter? committer = null, StepGate? gate = null, Func<bool>? planApprovalRequired = null)
+    public TodoTool(
+        ITodoStore store,
+        IStepCommitter? committer = null,
+        StepGate? gate = null,
+        Func<bool>? planApprovalRequired = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
@@ -119,7 +124,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         {
             return operation switch
             {
-                "list" => await ListAsync(context.SessionId, ct).ConfigureAwait(false),
+                "list" => await ListAsync(context.SessionId, context.AgentDepth, ct).ConfigureAwait(false),
                 "add" => await AddAsync(context.SessionId, title, note, afterId, group, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(
                         context.SessionId,
@@ -172,13 +177,23 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
     }
 
-    private async ValueTask<ToolResult> ListAsync(string sessionId, CancellationToken ct)
+    private async ValueTask<ToolResult> ListAsync(string sessionId, int agentDepth, CancellationToken ct)
     {
         var groups = await store.ListGroupsAsync(sessionId, ct).ConfigureAwait(false);
         var items = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
+
+        var builder = new StringBuilder((items.Count + groups.Count) * 64);
+
+        // The header is written before the empty case returns: a session with no step yet is exactly the one that has to
+        // learn it needs approval before it starts laying the plan out.
+        if (await ApprovalHeaderAsync(sessionId, agentDepth, items, ct).ConfigureAwait(false) is { } approval)
+        {
+            builder.Append(approval).Append('\n');
+        }
+
         if (items.Count == 0 && groups.Count == 0)
         {
-            return new ToolResult("The checklist is empty.");
+            return new ToolResult(builder.Append("The checklist is empty.").ToString());
         }
 
         // The store returns the items of every layer mixed together (the order is dense inside a layer only), so split
@@ -203,7 +218,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             steps.Add(item);
         }
 
-        var builder = new StringBuilder((items.Count + groups.Count) * 64);
         builder.Append(groups.Count)
             .Append(groups.Count == 1 ? " group, " : " groups, ")
             .Append(items.Count)
@@ -404,6 +418,27 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
 
         return new ToolResult(builder.ToString());
+    }
+
+    /// <summary>
+    /// The approval line the checklist carries while the host requires approval, or null when it carries none: the
+    /// preference is off, or this is a session the gate does not judge (a user-driven child, whose updates are never
+    /// refused). The state is judged over the very <paramref name="items"/> the checklist is about to print, so the header
+    /// and that list cannot disagree, and it is the state the refusal would give, so the two cannot tell different stories.
+    /// </summary>
+    private async ValueTask<string?> ApprovalHeaderAsync(
+        string sessionId,
+        int agentDepth,
+        IReadOnlyList<TodoItem> items,
+        CancellationToken ct)
+    {
+        if (agentDepth > 0 || planApprovalRequired is not { } required || !required())
+        {
+            return null;
+        }
+
+        var summary = await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        return PlanApproval.Status(PlanApproval.Evaluate(summary, items));
     }
 
     /// <summary>

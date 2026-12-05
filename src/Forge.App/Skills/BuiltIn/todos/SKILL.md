@@ -103,6 +103,9 @@ The user can require approval of the plan (`preferences.planApprovalRequired`, o
 start, and a loose item cannot start or finish, until the user has approved the plan summary and the steps as they are now;
 `pr_create` is refused the same way. The refusal says what is missing.
 
+- Whenever the preference is on, `todo list` opens with one `plan approval is required …` line, whatever the state: no
+  summary yet, waiting for approval, or approved and steps may start. It is there on an empty checklist too. Read it
+  before you pick the next step; when it says a step may not start, it also says what to write first.
 - Right after adding every step of the plan, write a first `plan_summary_set` (the three sections below, `## Changes` and
   `## Testing` as the plan states them), tell the user the plan waits for approval in the plan panel, and end the turn.
   Do not ask for approval with `ask_user`: the approval or the rejection reaches you as the user's next message.
