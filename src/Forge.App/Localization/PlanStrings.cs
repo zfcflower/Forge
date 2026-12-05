@@ -41,15 +41,29 @@ internal static partial class PlanStrings
         $"The user sent the plan back and removed its approval. Their reason: {reason}\n"
         + "Revise the plan summary and steps accordingly (todo update with text, add and remove), then tell the user the plan awaits approval and end your turn.";
 
-    /// <summary>"Review: approved" or "Review: changes requested · 2 rounds of changes so far" for a step row.</summary>
-    public static string ReviewLine(ReviewVerdict verdict, int rounds)
+    /// <summary>
+    /// "Review: approved" or "Review: changes requested · 2 rounds of changes so far" for a step row, plus how many blocking
+    /// findings the step still has: "Review: approved · 2 open findings". A step nobody reviewed but a reviewer commented on
+    /// reads "Review: not reviewed · 2 open findings" rather than showing the findings alone - the count is about the review,
+    /// so it comes after the review's own word. Empty while there is neither a verdict nor an open finding.
+    /// </summary>
+    public static string ReviewLine(ReviewVerdict? verdict, int rounds, int open = 0)
     {
-        var label = verdict switch
+        if (verdict is not { } value)
+        {
+            return open > 0 ? PlanReviewPlain(PlanReviewUnreviewed) + OpenFindings(open) : string.Empty;
+        }
+
+        var label = value switch
         {
             ReviewVerdict.Approve => PlanReviewApprove,
             ReviewVerdict.RequestChanges => PlanReviewRequestChanges,
             _ => PlanReviewUnstructured,
         };
-        return rounds > 0 ? PlanReviewRounds(rounds, label) : PlanReviewPlain(label);
+        var line = rounds > 0 ? PlanReviewRounds(rounds, label) : PlanReviewPlain(label);
+        return open > 0 ? line + OpenFindings(open) : line;
     }
+
+    /// <summary>" · 2 open findings", the tail a step's review line carries while comments still hold the step back.</summary>
+    private static string OpenFindings(int open) => " · " + PlanReviewOpen(open);
 }

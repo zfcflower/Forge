@@ -35,6 +35,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// <summary>Longest suggested file name (without the extension) the export offers.</summary>
     private const int SuggestedNameLength = 60;
 
+    /// <summary>What a step with no open blocking findings answers with; shared, because it is the common case.</summary>
+    private static readonly IReadOnlyDictionary<string, int> NoOpenFindings = new Dictionary<string, int>(StringComparer.Ordinal);
+
     private readonly ITodoStore store;
     private readonly IPlanPanelHost host;
     private readonly IStepReviewStore? reviews;
@@ -497,8 +500,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
                     var groups = await store.ListGroupsAsync(id, readToken).ConfigureAwait(false);
                     var revisions = await store.ListPlanRevisionsAsync(id, RevisionTake, readToken).ConfigureAwait(false);
                     var verdicts = await ReadVerdictsAsync(id, readToken).ConfigureAwait(false);
+                    var openFindings = await ReadOpenFindingsAsync(id, readToken).ConfigureAwait(false);
                     var files = await ReadStepFilesAsync(items, readToken).ConfigureAwait(false);
-                    return new PlanLoad(planSummary, items, groups, revisions, verdicts, files);
+                    return new PlanLoad(planSummary, items, groups, revisions, verdicts, openFindings, files);
                 },
                 ct).ConfigureAwait(true);
 
@@ -551,6 +555,42 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     }
 
     /// <summary>
+    /// How many blocking review comments each step of this session still has, by step id: one read for the whole plan (the
+    /// store groups them by step), taken in the same pass as the verdicts, and one store change later they are on screen.
+    /// The panel knows only its session, so it asks for the session's comments as a whole - a session's comments all belong
+    /// to its own directory. A store that cannot be read costs the counts, never the plan.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, int>> ReadOpenFindingsAsync(string sessionId, CancellationToken ct)
+    {
+        if (reviewComments is null)
+        {
+            return NoOpenFindings;
+        }
+
+        try
+        {
+            var counts = await reviewComments.OpenBlockingByStepAsync(string.Empty, sessionId, ct).ConfigureAwait(false);
+            if (counts.Count == 0)
+            {
+                return NoOpenFindings;
+            }
+
+            var byStep = new Dictionary<string, int>(counts.Count, StringComparer.Ordinal);
+            foreach (var count in counts)
+            {
+                byStep[count.StepId] = count.Count;
+            }
+
+            return byStep;
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Session.ZLogWarning($"could not read the open review findings of session '{sessionId}': {exception.Message}");
+            return NoOpenFindings;
+        }
+    }
+
+    /// <summary>
     /// How many files each committed step changed, by step id: one git read per commit, which the host caches per commit, so a
     /// refresh after the first costs nothing. Only committed steps are asked about - an uncommitted step has no change set to
     /// count - and a commit git cannot read costs its row's count, never the plan.
@@ -596,6 +636,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             }
 
             row.SetReview(load.Verdicts.TryGetValue(stepId, out var entry) ? entry : null);
+            row.SetOpenBlocking(load.OpenFindings.TryGetValue(stepId, out var open) ? open : 0);
             row.UpdateFileCount(load.StepFiles.TryGetValue(stepId, out var files) ? files : null);
         }
 
@@ -965,5 +1006,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         IReadOnlyList<TodoGroup> Groups,
         IReadOnlyList<PlanRevision> Revisions,
         IReadOnlyDictionary<string, StepReviewEntry> Verdicts,
+        IReadOnlyDictionary<string, int> OpenFindings,
         IReadOnlyDictionary<string, int?> StepFiles);
 }

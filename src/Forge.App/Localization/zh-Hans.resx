@@ -980,11 +980,14 @@
   <data name="changes.review.kept" feature="changesReview" xml:space="preserve">
     <value>已保留 {0}/{1}</value>
   </data>
-  <data name="changes.review.viewed" feature="changesReview" xml:space="preserve">
-    <value>已看 {0}/{1}</value>
+  <data name="changes.review.completed" feature="changesReview" xml:space="preserve">
+    <value>完成 {0}/{1}</value>
   </data>
-  <data name="changes.review.reviewed" feature="changesReview" xml:space="preserve">
-    <value>已评审 {0}/{1}</value>
+  <data name="changes.review.blocked.other" feature="changesReview" xml:space="preserve">
+    <value>这个文件还有 {0} 条未解决的意见：先解决或驳回它们，再标为完成。</value>
+  </data>
+  <data name="changes.review.blockedAll.other" feature="changesReview" xml:space="preserve">
+    <value>跳过了 {0} 个还有未解决意见的文件：{1}</value>
   </data>
   <data name="changes.review.split" feature="changesReview" xml:space="preserve">
     <value>拆分</value>
@@ -1007,14 +1010,14 @@
   <data name="changes.review.wrap" feature="changesReview" xml:space="preserve">
     <value>自动换行</value>
   </data>
-  <data name="changes.review.nextUnviewed" feature="changesReview" xml:space="preserve">
-    <value>下一个未评审的</value>
+  <data name="changes.review.nextUndone" feature="changesReview" xml:space="preserve">
+    <value>下一个未完成</value>
   </data>
-  <data name="changes.review.markAllViewed" feature="changesReview" xml:space="preserve">
-    <value>全部标记为已查看</value>
+  <data name="changes.review.markAllDone" feature="changesReview" xml:space="preserve">
+    <value>全部完成</value>
   </data>
   <data name="changes.review.progress.name" feature="changesReview" xml:space="preserve">
-    <value>评审进度</value>
+    <value>完成进度</value>
   </data>
   <data name="changes.review.revertFile.title" feature="changesReview" xml:space="preserve">
     <value>撤销整个文件的改动？</value>
@@ -1412,7 +1415,7 @@
     <value>展开这些未改动的行</value>
   </data>
   <data name="changes.diff.viewed" feature="diff" xml:space="preserve">
-    <value>已查看</value>
+    <value>完成</value>
   </data>
   <data name="changes.diff.preview" feature="diff" xml:space="preserve">
     <value>预览</value>
@@ -5269,6 +5272,12 @@
   </data>
   <data name="plan.review.unstructured" feature="plan" xml:space="preserve">
     <value>无结论</value>
+  </data>
+  <data name="plan.review.unreviewed" feature="plan" xml:space="preserve">
+    <value>未评审</value>
+  </data>
+  <data name="plan.review.open.other" feature="plan" xml:space="preserve">
+    <value>{0} 条未解决</value>
   </data>
   <data name="prComments.title" feature="prComments" xml:space="preserve">
     <value>PR 评论</value>

@@ -1027,6 +1027,48 @@ public sealed partial class ReviewStore : IDisposable
             .ToArray();
     }
 
+    /// <summary>
+    /// How many blocking comments each step of this session still has, which is what a plan row names beside its verdict:
+    /// one read answers every step of the plan, not one read per row. The judgement is <see cref="ReviewComment.IsBlocking"/>
+    /// again — open, sent, major or blocking — over the same rows <see cref="OpenBlockingByFileAsync"/> counts, grouped by
+    /// step instead of by file, so a draft and a dismissed comment count for nothing here either.
+    /// <para><paramref name="workspacePath"/> narrows the read to the workspace the comments were written in; a blank one
+    /// reads the whole session, which is what a caller that knows only the session can ask for (a session's comments all
+    /// belong to its own directory, so the session already names them). A comment with no step belongs to no step's count.</para>
+    /// Steps come in ordinal order.
+    /// </summary>
+    public async Task<IReadOnlyList<StepBlockingCount>> OpenBlockingByStepAsync(string workspacePath, string sessionId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = string.IsNullOrWhiteSpace(workspacePath)
+            ? $"SELECT {Columns} FROM review_comments WHERE session_id = $session AND status = 'sent' AND archived_at IS NULL"
+            : $"SELECT {Columns} FROM review_comments WHERE workspace_path = $workspace AND session_id = $session AND status = 'sent' AND archived_at IS NULL";
+        if (!string.IsNullOrWhiteSpace(workspacePath))
+        {
+            command.Parameters.AddWithValue("$workspace", workspacePath);
+        }
+
+        command.Parameters.AddWithValue("$session", sessionId);
+        var blocking = new List<ReviewComment>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var comment = ReadComment(reader);
+            if (comment.IsBlocking && comment.StepId is { Length: > 0 })
+            {
+                blocking.Add(comment);
+            }
+        }
+
+        return blocking
+            .GroupBy(static comment => comment.StepId!, StringComparer.Ordinal)
+            .Select(static group => new StepBlockingCount(group.Key, group.Count()))
+            .OrderBy(static step => step.StepId, StringComparer.Ordinal)
+            .ToArray();
+    }
+
     private async Task<SqliteConnection> OpenAsync(CancellationToken ct)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -1246,3 +1288,9 @@ public sealed partial class ReviewStore : IDisposable
         await index.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 }
+
+/// <summary>
+/// How many blocking comments one step still has, as a plan row names it beside the step's verdict. The sibling of
+/// <see cref="FileBlockingCount"/>: one file, one step, same judgement, same rows counted.
+/// </summary>
+public sealed record StepBlockingCount(string StepId, int Count);

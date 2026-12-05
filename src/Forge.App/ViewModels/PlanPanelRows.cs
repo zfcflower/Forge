@@ -41,6 +41,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
     private bool isExpanded;
     private bool expandedByUser;
     private StepReviewEntry? review;
+    private int openBlocking;
 
     /// <summary>A group's header row: its title, and whether it is the heading of the steps that belong to no group.</summary>
     public PlanRowViewModel(string key, string title, bool isLooseSection)
@@ -201,11 +202,12 @@ internal sealed class PlanRowViewModel : NotifyingObject
     public IReadOnlyList<string> VerificationLines => verificationLines;
 
     /// <summary>
-    /// True when the step recorded any outcome at all: a check, a review verdict, a commit, why that commit failed, or the note
-    /// the agent attached. Every one of them lives in the receipt, so none may sit beside the "nothing recorded yet" line.
+    /// True when the step recorded any outcome at all: a check, a review verdict, an open finding, a commit, why that commit
+    /// failed, or the note the agent attached. Every one of them lives in the receipt, so none may sit beside the "nothing
+    /// recorded yet" line.
     /// </summary>
     public bool HasResults =>
-        verificationLines.Length > 0 || review is not null || commitId is not null || commitError is not null || note is not null;
+        verificationLines.Length > 0 || HasReview || commitId is not null || commitError is not null || note is not null;
 
     /// <summary>The full commit id of the step, or null when the step produced no commit.</summary>
     public string? CommitId
@@ -264,10 +266,15 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>Hands this step to the agent; the panel writes the report of that attempt into its status line.</summary>
     public RelayCommand? HandoffCommand { get; }
 
-    /// <summary>"Review: approved" - the step's last review verdict (and the rounds of changes it took); empty when it has none.</summary>
-    public string ReviewText => review is { } entry ? PlanStrings.ReviewLine(entry.Record.Verdict, entry.Rounds) : string.Empty;
+    /// <summary>
+    /// "Review: approved · 2 open findings" - the step's last review verdict (and the rounds of changes it took) and how many
+    /// blocking comments still hold the step back; empty only when there is neither.
+    /// </summary>
+    public string ReviewText =>
+        PlanStrings.ReviewLine(review?.Record.Verdict, review is { } entry ? entry.Rounds : 0, openBlocking);
 
-    public bool HasReview => review is not null;
+    /// <summary>True when the receipt has a review line to show, verdict or open findings.</summary>
+    public bool HasReview => ReviewText.Length > 0;
 
     /// <summary>Sets the step's last review verdict from the review ledger; null when it was never reviewed.</summary>
     internal void SetReview(StepReviewEntry? entry)
@@ -278,6 +285,23 @@ internal sealed class PlanRowViewModel : NotifyingObject
         }
 
         review = entry;
+        OnPropertyChanged(nameof(ReviewText));
+        OnPropertyChanged(nameof(HasReview));
+        OnPropertyChanged(nameof(HasResults));
+    }
+
+    /// <summary>
+    /// Sets how many blocking comments the step still has, read from the review store in the same pass as the verdicts: the
+    /// row names them after the verdict so the plan shows where a reviewer is still holding a step back.
+    /// </summary>
+    internal void SetOpenBlocking(int count)
+    {
+        if (openBlocking == count)
+        {
+            return;
+        }
+
+        openBlocking = count;
         OnPropertyChanged(nameof(ReviewText));
         OnPropertyChanged(nameof(HasReview));
         OnPropertyChanged(nameof(HasResults));

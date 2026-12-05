@@ -990,11 +990,20 @@
   <data name="changes.review.kept" feature="changesReview" xml:space="preserve">
     <value>Kept {0}/{1}</value>
   </data>
-  <data name="changes.review.viewed" feature="changesReview" xml:space="preserve">
-    <value>Viewed {0}/{1}</value>
+  <data name="changes.review.completed" feature="changesReview" xml:space="preserve">
+    <value>Done {0}/{1}</value>
   </data>
-  <data name="changes.review.reviewed" feature="changesReview" xml:space="preserve">
-    <value>Reviewed {0}/{1}</value>
+  <data name="changes.review.blocked.one" feature="changesReview" xml:space="preserve">
+    <value>This file still has {0} open finding: resolve or dismiss it before marking the file done.</value>
+  </data>
+  <data name="changes.review.blocked.other" feature="changesReview" xml:space="preserve">
+    <value>This file still has {0} open findings: resolve or dismiss them before marking the file done.</value>
+  </data>
+  <data name="changes.review.blockedAll.one" feature="changesReview" xml:space="preserve">
+    <value>Skipped {0} file that still has open findings: {1}</value>
+  </data>
+  <data name="changes.review.blockedAll.other" feature="changesReview" xml:space="preserve">
+    <value>Skipped {0} files that still have open findings: {1}</value>
   </data>
   <data name="changes.review.split" feature="changesReview" xml:space="preserve">
     <value>Split</value>
@@ -1017,14 +1026,14 @@
   <data name="changes.review.wrap" feature="changesReview" xml:space="preserve">
     <value>Wrap lines</value>
   </data>
-  <data name="changes.review.nextUnviewed" feature="changesReview" xml:space="preserve">
-    <value>Next unreviewed</value>
+  <data name="changes.review.nextUndone" feature="changesReview" xml:space="preserve">
+    <value>Next unfinished</value>
   </data>
-  <data name="changes.review.markAllViewed" feature="changesReview" xml:space="preserve">
-    <value>Mark all as viewed</value>
+  <data name="changes.review.markAllDone" feature="changesReview" xml:space="preserve">
+    <value>Mark all done</value>
   </data>
   <data name="changes.review.progress.name" feature="changesReview" xml:space="preserve">
-    <value>Review progress</value>
+    <value>Completion progress</value>
   </data>
   <data name="changes.review.revertFile.title" feature="changesReview" xml:space="preserve">
     <value>Revert all changes in this file?</value>
@@ -1417,7 +1426,7 @@
     <value>Expand these unmodified lines</value>
   </data>
   <data name="changes.diff.viewed" feature="diff" xml:space="preserve">
-    <value>Viewed</value>
+    <value>Done</value>
   </data>
   <data name="changes.diff.preview" feature="diff" xml:space="preserve">
     <value>Preview</value>
@@ -5262,6 +5271,15 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.review.unstructured" feature="plan" xml:space="preserve">
     <value>no verdict</value>
+  </data>
+  <data name="plan.review.unreviewed" feature="plan" xml:space="preserve">
+    <value>not reviewed</value>
+  </data>
+  <data name="plan.review.open.one" feature="plan" xml:space="preserve">
+    <value>{0} open finding</value>
+  </data>
+  <data name="plan.review.open.other" feature="plan" xml:space="preserve">
+    <value>{0} open findings</value>
   </data>
   <data name="prComments.title" feature="prComments" xml:space="preserve">
     <value>Review comments</value>
