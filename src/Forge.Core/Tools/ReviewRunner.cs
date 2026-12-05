@@ -1,0 +1,665 @@
+using System.Text;
+using Forge.Abstractions;
+using Forge.Core.Agents;
+
+namespace Forge.Core.Tools;
+
+/// <summary>How one review run ended, as both of its callers read it.</summary>
+public enum ReviewRunStatus
+{
+    /// <summary>A reviewer is reading the change set and its report will arrive later through the session's seam.</summary>
+    Started,
+
+    /// <summary>There was nothing to review, so no reviewer was started; this is an ordinary answer, not a failure.</summary>
+    NothingToReview,
+
+    /// <summary>The change set could not be read or the reviewer could not be started; <see cref="ReviewRunResult.Text"/> says why.</summary>
+    Failed,
+}
+
+/// <summary>
+/// What one <see cref="ReviewRunner.RunAsync"/> answered. <see cref="Text"/> is what the caller shows when no reviewer is
+/// running (why the review is over, or why it never started); when it <em>is</em> running, the ids name it and the caller words
+/// its own "it is running" line - the tool's line speaks to a model, the host's to a window.
+/// </summary>
+public sealed record ReviewRunResult(
+    ReviewRunStatus Status,
+    string Text,
+    ReviewChangeSet? ChangeSet = null,
+    string? AgentId = null,
+    string? ChildSessionId = null);
+
+/// <summary>
+/// One review a caller has already settled: what it is about, which change set to read, whose report it is and where the
+/// reviewer's events go. The runner adds what its callers must not each decide (the delta base, the worktree fingerprint, the
+/// ledger's pending mark), so <c>request_review</c> and the host's starter cannot drift apart.
+/// </summary>
+public sealed record ReviewRunRequest
+{
+    /// <summary>What the reviewer is told before it reads anything.</summary>
+    public required ReviewBrief Brief { get; init; }
+
+    /// <summary>The change set to read; the runner may rebase it on the last review of the same step (delta re-review).</summary>
+    public required ReviewChangeSetRequest ChangeSet { get; init; }
+
+    /// <summary>The checklist step this review answers, or null for a review of the branch; only a step review has a ledger entry.</summary>
+    public TodoItem? Step { get; init; }
+
+    /// <summary>
+    /// Take the worktree fingerprint before the change set is read and bind the verdict to it, which is what the step gate
+    /// compares later. A review narrowed with <c>paths</c> saw only part of that worktree, so its caller leaves this false.
+    /// </summary>
+    public bool BindToTree { get; init; }
+
+    /// <summary>The session asking for the review: the ledger key of a step review, and the session its report lands in.</summary>
+    public required ToolContext Context { get; init; }
+
+    /// <summary>The agent the reviewer is spawned under, which is what its report names as the parent.</summary>
+    public required string ParentAgentId { get; init; }
+
+    /// <summary>Fallback destination of the reviewer's events; the host's session seam takes them first when it has one.</summary>
+    public required IAgentEventSink Sink { get; init; }
+
+    /// <summary>
+    /// Called exactly once when this review is over - its report has been shaped and is being handed over, or it never
+    /// started at all - so a caller that allows one review per working directory can release its slot. Null counts nothing.
+    /// </summary>
+    public Action? OnEnded { get; init; }
+}
+
+/// <summary>
+/// One review from change set to verdict, beyond what its caller settles: renders the package, starts the read-only
+/// <c>Reviewer</c> in the background, and when the report arrives parses it, stores the findings, records the ledger entry and
+/// the conclusion, and hands the parent a shaped report. It is the same run whether a model asked for it (<c>request_review</c>)
+/// or a person did (the host's <c>StartReviewAsync</c>) - the difference stays in the callers, which is what keeps one review
+/// tool from growing a second, slightly different copy of this.
+/// <para>A review started from a tool call belongs to the session's background, not to the turn: nothing here is linked to the
+/// caller's token once the reviewer is read, and the report arrives through
+/// <see cref="SubAgentScheduler.BackgroundReports"/> whenever the reviewer ends.</para>
+/// </summary>
+public sealed class ReviewRunner
+{
+    internal const string ReviewerKind = "Reviewer";
+
+    private const string ResultSeparator = "\n\n---\n\n";
+
+    private readonly SubAgentScheduler scheduler;
+    private readonly IReviewChangeSetSource changeSets;
+    private readonly ITodoStore? todos;
+    private readonly Func<ReviewPackageLimits>? limits;
+    private readonly IReviewConclusionStore? conclusions;
+    private readonly StepReviewLedger? ledger;
+    private readonly Func<ReviewFixPolicy>? fixPolicy;
+    private readonly IStepChangeProbe? changeProbe;
+    private readonly IReviewFindingWriter? findingWriter;
+    private readonly Func<ModelSettings?>? reviewModel;
+
+    /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
+    /// <param name="changeSets">The git side of the review (Core has no git).</param>
+    /// <param name="todos">The checklist, when the host has one; a step review needs it.</param>
+    /// <param name="limits">Reads how much of a change set the package carries.</param>
+    /// <param name="conclusions">Where each finished review is recorded; null records nothing.</param>
+    /// <param name="ledger">Where a step review's verdict is recorded for the step completion gate, and where its last one is read from for a delta re-review; null = nothing is recorded or read.</param>
+    /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = the default wording without a round limit.</param>
+    /// <param name="changeProbe">Takes the worktree fingerprint a step review's verdict is bound to; null = the verdict carries none, which the step gate never accepts.</param>
+    /// <param name="findingWriter">Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves the report and the verdict exactly as they were before findings were stored.</param>
+    /// <param name="reviewModel">
+    /// The model (and thinking effort) this review runs with, read once per review so a settings change applies to the next one;
+    /// null or a null answer keeps <c>BuiltInAgents.Reviewer</c>'s own definition.
+    /// </param>
+    public ReviewRunner(
+        SubAgentScheduler scheduler,
+        IReviewChangeSetSource changeSets,
+        ITodoStore? todos = null,
+        Func<ReviewPackageLimits>? limits = null,
+        IReviewConclusionStore? conclusions = null,
+        StepReviewLedger? ledger = null,
+        Func<ReviewFixPolicy>? fixPolicy = null,
+        IStepChangeProbe? changeProbe = null,
+        IReviewFindingWriter? findingWriter = null,
+        Func<ModelSettings?>? reviewModel = null)
+    {
+        ArgumentNullException.ThrowIfNull(scheduler);
+        ArgumentNullException.ThrowIfNull(changeSets);
+        this.scheduler = scheduler;
+        this.changeSets = changeSets;
+        this.todos = todos;
+        this.limits = limits;
+        this.conclusions = conclusions;
+        this.ledger = ledger;
+        this.fixPolicy = fixPolicy;
+        this.changeProbe = changeProbe;
+        this.findingWriter = findingWriter;
+        this.reviewModel = reviewModel;
+    }
+
+    /// <summary>Whether a finished step review's findings are stored as review comments at all (the tool's start line says so).</summary>
+    public bool RecordsFindings => findingWriter is not null;
+
+    /// <summary>
+    /// Runs one review to the point where it either has a reviewer reading in the background or has already answered. The
+    /// reviewer's end is not awaited: its verdict, findings and receipt arrive later, through the scheduler's report hook.
+    /// <para>Expected failures are <see cref="ReviewRunStatus"/> values, never exceptions; only cancellation propagates, and
+    /// only before the reviewer is started (a run already started is nobody's token).</para>
+    /// </summary>
+    public async ValueTask<ReviewRunResult> RunAsync(ReviewRunRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var ended = Once(request.OnEnded);
+        var context = request.Context;
+        var running = false;
+        try
+        {
+            var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
+
+            // The fingerprint covers what the session may commit and is taken before the change set is read, so an edit
+            // landing in between is never inside the fingerprint without being in the diff.
+            var tree = request.BindToTree ? await TakeTreeAsync(context, ct).ConfigureAwait(false) : null;
+
+            var result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
+            if (result.ChangeSet is not { } changeSet)
+            {
+                return new ReviewRunResult(
+                    ReviewRunStatus.Failed,
+                    "The change set could not be read: " + (result.Error ?? "the change set source returned no change set."));
+            }
+
+            if (changeSet.Files.Count == 0 && changeSet.Commits.Count == 0 && changeSet.DiffText.Length == 0)
+            {
+                // The gate can ask for a review of a worktree whose content differs from the step's baseline although the change
+                // set is empty (edits made and undone, a file touched back to its old bytes). Nothing is left for a reviewer to judge,
+                // so the empty set is recorded as the approval of this fingerprint; otherwise the step could never be marked done.
+                // A delta review is the exception: it covers only what changed since the last one, so an empty delta says nothing
+                // about that work - the verdict it already recorded does, and a second one could only turn a request into a pass.
+                var step = request.Step;
+                if (deltaFrom is null && step is not null && ledger is not null && tree is not null)
+                {
+                    await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
+                    ledger.Record(context.SessionId, step.Id, ReviewVerdict.Approve, changeSet.HeadCommit, tree);
+                }
+
+                var nothing = $"Nothing to review: {DescribeEmpty(changeSet, wanted.Commit is not null)}. No reviewer was started.";
+                if (deltaFrom is not null)
+                {
+                    nothing += " Its last recorded verdict stands: nothing changed since " + ReviewPackageText.ShortSha(deltaFrom) + ".";
+                }
+
+                return new ReviewRunResult(ReviewRunStatus.NothingToReview, nothing, changeSet);
+            }
+
+            var package = ReviewPackageText.Render(brief, changeSet, limits?.Invoke());
+
+            // The token ties this spawn to the mark the gate reads and to the report that drops it, so two reviews of one step can
+            // never clear each other's state. Only a step review has a gate to answer.
+            var token = request.Step is not null && ledger is not null ? Guid.NewGuid().ToString("n") : null;
+            if (token is not null)
+            {
+                ledger!.MarkReviewPending(context.SessionId, request.Step!.Id, token, tree);
+            }
+
+            SubAgentScheduler.BackgroundSpawn started;
+            try
+            {
+                started = await scheduler
+                    .StartBackgroundAsync(
+                        ReviewerKind,
+                        package.Text,
+                        resumeId: null,
+                        context,
+                        request.Sink,
+                        request.ParentAgentId,
+                        model: reviewModel?.Invoke(),
+                        shapeReport: outcome => ReviewReportAsync(
+                            context, request.Step, changeSet, package, tree, token, outcome, ended),
+                        ct: ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Whatever ended the start, no reviewer is running: the mark must not outlive this call, or the gate would refuse
+                // the step forever waiting for a report that will never come.
+                ClearReviewPending(ledger, context, request.Step, token);
+                throw;
+            }
+
+            if (started.Refusal is { } refusal)
+            {
+                if (started.Instance is not null)
+                {
+                    // It was started and is being stopped: its own report still arrives and records how it ended (and drops the
+                    // step's pending mark), so recording a second conclusion here would contradict it.
+                    running = true;
+                    return new ReviewRunResult(ReviewRunStatus.Failed, refusal.Text);
+                }
+
+                ClearReviewPending(ledger, context, request.Step, token);
+                // The scheduler's refusals (depth limit, unknown kind, a stopped child) name the mechanism, not this call.
+                await RecordAsync(context, request.Step, changeSet, ReviewConclusionOutcome.Failed, "The review could not be started: " + refusal.Text)
+                    .ConfigureAwait(false);
+                return new ReviewRunResult(ReviewRunStatus.Failed, "The review could not be started: " + refusal.Text);
+            }
+
+            running = true;
+            return new ReviewRunResult(ReviewRunStatus.Started, string.Empty, changeSet, started.AgentId, started.ChildSessionId);
+        }
+        finally
+        {
+            // A review that never got a reviewer running owes its caller the release right here; one that did releases it from
+            // the report hook, which every started run reaches - including the one stopped between its start and its first turn.
+            if (!running)
+            {
+                ended();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The one checklist item with this id, or null when the store has none or there is no store at all. Both callers resolve
+    /// their step the same way and word their own answer to a missing one.
+    /// </summary>
+    public async ValueTask<TodoItem?> FindStepAsync(string sessionId, string id, CancellationToken ct)
+    {
+        if (todos is null)
+        {
+            return null;
+        }
+
+        var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        for (var index = 0; index < items.Count; index++)
+        {
+            if (string.Equals(items[index].Id, id, StringComparison.Ordinal))
+            {
+                return items[index];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether this runner can resolve a checklist step at all (its host has a todo store).</summary>
+    public bool HasChecklist => todos is not null;
+
+    /// <summary>
+    /// What a step review is told: the step's own record, and what the caller wants concentrated on. A step whose commit never
+    /// landed (step commits switched off, or nothing to commit) is reviewed as the branch plus the working tree, and the intent
+    /// says so - the package would otherwise read as if the reviewed commit were the step's own.
+    /// </summary>
+    public static ReviewBrief StepBrief(TodoItem step, string? focus, string? intent = null)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        return new ReviewBrief(
+            WithCommitNote(intent ?? "Finish the checklist step: " + step.Title, step),
+            step.Title,
+            step.Summary,
+            step.Verification,
+            focus);
+    }
+
+    /// <summary>
+    /// The change set this review reads, rebased on the last review of the same step when it recorded a commit: a re-review
+    /// reads from the commit that was reviewed to the working tree, which is exactly what changed since, and the package says
+    /// so. Without a ledger entry, or with one that names no commit (the worktree had no HEAD to bind to), the review reads
+    /// what it always did - the requested base or the default branch, plus the uncommitted tree.
+    /// </summary>
+    private async ValueTask<(ReviewBrief Brief, ReviewChangeSetRequest ChangeSet, string? DeltaFrom)> WithDeltaAsync(
+        ReviewRunRequest request,
+        CancellationToken ct)
+    {
+        if (ledger is null || request.Step is not { } step)
+        {
+            return (request.Brief, request.ChangeSet, null);
+        }
+
+        // Stored verdicts are loaded first: a restarted host has the last review's commit in the store, not in memory.
+        await ledger.EnsureLoadedAsync(request.Context.SessionId, ct).ConfigureAwait(false);
+        if (ledger.Find(request.Context.SessionId, step.Id) is not { } last || string.IsNullOrWhiteSpace(last.CommitId))
+        {
+            return (request.Brief, request.ChangeSet, null);
+        }
+
+        var from = last.CommitId.Trim();
+        return (
+            request.Brief with { Focus = RereviewFocus(request.Brief.Focus, from) },
+
+            // Range form, not a commit: the delta runs from the reviewed commit to the working tree, so the step's own commit
+            // is not what is reviewed again (and a request carrying both would be read as the single-commit form, which ignores
+            // the base and would silently review the same commit a second time).
+            request.ChangeSet with { Commit = null, Base = from },
+            from);
+    }
+
+    /// <summary>The sentence the reviewer reads at the end of its focus: which commit is the cut-off, and what an earlier round still decides.</summary>
+    private static string RereviewFocus(string? focus, string commitId)
+    {
+        var line = "RE-REVIEW: only what changed since " + ReviewPackageText.ShortSha(commitId)
+            + " is new; earlier findings that are already resolved stay closed.";
+        return string.IsNullOrWhiteSpace(focus) ? line : focus.TrimEnd() + "\n" + line;
+    }
+
+    /// <summary>
+    /// What the parent session reads when the reviewer ends, and the one place a review leaves its traces: the pending mark is
+    /// dropped, the step ledger (what the gate reads) and the conclusion store are written - all before the report lands - so a
+    /// step can never be marked done on a verdict only the model has read. The text has the shape the tool result itself used to
+    /// have: the verdict line, what was reviewed and the next step, then the reviewer's own words.
+    /// </summary>
+    private async ValueTask<ShapedReport> ReviewReportAsync(
+        ToolContext context,
+        TodoItem? step,
+        ReviewChangeSet changeSet,
+        ReviewPackageBuild package,
+        string? tree,
+        string? token,
+        SubAgentOutcome outcome,
+        Action ended)
+    {
+        try
+        {
+            // A review whose mark is gone lost the right to record a verdict: the step was forgotten (left done, reopened, removed)
+            // while this review was still reading, so its late approve must not pass for a review of that work.
+            var ownsStep = token is null || step is null || ledger is null || ledger.TryCompleteReview(context.SessionId, step.Id, token);
+            var label = LabelOf(step, changeSet);
+
+            if (outcome.IsError)
+            {
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review ended without a verdict: " + outcome.Text)
+                    .ConfigureAwait(false);
+                return new ShapedReport(label, "The review could not be run to a verdict: " + outcome.Text);
+            }
+
+            if (outcome.Stopped)
+            {
+                // A stopped reviewer's partial text can already hold a verdict line it wrote before it read everything (or one
+                // quoted from its instructions); reading it would turn an unfinished review into an approval.
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
+                return new ShapedReport(
+                    label,
+                    new StringBuilder(160 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars))
+                        .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
+                        .Append(ResultSeparator)
+                        .Append(RequestReviewVerdict.Clamp(outcome.Text))
+                        .Append(outcome.AgentId.Length > 0 ? "\n\n[agent_id: " + outcome.AgentId + "]" : string.Empty)
+                        .ToString());
+            }
+
+            if (string.IsNullOrWhiteSpace(outcome.Text))
+            {
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The reviewer returned no text; nothing was reviewed.")
+                    .ConfigureAwait(false);
+                return new ShapedReport(label, "The reviewer returned no text; nothing was reviewed.");
+            }
+
+            var verdict = RequestReviewVerdict.Parse(outcome.Text);
+
+            // The findings land before the verdict is recorded: a step marked done on this report has to see the findings the same
+            // review left open, or the gate would pass it before the panel shows what the reviewer found. A step forgotten while
+            // the reviewer read records nothing, the same rule its verdict follows.
+            var findingsNote = ownsStep
+                ? await RecordFindingsAsync(context, step, outcome.Text).ConfigureAwait(false)
+                : null;
+
+            await RecordAsync(context, step, changeSet, OutcomeOf(verdict), outcome.Text).ConfigureAwait(false);
+
+            // Only a finished step review feeds the completion gate, under the step it reviewed: the empty change set returned
+            // above started no review, and a stopped one has no verdict, so neither may overwrite an earlier verdict with a
+            // weaker one.
+            if (ownsStep && step is not null && ledger is not null)
+            {
+                // Stored rounds are loaded first so the count keeps growing across a restart instead of starting over.
+                // Not cancellable: the reviewer already finished, and a stopped turn must not make its verdict disappear.
+                await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
+                ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, tree);
+            }
+
+            var builder = new StringBuilder(384 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars));
+            builder.Append(RequestReviewVerdict.VerdictLine(verdict)).Append('\n');
+            if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
+            {
+                builder.Append("reviewed: unknown HEAD");
+            }
+            else
+            {
+                builder.Append("reviewed: ").Append(ReviewPackageText.ShortSha(changeSet.HeadCommit))
+                    .Append(" · ").Append(changeSet.Files.Count == 1 ? "1 file" : changeSet.Files.Count + " files");
+                if (!string.IsNullOrWhiteSpace(changeSet.Base))
+                {
+                    builder.Append(" · base ").Append(ReviewPackageText.ShortSha(changeSet.Base));
+                }
+            }
+
+            if (package.DiffCut)
+            {
+                builder.Append("\nnote: the diff was cut and the reviewer was told how to read the rest with git_diff.");
+            }
+
+            var round = step is not null && ledger is not null ? ledger.Rounds(context.SessionId, step.Id) : 0;
+            builder.Append("\n\n").Append(RequestReviewVerdict.NextStep(verdict, fixPolicy?.Invoke(), round))
+                .Append(ResultSeparator)
+                .Append(RequestReviewVerdict.Clamp(outcome.Text));
+            if (outcome.AgentId.Length > 0)
+            {
+                builder.Append("\n\n[agent_id: ").Append(outcome.AgentId).Append(']');
+            }
+
+            if (findingsNote is { } note)
+            {
+                builder.Append('\n').Append(note);
+            }
+
+            return new ShapedReport(label, builder.ToString());
+        }
+        finally
+        {
+            // The review is over the moment its report is shaped: the caller's slot is free before the delivery even starts, so
+            // the next review of the same directory is not refused for a run that has already ended.
+            ended();
+        }
+    }
+
+    /// <summary>
+    /// Stores the reviewer's structured findings, so they reach the review panel and the gate's open-findings condition. Best
+    /// effort by contract: the verdict is what the caller waits for, so a text without a readable block and a failing store
+    /// only add one sentence to the report - the review itself still arrives. Nothing is said when there is nothing to store
+    /// (no writer, no step, the reviewer reported no finding): that is the ordinary case, not a problem.
+    /// <para>Not cancellable: the review is already over, and a turn that ends a moment later must not be the reason a finding
+    /// never lands.</para>
+    /// </summary>
+    /// <returns>The sentence the report ends with, or null when there is nothing to say.</returns>
+    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, string text)
+    {
+        if (findingWriter is null || step is null)
+        {
+            return null;
+        }
+
+        if (!ReviewFindings.TryParse(text, out var findings, out var error))
+        {
+            return "Findings were not recorded: " + (error ?? "the reviewer's text carries no readable findings block.");
+        }
+
+        if (findings.Count == 0)
+        {
+            return error is null ? null : "Findings were not recorded: " + error;
+        }
+
+        var pathless = 0;
+        var recorded = new NewReviewFinding[findings.Count];
+        for (var index = 0; index < findings.Count; index++)
+        {
+            var finding = findings[index];
+            if (string.IsNullOrWhiteSpace(finding.Path))
+            {
+                pathless++;
+            }
+
+            recorded[index] = new NewReviewFinding(finding.Path, finding.StartLine, finding.EndLine, finding.Severity, finding.Body);
+        }
+
+        try
+        {
+            await findingWriter.RecordAsync(context.SessionId, step.Id, recorded, CancellationToken.None).ConfigureAwait(false);
+            if (error is null && pathless == 0)
+            {
+                return null;
+            }
+
+            // Stored what could be stored; the sentence names what could not, so a person reading the report knows the panel is
+            // not the whole story.
+            var note = new StringBuilder("Findings not recorded: ");
+            if (error is not null)
+            {
+                note.Append(error);
+            }
+
+            if (pathless > 0)
+            {
+                note.Append(pathless == 1 ? " 1 finding named no file." : $" {pathless} findings named no file.");
+            }
+
+            return note.ToString();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Deliberately swallowed: the review is what the caller waits for, and the sentence below is what tells it that the
+            // findings are missing from the panel.
+            return "Findings were not recorded: " + exception.Message;
+        }
+    }
+
+    /// <summary>The receipt's task label: which step, or which change set, this review is about.</summary>
+    private static string LabelOf(TodoItem? step, ReviewChangeSet changeSet) =>
+        step is not null
+            ? "Review step #" + step.Id + ": " + step.Title
+            : "Review " + (string.IsNullOrWhiteSpace(changeSet.Base)
+                ? "the branch and the uncommitted tree"
+                : "the branch against " + ReviewPackageText.ShortSha(changeSet.Base));
+
+    /// <summary>Drops a review's pending mark when it never started; one that runs clears its own mark in the report hook.</summary>
+    private static void ClearReviewPending(StepReviewLedger? ledger, ToolContext context, TodoItem? step, string? token)
+    {
+        if (token is not null && step is not null && ledger is not null)
+        {
+            ledger.ClearReviewPending(context.SessionId, step.Id, token);
+        }
+    }
+
+    /// <summary>The worktree fingerprint the step verdict is bound to; null when there is no probe or it cannot tell. Only cancellation throws.</summary>
+    private async Task<string?> TakeTreeAsync(ToolContext context, CancellationToken ct)
+    {
+        if (changeProbe is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var answer = await changeProbe.ProbeAsync(context.SessionId, context.WorkingDirectory, ct).ConfigureAwait(false);
+            return answer.State is StepChangeState.Clean or StepChangeState.Dirty ? answer.Tree : null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Records what the review ended with, so the verdict outlives the turn (wave W17b). Best effort by contract: a store
+    /// that fails leaves the tool result exactly as it is, because a review that ran must reach the caller even when the
+    /// row cannot be written - and a review that did not run (bad arguments, an unreadable change set, an empty one) is not
+    /// recorded at all: no row is better than a row that reads like a review.
+    /// <para>The write ignores the caller's cancellation: the review is already over, and cancelling the turn a moment later
+    /// must not be the reason a verdict disappears from the history.</para>
+    /// </summary>
+    private async ValueTask RecordAsync(
+        ToolContext context,
+        TodoItem? step,
+        ReviewChangeSet changeSet,
+        ReviewConclusionOutcome conclusion,
+        string text)
+    {
+        if (conclusions is null)
+        {
+            return;
+        }
+
+        var record = new NewReviewConclusion
+        {
+            WorkspacePath = context.WorkingDirectory,
+            SessionId = context.SessionId,
+            StepId = step?.Id,
+            Base = changeSet.Base,
+            HeadCommit = changeSet.HeadCommit,
+            Outcome = conclusion,
+            Text = RequestReviewVerdict.Clamp(text),
+        };
+
+        try
+        {
+            await conclusions.AddAsync(record, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Deliberately swallowed: Core has no logger of its own, and the review result is what the caller asked for.
+        }
+    }
+
+    /// <summary>The stored outcome of a parsed verdict: the three states a finished review can have.</summary>
+    private static ReviewConclusionOutcome OutcomeOf(ReviewVerdict verdict) => verdict switch
+    {
+        ReviewVerdict.Approve => ReviewConclusionOutcome.Approve,
+        ReviewVerdict.RequestChanges => ReviewConclusionOutcome.RequestChanges,
+        _ => ReviewConclusionOutcome.Unstructured,
+    };
+
+    /// <summary>
+    /// A step whose commit never landed (step commits switched off, or nothing to commit) is reviewed as the branch plus the
+    /// working tree. The package would otherwise read as if the reviewed commit were the step's own, so the intent says which
+    /// change set the reviewer actually got.
+    /// </summary>
+    private static string WithCommitNote(string intent, TodoItem step) =>
+        step.CommitId is null
+            ? intent + " (this step has no commit of its own, so the change set is the branch and the uncommitted tree)"
+            : intent;
+
+    /// <summary>
+    /// Why there was nothing to review. <paramref name="commitReview"/> says the caller asked for one commit, so the empty
+    /// answer is about that commit against its parent rather than about a branch; saying the wrong one would read as if the
+    /// review had happened and found nothing wrong.
+    /// </summary>
+    private static string DescribeEmpty(ReviewChangeSet changeSet, bool commitReview)
+    {
+        if (commitReview)
+        {
+            return $"commit {ReviewPackageText.ShortSha(changeSet.HeadCommit)} changes nothing against its parent";
+        }
+
+        return string.IsNullOrWhiteSpace(changeSet.Base)
+            ? "the branch and the uncommitted tree contain no change"
+            : $"the branch and the uncommitted tree against {ReviewPackageText.ShortSha(changeSet.Base)} contain no change";
+    }
+
+    /// <summary>
+    /// A callback that runs at most once, whatever order the end paths reach it in: a review ends in its report hook, but the
+    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and a caller counting
+    /// reviews per directory must not be released twice for one review.
+    /// </summary>
+    private static Action Once(Action? action)
+    {
+        if (action is null)
+        {
+            return static () => { };
+        }
+
+        var fired = 0;
+        return () =>
+        {
+            if (Interlocked.Exchange(ref fired, 1) == 0)
+            {
+                action();
+            }
+        };
+    }
+}

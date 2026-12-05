@@ -38,7 +38,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var ledger = new StepReviewLedger();
         var probe = new FixedProbe("T1");
         var gate = new StepGate(ledger, probe);
-        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
 
         var started = await Review(tool, step.Id, ct);
 
@@ -112,7 +112,7 @@ public sealed class ReviewBackgroundTests : IDisposable
             null,
             new AgentOptions { MaxSubAgentDepth = 2 });
         var ledger = new StepReviewLedger();
-        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger);
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
 
         var result = await Review(tool, step.Id, ct);
 
@@ -132,7 +132,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
         var probe = new FixedProbe("T1");
-        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -162,7 +162,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var ledger = new StepReviewLedger();
         var probe = new MutableProbe("T1");
         var gate = new StepGate(ledger, probe);
-        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
         var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = _ =>
         {
@@ -196,7 +196,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var ledger = new StepReviewLedger();
         var probe = new FixedProbe("T1");
         var gate = new StepGate(ledger, probe);
-        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {

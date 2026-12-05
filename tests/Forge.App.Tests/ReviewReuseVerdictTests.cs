@@ -21,7 +21,7 @@ public sealed class ReviewReuseVerdictTests
         var replies = new Queue<string>(["verdict: approve", "Read the new diff again; nothing else stands out."]);
         var scheduler = Scheduler(replies);
         var conclusions = new Conclusions();
-        var tool = new RequestReviewTool(scheduler, new ChangeSets(), conclusions: conclusions);
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions));
 
         // A review runs in the background now, so each one is started and then waited for through its report: a second review
         // while the first is still reading would be a different reviewer and would make this case assert nothing.
