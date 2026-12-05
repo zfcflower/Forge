@@ -49,6 +49,12 @@ public sealed record BackgroundChildReport(
     string? Reason,
     string Report);
 
+/// <summary>
+/// What a background child's report is delivered as when the tool that started it says so (<see cref="SubAgentScheduler.StartBackgroundAsync"/>):
+/// the receipt's short task label and the text the parent reads.
+/// </summary>
+public sealed record ShapedReport(string TaskLabel, string Text);
+
 /// <summary>Who drives an instance: the model (<c>spawn_agent</c> and its control tools) or the user (a session the user opened under a root).</summary>
 public enum AgentOwner
 {
@@ -384,10 +390,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// Runs a sub-agent and waits for it. This is the path for work whose result the caller needs before it can go on - a step or a
-    /// change review (<see cref="Tools.RequestReviewTool"/>), a nested spawn inside another child. <c>spawn_agent</c> never uses it:
-    /// a spawn from the model is always asynchronous (see <see cref="StartBackgroundAsync"/>), so a parent's turn is never parked on
-    /// a child and the user can always hand it something else.
+    /// Runs a sub-agent and waits for it. This is the path for work that runs outside a model turn and needs the child's answer
+    /// before it can go on - an automation's child (<see cref="AgentHost.SpawnChildAsync"/>), a nested spawn inside another child.
+    /// No tool of the model's uses it: a spawn from a model turn is always asynchronous (see <see cref="StartBackgroundAsync"/>),
+    /// so a parent's turn is never parked on a child and the user can always hand it something else.
     /// </summary>
     public async Task<SubAgentOutcome> SpawnAsync(
         string kind,
@@ -418,7 +424,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// to a child that is meant to outlive it - so it ends by itself, or through <see cref="Stop"/>. Everything a blocking spawn
     /// does (depth limit, catalog, tool list, model override, reuse, slot pool, session row, start/finish events) happens here
     /// first and unchanged; only the waiting moves out.
+    /// <para>The child's events go through <see cref="SessionEvents"/> when the host has a session seam, so its tab shows it after
+    /// the starting turn's own channel is gone; the sink is only the fallback.</para>
     /// </summary>
+    /// <param name="shapeReport">
+    /// Read when the child ends, before the report is delivered: the tool that started it says what the parent is handed - the
+    /// receipt's task label and its text, which is where a tool puts its own contract lines and where it records what the report
+    /// has to be read against. Null delivers the child's own text under the task's first line.
+    /// </param>
     public async Task<BackgroundSpawn> StartBackgroundAsync(
         string kind,
         string task,
@@ -429,8 +442,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentOwner owner = AgentOwner.Model,
         ModelSettings? model = null,
         bool reuse = true,
+        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport = null,
         CancellationToken ct = default)
     {
+        // One event, one route: a background child outlives the turn that started it, so the session that owns it - not that
+        // turn's channel - is what its events are for.
+        var events = SessionEvents is { } owned ? new SessionOwnedSink(sink, owned) : sink;
         // A stop of this parent session is captured as an epoch: the preparation below waits on the store, so a stop may run while
         // this spawn has no run to stop yet. The check when it registers is what refuses it then. Keyed by parent session, because a
         // stop of one session must not cancel another session's spawn; the all-sessions number is the teardown's and a root's.
@@ -447,7 +464,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             epochSession = backgroundEpochs.GetValueOrDefault(context.SessionId);
         }
 
-        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, owner, model, reuse, ct)
+        var prepared = await PrepareAsync(kind, task, resumeId, context, events, parentId, owner, model, reuse, ct)
             .ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
@@ -494,7 +511,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             owner.Stop(id, "the tool call that started it was cancelled");
         }, (this, instance.Id));
 
-        _ = CompleteInBackgroundAsync(instance, task, sink, parentId, prepared.Watch, prepared.Reused, context);
+        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, shapeReport);
 
         if (!ct.IsCancellationRequested)
         {
@@ -524,6 +541,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// what a bench or a bare unit test looks like.
     /// </summary>
     public Func<BackgroundChildReport, ValueTask>? BackgroundReports { get; set; }
+
+    /// <summary>
+    /// The host's session channel for child events (<see cref="AgentHostOptions.SessionEvents"/>); null for a host with no shell,
+    /// which leaves every child's events on the sink of the turn that spawned it.
+    /// </summary>
+    internal Action<AgentEvent>? SessionEvents { get; set; }
 
     /// <summary>
     /// Stops the background children spawned from <paramref name="parentSessionId"/> - every one of them when it is null, which is
@@ -640,7 +663,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string parentId,
         Stopwatch watch,
         bool reused,
-        ToolContext context)
+        ToolContext context,
+        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport)
     {
         try
         {
@@ -648,7 +672,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             // that can surface here is a run torn down under it. Reported as stopped either way, never as an unobserved fault.
             var outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, CancellationToken.None)
                 .ConfigureAwait(false);
-            await ReportAsync(instance, outcome, task, parentId, context).ConfigureAwait(false);
+            await ReportAsync(instance, outcome, task, parentId, context, shapeReport).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -670,8 +694,29 @@ public sealed class SubAgentScheduler : ISubAgentControl
         SubAgentOutcome outcome,
         string task,
         string parentId,
-        ToolContext context)
+        ToolContext context,
+        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport)
     {
+        // Shaped first and unconditionally: what the tool records about its child (a review's verdict, the step ledger) is the
+        // tool's business, not the delivery's - a host with no report sink (a bench, a bare test) must still see it happen.
+        var label = task;
+        var text = outcome.Text;
+        if (shapeReport is not null)
+        {
+            try
+            {
+                var shaped = await shapeReport(outcome).ConfigureAwait(false);
+                label = shaped.TaskLabel;
+                text = shaped.Text;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The tool that started this child could not say what its report should read: the child's own text still gets
+                // delivered, so a review never disappears because its verdict line could not be read.
+                ForgeLog.Warn("sub-agent", $"the report of background sub-agent '{instance.Id}' could not be shaped: {exception.Message}");
+            }
+        }
+
         if (BackgroundReports is not { } reports)
         {
             return;
@@ -683,10 +728,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
             instance.Id,
             instance.SessionId,
             instance.Definition.Name,
-            task,
+            label,
             StatusOf(outcome),
             outcome.Reason,
-            outcome.Text);
+            text);
         try
         {
             await reports(report).ConfigureAwait(false);

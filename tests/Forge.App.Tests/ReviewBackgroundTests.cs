@@ -1,0 +1,212 @@
+using Forge.Abstractions;
+using Forge.Core.Agents;
+using Forge.Core.Prompts;
+using Forge.Core.Storage;
+using Forge.Core.Tools;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// <c>request_review</c> starts its Reviewer in the background like <c>spawn_agent</c> does: the call returns while the reviewer
+/// is still reading, the step it reviews cannot be marked done meanwhile (the gate says the review is still running instead of
+/// "there is no verdict", which would start a second review of the same content), and the verdict is recorded in the ledger
+/// the gate reads when the report lands. What a review leaves behind - the ledger entry, the conclusion, the pending mark - is
+/// asserted here, never the scheduler's internals.
+/// </summary>
+public sealed class ReviewBackgroundTests : IDisposable
+{
+    private const string Session = "s1";
+
+    private readonly string dir = TempDirectories.Create("forge-review-background-");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        TempDirectories.Delete(dir);
+    }
+
+    [Fact]
+    public async Task The_call_returns_while_the_reviewer_runs_and_its_verdict_lands_when_it_ends()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var probe = new FixedProbe("T1");
+        var gate = new StepGate(ledger, probe);
+        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+
+        var started = await Review(tool, step.Id, ct);
+
+        // Back from the call with the reviewer still reading: no verdict, and the report it waits for is named.
+        Assert.False(started.IsError, started.Content);
+        Assert.Contains("Review started", started.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("verdict: approve", started.Content, StringComparison.Ordinal);
+        Assert.Contains("cannot be marked done before that report", started.Content, StringComparison.Ordinal);
+        Assert.True(ledger.TryGetReviewPending(Session, step.Id, out _));
+        Assert.Null(ledger.Find(Session, step.Id));
+
+        // The gate knows a review is running: it refuses, and asks for the report rather than for another review.
+        var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
+        Assert.False(refused.Allowed);
+        Assert.Contains("its review is still running", refused.Reason, StringComparison.Ordinal);
+        Assert.Contains("session-reply", refused.NextStep, StringComparison.Ordinal);
+
+        // The report lands: the verdict is in the ledger under the fingerprint the review was built from, and the step may be done.
+        var reports = new List<BackgroundChildReport>();
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            lock (reports)
+            {
+                reports.Add(report);
+            }
+
+            reported.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+        reply.SetResult("verdict: approve\n\nThe change does what the step says.");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+        var record = ledger.Find(Session, step.Id);
+        Assert.NotNull(record);
+        Assert.Equal(ReviewVerdict.Approve, record.Verdict);
+        Assert.Equal("T1", record.Tree);
+        var allowed = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
+        Assert.True(allowed.Allowed, allowed.Reason);
+
+        // The report the parent reads is the review the caller used to get as a tool result, labelled by the step it covers.
+        var delivered = Assert.Single(reports);
+        Assert.Equal(SessionReplyStatus.Completed, delivered.Status);
+        Assert.Equal("Review step #" + step.Id + ": Fix the badge", delivered.TaskLabel);
+        Assert.StartsWith("verdict: approve", delivered.Report, StringComparison.Ordinal);
+        Assert.Contains("reviewed: ", delivered.Report, StringComparison.Ordinal);
+        Assert.Contains("The change does what the step says.", delivered.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_review_that_could_not_be_started_leaves_no_pending_mark()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        // A Reviewer that declares no tools is refused by the scheduler (it would otherwise get every tool); nothing runs,
+        // so nothing may keep the step gated.
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), [])]),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            new AgentOptions { MaxSubAgentDepth = 2 });
+        var ledger = new StepReviewLedger();
+        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger);
+
+        var result = await Review(tool, step.Id, ct);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.Contains("could not be started", result.Content, StringComparison.Ordinal);
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+        Assert.Null(ledger.Find(Session, step.Id));
+    }
+
+    [Fact]
+    public async Task A_stopped_review_reports_that_it_has_no_verdict_and_keeps_no_mark()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var probe = new FixedProbe("T1");
+        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(tool, step.Id, ct);
+        var reviewer = Assert.Single(scheduler.Instances);
+        Assert.Equal(SubAgentControlResult.Accepted, scheduler.Stop(reviewer.Id, "not needed any more"));
+
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(SessionReplyStatus.Stopped, delivery.Status);
+        Assert.Contains("stopped before it finished", delivery.Report, StringComparison.Ordinal);
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+        Assert.Null(ledger.Find(Session, step.Id));
+    }
+
+    private static async Task<ToolResult> Review(RequestReviewTool tool, string stepId, CancellationToken ct)
+    {
+        // One permit for the parent turn and one for the background reviewer: the parent keeps its own while the child runs.
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        var context = new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" };
+        return await tool.InvokeAsync(
+            new ToolCall("review", RequestReviewTool.Name, $$"""{"step_id":"{{stepId}}"}"""),
+            context,
+            ct);
+    }
+
+    private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
+    {
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            new AgentOptions { MaxSubAgentDepth = 2 });
+        // A stand-in for the loop: the reviewer reads until the case lets it answer (a stop cancels the wait).
+        scheduler.Runner = async (instance, message, sink, ct) =>
+        {
+            instance.Add(message, 1);
+            var text = await reply.Task.WaitAsync(ct).ConfigureAwait(false);
+            instance.Add(ChatMessage.Assistant(text), 2);
+            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
+        };
+        return scheduler;
+    }
+
+    private sealed class Sink : IAgentEventSink
+    {
+        public void Emit(AgentEvent value)
+        {
+        }
+    }
+
+    /// <summary>A worktree with one uncommitted change, whose fingerprint is fixed so a verdict can be bound to it.</summary>
+    private sealed class FixedProbe(string tree) : IStepChangeProbe
+    {
+        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
+            Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", tree));
+    }
+
+    private sealed class ChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Branch = "main",
+                HeadCommit = "1111111111111111111111111111111111111111",
+                Base = "2222222222222222222222222222222222222222",
+                Files = [new ReviewChangedFile("src/Forge.App/Views/SubAgentView.axaml", "modified", false)],
+                DiffText = """
+                    --- a/src/Forge.App/Views/SubAgentView.axaml
+                    +++ b/src/Forge.App/Views/SubAgentView.axaml
+                    @@ -1 +1 @@
+                    -<TextBlock Text="7"/>
+                    +<TextBlock Text="7" TextAlignment="Center"/>
+                    """,
+            }));
+    }
+}

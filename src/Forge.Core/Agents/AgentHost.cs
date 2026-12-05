@@ -288,7 +288,10 @@ public sealed class AgentHost : IDisposable
         }
 
         scheduler = new SubAgentScheduler(catalog, layers, composer, options.Store, this.options, turnLedger);
-        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, options.SessionEvents));
+        // A background child outlives the turn that started it, so its events go to the session that shows it - the same seam
+        // every other session event takes - instead of a turn channel that may already be gone.
+        scheduler.SessionEvents = options.SessionEvents;
+        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels));
         builtIns.Add(new SubAgentSteerTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentFollowUpTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentStopTool(scheduler.ModelControl));

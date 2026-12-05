@@ -17,20 +17,33 @@ public sealed class ReviewReuseVerdictTests
     [Fact]
     public async Task A_continued_reviewer_cannot_carry_its_previous_verdict()
     {
+        var ct = TestContext.Current.CancellationToken;
         var replies = new Queue<string>(["verdict: approve", "Read the new diff again; nothing else stands out."]);
         var scheduler = Scheduler(replies);
         var conclusions = new Conclusions();
         var tool = new RequestReviewTool(scheduler, new ChangeSets(), conclusions: conclusions);
 
-        var pool = new AgentSlotPool(1);
+        // A review runs in the background now, so each one is started and then waited for through its report: a second review
+        // while the first is still reading would be a different reviewer and would make this case assert nothing.
+        var reports = new Reports();
+        scheduler.BackgroundReports = _ =>
+        {
+            reports.Deliver();
+            return ValueTask.CompletedTask;
+        };
+
+        // Two permits: the caller keeps its own while the background reviewer takes one of its own.
+        var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
         using (AgentScope.Enter(new Sink(), "main", permit!))
         {
             var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main" };
             var arguments = """{"intent":"Check the badge fix in SubAgentView.axaml."}""";
-            await tool.InvokeAsync(new ToolCall("1", RequestReviewTool.Name, arguments), context, CancellationToken.None);
-            await tool.InvokeAsync(new ToolCall("2", RequestReviewTool.Name, arguments), context, CancellationToken.None);
+            Assert.False((await tool.InvokeAsync(new ToolCall("1", RequestReviewTool.Name, arguments), context, ct)).IsError);
+            await reports.NextAsync(ct);
+            Assert.False((await tool.InvokeAsync(new ToolCall("2", RequestReviewTool.Name, arguments), context, ct)).IsError);
+            await reports.NextAsync(ct);
         }
 
         Assert.Equal(2, conclusions.Recorded.Count);
@@ -39,6 +52,44 @@ public sealed class ReviewReuseVerdictTests
 
         // The second review was handed to the reviewer the first one used: that continuation is what this test is about.
         Assert.Single(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// Counts the reviews' background reports and hands out one completion per waiting round - in either order, because a
+    /// scripted reviewer can finish before the tool call that started it has even returned.
+    /// </summary>
+    private sealed class Reports
+    {
+        private readonly Queue<TaskCompletionSource> waiting = new();
+        private int delivered;
+
+        public void Deliver()
+        {
+            lock (waiting)
+            {
+                delivered++;
+                if (waiting.Count > 0)
+                {
+                    waiting.Dequeue().TrySetResult();
+                }
+            }
+        }
+
+        public Task NextAsync(CancellationToken ct)
+        {
+            lock (waiting)
+            {
+                if (delivered > 0)
+                {
+                    delivered--;
+                    return Task.CompletedTask;
+                }
+
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waiting.Enqueue(done);
+                return done.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+            }
+        }
     }
 
     private static SubAgentScheduler Scheduler(Queue<string> replies)
