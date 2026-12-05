@@ -133,6 +133,64 @@ public sealed class HomePageTests
         }
     }
 
+    [Fact]
+    public async Task The_new_workspace_dialog_creates_a_root_session_only_while_its_switch_is_on()
+    {
+        var repository = TempDirectories.Create("forge-root-session-switch-");
+        try
+        {
+            await WorkspaceRuleGit.InitRepositoryAsync(new GitCli(), repository, CancellationToken.None);
+
+            // The project row's dialog offers the switch, on by default; the answer carries it into the choice.
+            using var offering = new NewBranchDialogViewModel(
+                new GitCli(),
+                new NewBranchRequest(repository, "forge/branch", OfferSparse: true, OfferRootSession: true),
+                CancellationToken.None);
+            Assert.True(offering.OfferRootSession);
+            Assert.True(offering.CreateRootSession);
+            Assert.Equal(
+                new NewBranchChoice("refs/heads/main", "forge/branch"),
+                await CreateEnabledAsync(offering));
+
+            offering.CreateRootSession = false;
+            Assert.Equal(
+                new NewBranchChoice("refs/heads/main", "forge/branch", CreateRootSession: false),
+                offering.Result);
+
+            // The home flow's dialogs decide their own answer: no switch, so turning it off is refused.
+            using var home = new NewBranchDialogViewModel(
+                new GitCli(),
+                new NewBranchRequest(repository, "forge/branch", OfferSparse: true, OfferCheckout: true),
+                CancellationToken.None);
+            Assert.False(home.OfferRootSession);
+            home.CreateRootSession = false;
+            Assert.True(home.CreateRootSession);
+        }
+        finally
+        {
+            TempDirectories.Delete(repository);
+        }
+    }
+
+    /// <summary>
+    /// The dialog becomes creatable only after its debounced name check answers, and it answers with a change notification:
+    /// waiting on that notification is the dialog's own signal, so the test needs no sleep and no polling.
+    /// </summary>
+    private static async Task<NewBranchChoice?> CreateEnabledAsync(NewBranchDialogViewModel dialog)
+    {
+        var creatable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(NewBranchDialogViewModel.CanCreate) && dialog.CanCreate)
+            {
+                creatable.TrySetResult();
+            }
+        };
+        await dialog.InitializeAsync();
+        await creatable.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        return dialog.Result;
+    }
+
     private static Color Colour(Window window, string key) =>
         Assert.IsAssignableFrom<ISolidColorBrush>(window.FindResource(window.ActualThemeVariant, key)).Color;
 

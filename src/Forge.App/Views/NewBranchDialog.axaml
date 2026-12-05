@@ -85,9 +85,11 @@
 
           <!-- Sparse checkout (7.9): only offered from the project row; at least one top-level directory must be chosen. -->
           <StackPanel Spacing="6" IsVisible="{Binding OfferSparse}">
-            <CheckBox IsChecked="{Binding IsSparse, Mode=TwoWay}"
-                      Content="{Binding [lifecycle.sparse.option], Source={x:Static loc:Loc.Instance}}"
-                      AutomationProperties.AutomationId="new-branch-sparse" />
+            <ToggleSwitch IsChecked="{Binding IsSparse, Mode=TwoWay}"
+                          Content="{Binding [lifecycle.sparse.option], Source={x:Static loc:Loc.Instance}}"
+                          OnContent="{Binding [project.newBranch.yes], Source={x:Static loc:Loc.Instance}}"
+                          OffContent="{Binding [project.newBranch.no], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="new-branch-sparse" />
             <ScrollViewer MaxHeight="180" IsVisible="{Binding IsSparse}">
               <ItemsControl ItemsSource="{Binding SparseDirectories}"
                             AutomationProperties.AutomationId="new-branch-sparse-directories">
@@ -102,6 +104,15 @@
               </ItemsControl>
             </ScrollViewer>
           </StackPanel>
+
+          <!-- The confirmation this flow used to ask after Create: on (the default) the worktree's root session is created
+               right away, off leaves a workspace with no session at all. -->
+          <ToggleSwitch IsVisible="{Binding OfferRootSession}"
+                        IsChecked="{Binding CreateRootSession, Mode=TwoWay}"
+                        Content="{Binding [project.newBranch.rootSession], Source={x:Static loc:Loc.Instance}}"
+                        OnContent="{Binding [project.newBranch.yes], Source={x:Static loc:Loc.Instance}}"
+                        OffContent="{Binding [project.newBranch.no], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="new-branch-root-session" />
         </StackPanel>
       </StackPanel>
     </wc:WindowShell.Body>

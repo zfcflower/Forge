@@ -23,6 +23,21 @@ internal interface IRemovalGit
 
     Task PruneAsync(string repositoryRoot, CancellationToken ct);
 
+    /// <summary>
+    /// The repository's default branch (<c>main</c>, or <c>origin/main</c> as a fresh clone follows it), or null when git
+    /// cannot tell; compared with <see cref="GitBranchNames.IsDefault"/> like the tree's own rows are.
+    /// </summary>
+    Task<string?> DefaultBranchAsync(string repositoryRoot, CancellationToken ct);
+
+    /// <summary>
+    /// Whether <paramref name="branch"/> is fully merged the way <c>git branch -d</c> checks it: into its upstream when one
+    /// is configured, into the repository's HEAD otherwise. Unknown (a git failure) is not "merged": the caller refuses.
+    /// </summary>
+    Task<bool> IsFullyMergedAsync(string repositoryRoot, string branch, CancellationToken ct);
+
+    /// <summary><c>git branch -d</c> of an existing local branch - never forced, so git refuses unmerged work itself.</summary>
+    Task DeleteBranchAsync(string repositoryRoot, string branch, CancellationToken ct);
+
     Task<bool> IsAncestorAsync(string repositoryRoot, string ancestor, string descendant, CancellationToken ct);
 
     Task<bool> BranchExistsAsync(string repositoryRoot, string branch, CancellationToken ct);
@@ -44,6 +59,19 @@ internal sealed class RemovalGit(GitCli git, WorktreeManager manager) : IRemoval
         manager.CheckCommitsAsync(repositoryRoot, head, detached, baseBranch, ct);
 
     public Task PruneAsync(string repositoryRoot, CancellationToken ct) => manager.PruneAsync(repositoryRoot, ct);
+
+    public Task<string?> DefaultBranchAsync(string repositoryRoot, CancellationToken ct) =>
+        git.GetDefaultBranchAsync(repositoryRoot, ct);
+
+    public async Task<bool> IsFullyMergedAsync(string repositoryRoot, string branch, CancellationToken ct)
+    {
+        var branches = await git.GetBranchesAsync(repositoryRoot, includeRemote: false, ct).ConfigureAwait(false);
+        var upstream = branches.FirstOrDefault(candidate => string.Equals(candidate.Name, branch, StringComparison.Ordinal))?.Upstream;
+        return await git.IsAncestorAsync(repositoryRoot, branch, upstream ?? "HEAD", ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteBranchAsync(string repositoryRoot, string branch, CancellationToken ct) =>
+        await git.DeleteBranchAsync(repositoryRoot, branch, force: false, ct).ConfigureAwait(false);
 
     public Task<bool> IsAncestorAsync(string repositoryRoot, string ancestor, string descendant, CancellationToken ct) =>
         git.IsAncestorAsync(repositoryRoot, ancestor, descendant, ct);
@@ -205,8 +233,19 @@ internal sealed record GuardReason(string Text, GuardReasonKind Kind)
 }
 
 /// <summary>
-/// "Remove workspace…" read off the UI thread (7.3): the workspace's root sessions (every state, history included), its
-/// active session (archived first by "archive X and remove"), whether the directory is already gone, and the guard reasons.
+/// Whether a workspace removal may also delete the workspace's local branch (7.3): decided off the UI thread together with
+/// the guard, so the dialog can show the switch greyed out with the reason instead of letting a branch holding unmerged work
+/// be deleted afterwards. <see cref="Branch"/> is the name the switch carries; a null <see cref="BlockedReason"/> means "may".
+/// </summary>
+internal sealed record WorkspaceBranchDeletion(string Branch, string? BlockedReason)
+{
+    public bool Allowed => BlockedReason is null;
+}
+
+/// <summary>
+/// "Remove workspace…" read off the UI thread (7.3): the workspace's own branch and whether it may go with it, the
+/// workspace's root sessions (every state, history included), its active session (archived first by "archive X and
+/// remove"), whether the directory is already gone, and the guard reasons.
 /// </summary>
 internal sealed record WorkspaceRemovalPlan(
     ProjectInfo Project,
@@ -217,7 +256,8 @@ internal sealed record WorkspaceRemovalPlan(
     IReadOnlyList<GuardReason> Guard,
     IReadOnlyList<SessionInfo> Sessions,
     SessionInfo? Active,
-    IReadOnlyList<string> UnmergedForks)
+    IReadOnlyList<string> UnmergedForks,
+    WorkspaceBranchDeletion? BranchDeletion = null)
 {
     /// <summary>The guard reasons as the dialog lists them.</summary>
     public IReadOnlyList<string> Reasons => [.. Guard.Select(static reason => reason.Text)];
@@ -246,7 +286,8 @@ internal sealed record RemovalOutcome(
 /// and acts. A session removal never touches its directory or branch: it purges the session (and its descendants) and the
 /// files kept outside the database, directly. A workspace removal recycles the directory (the trash is the only way a
 /// directory is removed - no <c>git worktree remove</c>, no forced or direct delete - and never for a repository or
-/// project root) and then removes every session of it through the same purge.
+/// project root), optionally deletes the local branch the dialog's switch asked for, and then removes every session of it
+/// through the same purge.
 /// </summary>
 internal sealed class RemovalFlow(
     ISessionCatalog catalog,
@@ -338,6 +379,9 @@ internal sealed class RemovalFlow(
         var forks = branch is { Length: > 0 }
             ? await UnmergedForksAsync(project, branch, directory, all, ct).ConfigureAwait(false)
             : [];
+        var branchDeletion = branch is { Length: > 0 }
+            ? await DecideBranchDeletionAsync(project.RootPath, branch, ct).ConfigureAwait(false)
+            : null;
         return new WorkspaceRemovalPlan(
             project,
             directory,
@@ -347,17 +391,50 @@ internal sealed class RemovalFlow(
             reasons,
             roots,
             roots.FirstOrDefault(static s => s.Status == SessionStatus.Active),
-            forks);
+            forks,
+            branchDeletion);
+    }
+
+    /// <summary>
+    /// Whether the workspace's branch may go with it: not the repository's default branch, and fully merged the way
+    /// <c>git branch -d</c> checks it. A check that fails is a refusal too - unknown is not "safe to delete" - and its text is
+    /// what the dialog shows under the greyed switch, so the user never learns the reason only after the directory is gone.
+    /// </summary>
+    private async Task<WorkspaceBranchDeletion> DecideBranchDeletionAsync(string repositoryRoot, string branch, CancellationToken ct)
+    {
+        try
+        {
+            var defaultBranch = await git.DefaultBranchAsync(repositoryRoot, ct).ConfigureAwait(false);
+            if (GitBranchNames.IsDefault(branch, defaultBranch))
+            {
+                return new WorkspaceBranchDeletion(branch, RemovalStrings.BranchDefault(branch));
+            }
+
+            return await git.IsFullyMergedAsync(repositoryRoot, branch, ct).ConfigureAwait(false)
+                ? new WorkspaceBranchDeletion(branch, null)
+                : new WorkspaceBranchDeletion(branch, RemovalStrings.BranchUnmerged);
+        }
+        catch (Exception exception) when (IsCheckFailure(exception, ct) || exception is ArgumentException or InvalidOperationException)
+        {
+            AppLogs.Lifecycle.ZLogWarning($"could not decide whether the branch '{branch}' can be deleted: {exception.Message}");
+            return new WorkspaceBranchDeletion(branch, RemovalStrings.BranchUnverifiable(exception.Message));
+        }
     }
 
     /// <summary>
     /// 7.3 steps 2-4 after the dialog (and after "archive X" when it was chosen): recycle the directory unless it is gone,
-    /// prune, then remove every root session of the path (their sub-agent sessions with them) through the one session
-    /// cleanup. The removal order follows the inheritance guard: a session that still has an heir in the set is kept for a
-    /// later round, and rounds repeat while they make progress, so an heir is purged before the session it inherits from.
-    /// An Active session found now (one opened while the dialog was up) removes nothing.
+    /// prune, delete the workspace's branch when the dialog's switch asked for it and the plan allowed it, then remove every
+    /// root session of the path (their sub-agent sessions with them) through the one session cleanup. The branch goes after
+    /// the registration is pruned - a branch checked out in a worktree cannot be deleted - and never forced, so git still
+    /// refuses one that holds unmerged work; a failure there is a warning, not an error: the workspace is already gone. The
+    /// removal order follows the inheritance guard: a session that still has an heir in the set is kept for a later round, and
+    /// rounds repeat while they make progress, so an heir is purged before the session it inherits from. An Active session
+    /// found now (one opened while the dialog was up) removes nothing.
     /// </summary>
-    public async Task<RemovalOutcome> ExecuteWorkspaceRemovalAsync(WorkspaceRemovalPlan plan, CancellationToken ct)
+    public async Task<RemovalOutcome> ExecuteWorkspaceRemovalAsync(
+        WorkspaceRemovalPlan plan,
+        bool deleteBranch,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
@@ -391,8 +468,41 @@ internal sealed class RemovalFlow(
             return RemovalOutcome.Failed(failure);
         }
 
+        // The registration is pruned by now, so the branch is not checked out anywhere this removal owns; a branch something
+        // else checked out still cannot be deleted, and git says so.
+        var branchWarning = deleteBranch && plan.BranchDeletion is { Allowed: true } deletion
+            ? await DeleteBranchAsync(plan.Project.RootPath, deletion.Branch, ct).ConfigureAwait(false)
+            : null;
+
         var outcome = await RemoveWorkspaceSessionsAsync(roots, ct).ConfigureAwait(false);
-        return outcome with { DirectoryGone = true };
+        var warnings = new[] { outcome.Warning, branchWarning }
+            .Where(static warning => warning is { Length: > 0 })
+            .ToArray();
+        return outcome with
+        {
+            DirectoryGone = true,
+            Warning = warnings.Length == 0 ? null : string.Join("\n", warnings),
+        };
+    }
+
+    /// <summary>
+    /// The branch half of a workspace removal: <c>git branch -d</c> of the branch the plan allowed. Never forced, so a branch
+    /// that moved since the plan and now holds unmerged work stays. Failures are traced and returned as the removal's warning:
+    /// the directory is already in the trash, and that is the step the user asked for.
+    /// </summary>
+    private async Task<string?> DeleteBranchAsync(string repositoryRoot, string branch, CancellationToken ct)
+    {
+        try
+        {
+            await git.DeleteBranchAsync(repositoryRoot, branch, ct).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            var reason = exception is OperationCanceledException ? RemovalStrings.LifecycleRemoveCancelled : exception.Message;
+            AppLogs.Lifecycle.ZLogWarning($"could not delete the branch '{branch}' of the removed workspace: {reason}");
+            return RemovalStrings.BranchFailed(branch, reason);
+        }
     }
 
     /// <summary>

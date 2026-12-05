@@ -677,23 +677,6 @@ internal sealed partial class ProjectTreeViewModel
 
     private static bool Fresh(long stamp, long now) => Stopwatch.GetElapsedTime(stamp, now) < GitStateLifetime;
 
-    /// <summary>True when <paramref name="branch"/> is the repository's default branch (<c>main</c> or <c>origin/main</c>).</summary>
-    internal static bool IsDefaultBranchName(string? branch, string? defaultBranch)
-    {
-        if (string.IsNullOrEmpty(branch) || string.IsNullOrEmpty(defaultBranch))
-        {
-            return false;
-        }
-
-        if (string.Equals(branch, defaultBranch, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var slash = defaultBranch.IndexOf('/');
-        return slash > 0 && string.Equals(branch, defaultBranch[(slash + 1)..], StringComparison.Ordinal);
-    }
-
     /// <summary>
     /// The kinds of the last refresh, per workspace directory: what a row's submenu shows. Filled off the UI thread by
     /// <see cref="ReadAgentKinds"/>, because resolving them reads the prompt-template files and a row's menu is built from

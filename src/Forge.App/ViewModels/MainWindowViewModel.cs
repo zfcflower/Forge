@@ -32,6 +32,14 @@ internal interface IDialogService
 
     Task<bool> ConfirmAsync(string title, string message, string confirmText, string cancelText);
 
+    /// <summary>
+    /// The remove-workspace confirmation (7.3): the message the shell composed and the "delete the local branch as well"
+    /// switch, off by default and greyed out with its reason when the branch must not go. Null means the user cancelled and
+    /// nothing is removed; a host that cannot show the dialog answers null as well.
+    /// </summary>
+    Task<WorkspaceRemovalChoice?> ConfirmWorkspaceRemovalAsync(WorkspaceRemovalDialogRequest request, CancellationToken ct) =>
+        Task.FromResult<WorkspaceRemovalChoice?>(null);
+
     Task<string?> PromptTextAsync(string title, string initial);
 
     /// <summary>Asks for the start point and the name of a new worktree branch; null means the user cancelled.</summary>
@@ -235,7 +243,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.Worktrees,
             composition.Worktrees.GetHeadAsync,
             OpenSessionByIdAsync,
-            ConfirmAndCreateAsync,
+            CreateRootSessionAsync,
             PromptTextAsync,
             PickNewBranchAsync,
             RevealAsync,
@@ -272,7 +280,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.Worktrees,
             composition.Worktrees.GetHeadAsync,
             OpenSessionByIdAsync,
-            ConfirmAndCreateAsync,
+            CreateRootSessionAsync,
             PromptTextAsync,
             PickNewBranchAsync,
             RevealAsync,
@@ -3639,20 +3647,13 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
     /// </summary>
     private Task AddProjectAsync(CancellationToken ct) => AddProjectFlowAsync(ct);
 
-    private async Task<bool> ConfirmAndCreateAsync(Func<CancellationToken, Task<SessionInfo>> factory)
+    /// <summary>
+    /// Creates the root session a tree row asked for and opens it - the click (or the new-workspace dialog's switch) is the
+    /// confirmation, so nothing asks a second time. The occupied cases still need the shell: a branch that gained a session in
+    /// the meantime goes through the handover dialog, a workspace occupied by another session through the occupied notice.
+    /// </summary>
+    private async Task<bool> CreateRootSessionAsync(Func<CancellationToken, Task<SessionInfo>> factory)
     {
-        if (dialogs is null)
-        {
-            return false;
-        }
-
-        var confirmed = await dialogs.ConfirmAsync(ShellStrings.DialogNewSessionTitle, ShellStrings.DialogNewSessionQuestion, ShellStrings.DialogCreate, ShellStrings.DialogCancel)
-            .ConfigureAwait(true);
-        if (!confirmed)
-        {
-            return false;
-        }
-
         try
         {
             var session = await factory(CancellationToken.None).ConfigureAwait(true);

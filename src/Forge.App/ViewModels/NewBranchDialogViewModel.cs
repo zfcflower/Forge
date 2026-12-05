@@ -32,6 +32,7 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
     private int validationGeneration;
     private bool isSparse;
     private bool isNewWorkspace = true;
+    private bool createRootSession = true;
     private SparseState sparseState = SparseState.Off;
     private string? sparseError;
     private int sparseGeneration;
@@ -102,8 +103,25 @@ internal sealed class NewBranchDialogViewModel : NotifyingObject, IDisposable
     public NewBranchChoice? Result => !IsNewWorkspace
         ? new NewBranchChoice(string.Empty, string.Empty, InCheckout: true)
         : CanCreate && Picker.SelectedBranch is { } start
-            ? new NewBranchChoice(start.RefName, branchName.Trim(), isSparse ? new SparseCheckout(SelectedDirectories()) : null)
+            ? new NewBranchChoice(
+                start.RefName,
+                branchName.Trim(),
+                isSparse ? new SparseCheckout(SelectedDirectories()) : null,
+                CreateRootSession: createRootSession)
             : null;
+
+    /// <summary>Whether the "create a root session too" switch is shown; only the project row's "new workspace…" asks for it.</summary>
+    public bool OfferRootSession => request.OfferRootSession;
+
+    /// <summary>
+    /// The switch: on (the default) creates the worktree's root session as soon as the dialog closes, off creates only the
+    /// worktree and its branch - the row is then a workspace without a session. Always on when the switch is not offered.
+    /// </summary>
+    public bool CreateRootSession
+    {
+        get => createRootSession;
+        set => Set(ref createRootSession, value || !request.OfferRootSession);
+    }
 
     /// <summary>Whether the "start in a new workspace" switch is shown; only the home page's flow cards ask for it.</summary>
     public bool OfferCheckout => request.OfferCheckout;

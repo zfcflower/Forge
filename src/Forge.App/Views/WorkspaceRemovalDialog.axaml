@@ -1,0 +1,58 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
+        xmlns:vm="using:Forge.App.ViewModels"
+        xmlns:loc="using:Forge.App.Localization"
+        x:Class="Forge.App.Views.WorkspaceRemovalDialog"
+        x:DataType="vm:WorkspaceRemovalDialogViewModel"
+        Title="{Binding Title}"
+        Width="460"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        MaxHeight="{x:Static wc:WindowShell.DialogMaxHeight}"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1"
+        AutomationProperties.AutomationId="workspace-removal-dialog">
+  <Window.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+  </Window.Styles>
+  <wc:WindowShell HeaderTitle="{Binding $parent[Window].Title}" BodyScrolls="True">
+    <wc:WindowShell.Body>
+      <StackPanel Spacing="10">
+        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+
+        <!-- The branch switch: off by default, and greyed out when the branch must not be deleted (the reason sits below it). -->
+        <StackPanel Spacing="2" IsVisible="{Binding HasBranch}" Margin="0,4,0,0">
+          <ToggleSwitch IsChecked="{Binding DeleteBranch, Mode=TwoWay}"
+                        IsEnabled="{Binding BranchEnabled}"
+                        Content="{Binding BranchLabel}"
+                        OnContent="{Binding [project.newBranch.yes], Source={x:Static loc:Loc.Instance}}"
+                        OffContent="{Binding [project.newBranch.no], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="workspace-removal-delete-branch" />
+          <TextBlock Classes="caption"
+                     Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasBranchReason}"
+                     Text="{Binding BranchReason}"
+                     AutomationProperties.AutomationId="workspace-removal-branch-reason" />
+        </StackPanel>
+      </StackPanel>
+    </wc:WindowShell.Body>
+    <wc:WindowShell.Footer>
+      <StackPanel Classes="footer-actions">
+        <Button Classes="ghost"
+                Content="{Binding [dialog.cancel], Source={x:Static loc:Loc.Instance}}"
+                Click="OnCancel"
+                IsCancel="True"
+                AutomationProperties.AutomationId="workspace-removal-cancel" />
+        <Button Classes="primary"
+                Content="{Binding ConfirmLabel}"
+                Click="OnConfirm"
+                IsDefault="True"
+                AutomationProperties.AutomationId="workspace-removal-confirm" />
+      </StackPanel>
+    </wc:WindowShell.Footer>
+  </wc:WindowShell>
+</Window>
