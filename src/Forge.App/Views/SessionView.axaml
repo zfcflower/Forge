@@ -132,9 +132,10 @@
                      the branch it runs on, so a chip for any of them repeated a value the user already sees twice. The
                      ahead/behind pair moved to the right group, next to the readings it belongs with. -->
                 <!-- The resource chip: it opens a menu, not the window directly - the same place now carries both the
-                     window ("当前会话资源") and the session's ledger timeline ("托管会话记录"). A dot and the number of
-                     running automation agents appear beside the label while any runs (green), or a bare red dot when an
-                     MCP server failed; the chevron says the chip is a menu. -->
+                     window ("当前会话资源") and the session's ledger timeline ("托管会话记录"). One dot, by pressure: red
+                     when an MCP server failed, else green with the number of running automation agents, else amber when the
+                     prompt files (templates, AGENTS.md, skills) changed after the snapshot the session runs on - the cue
+                     that the resource window's reload button is worth opening; the chevron says the chip is a menu. -->
                 <Button x:Name="StripResources"
                         Classes="instrument-chip"
                         Click="OnResourcesClick"
@@ -153,12 +154,17 @@
                                Height="7"
                                VerticalAlignment="Center"
                                Fill="{DynamicResource StatusSuccessBrush}"
-                               IsVisible="{Binding !Instruments.HasResourceProblem}" />
+                               IsVisible="{Binding Instruments.ShowsRunningDot}" />
                       <Ellipse Width="7"
                                Height="7"
                                VerticalAlignment="Center"
                                Fill="{DynamicResource StatusErrorBrush}"
-                               IsVisible="{Binding Instruments.HasResourceProblem}" />
+                               IsVisible="{Binding Instruments.ShowsProblemDot}" />
+                      <Ellipse Width="7"
+                               Height="7"
+                               VerticalAlignment="Center"
+                               Fill="{DynamicResource AccentWarmBrush}"
+                               IsVisible="{Binding Instruments.ShowsStaleDot}" />
                       <TextBlock Text="{Binding Instruments.RunningResources}"
                                  IsVisible="{Binding Instruments.HasRunningResources}"
                                  VerticalAlignment="Center" />

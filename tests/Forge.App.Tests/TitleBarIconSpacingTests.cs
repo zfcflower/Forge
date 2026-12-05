@@ -14,7 +14,8 @@ namespace Forge.App.Tests;
 /// terminal / settings / the caption buttons) and two box widths (30 and 34), so the same row read as two rows with
 /// different rhythms (SPEC 控件形态「一行里的图标按钮是一个簇」); the extension host readout used to sit inside that cluster,
 /// between the plan button and the terminal, which made a background state read as one of the window's own tools. The plan
-/// button left the row for the TODO panel's input row (forge-app-editor「TODO 与计划面板」), so the cluster starts at search.<para>
+/// button left the row for the TODO panel's input row (forge-app-editor「TODO 与计划面板」) and the prompt-reload button left
+/// it for the resource window (forge-app-sessions「提示词重载」), so the cluster starts at search.<para>
 /// What it measures is the row as drawn - the buttons ordered by where they sit and the gaps between them - rather than
 /// which panel nests which button: a wrapper that keeps the same boxes and the same 2 px rhythm is a refactor, and this
 /// case has no business going red on it.</para>
@@ -22,13 +23,12 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class TitleBarIconSpacingTests
 {
-    private static readonly string[] TitleBarIconIds = ["shell-search", "prompts-reload", "terminal-open"];
+    private static readonly string[] TitleBarIconIds = ["shell-search", "terminal-open"];
 
     /// <summary>The title row, left to right.</summary>
     private static readonly string[] Row =
     [
         "shell-search",
-        "prompts-reload",
         "terminal-open",
         "open-settings",
         "window-minimize",
@@ -77,7 +77,7 @@ public sealed class TitleBarIconSpacingTests
         }
 
         // The glyph tiers of the title row: the app's own tools 15 px, the window controls 13 and the close 12.
-        Assert.Equal(15, Glyph(Button(window, "prompts-reload")).Bounds.Width);
+        Assert.Equal(15, Glyph(Button(window, "terminal-open")).Bounds.Width);
         Assert.Equal(new Size(13, 13), Glyph(Button(window, "window-minimize")).Bounds.Size);
         Assert.Equal(new Size(12, 12), Glyph(Button(window, "window-close")).Bounds.Size);
 

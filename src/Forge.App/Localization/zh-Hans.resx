@@ -6674,6 +6674,9 @@
   <data name="resources.button.failedTooltip" feature="resourceInspector" xml:space="preserve">
     <value>有 MCP 服务器连接失败</value>
   </data>
+  <data name="resources.button.staleTooltip" feature="resourceInspector" xml:space="preserve">
+    <value>资源:提示词文件已更改,打开后可重载(提示缓存会失效一次)</value>
+  </data>
   <data name="resources.agents.title" feature="resourceInspector" xml:space="preserve">
     <value>自动化 Agent</value>
   </data>
@@ -7096,10 +7099,7 @@
     <value>提示词文件已更改</value>
   </data>
   <data name="session.prompts.changedBody" feature="session" xml:space="preserve">
-    <value>会话「{0}」使用的提示词有改动，但仍在用旧快照。可点标题栏的“重载提示词”按钮刷新，代价是该会话的提示缓存失效一次、下一轮按未缓存计费；也可以手动新开会话。</value>
-  </data>
-  <data name="session.prompts.reloadTip" feature="session" xml:space="preserve">
-    <value>重载提示词（提示缓存会失效一次）</value>
+    <value>会话「{0}」使用的提示词有改动，但仍在用旧快照。可点输入条「资源」菜单里的“当前会话资源”，在资源窗口的重载按钮上刷新；代价是该会话的提示缓存失效一次、下一轮按未缓存计费；也可以手动新开会话。</value>
   </data>
   <data name="session.prompts.reloadedTitle" feature="session" xml:space="preserve">
     <value>提示词已刷新</value>

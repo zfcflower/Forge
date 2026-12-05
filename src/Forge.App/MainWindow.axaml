@@ -114,7 +114,7 @@
         </StackPanel>
     </wc:WindowShell.HeaderLeading>
 
-    <!-- The right side is one cluster: search, prompt reload, the terminal, settings, then the shell's caption buttons.
+    <!-- The right side is one cluster: search, the terminal, settings, then the shell's caption buttons.
     One box (30x26) and one gap (2 px) for all of them - a row of icons is spaced evenly or it reads as two rows; the same
     rule covers every other title row (SPEC, 控件形态「一行里的图标按钮是一个簇」). -->
     <wc:WindowShell.HeaderActions>
@@ -133,28 +133,10 @@
                            Width="15"
                            Height="15" />
           </Button>
-          <!-- Reload prompts of the active session: a session reads templates, agents, skills and AGENTS.md once, so an edit
-               on disk reaches it only through this button (a hot reload; the prompt cache is lost once). The dot says a
-               watched file changed after the session's snapshot. Reload or open a new session: the user's call. -->
-          <Button x:Name="PromptReloadButton"
-                  Classes="ghost icon title-box"
-                  Command="{Binding HotReloadPromptsCommand}"
-                  ToolTip.Tip="{Binding [session.prompts.reloadTip], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="prompts-reload"
-                  AutomationProperties.Name="{Binding [session.prompts.reloadTip], Source={x:Static loc:Loc.Instance}}">
-            <Grid>
-              <wc:FluentIcon Data="{StaticResource IconRefresh}"
-                             Width="15"
-                             Height="15" />
-              <Ellipse Width="7"
-                       Height="7"
-                       Margin="0,-2,-3,0"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Top"
-                       Fill="{DynamicResource AccentWarmBrush}"
-                       IsVisible="{Binding HasPromptsStale}" />
-            </Grid>
-          </Button>
+          <!-- The title row keeps only the window-wide tools. Reloading the active session's prompts lives where the prompt
+               snapshot itself is described: the composer's resource chip, "当前会话资源", then the reload button in the
+               resource window, which states what is stale and why a reload may be refused — so the icon row carries no
+               reload button, and the chip wears the dot that says a watched file changed. -->
           <!-- The plan overlay's entry moved into the TODO panel's input row: the plan belongs to the checklist it describes,
                and the title bar keeps only the window-wide tools. -->
           <!-- Terminal and settings are actions too, so they sit in the same cluster; only the caption buttons change glyph

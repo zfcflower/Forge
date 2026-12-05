@@ -1,6 +1,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Interactivity;
 using Forge.Abstractions;
 using Forge.App.Localization;
@@ -8,6 +9,7 @@ using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.App.Views;
 using Xunit;
+using TextBlock = Avalonia.Controls.TextBlock;
 
 namespace Forge.App.Tests;
 
@@ -35,6 +37,25 @@ public sealed class SessionStripMenuTests
         Assert.Equal("strip-resources-current", AutomationProperties.GetAutomationId(item));
         // The window's own command is what the entry runs, so its enabled state stays the overlay's business.
         Assert.Same(strip.OpenInspectorCommand, item.Command);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_window_row_wears_the_change_dot_while_the_prompt_files_are_stale() => SharedUi.RunAsync(() =>
+    {
+        // The chip's amber dot is precedence-aware (a running automation or a failed server wins), but this row is the way
+        // to the window that holds the reload: it says "the snapshot is out of date" whenever it is, beside its label.
+        using var strip = Strip();
+        strip.NotePromptsStale(true);
+        var menu = SessionView.ResourceMenu(strip, _ => { });
+
+        var item = Assert.Single(menu.Items.OfType<MenuItem>());
+        var header = Assert.IsType<StackPanel>(item.Header);
+        Assert.Equal(
+            [InstrumentsStrings.SessionStripResourcesCurrent],
+            header.Children.OfType<TextBlock>().Select(text => text.Text));
+        var dot = Assert.Single(header.Children.OfType<Ellipse>());
+        Assert.Equal("strip-resources-current-stale", AutomationProperties.GetAutomationId(dot));
         return Task.CompletedTask;
     });
 

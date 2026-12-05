@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Shapes;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -24,7 +25,7 @@ public sealed class ResourceInspectorViewTests
     {
         public ResourceUsage Usage { get; set; } = ResourceUsage.Empty;
 
-        public bool PromptsStale => false;
+        public bool PromptsStale { get; set; }
 
         public PromptReloadState PromptReload => PromptReloadState.Unavailable;
 
@@ -163,6 +164,37 @@ public sealed class ResourceInspectorViewTests
 
         window.Close();
         return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// The reload button wears the same amber dot as the composer's chip while the snapshot is out of date: the window is
+    /// where the reload lives now, so the cue that it is worth opening belongs on the button itself.
+    /// </summary>
+    [Fact]
+    public Task The_reload_button_carries_the_change_dot_while_the_snapshot_is_stale() => SharedUi.RunAsync(() =>
+    {
+        var source = new FakeSource { PromptsStale = true };
+        using var model = new ResourceInspectorViewModel(source, mcp: null, openFile: _ => { }, post: action => action());
+        model.Start();
+
+        var window = new Window { Width = 760, Height = 680, Content = new ResourceInspectorView { DataContext = model } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        Assert.True(Dot(window).IsEffectivelyVisible);
+
+        // A reload clears the flag, and the dot leaves with it.
+        source.PromptsStale = false;
+        source.Raise();
+        SharedUi.Settle(window);
+        Assert.False(Dot(window).IsEffectivelyVisible);
+
+        window.Close();
+        return Task.CompletedTask;
+
+        static Ellipse Dot(Window window) => window.GetVisualDescendants()
+            .OfType<Ellipse>()
+            .Single(shape => AutomationProperties.GetAutomationId(shape) == "inspector-reload-prompts-stale");
     });
 
     private static Color Colour(Control context, string key) =>
