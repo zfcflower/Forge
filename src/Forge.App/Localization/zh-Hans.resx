@@ -6949,6 +6949,14 @@
   <data name="review.editor.cancel" feature="review" xml:space="preserve">
     <value>取消</value>
   </data>
+  <data name="review.editor.close" feature="review" xml:space="preserve">
+    <value>关闭</value>
+    <comment>只读弹层唯一的按钮；弹层显示的是评审记录里的一条意见（已发送 / 已解决 / 已驳回），不是草稿。</comment>
+  </data>
+  <data name="review.editor.readOnly" feature="review" xml:space="preserve">
+    <value>只读</value>
+    <comment>接在该弹层状态行末尾：这条意见是评审记录，不是本文件可编辑的草稿。</comment>
+  </data>
   <data name="review.editor.delete" feature="review" xml:space="preserve">
     <value>删除</value>
   </data>

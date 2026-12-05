@@ -6926,6 +6926,14 @@ Try again once it is idle.</value>
   <data name="review.editor.cancel" feature="review" xml:space="preserve">
     <value>Cancel</value>
   </data>
+  <data name="review.editor.close" feature="review" xml:space="preserve">
+    <value>Close</value>
+    <comment>The only button of the read-only popup that shows a comment of the review record (sent, resolved or dismissed) - never a draft.</comment>
+  </data>
+  <data name="review.editor.readOnly" feature="review" xml:space="preserve">
+    <value>Read only</value>
+    <comment>Ends the status line of that popup: the comment is a stored record of the review, not an editable draft of this file.</comment>
+  </data>
   <data name="review.editor.delete" feature="review" xml:space="preserve">
     <value>Delete</value>
   </data>
