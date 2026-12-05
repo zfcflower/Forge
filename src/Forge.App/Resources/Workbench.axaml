@@ -244,9 +244,11 @@
     </Setter>
   </ControlTheme>
 
-  <!-- A panel: 28 px title bar over the body. Background is the body colour (white in Main, the sidebar grey at the
-       sides); the active tab borrows it so it merges with the body. The title bar's bottom line is drawn under the tab
-       strip, so the active tab covers it. Every panel, in every region, wears the same chrome colour. -->
+  <!-- A panel: 28 px title bar over the body. Background is the body colour; the active tab borrows it so it merges
+       with the body. The title bar's bottom line is drawn under the tab strip, so the active tab covers it. Every panel,
+       in every region, wears the same chrome colour — and one body colour: a side panel used to paint the sidebar surface,
+       which in the light theme equals the chrome, so its active tab had no plate to lie on and read as a bare 1 px line.
+       The tab's silhouette therefore depends on every region's body differing from the chrome by a step (Ui SPEC, 「配色」). -->
   <ControlTheme x:Key="{x:Type controls:PanelChrome}" TargetType="controls:PanelChrome">
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     <Setter Property="Template">
@@ -355,9 +357,6 @@
         </Border>
       </ControlTemplate>
     </Setter>
-    <Style Selector="^:sidebar">
-      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-    </Style>
     <Style Selector="^:minimized /template/ ContentControl#PART_Content">
       <Setter Property="IsVisible" Value="False" />
     </Style>

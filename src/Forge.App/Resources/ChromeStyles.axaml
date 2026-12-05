@@ -245,13 +245,7 @@
     <Setter Property="Height" Value="1" />
   </Style>
 
-  <!-- A panel body on the two side regions takes the navigation rail's own surface: the outer columns read as one sheet
-       beside the white canvas, exactly like the settings page's section column. -->
-  <Style Selector="Border.panel">
-    <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-  </Style>
-
-  <!-- Transparent so a toolbar takes the colour of its region: white in Main, the sidebar grey at the sides. -->
+  <!-- Transparent so a toolbar takes the colour of its region: the panel body it sits on. -->
   <Style Selector="Border.toolbar">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
