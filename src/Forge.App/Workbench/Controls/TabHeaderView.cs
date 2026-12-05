@@ -223,7 +223,8 @@ internal sealed partial class TabHeaderView : TemplatedControl
     public override void Render(DrawingContext context)
     {
         var active = IsActive;
-        var focused = Classes.Contains(":focus-visible");
+        // A pseudo-class is not a style class: it lives in PseudoClasses, and `Classes` only ever holds the view's own names.
+        var focused = PseudoClasses.Contains(":focus-visible");
         if (!active && !focused)
         {
             return;

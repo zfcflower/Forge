@@ -4,6 +4,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -232,6 +233,9 @@ internal sealed class FloatingPanelWindow : Window
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
         var strip = new PanelTabStrip { Layout = layout, Group = preview, Height = PanelChrome.TitleBarHeight };
+        // The strip carries the surface it sits on: the active tab fills with it, and this window's body is the card, so the
+        // tab merges into the page beside it exactly as it does in the docked inspector.
+        WorkbenchResources.Link(strip, TemplatedControl.BackgroundProperty, "CardBackgroundBrush");
         var column = new Grid { RowDefinitions = new RowDefinitions($"{PanelChrome.TitleBarHeight},*") };
         column.Children.Add(strip);
         Grid.SetRow(previewContent, 1);

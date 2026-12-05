@@ -25,6 +25,9 @@ internal enum TabDragMode
 /// The tab strip of a <see cref="PanelChrome"/>: horizontal and scrollable. It owns the tab drag state — reordering
 /// inside the group and floating a tab out of it — and gives every tab its own context menu instance. When the tabs no
 /// longer fit, an ellipsis button pinned to the strip's right edge lists the ones that were clipped.
+/// <para><see cref="TemplatedControl.Background"/> is the surface the strip sits on rather than a fill it paints: an active
+/// tab takes that colour so it merges into whatever lies below it. A panel hands its own body colour down through its
+/// template, and a host with no panel around the strip (the floating window's preview column) sets the body colour itself.</para>
 /// </summary>
 internal sealed partial class PanelTabStrip : TemplatedControl
 {
