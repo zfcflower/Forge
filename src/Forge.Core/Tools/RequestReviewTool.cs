@@ -224,6 +224,13 @@ public sealed class RequestReviewTool : ITool
 
         if (started.Refusal is { } refusal)
         {
+            if (started.Instance is not null)
+            {
+                // It was started and is being stopped: its own report still arrives and records how it ended (and drops the
+                // step's pending mark), so recording a second conclusion here would contradict it.
+                return new ToolResult(refusal.Text, IsError: true);
+            }
+
             ClearReviewPending(ledger, context, step, token);
             // The scheduler's refusals (depth limit, unknown kind, a stopped child) name the mechanism, not this call.
             await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review could not be started: " + refusal.Text)
@@ -284,7 +291,9 @@ public sealed class RequestReviewTool : ITool
         string? token,
         SubAgentOutcome outcome)
     {
-        ClearReviewPending(ledger, context, step, token);
+        // A review whose mark is gone lost the right to record a verdict: the step was forgotten (left done, reopened, removed)
+        // while this review was still reading, so its late approve must not pass for a review of that work.
+        var ownsStep = token is null || step is null || ledger is null || ledger.TryCompleteReview(context.SessionId, step.Id, token);
         var label = LabelOf(step, changeSet);
 
         if (outcome.IsError)
@@ -322,7 +331,7 @@ public sealed class RequestReviewTool : ITool
         // Only a finished step review feeds the completion gate, under the step it reviewed: the empty change set returned
         // above started no review, and a stopped one has no verdict, so neither may overwrite an earlier verdict with a
         // weaker one.
-        if (step is not null && ledger is not null)
+        if (ownsStep && step is not null && ledger is not null)
         {
             // Stored rounds are loaded first so the count keeps growing across a restart instead of starting over.
             // Not cancellable: the reviewer already finished, and a stopped turn must not make its verdict disappear.

@@ -143,6 +143,76 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Null(ledger.Find(Session, step.Id));
     }
 
+    [Fact]
+    public async Task A_running_review_of_content_that_changed_since_says_its_verdict_will_not_cover_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var probe = new MutableProbe("T1");
+        var gate = new StepGate(ledger, probe);
+        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = _ =>
+        {
+            reported.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(tool, step.Id, ct);
+
+        // The reviewer is still reading the content it was given, and the worktree has moved on since: its verdict will be
+        // rejected as stale the moment it lands, so the gate has to say that instead of letting the model wait for it.
+        probe.Tree = "T2";
+        var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
+        Assert.False(refused.Allowed);
+        Assert.Contains("its review is still running", refused.Reason, StringComparison.Ordinal);
+        Assert.Contains("changed since", refused.NextStep, StringComparison.Ordinal);
+        Assert.Contains("request_review", refused.NextStep, StringComparison.Ordinal);
+
+        reply.SetResult("verdict: approve");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+    }
+
+    [Fact]
+    public async Task A_report_that_lands_after_the_step_was_forgotten_records_no_verdict()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var probe = new FixedProbe("T1");
+        var gate = new StepGate(ledger, probe);
+        var tool = new RequestReviewTool(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(tool, step.Id, ct);
+
+        // The step leaves the list (or is reopened) while the reviewer is still reading: the gate forgets its verdict, which is
+        // what makes the fix be reviewed again. The report that lands afterwards must not put its approve back.
+        ledger.Forget(Session, step.Id);
+        reply.SetResult("verdict: approve");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Null(ledger.Find(Session, step.Id));
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+        // What the reviewer said is still delivered: the parent reads it, it just cannot approve work it never saw.
+        Assert.Contains("verdict: approve", delivery.Report, StringComparison.Ordinal);
+        var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
+        Assert.False(refused.Allowed);
+        Assert.Contains("no review verdict", refused.Reason, StringComparison.Ordinal);
+    }
+
     private static async Task<ToolResult> Review(RequestReviewTool tool, string stepId, CancellationToken ct)
     {
         // One permit for the parent turn and one for the background reviewer: the parent keeps its own while the child runs.
@@ -188,6 +258,15 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
             Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", tree));
+    }
+
+    /// <summary>The same, for a worktree whose content moves while a review is running.</summary>
+    private sealed class MutableProbe(string tree) : IStepChangeProbe
+    {
+        public string Tree { get; set; } = tree;
+
+        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
+            Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", Tree));
     }
 
     private sealed class ChangeSets : IReviewChangeSetSource

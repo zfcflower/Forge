@@ -285,6 +285,22 @@ public sealed class StepReviewLedger
     }
 
     /// <summary>
+    /// The mark-drop a finished review uses: it removes the mark and says whether it was still there. A review whose mark is
+    /// gone has lost the right to record its verdict - the step was forgotten (it left done, was reopened or removed) while the
+    /// review was still reading, and the work has to be reviewed again. Without this a late report puts an approve back under a
+    /// verdict the step no longer owns.
+    /// </summary>
+    public bool TryCompleteReview(string sessionId, string stepId, string token)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return false;
+        }
+
+        return pending.TryRemove((sessionId, stepId, token), out _);
+    }
+
+    /// <summary>
     /// Whether any review of that step is still running, and what the first one was built from. More than one is possible when a
     /// caller ignored the gate's wording and started a second review of the same step.
     /// </summary>
