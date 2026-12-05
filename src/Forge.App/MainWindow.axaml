@@ -114,7 +114,7 @@
         </StackPanel>
     </wc:WindowShell.HeaderLeading>
 
-    <!-- The right side is one cluster: search, prompt reload, plan, the terminal, settings, then the shell's caption buttons.
+    <!-- The right side is one cluster: search, prompt reload, the terminal, settings, then the shell's caption buttons.
     One box (30x26) and one gap (2 px) for all of them - a row of icons is spaced evenly or it reads as two rows; the same
     rule covers every other title row (SPEC, 控件形态「一行里的图标按钮是一个簇」). -->
     <wc:WindowShell.HeaderActions>
@@ -155,28 +155,8 @@
                        IsVisible="{Binding HasPromptsStale}" />
             </Grid>
           </Button>
-          <!-- The plan panel of the active session: one click opens the plan summary, the steps and the revision
-               history, and a second click closes it again. Disabled while no session is open, because there is no plan. -->
-          <Button Classes="ghost icon title-box"
-                  Command="{Binding OpenPlanCommand}"
-                  ToolTip.Tip="{Binding [plan.tooltip], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="plan-open"
-                  AutomationProperties.Name="{Binding [plan.title], Source={x:Static loc:Loc.Instance}}">
-            <Panel>
-              <wc:FluentIcon Data="{StaticResource IconPlan}"
-                             Width="15"
-                             Height="15" />
-              <!-- The plan waits for the user's approval. -->
-              <Ellipse Width="7"
-                       Height="7"
-                       Margin="0,-3,-5,0"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Top"
-                       Fill="{DynamicResource StatusWarningBrush}"
-                       IsVisible="{Binding PlanAwaitsApproval}"
-                       AutomationProperties.AutomationId="plan-awaits-approval" />
-            </Panel>
-          </Button>
+          <!-- The plan overlay's entry moved into the TODO panel's input row: the plan belongs to the checklist it describes,
+               and the title bar keeps only the window-wide tools. -->
           <!-- Terminal and settings are actions too, so they sit in the same cluster; only the caption buttons change glyph
           size (13 / 12), never their box. -->
           <Button Classes="ghost icon title-box"

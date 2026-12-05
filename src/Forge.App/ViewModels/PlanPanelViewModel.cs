@@ -343,7 +343,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         await BackgroundRead.RunAsync(token => store.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
         SetApprovalState(PlanApprovalState.Pending);
         var outcome = host.HandoffToAgent(PlanStrings.RejectedPrompt(reason));
-        if (outcome is PlanHandoff.Sent or PlanHandoff.Queued)
+        if (outcome is AgentHandoff.Sent or AgentHandoff.Queued)
         {
             RejectReason = string.Empty;
         }
@@ -351,9 +351,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         ReportTold(outcome, PlanStrings.PlanApprovalToldRejectedText());
     }
 
-    private void ReportTold(PlanHandoff outcome, LocText told)
+    private void ReportTold(AgentHandoff outcome, LocText told)
     {
-        var delivered = outcome is PlanHandoff.Sent or PlanHandoff.Queued;
+        var delivered = outcome is AgentHandoff.Sent or AgentHandoff.Queued;
         SetStatus(delivered ? told : PlanStrings.PlanApprovalNotToldText(), failure: !delivered);
     }
 
@@ -401,12 +401,12 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         SetStatus(
             outcome switch
             {
-                PlanHandoff.Sent => PlanStrings.PlanHandoffSentText(step.Title),
-                PlanHandoff.Queued => PlanStrings.PlanHandoffQueuedText(step.Title),
-                PlanHandoff.BlockedByDraft => PlanStrings.PlanHandoffBlockedText(),
+                AgentHandoff.Sent => PlanStrings.PlanHandoffSentText(step.Title),
+                AgentHandoff.Queued => PlanStrings.PlanHandoffQueuedText(step.Title),
+                AgentHandoff.BlockedByDraft => PlanStrings.PlanHandoffBlockedText(),
                 _ => PlanStrings.PlanHandoffUnavailableText(),
             },
-            failure: outcome is not (PlanHandoff.Sent or PlanHandoff.Queued));
+            failure: outcome is not (AgentHandoff.Sent or AgentHandoff.Queued));
     }
 
     /// <summary>Writes the rendered plan to <paramref name="path"/>; the outcome is reported in the status line.</summary>
@@ -474,7 +474,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
                     var items = await store.ListAsync(id, readToken).ConfigureAwait(false);
                     var groups = await store.ListGroupsAsync(id, readToken).ConfigureAwait(false);
                     var revisions = await store.ListPlanRevisionsAsync(id, RevisionTake, readToken).ConfigureAwait(false);
-                    return new PlanLoad(planSummary, items, groups, revisions, await ReadVerdictsAsync(id, readToken).ConfigureAwait(false));
+                    var verdicts = await ReadVerdictsAsync(id, readToken).ConfigureAwait(false);
+                    var files = await ReadStepFilesAsync(items, readToken).ConfigureAwait(false);
+                    return new PlanLoad(planSummary, items, groups, revisions, verdicts, files);
                 },
                 ct).ConfigureAwait(true);
 
@@ -526,6 +528,27 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         }
     }
 
+    /// <summary>
+    /// How many files each committed step changed, by step id: one git read per commit, which the host caches per commit, so a
+    /// refresh after the first costs nothing. Only committed steps are asked about - an uncommitted step has no change set to
+    /// count - and a commit git cannot read costs its row's count, never the plan.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, int?>> ReadStepFilesAsync(IReadOnlyList<TodoItem> items, CancellationToken ct)
+    {
+        var files = new Dictionary<string, int?>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            if (item.CommitId is not { Length: > 0 } commit)
+            {
+                continue;
+            }
+
+            files[item.Id] = await host.StepCommitFileCountAsync(commit, ct).ConfigureAwait(false);
+        }
+
+        return files;
+    }
+
     /// <summary>Puts the read plan on screen: the summary, the rows, the next step, the revisions and the rendered body.</summary>
     private void Apply(PlanLoad load)
     {
@@ -545,10 +568,13 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         SyncRows(load.Items, load.Groups);
         foreach (var row in Rows)
         {
-            if (row is { IsStepRow: true, Id: { } stepId })
+            if (row is not { IsStepRow: true, Id: { } stepId })
             {
-                row.SetReview(load.Verdicts.TryGetValue(stepId, out var entry) ? entry : null);
+                continue;
             }
+
+            row.SetReview(load.Verdicts.TryGetValue(stepId, out var entry) ? entry : null);
+            row.UpdateFileCount(load.StepFiles.TryGetValue(stepId, out var files) ? files : null);
         }
 
         NextStep = Rows.FirstOrDefault(static row => row.IsNext);
@@ -895,5 +921,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         IReadOnlyList<TodoItem> Items,
         IReadOnlyList<TodoGroup> Groups,
         IReadOnlyList<PlanRevision> Revisions,
-        IReadOnlyDictionary<string, StepReviewEntry> Verdicts);
+        IReadOnlyDictionary<string, StepReviewEntry> Verdicts,
+        IReadOnlyDictionary<string, int?> StepFiles);
 }

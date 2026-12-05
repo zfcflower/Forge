@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Forge.App.ViewModels;
 
@@ -45,6 +46,12 @@ public partial class TodoToolView : UserControl
             viewModel.AddCommand.Execute(null);
         }
     }
+
+    /// <summary>
+    /// The add button's command is the same one Enter runs; the click itself only hands the caret back to the field, so adding
+    /// several items in a row never needs a click back into the box between them.
+    /// </summary>
+    private void OnAddClick(object? sender, RoutedEventArgs e) => NewTaskBox.Focus();
 
     /// <summary>Starts the drag of a not-started row; a press on one of the row's own buttons belongs to that button.</summary>
     private async void OnRowPointerPressed(object? sender, PointerPressedEventArgs e)
