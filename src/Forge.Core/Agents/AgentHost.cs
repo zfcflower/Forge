@@ -129,6 +129,14 @@ public sealed record AgentHostOptions
     public IReviewFindingWriter? ReviewFindingWriter { get; init; }
 
     /// <summary>
+    /// The model and thinking effort a review runs with (<c>reviewModelId</c> / <c>reviewThinking</c>), read when each review is
+    /// started so a settings change applies to the next one. Null - or a null answer - keeps <c>BuiltInAgents.Reviewer</c>'s own
+    /// definition. A model override starts a fresh Reviewer instead of continuing an idle one (a child keeps the model it started
+    /// with). Only used together with <see cref="Reviews"/>.
+    /// </summary>
+    public Func<ModelSettings?>? ReviewModel { get; init; }
+
+    /// <summary>
     /// Where the step review ledger keeps its verdicts across restarts; the app writes them into <c>reviews.db</c>. Null keeps
     /// them in memory only (a restarted host asks for new reviews).
     /// </summary>
@@ -212,6 +220,13 @@ public sealed class AgentHost : IDisposable
     private readonly AgentLoop loop;
     private readonly ISessionStore? store;
     private readonly SessionMessenger messenger;
+
+    /// <summary>
+    /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer <c>request_review</c>
+    /// starts, without an agent turn. Null when the host has no review change set source, which is also when it has no
+    /// <c>request_review</c> tool at all.
+    /// </summary>
+    private readonly ReviewStarter? reviewStarter;
 
     /// <summary>
     /// The turn completion section every prompt of this tree carries, resolved from the <c>turn.completion</c> slot; null
@@ -334,8 +349,12 @@ public sealed class AgentHost : IDisposable
 
         if (options.Reviews is { } reviews)
         {
-            builtIns.Add(new RequestReviewTool(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter));
+            // One runner behind both ways in: the tool a model calls, and the starter the window uses to review a step without
+            // running a turn. The package, the delta base, the ledger rule and the report text live there once.
+            var runner = new ReviewRunner(
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewModel);
+            builtIns.Add(new RequestReviewTool(runner));
+            reviewStarter = new ReviewStarter(runner, scheduler);
         }
 
         // Dispatch-only: a turn's receipt exchange is in the model's history, so a call it copies must resolve. The tool is
@@ -480,6 +499,30 @@ public sealed class AgentHost : IDisposable
 
         return new ChildAgentResult(string.Empty, outcome.Text, outcome.IsError, TokenUsage.Empty);
     }
+
+    /// <summary>
+    /// Host side of a step review started without an agent turn: the review panel's "review this step", and an automatic
+    /// re-review after a fix. It runs the same <see cref="ReviewRunner"/> <c>request_review</c> runs - the same package, the same
+    /// delta base, the same ledger entry and findings - and returns as soon as the reviewer is reading; its report then arrives as
+    /// a reply message in the session's conversation, exactly like a background child's.
+    /// <para>One review at a time per working directory: a second start while one started this way is still running answers
+    /// <see cref="ReviewStartStatus.Busy"/>. A review a model starts through <c>request_review</c> is not counted here - it has its
+    /// own pending mark and the step completion gate.</para>
+    /// <para>A host without a review change set source has no <c>request_review</c> either, and refuses instead of throwing: the
+    /// caller is a window whose button may still be there after a prompt reload dropped the seam.</para>
+    /// </summary>
+    /// <param name="sessionId">The session whose checklist the step belongs to; its report lands there.</param>
+    /// <param name="workingDirectory">The session's worktree, which is also the "one review at a time" key.</param>
+    /// <param name="stepId">The checklist step to review.</param>
+    /// <param name="ct">Cancels the start, never a reviewer already running.</param>
+    public Task<ReviewStartResult> StartReviewAsync(
+        string sessionId,
+        string workingDirectory,
+        string stepId,
+        CancellationToken ct = default) =>
+        reviewStarter is { } starter
+            ? starter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct)
+            : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review a step."));
 
     /// <summary>
     /// Host side of a new agent session: starts a user-driven child session under this host's root session and runs its
