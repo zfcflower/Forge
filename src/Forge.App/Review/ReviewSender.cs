@@ -87,8 +87,11 @@ internal sealed class ReviewSender
         // One read of the scope's drafts: the file groups come from the rows themselves, so a file whose lines all went away
         // between the panel's read and this one simply has no group.
         var drafts = await store.GetDraftsAsync(owner.WorkspacePath, owner.SessionId, ct).ConfigureAwait(false);
+        // A draft the overlay sent but could not mark (a store failure there) lives in the surface's unmarked ledger: the agent
+        // already has that message, so sending it again from the panel would deliver the same comment twice.
+        var unmarked = ReviewSurfaceCore.UnmarkedOf(store);
         var groups = drafts
-            .Where(draft => wanted.Contains(draft.Id))
+            .Where(draft => wanted.Contains(draft.Id) && !unmarked.Contains(draft.Id))
             .GroupBy(static draft => draft.FilePath, StringComparer.Ordinal)
             .OrderBy(static group => group.Key, StringComparer.Ordinal)
             .ToArray();
