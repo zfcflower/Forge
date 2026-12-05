@@ -3478,6 +3478,37 @@ Try again once it is idle.</value>
     <value>Send all</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
   </data>
+  <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
+    <value>Review all steps</value>
+    <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
+  </data>
+  <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
+    <value>Has a reviewer read every done or in-progress step of this session's plan, one at a time, without a turn</value>
+  </data>
+  <data name="review.panel.reviewAll.done.one" feature="inspector" xml:space="preserve">
+    <value>Started {0} step review</value>
+  </data>
+  <data name="review.panel.reviewAll.done.other" feature="inspector" xml:space="preserve">
+    <value>Started {0} step reviews</value>
+  </data>
+  <data name="review.panel.reviewAll.busy" feature="inspector" xml:space="preserve">
+    <value>Started {0}, {1} left: a review is already running in this working directory</value>
+    <comment>One review at a time per worktree, so the walk stops at the second step while the first one is still reading.</comment>
+  </data>
+  <data name="review.panel.reviewAll.stopped" feature="inspector" xml:space="preserve">
+    <value>Started {0}, {1} left: {2}</value>
+    <comment>The third placeholder is Core's own refusal, shown as it came.</comment>
+  </data>
+  <data name="review.panel.reviewAll.none" feature="inspector" xml:space="preserve">
+    <value>This session's plan has no done or in-progress step, so there is nothing to review.</value>
+  </data>
+  <data name="review.panel.reviewAll.failed" feature="inspector" xml:space="preserve">
+    <value>Could not read this session's plan: {0}</value>
+  </data>
+  <data name="review.panel.reviewAll.notStarted" feature="inspector" xml:space="preserve">
+    <value>the review could not be started</value>
+    <comment>The third placeholder of review.panel.reviewAll.stopped when the refusal carries no reason.</comment>
+  </data>
   <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
     <value>Archive {0} selected</value>
   </data>
@@ -5169,6 +5200,28 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.handoff.unavailable" feature="plan" xml:space="preserve">
     <value>The agent cannot take this step right now: the session is handing over, compacting or waiting for something else. Try again in a moment.</value>
+  </data>
+  <data name="plan.stepReview" feature="plan" xml:space="preserve">
+    <value>Review this step</value>
+    <comment>A step row's second action: starts one review of that step without a turn.</comment>
+  </data>
+  <data name="plan.stepReview.tip" feature="plan" xml:space="preserve">
+    <value>Has a reviewer read this step's change set now; it reports into the session, and no turn is started</value>
+    <comment>Offered for a done step and the one being worked on - a pending step has no change set to review.</comment>
+  </data>
+  <data name="plan.stepReview.started" feature="plan" xml:space="preserve">
+    <value>Review started: {0}</value>
+    <comment>The reviewer's agent id: who is reading, not a translated word.</comment>
+  </data>
+  <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
+    <value>A review is already running in this working directory: wait for it to come back.</value>
+  </data>
+  <data name="plan.stepReview.readOnly" feature="plan" xml:space="preserve">
+    <value>This session is read-only, so its steps cannot be reviewed.</value>
+  </data>
+  <data name="plan.stepReview.refused" feature="plan" xml:space="preserve">
+    <value>The review could not be started.</value>
+    <comment>Stands in for the reason when Core refuses the review without one.</comment>
   </data>
   <data name="plan.copy" feature="plan" xml:space="preserve">
     <value>Copy Markdown</value>

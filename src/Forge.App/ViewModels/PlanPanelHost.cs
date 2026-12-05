@@ -1,3 +1,5 @@
+using Forge.Core.Tools;
+
 namespace Forge.App.ViewModels;
 
 /// <summary>
@@ -37,6 +39,16 @@ internal interface IPlanPanelHost
     /// nothing to read: no worktree, a commit this repository does not hold, or git failing - the row then shows no count.
     /// </summary>
     Task<int?> StepCommitFileCountAsync(string commitId, CancellationToken ct);
+
+    /// <summary>
+    /// Starts one review of a checklist step of the session the panel shows, without a turn (Core
+    /// <c>AgentHost.StartReviewAsync</c>): the reviewer reads the step's change set in the background and its report lands in
+    /// the session. The three answers are the panel's whole vocabulary for the press - started, busy in this working
+    /// directory, or refused with a reason in English. The default body serves a host that has no runtime behind it (a plan
+    /// panel on its own, an alternate implementation): such a host cannot start a review at all.
+    /// </summary>
+    Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct) =>
+        Task.FromResult(ReviewStartResult.Refused("This window has no session runtime, so no reviewer can be started."));
 
     /// <summary>Closes the overlay (its close button, Escape, or a session switch).</summary>
     void ClosePlan();

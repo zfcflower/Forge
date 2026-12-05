@@ -429,6 +429,54 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             failure: outcome is not (AgentHandoff.Sent or AgentHandoff.Queued));
     }
 
+    /// <summary>
+    /// Starts one review of <paramref name="step"/> without a turn: Core's reviewer reads the step's change set in the
+    /// background and its report reaches the session as a reply, so nothing here starts a turn or waits for the reviewer. The
+    /// three answers land in the status line - who is reading, that this working directory already has one, or why it could
+    /// not start - and the refusal's own words are shown as they came, because they name the step or the missing change set.
+    /// </summary>
+    internal async Task ReviewAsync(PlanRowViewModel step, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        if (step.Id is not { Length: > 0 } stepId)
+        {
+            return;
+        }
+
+        if (host.PlanSession is { IsReadOnly: true })
+        {
+            SetStatus(PlanStrings.PlanStepReviewReadOnlyText(), failure: true);
+            return;
+        }
+
+        ReviewStartResult result;
+        try
+        {
+            result = await host.StartStepReviewAsync(stepId, ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Session.ZLogWarning($"could not start the review of step '{stepId}': {exception.Message}");
+            SetStatus(LocText.Literal(exception.Message), failure: true);
+            return;
+        }
+
+        switch (result.Status)
+        {
+            case ReviewStartStatus.Started:
+                SetStatus(PlanStrings.PlanStepReviewStartedText(result.AgentId ?? string.Empty));
+                break;
+            case ReviewStartStatus.Busy:
+                SetStatus(PlanStrings.PlanStepReviewBusyText(), failure: true);
+                break;
+            default:
+                SetStatus(
+                    result.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : PlanStrings.PlanStepReviewRefusedText(),
+                    failure: true);
+                break;
+        }
+    }
+
     /// <summary>Writes the rendered plan to <paramref name="path"/>; the outcome is reported in the status line.</summary>
     public async Task ExportAsync(string path, CancellationToken ct)
     {

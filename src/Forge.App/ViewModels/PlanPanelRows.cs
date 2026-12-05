@@ -60,6 +60,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
         Id = item.Id;
         GroupTitle = groupTitle;
         HandoffCommand = new RelayCommand(() => owner.Handoff(this), () => !IsDone);
+        ReviewCommand = new AsyncRelayCommand(ct => owner.ReviewAsync(this, ct), () => CanReview);
         ToggleCommand = new RelayCommand(Toggle);
         Source = item;
         title = item.Title;
@@ -168,6 +169,13 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>True while the row offers "have the agent finish this step": every step that is not done yet.</summary>
     public bool CanHandoff => IsStepRow && !IsDone;
 
+    /// <summary>
+    /// True while the row offers "review this step": the steps whose change set there is something to read in a review - the
+    /// done ones and the one being worked on. A pending step has nothing to show a reviewer yet, so its row stays without the
+    /// button (and the review panel's "review all steps" skips it for the same reason).
+    /// </summary>
+    public bool CanReview => IsStepRow && Id is { Length: > 0 } && (IsDone || IsInProgress);
+
     /// <summary>The short note the agent attached to the step, or null.</summary>
     public string? Note
     {
@@ -265,6 +273,12 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     /// <summary>Hands this step to the agent; the panel writes the report of that attempt into its status line.</summary>
     public RelayCommand? HandoffCommand { get; }
+
+    /// <summary>
+    /// Starts one review of this step without a turn (the reviewer reads the step's change set in the background and reports into
+    /// the session); the panel writes the answer into its status line.
+    /// </summary>
+    public AsyncRelayCommand? ReviewCommand { get; }
 
     /// <summary>
     /// "Review: approved · 2 open findings" - the step's last review verdict (and the rounds of changes it took) and how many
@@ -471,7 +485,9 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(IsPending));
         OnPropertyChanged(nameof(StatusName));
         OnPropertyChanged(nameof(CanHandoff));
+        OnPropertyChanged(nameof(CanReview));
         HandoffCommand?.NotifyCanExecuteChanged();
+        ReviewCommand?.NotifyCanExecuteChanged();
     }
 
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

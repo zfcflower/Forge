@@ -174,15 +174,29 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,*" Margin="8" Background="Transparent">
+  <Grid RowDefinitions="Auto,Auto,*" Margin="8" Background="Transparent">
+    <!-- The panel's one action that reaches a reviewer rather than the agent: every step of this session's plan that has a
+         change set, reviewed one at a time. Nothing here starts a turn, so the button is quiet and its answer arrives in the
+         status line below. -->
+    <Button Classes="link"
+            HorizontalAlignment="Left"
+            Margin="0,0,0,4"
+            IsVisible="{Binding ShowReviewAll}"
+            Command="{Binding ReviewAllCommand}"
+            Content="{Binding [review.panel.reviewAll], Source={x:Static loc:Loc.Instance}}"
+            ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
+            AutomationProperties.AutomationId="review-all-steps"
+            AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
+
     <!-- The status line: what the last batch did ("已发送 2 个文件 · 1 个文件未发出：…"), the store's failure, or why there is
          nothing to show. The three section heads carry the counts, so an idle panel leaves this row empty. -->
-    <TextBlock Classes="caption"
+    <TextBlock Grid.Row="1"
+               Classes="caption"
                Text="{Binding Summary}"
                IsVisible="{Binding HasSummary}"
                TextWrapping="Wrap" />
 
-    <ScrollViewer Grid.Row="1" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Grid.Row="2" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="14">
         <!-- Drafts first: they are the only rows with a message to send, and the only ones the agent has not seen. -->
         <StackPanel Spacing="2" IsVisible="{Binding HasDrafts}" AutomationProperties.AutomationId="review-drafts">
