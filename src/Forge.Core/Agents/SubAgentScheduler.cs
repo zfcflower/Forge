@@ -115,6 +115,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private long backgroundRunSequence;
 
     /// <summary>
+    /// Every background run whose report has not been handed over yet, keyed by its own run number rather than by the agent's id:
+    /// a child becomes reusable the moment its run ends, so a second run of the same child can finish and be forgotten while the
+    /// first one's report is still being shaped. Guarded by <see cref="gate"/>.
+    /// </summary>
+    private readonly HashSet<long> liveBackgroundRuns = [];
+
+    /// <summary>
     /// Bumped by every stop: one number for all sessions (teardown, a root's whole-tree stop) and one per parent session (an agent
     /// session's own stop). A spawn that read them before its (awaited) preparation can tell afterwards that a stop covering it ran
     /// meanwhile, and ends itself instead of starting a run the stop never saw.
@@ -239,6 +246,25 @@ public sealed class SubAgentScheduler : ISubAgentControl
             lock (gate)
             {
                 return [.. instances.Values.OrderBy(static instance => instance.Id, StringComparer.Ordinal)];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a run of this tree is executing, waiting for a run slot, or has not handed its report over yet. A run stays
+    /// counted until its report has been shaped and delivered, so the moment between "the child ended" and "its report landed"
+    /// is covered too - by its own run number, so a second run of the same child cannot end its predecessor's count early. What a
+    /// caller that must not pull the host out from under a child asks (<see cref="AgentHost.HasLiveSubAgents"/>: a prompt hot
+    /// reload refuses while this is true) instead of looking at the instance roster - an idle child kept for reuse is not a run,
+    /// and a child whose run ended a moment ago still is.
+    /// </summary>
+    public bool HasLiveRuns
+    {
+        get
+        {
+            lock (gate)
+            {
+                return runs.Count > 0 || liveBackgroundRuns.Count > 0;
             }
         }
     }
@@ -495,6 +521,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (!stale)
             {
                 backgroundRuns[instance.Id] = new BackgroundRun(context.SessionId, run);
+                liveBackgroundRuns.Add(run);
             }
         }
 
@@ -703,6 +730,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             lock (gate)
             {
+                // Its own count goes whatever happened, by its own number: this run's report is over, and no other run can have
+                // taken this entry over.
+                liveBackgroundRuns.Remove(run);
                 // Only this run's own registration goes: the instance is reusable as soon as its run ended (the shaping and delivery
                 // of the report happen after that), so a second run of the same child may already own the slot - deleting it here
                 // would take that run out of every stop's reach.

@@ -49,6 +49,9 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Contains("cannot be marked done before that report", started.Content, StringComparison.Ordinal);
         Assert.True(ledger.TryGetReviewPending(Session, step.Id, out _));
         Assert.Null(ledger.Find(Session, step.Id));
+        // The tree counts the review as live from the spawn until its report is handed over: what a surface that must not pull the
+        // host out from under a child asks (AgentHost.HasLiveSubAgents: a prompt hot reload refuses on it).
+        Assert.True(scheduler.HasLiveRuns);
 
         // The gate knows a review is running: it refuses, and asks for the report rather than for another review.
         var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
@@ -59,6 +62,9 @@ public sealed class ReviewBackgroundTests : IDisposable
         // The report lands: the verdict is in the ledger under the fingerprint the review was built from, and the step may be done.
         var reports = new List<BackgroundChildReport>();
         var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Captured rather than asserted inside the callback: a throwing assertion here would be swallowed by the report's own
+        // guard and the case would pass on nothing.
+        var liveWhileReporting = false;
         scheduler.BackgroundReports = report =>
         {
             lock (reports)
@@ -66,6 +72,7 @@ public sealed class ReviewBackgroundTests : IDisposable
                 reports.Add(report);
             }
 
+            liveWhileReporting = scheduler.HasLiveRuns;
             reported.TrySetResult();
             return ValueTask.CompletedTask;
         };
@@ -73,6 +80,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+        Assert.True(liveWhileReporting, "the run must still count as live while its report is handed over");
         var record = ledger.Find(Session, step.Id);
         Assert.NotNull(record);
         Assert.Equal(ReviewVerdict.Approve, record.Verdict);

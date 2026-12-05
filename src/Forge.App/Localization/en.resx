@@ -7049,7 +7049,7 @@ Try again once it is idle.</value>
     <value>Prompts not reloaded</value>
   </data>
   <data name="session.prompts.reloadSkipped" feature="session" xml:space="preserve">
-    <value>A turn is running or the session has not started, so there is no snapshot to reload: the first message of a new session reads the latest prompts, and the button can be used again once the turn ends.</value>
+    <value>A turn is running, a sub-agent is still working or has not reported back yet, or the session has not started, so there is no snapshot to reload: try again once it reports (or stop it first). The first message of a new session reads the latest prompts.</value>
   </data>
   <data name="session.prompts.reloaded" feature="session" xml:space="preserve">
     <value>The next message uses the new prompts and the prompt cache was lost once. To avoid wasting cost on a long session, consider opening a new session by hand.</value>

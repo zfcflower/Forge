@@ -413,6 +413,13 @@ public sealed class AgentHost : IDisposable
     /// <summary>Control surface over the live sub-agents of this host; the UI stop button uses the same path as the tools.</summary>
     public ISubAgentControl SubAgentControl => scheduler;
 
+    /// <summary>
+    /// Some run of this session's agent tree is still executing, waiting for a run slot, or has not reported back yet. A host
+    /// that is about to be replaced asks this first: disposing it closes the approval gate a still-running child would then be
+    /// denied by, and the new host's own state (step reviews among it) knows nothing about a run only the old one can finish.
+    /// </summary>
+    public bool HasLiveSubAgents => scheduler.HasLiveRuns;
+
     public ToolRegistry Tools => toolSurface.Tools;
 
     /// <summary>

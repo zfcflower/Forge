@@ -239,6 +239,84 @@ public sealed class BackgroundSpawnTests : IDisposable
         });
 
     /// <summary>
+    /// A prompt hot reload refuses while a background child of the session is still working: the child outlives the turn that
+    /// spawned it, and the reload replaces the host - disposing its approval gate and starting a new one whose step-review state
+    /// knows nothing about the run only the old host can finish. The parent's turn being over is not enough.
+    /// <para>The other side - the reload being allowed again once the child has reported - is deliberately not asserted here: the
+    /// run's registration is cleared by the fire-and-forget report task after its delivery callback returns, and nothing waits on
+    /// that clear-up, so the only ways to observe it from a test would be a sleep or a poll. What that half guards is that the
+    /// count is released at all; the line that releases it is the same <c>finally</c> every other background report goes through.</para>
+    /// </summary>
+    [Fact]
+    public Task A_prompt_reload_waits_for_the_background_child_to_report() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var store = TempDirectories.Sessions(directory);
+            var root = await ((ISessionCatalog)store).CreateAsync(
+                new SessionCreate(directory, "reload while a child runs"),
+                CancellationToken.None);
+            var provider = new ScriptedProvider();
+            var receipts = new Receipts();
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    HostClient: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model"))
+                {
+                    SessionMessages = () => receipts,
+                },
+                root);
+            using var http = new HttpClient();
+            var tab = new SessionWorkspaceViewModel(
+                root,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+
+            var parentDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => parentDone.TrySetResult();
+            // The roster arrives through the frame coalescer, so the case subscribes before anything runs.
+            var roster = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.SubAgentsChanged += () =>
+            {
+                if (tab.SubAgents.Count > 0)
+                {
+                    roster.TrySetResult();
+                }
+            };
+
+            try
+            {
+                tab.Draft = "delegate the analysis and keep going";
+                tab.SendCommand.Execute(null);
+                await WaitForTurnEndAsync(tab, parentDone);
+                await roster.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                Assert.Equal(SubAgentStatus.Running, Assert.Single(tab.SubAgents).Status);
+
+                // The parent's turn is over and nothing was started outside a turn; the child alone keeps the reload out.
+                Assert.False(runtime.HotReloadPrompts());
+
+                // Once it has reported, the reload is the user's to take again.
+                provider.ReleaseChild();
+                var receipt = await Receipts.WaitAsync(receipts, TimeSpan.FromMinutes(1));
+                Assert.StartsWith(SessionReplies.Marker, receipt.Text, StringComparison.Ordinal);
+            }
+            finally
+            {
+                provider.ReleaseChild();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    /// <summary>
     /// The report's delivery with no app seam at all (a script, a test, a window that failed to install one): the parent's own
     /// history is written, so the next turn - and a reopened session - reads what the child said. Also the case where the parent
     /// instance is not held any more (its tab was closed): the store is the one place left, and the message still lands there.
