@@ -247,6 +247,48 @@
           <ItemsControl ItemsSource="{Binding Drafts}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
         </StackPanel>
 
+        <!-- Above the unresolved section: the one row that is about no file at all. Its editor writes nothing until one of its
+             two write buttons is pressed, and it stays out of the diff overlay and out of a selection - an overall comment is
+             about no line, so there is no anchor to place. -->
+        <Button Classes="link"
+                HorizontalAlignment="Left"
+                IsVisible="{Binding CanWriteOverallComment}"
+                Command="{Binding OpenOverallCommentCommand}"
+                Content="{Binding [review.panel.overallComment], Source={x:Static loc:Loc.Instance}}"
+                ToolTip.Tip="{Binding [review.panel.overallComment.tip], Source={x:Static loc:Loc.Instance}}"
+                AutomationProperties.AutomationId="review-overall-comment"
+                AutomationProperties.Name="{Binding [review.panel.overallComment.tip], Source={x:Static loc:Loc.Instance}}" />
+        <Border Classes="review-row"
+                IsVisible="{Binding IsOverallCommentOpen}"
+                AutomationProperties.AutomationId="review-overall-editor">
+          <StackPanel Spacing="4">
+            <TextBox Classes="multiline"
+                     MaxHeight="120"
+                     TextWrapping="Wrap"
+                     Text="{Binding OverallCommentText, Mode=TwoWay}"
+                     PlaceholderText="{Binding [review.panel.overallComment.placeholder], Source={x:Static loc:Loc.Instance}}"
+                     AutomationProperties.AutomationId="review-overall-body"
+                     AutomationProperties.Name="{Binding [review.panel.overallComment.placeholder], Source={x:Static loc:Loc.Instance}}" />
+            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" HorizontalAlignment="Right">
+              <Button Classes="ghost"
+                      Command="{Binding CancelOverallCommentCommand}"
+                      Content="{Binding [review.panel.overallComment.cancel], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-overall-cancel"
+                      AutomationProperties.Name="{Binding [review.panel.overallComment.cancel], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="ghost"
+                      Command="{Binding SaveOverallCommentCommand}"
+                      Content="{Binding [review.panel.overallComment.save], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-overall-save"
+                      AutomationProperties.Name="{Binding [review.panel.overallComment.save], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="primary"
+                      Command="{Binding SendOverallCommentCommand}"
+                      Content="{Binding [review.panel.send], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-overall-send"
+                      AutomationProperties.Name="{Binding [review.panel.send], Source={x:Static loc:Loc.Instance}}" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+
         <!-- Unresolved: grouped by file, each file head saying how much of it still blocks its step. No 全选 and no batch -
              every row here waits for a decision about itself. -->
         <StackPanel Spacing="2" IsVisible="{Binding HasOpen}" AutomationProperties.AutomationId="review-open">

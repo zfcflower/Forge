@@ -125,6 +125,13 @@ internal sealed record AgentRuntimeServices(
     public Func<ReviewFixPolicy>? ReviewFix { get; set; }
 
     /// <summary>
+    /// The model and thinking step a review runs with (<c>preferences.reviewModelId</c> / <c>reviewThinking</c>, handed to
+    /// <c>AgentHostOptions.ReviewModel</c>), read when each review starts so a change applies to the next one. Null - or a null
+    /// answer - keeps the Reviewer kind's own definition, which is also what an id the catalogue cannot resolve answers.
+    /// </summary>
+    public Func<ModelSettings?>? ReviewModel { get; set; }
+
+    /// <summary>
     /// Whether the default orchestration is injected into the root agent (<c>preferences.orchestrationEnabled</c>). Read
     /// when a host is built, like the prompt templates: a change applies to the next host, never to a cached prefix
     /// mid-turn. Null = on.
@@ -2389,6 +2396,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 StepGatesEnabled = services.StepReviewRequired,
                 PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,
+                ReviewModel = services.ReviewModel,
                 ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,
                 // Same rule as Reviews and StepChanges above: a General session shares its repository with every other

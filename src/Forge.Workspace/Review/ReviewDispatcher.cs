@@ -61,6 +61,14 @@ public sealed class ReviewDispatcher
         BuildManyAsync(workspacePath, sessionId, null, diff, contextLines, null, ct);
 
     /// <summary>One message with only the drafts of <paramref name="filePath"/>; marks nothing sent.</summary>
+    /// <param name="workspacePath">The workspace the drafts belong to.</param>
+    /// <param name="sessionId">The session the drafts belong to.</param>
+    /// <param name="filePath">
+    /// One file's path, or an empty string for the comments that are about the revision and no file at all (a
+    /// <see cref="ReviewCommentKind.Review"/> row is stored with an empty path, so it is its own group).
+    /// </param>
+    /// <param name="liveQuote">The surface's own quote of the commented code, when it has one.</param>
+    /// <param name="ct">Cancels the read.</param>
     public Task<ReviewDispatch?> BuildFileAsync(
         string workspacePath,
         string sessionId,
@@ -68,7 +76,7 @@ public sealed class ReviewDispatcher
         Func<ReviewComment, string?>? liveQuote = null,
         CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        ArgumentNullException.ThrowIfNull(filePath);
         return BuildManyAsync(workspacePath, sessionId, filePath, null, 2, liveQuote, ct);
     }
 
@@ -140,9 +148,16 @@ public sealed class ReviewDispatcher
         Func<ReviewComment, string?>? liveQuote,
         CancellationToken ct)
     {
-        var drafts = filePath is null
+        var drafts = filePath is null || filePath.Length == 0
             ? await store.GetDraftsAsync(workspacePath, sessionId, ct).ConfigureAwait(false)
             : await store.GetDraftsAsync(workspacePath, sessionId, filePath, ct).ConfigureAwait(false);
+        if (filePath is { Length: 0 })
+        {
+            // The empty path is the group of the comments about no file: the store keeps those rows apart by their empty path,
+            // and the scope-wide read above has just brought them in with the line comments.
+            drafts = [.. drafts.Where(static draft => draft.FilePath.Length == 0)];
+        }
+
         if (drafts.Count == 0)
         {
             return null;
@@ -216,10 +231,20 @@ public sealed class ReviewDispatcher
 
     private static string LineRange(ReviewComment comment)
     {
+        // A comment about the review as a whole hangs on no file and no line (it is stored with an empty path and lines 0), and
+        // printing "`:0`" for it would name a position that does not exist.
+        if (comment.FilePath.Length == 0 || comment.NewLineStart < 1)
+        {
+            return "**whole change set**";
+        }
+
         var range = comment.NewLineStart == comment.NewLineEnd
             ? comment.NewLineStart.ToString(CultureInfo.InvariantCulture)
             : string.Create(CultureInfo.InvariantCulture, $"{comment.NewLineStart}-{comment.NewLineEnd}");
-        return $"`{comment.FilePath}:{range}`";
+        // A base-side comment counts the old side's lines, so the range alone would read as the new file's. Unanchored on
+        // purpose (see the review surface): the side is the one thing about it the reader cannot infer.
+        var label = $"`{comment.FilePath}:{range}`";
+        return comment.Side == ReviewCommentSide.Base ? label + " (old side)" : label;
     }
 
     private static FileDiff? FindFile(IReadOnlyList<FileDiff>? diff, string path)

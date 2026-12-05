@@ -826,6 +826,33 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.PlanApprovalRequired = () => preferences.Current.PlanApprovalRequired;
         runtimeServices.ReviewToolEnabled = () => preferences.Current.ReviewToolEnabled;
         runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixMaxRounds);
+        // The reviewer's model and thinking step (preferences.reviewModelId / reviewThinking), read when a review starts so a
+        // change applies to the next one. Both empty keeps the Reviewer kind's own definition - and keeps `null`, because a
+        // non-null answer makes the runner start a fresh Reviewer instead of continuing an idle one. Anything the catalogue
+        // cannot resolve answers null as well: the review then runs on the Reviewer's default instead of failing.
+        runtimeServices.ReviewModel = () =>
+        {
+            var review = preferences.Current;
+            if (review.ReviewModelId.Length == 0 && review.ReviewThinking.Length == 0)
+            {
+                return null;
+            }
+
+            // The conversation's current model is the reviewer's own row from settings.json: the built-in definition carries the
+            // placeholder `ModelSettings("default", …)`, which is not a model id any provider serves, so a thinking-only pin
+            // would otherwise run the reviewer on a model called "default".
+            var current = agentDefaults.Resolve(AgentIds.Reviewer, providers.Catalog) ?? Forge.Core.Prompts.BuiltInAgents.Reviewer.Model;
+            var choice = new SpawnModelResolver(() => providers.Catalog)
+                .Resolve(new SpawnModelRequest(review.ReviewModelId, null, review.ReviewThinking, current));
+            if (choice.Settings is null)
+            {
+                // Silent on purpose (the review runs on the Reviewer's default), but not invisible: the settings page has no
+                // “this id does not exist” answer, so the log is where the reason shows up.
+                AppLogs.Review.ZLogWarning($"review model {review.ReviewModelId} / thinking {review.ReviewThinking} not used: {choice.Error}");
+            }
+
+            return choice.Settings;
+        };
         // The default orchestration is a prompt snapshot taken when a host is built, like the prompt templates above.
         runtimeServices.OrchestrationEnabled = () => preferences.Current.OrchestrationEnabled;
         runtimeServices.ReviewLimits = () => GitToolPreferences.ReviewLimits(preferences.Current);

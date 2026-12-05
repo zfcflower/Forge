@@ -129,6 +129,12 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinReviewAutoFixMaxRounds = 1;
     public const int MaxReviewAutoFixMaxRounds = 10;
     public const int DefaultReviewAutoFixMaxRounds = 3;
+
+    /// <summary>
+    /// The thinking steps a review may be pinned to, as the wire names the model tool also uses; empty means the step
+    /// <c>BuiltInAgents.Reviewer</c> runs. A value outside this list is not a step and is stored as empty.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ReviewThinkingSteps = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
     public const bool DefaultIdleArchiveEnabled = true;
     public const int MinIdleArchiveDays = 1;
     public const int MaxIdleArchiveDays = 365;
@@ -315,6 +321,8 @@ internal sealed class AppPreferences : ObservableObject
     private bool planApprovalRequired = DefaultPlanApprovalRequired;
     private bool reviewAutoFix = DefaultReviewAutoFix;
     private int reviewAutoFixMaxRounds = DefaultReviewAutoFixMaxRounds;
+    private string reviewModelId = string.Empty;
+    private string reviewThinking = string.Empty;
     private bool idleArchiveEnabled = DefaultIdleArchiveEnabled;
     private int idleArchiveDays = DefaultIdleArchiveDays;
     private bool notificationPermissionReprompt = DefaultNotificationPermissionReprompt;
@@ -707,6 +715,26 @@ internal sealed class AppPreferences : ObservableObject
     {
         get => reviewAutoFixMaxRounds;
         set => Set(ref reviewAutoFixMaxRounds, Math.Clamp(value, MinReviewAutoFixMaxRounds, MaxReviewAutoFixMaxRounds));
+    }
+
+    /// <summary>
+    /// The model a review runs with (<c>reviewModelId</c>), matched against the connected catalogue when a review starts; empty
+    /// keeps the Reviewer's own model. Read per review, so a change applies to the next one.
+    /// </summary>
+    public string ReviewModelId
+    {
+        get => reviewModelId;
+        set => Set(ref reviewModelId, (value ?? string.Empty).Trim());
+    }
+
+    /// <summary>
+    /// The thinking step a review runs with (<c>reviewThinking</c>), one of <see cref="ReviewThinkingSteps"/>; empty keeps the
+    /// step the Reviewer's model is configured with. An unknown token is stored as empty rather than failing the save.
+    /// </summary>
+    public string ReviewThinking
+    {
+        get => reviewThinking;
+        set => Set(ref reviewThinking, ReviewThinkingToken(value));
     }
 
     /// <summary>Whether idle workspaces are archived automatically (wave W1).</summary>
@@ -1145,6 +1173,8 @@ internal sealed class AppPreferences : ObservableObject
         reviewAutoFixMaxRounds = section.ReviewAutoFixMaxRounds is { } reviewRounds
             ? Math.Clamp(reviewRounds, MinReviewAutoFixMaxRounds, MaxReviewAutoFixMaxRounds)
             : DefaultReviewAutoFixMaxRounds;
+        reviewModelId = (section.ReviewModelId ?? string.Empty).Trim();
+        reviewThinking = ReviewThinkingToken(section.ReviewThinking);
         idleArchiveEnabled = section.IdleArchiveEnabled ?? DefaultIdleArchiveEnabled;
         idleArchiveDays = section.IdleArchiveDays is { } idleArchiveDaysLoaded
             ? Math.Clamp(idleArchiveDaysLoaded, MinIdleArchiveDays, MaxIdleArchiveDays)
@@ -1304,6 +1334,8 @@ internal sealed class AppPreferences : ObservableObject
             PlanApprovalRequired = planApprovalRequired,
             ReviewAutoFix = reviewAutoFix,
             ReviewAutoFixMaxRounds = reviewAutoFixMaxRounds,
+            ReviewModelId = reviewModelId.Length == 0 ? null : reviewModelId,
+            ReviewThinking = reviewThinking.Length == 0 ? null : reviewThinking,
             IdleArchiveEnabled = idleArchiveEnabled,
             IdleArchiveDays = idleArchiveDays,
             NotificationPermissionReprompt = notificationPermissionReprompt,
@@ -1466,6 +1498,13 @@ internal sealed class AppPreferences : ObservableObject
 
         columns.Sort();
         return columns;
+    }
+
+    /// <summary>Reads a review thinking token; a missing, unknown or differently cased one means “the Reviewer's own step”.</summary>
+    internal static string ReviewThinkingToken(string? value)
+    {
+        var token = (value ?? string.Empty).Trim().ToLowerInvariant();
+        return ReviewThinkingSteps.Contains(token, StringComparer.Ordinal) ? token : string.Empty;
     }
 
     /// <summary>Reads a theme token; a missing or unknown value means “follow the UI”.</summary>
@@ -1760,6 +1799,12 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("reviewAutoFixMaxRounds")]
     public int? ReviewAutoFixMaxRounds { get; set; }
+
+    [JsonPropertyName("reviewModelId")]
+    public string? ReviewModelId { get; set; }
+
+    [JsonPropertyName("reviewThinking")]
+    public string? ReviewThinking { get; set; }
 
     [JsonPropertyName("idleArchiveEnabled")]
     public bool? IdleArchiveEnabled { get; set; }

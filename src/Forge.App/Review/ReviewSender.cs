@@ -21,9 +21,6 @@ internal enum ReviewSendProblem
 
     /// <summary>The file has no draft left, so there is no message to build.</summary>
     NoDrafts = 4,
-
-    /// <summary>A review-level draft has no file, and the per-file message shape needs one.</summary>
-    NoFile = 5,
 }
 
 /// <summary>One file that did not go out, and why. A file is the unit that goes out, so it is the unit that fails.</summary>
@@ -42,9 +39,9 @@ internal sealed record ReviewSendResult(int SentFiles, int FailedFiles, IReadOnl
 
 /// <summary>
 /// Sends a batch of review drafts the way the review surfaces already do, in the one place the panel and the overlays can
-/// share: the drafts are grouped by file, each file becomes one message built by <see cref="ReviewDispatcher.BuildFileAsync"/>
-/// (never <c>SendFileAsync</c>, which marks the rows sent before the queue has seen anything), and only a message the queue
-/// accepted is marked sent.
+/// share: the drafts are grouped by file (the comments that are about the review and no file form a group of their own), each
+/// group becomes one message built by <see cref="ReviewDispatcher.BuildSelectedAsync"/> (never <c>SendFileAsync</c>, which marks
+/// the rows sent before the queue has seen anything), and only a message the queue accepted is marked sent.
 /// <para>Each file is atomic on its own: a file the queue refuses, or a message withdrawn from the queue, puts that file's
 /// drafts back and is reported; the other files still go out. The queue hand-off and the store write are two systems, so a
 /// mark that fails after the queue took the message cannot be undone - it is reported as
@@ -92,8 +89,11 @@ internal sealed class ReviewSender
         var unmarked = ReviewSurfaceCore.UnmarkedOf(store);
         var groups = drafts
             .Where(draft => wanted.Contains(draft.Id) && !unmarked.Contains(draft.Id))
-            .GroupBy(static draft => draft.FilePath, StringComparer.Ordinal)
-            .OrderBy(static group => group.Key, StringComparer.Ordinal)
+            // Two sides of one file are two messages: a base-side comment quotes base lines, and mixing it into the new side's
+            // package would hand the agent one path with two coordinate systems.
+            .GroupBy(static draft => (draft.FilePath, draft.Side))
+            .OrderBy(static group => group.Key.FilePath, StringComparer.Ordinal)
+            .ThenBy(static group => group.Key.Side)
             .ToArray();
 
         var sentFiles = 0;
@@ -101,7 +101,7 @@ internal sealed class ReviewSender
         foreach (var group in groups)
         {
             var fileIds = group.Select(static draft => draft.Id).ToArray();
-            if (await SendFileAsync(group.Key, fileIds, ct).ConfigureAwait(false) is { } failure)
+            if (await SendFileAsync(group.Key.FilePath, fileIds, ct).ConfigureAwait(false) is { } failure)
             {
                 failures.Add(failure);
             }
@@ -117,18 +117,11 @@ internal sealed class ReviewSender
     /// <summary>
     /// One file: build its message, offer it to the queue, mark its drafts sent. Returns the reason it did not go out, or
     /// null when it did - including the withdrawn case, where "did not go out" is the answer even though the queue had
-    /// accepted it for a moment.
+    /// accepted it for a moment. <paramref name="filePath"/> is empty for the group of comments that are about the review as a
+    /// whole: they are no file, but they are still a group of their own and go out as one message like any other.
     /// </summary>
     private async Task<ReviewSendFailure?> SendFileAsync(string filePath, long[] ids, CancellationToken ct)
     {
-        if (filePath.Length == 0)
-        {
-            // A review-level comment is about the review, not about a file, and the only message shape the dispatcher builds
-            // from drafts is per file. It takes a message of its own (which is a change to the dispatcher's format, not to
-            // this sender), so until that wave it is reported instead of sent.
-            return new ReviewSendFailure(filePath, ReviewSendProblem.NoFile);
-        }
-
         var dispatcher = new ReviewDispatcher(store);
         // Built from this file's ticked drafts only: the message the agent reads is exactly what the panel says it sent.
     var dispatch = await dispatcher.BuildSelectedAsync(ids, ct: ct).ConfigureAwait(false);

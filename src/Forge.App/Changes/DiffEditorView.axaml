@@ -69,13 +69,47 @@
         </StackPanel>
       </Border>
     </Canvas>
+    <!-- The same overlay over the left editor of the split layout, which shows the old (base) side: its comments are stored with
+         side=base and the base commit, and its numbers count that commit's lines. It is stacked above the new side's layer and
+         bound to nothing while the layout has no left editor, so the inline and stacked layouts comment on the new side only. -->
+    <Canvas x:Name="BaseReviewLayer" ClipToBounds="True">
+      <Button x:Name="BaseReviewIconButton" Classes="reviewIcon" MinWidth="0" MinHeight="0" Width="26" Height="26" IsVisible="False"
+              AutomationProperties.AutomationId="review-add-base" AutomationProperties.Name="review-add-base">
+        <wc:FluentIcon Classes="reviewGlyph" Data="{DynamicResource IconCommentAdd}" Width="14" Height="14" />
+      </Button>
+      <Border x:Name="BaseReviewComposer" Classes="reviewComposer" IsVisible="False"
+              AutomationProperties.AutomationId="review-composer-base">
+        <StackPanel Spacing="6">
+          <TextBlock x:Name="BaseReviewRangeText" Classes="mono" />
+          <TextBox x:Name="BaseReviewBodyBox" Classes="multiline" MaxHeight="160"
+                   AutomationProperties.AutomationId="review-body-base" AutomationProperties.Name="review-body-base" />
+          <TextBlock x:Name="BaseReviewComposerStatus" Classes="caption" TextWrapping="Wrap" IsVisible="False"
+                     Foreground="{DynamicResource TextMutedBrush}" />
+          <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" HorizontalAlignment="Right">
+            <Button x:Name="BaseReviewDeleteButton" Classes="ghost" AutomationProperties.AutomationId="review-delete-base" AutomationProperties.Name="review-delete-base" />
+            <Button x:Name="BaseReviewCancelButton" Classes="ghost" AutomationProperties.AutomationId="review-cancel-base" AutomationProperties.Name="review-cancel-base" />
+            <Button x:Name="BaseReviewSaveButton" Classes="ghost" AutomationProperties.AutomationId="review-save-base" AutomationProperties.Name="review-save-base" />
+            <Button x:Name="BaseReviewSendButton" Classes="primary" AutomationProperties.AutomationId="review-send-base" AutomationProperties.Name="review-send-base" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </Canvas>
     <!-- Not a layout participant: the "send all" button and status text of the review overlay, bottom right, so they never sit
-         on the buttons of the file header at the top edge. -->
+         on the buttons of the file header at the top edge. The old side's own pair sits at the bottom left, over the left
+         editor, so the two overlays never write each other's status line. -->
     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,6" Orientation="Horizontal" Spacing="6">
       <TextBlock x:Name="ReviewStatus" Classes="caption" IsVisible="False" VerticalAlignment="Center"
                  Foreground="{DynamicResource TextMutedBrush}" AutomationProperties.AutomationId="diff-review-status" />
       <Button x:Name="ReviewSendAll" Classes="icon" IsVisible="False"
               AutomationProperties.AutomationId="review-send-all" AutomationProperties.Name="review-send-all">
+        <wc:FluentIcon Classes="reviewGlyph" Data="{DynamicResource IconSend}" Width="14" Height="14" />
+      </Button>
+    </StackPanel>
+    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,6" Orientation="Horizontal" Spacing="6">
+      <TextBlock x:Name="BaseReviewStatus" Classes="caption" IsVisible="False" VerticalAlignment="Center"
+                 Foreground="{DynamicResource TextMutedBrush}" AutomationProperties.AutomationId="diff-review-status-base" />
+      <Button x:Name="BaseReviewSendAll" Classes="icon" IsVisible="False"
+              AutomationProperties.AutomationId="review-send-all-base" AutomationProperties.Name="review-send-all-base">
         <wc:FluentIcon Classes="reviewGlyph" Data="{DynamicResource IconSend}" Width="14" Height="14" />
       </Button>
     </StackPanel>

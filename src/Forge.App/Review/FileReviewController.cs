@@ -178,10 +178,28 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                 && RelativePath() is { } path)
             {
                 _ = ReloadIfDraftsChangedAsync(
-                    token => svc.Store.QueryAsync(CommentsOf(scope, path), token),
+                    async token => WorktreeOnly(await svc.Store.QueryAsync(CommentsOf(scope, path), token).ConfigureAwait(false)),
                     CancellationToken.None);
             }
         });
+    }
+
+    /// <summary>
+    /// Only the new side's comments: a base-side one counts the base commit's lines, so its numbers point at other code here and
+    /// it belongs to the old editor of the diff, not to this file.
+    /// </summary>
+    private static IReadOnlyList<ReviewComment> WorktreeOnly(IReadOnlyList<ReviewComment> comments)
+    {
+        var mine = new List<ReviewComment>(comments.Count);
+        foreach (var comment in comments)
+        {
+            if (comment.Side == ReviewCommentSide.Worktree)
+            {
+                mine.Add(comment);
+            }
+        }
+
+        return mine;
     }
 
     /// <summary>
@@ -263,10 +281,13 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
 
             var quotes = targets.ToDictionary(static draft => draft.Id);
             string? Quote(ReviewComment comment) => quotes.TryGetValue(comment.Id, out var draft) ? draft.Quote : null;
+            var ids = targets.Select(static draft => draft.Id).ToArray();
             var dispatcher = new ReviewDispatcher(svc.Store);
+            // Built from exactly this preview's drafts: the file may also carry comments on the old side of the diff, and those
+            // belong to that editor's message, not to this one's.
             var dispatch = single
                 ? await dispatcher.BuildSingleAsync(targets[0].Id, null, 2, Quote, CancellationToken.None).ConfigureAwait(true)
-                : await dispatcher.BuildFileAsync(scope.WorkspacePath, scope.SessionId, path, Quote).ConfigureAwait(true);
+                : await dispatcher.BuildSelectedAsync(ids, null, 2, Quote, CancellationToken.None).ConfigureAwait(true);
             if (dispatch is null)
             {
                 SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
@@ -284,7 +305,6 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                 return FailChanged();
             }
 
-            var ids = targets.Select(static draft => draft.Id).ToArray();
             var withdrawn = false;
             var marked = false;
             void OnWithdrawn()
@@ -452,6 +472,12 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         for (var i = 0; i < comments.Count; i++)
         {
             var comment = comments[i];
+            if (comment.Side != ReviewCommentSide.Worktree)
+            {
+                // A base-side comment counts the base commit's lines: it is the diff's old editor's marker, not this file's.
+                continue;
+            }
+
             var found = resolved[i];
             if (comment.Status != ReviewCommentStatus.Draft)
             {

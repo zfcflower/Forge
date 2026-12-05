@@ -7,9 +7,13 @@ using Forge.Workspace;
 namespace Forge.App.Review;
 
 /// <summary>
-/// Review drafts over the multi-file diff document. A draft is displayed on document lines of the diff editor but lives in
-/// new-file coordinates (<see cref="DraftInfo"/>): the store, the anchor and the quote never see document lines. Sending
-/// does not save any file; the messages are built per file like the single-file editor does.
+/// Review drafts over the multi-file diff document. A draft is displayed on document lines of the diff editor but lives in the
+/// coordinates of its side's file (<see cref="DraftInfo"/>): the store, the anchor and the quote never see document lines.
+/// Sending does not save any file; the messages are built per file like the single-file editor does.
+/// <para>One instance draws one side of the diff. <see cref="ReviewCommentSide.Worktree"/> is the new side - the only document
+/// of a stacked diff and the right one of a split diff; <see cref="ReviewCommentSide.Base"/> is the left editor of a split
+/// diff, where the old side's lines are the ones a comment names. Each side reads, draws and sends only its own comments, so
+/// the two overlays of a split diff never show each other's markers.</para>
 /// </summary>
 internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 {
@@ -18,6 +22,13 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
     private DiffRowMap map = DiffRowMap.Empty;
     private TextDocument? document;
     private DiffReviewContext? context;
+    private readonly ReviewCommentSide side;
+
+    /// <param name="side">
+    /// Which side of the diff this surface draws. <see cref="ReviewCommentSide.Base"/> is the old side: its comments are stored
+    /// with <c>side=base</c> and the change set's base commit, counted in the base commit's line numbers.
+    /// </param>
+    public DiffReviewController(ReviewCommentSide side = ReviewCommentSide.Worktree) => this.side = side;
 
     /// <summary>The store this surface listens to, or null while it listens to none.</summary>
     private ReviewStore? subscribedStore;
@@ -30,13 +41,25 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
     public override TextDocument? Document => document;
 
-    public override bool CanCompose => !disposed && context is not null && document is not null && files.Count > 0;
+    /// <summary>Which side of the diff this surface draws.</summary>
+    public ReviewCommentSide Side => side;
+
+    /// <summary>
+    /// A comment on the old side is stored with the base commit it was written against, so without one this surface cannot
+    /// compose at all: there is nothing to pin the comment to. The overlay's status line says so instead of an empty icon.
+    /// </summary>
+    public override bool CanCompose =>
+        !disposed && context is not null && document is not null && files.Count > 0
+        && (side == ReviewCommentSide.Worktree || context.BaseCommit is not null);
 
     /// <summary>
     /// Without an owner the diff stays silent: headers and block bars work without comments, and a status line at the top edge
     /// would sit on the first file header's buttons. (The single-file editor keeps its own "no owner" message.)
     /// </summary>
-    public override LocText Status => context is null ? default : message;
+    public override LocText Status =>
+        side == ReviewCommentSide.Base && context is { BaseCommit: null }
+            ? ReviewStrings.ReviewEditorNoBaseText()
+            : context is null ? default : message;
 
     protected override ReviewServices? Services => context?.Services;
 
@@ -114,6 +137,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
             _ = ReloadIfDraftsChangedAsync(
                 async token => ShownOf(
                     shown,
+                    side,
                     await services.Store.QueryAsync(CommentsOf(owner), token).ConfigureAwait(false)),
                 CancellationToken.None);
         });
@@ -133,13 +157,17 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         Limit = int.MaxValue,
     };
 
-    /// <summary>The comments of the files this diff shows; a comment of a file outside the loaded set is another surface's business.</summary>
-    private static IReadOnlyList<ReviewComment> ShownOf(IReadOnlyList<IDiffFileItem> shown, IReadOnlyList<ReviewComment> stored)
+    /// <summary>
+    /// The comments this surface shows: the files of the diff and this surface's side. A comment of a file outside the loaded set,
+    /// or of the other side of a split diff, is another surface's business - reloading for it would release this one's drafts and
+    /// close the composer somebody is typing in.
+    /// </summary>
+    private static IReadOnlyList<ReviewComment> ShownOf(IReadOnlyList<IDiffFileItem> shown, ReviewCommentSide side, IReadOnlyList<ReviewComment> stored)
     {
         var mine = new List<ReviewComment>(stored.Count);
         foreach (var comment in stored)
         {
-            if (IndexOf(shown, comment.FilePath) >= 0)
+            if (comment.Side == side && IndexOf(shown, comment.FilePath) >= 0)
             {
                 mine.Add(comment);
             }
@@ -158,7 +186,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
     }
 
     public override bool CanCommentOn(int startLine, int endLine) =>
-        CanCompose && map.TryMapRange(startLine, endLine, out _);
+        CanCompose && TryMapRange(startLine, endLine, out _);
 
     public override ReviewDraft? BeginDraft(int startLine, int endLine)
     {
@@ -169,7 +197,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
         startLine = Math.Clamp(startLine, 1, doc.LineCount);
         endLine = Math.Clamp(endLine, startLine, doc.LineCount);
-        if (!map.TryMapRange(startLine, endLine, out var range))
+        if (!TryMapRange(startLine, endLine, out var range))
         {
             return null;
         }
@@ -245,7 +273,88 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
     private string PathOf(ReviewDraft draft) =>
         infos.TryGetValue(draft, out var info) && (uint)info.File < (uint)files.Count ? files[info.File].Path : string.Empty;
 
-    /// <summary>New-side text of the new lines <paramref name="start"/>..<paramref name="end"/> of a file, from the real diff.</summary>
+    /// <summary>
+    /// Document lines to the line range of this surface's side. The new side is <see cref="DiffRowMap.TryMapRange"/> (context and
+    /// added rows); the old side is the same rule over the removed and context rows, whose old-side numbers are what a base
+    /// comment names.
+    /// </summary>
+    private bool TryMapRange(int startLine, int endLine, out DiffRange range)
+    {
+        if (side == ReviewCommentSide.Worktree)
+        {
+            return map.TryMapRange(startLine, endLine, out range);
+        }
+
+        range = default;
+        if (startLine < 1 || endLine < startLine || endLine > map.Count)
+        {
+            return false;
+        }
+
+        var file = map.ForLine(startLine).File;
+        var hunk = -2;
+        int min = int.MaxValue, max = 0;
+        for (var line = startLine; line <= endLine; line++)
+        {
+            var row = map.ForLine(line);
+            if (row.File != file)
+            {
+                return false;
+            }
+
+            if (row.Kind is not (DiffRowKind.Context or DiffRowKind.Removed) || row.OldLine <= 0)
+            {
+                continue;
+            }
+
+            if (hunk == -2)
+            {
+                hunk = row.Hunk;
+            }
+            else if (hunk != row.Hunk)
+            {
+                // One comment never spans two hunks: the lines between them are not the same change.
+                return false;
+            }
+
+            min = Math.Min(min, row.OldLine);
+            max = Math.Max(max, row.OldLine);
+        }
+
+        if (max == 0)
+        {
+            return false;
+        }
+
+        range = new DiffRange(file, hunk, min, max);
+        return true;
+    }
+
+    /// <summary>The document line showing line <paramref name="line"/> of this surface's side of <paramref name="file"/>, if the row is on screen in the built document.</summary>
+    private bool TryFindLine(DiffRowMap rows, int file, int line, out int docLine)
+    {
+        if (side == ReviewCommentSide.Worktree)
+        {
+            return rows.TryFindNewLine(file, line, out docLine);
+        }
+
+        docLine = 0;
+        var first = rows.HeaderLine(file);
+        var last = rows.FileLastLine(file);
+        for (var doc = first; doc >= 1 && doc <= last; doc++)
+        {
+            var row = rows.ForLine(doc);
+            if (row.OldLine == line && row.Kind is DiffRowKind.Context or DiffRowKind.Removed)
+            {
+                docLine = doc;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Text of the lines <paramref name="start"/>..<paramref name="end"/> of this surface's side of a file, from the real diff.</summary>
     private string QuoteOf(int file, int start, int end)
     {
         if ((uint)file >= (uint)files.Count)
@@ -253,12 +362,23 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
             return string.Empty;
         }
 
+        return QuoteOf(files, file, start, end, side);
+    }
+
+    /// <summary>
+    /// One side's text of a line range: the new side's lines (everything but a removed row), or the old side's (everything but
+    /// an added one, whose old-side number is 0).
+    /// </summary>
+    private static string QuoteOf(IReadOnlyList<IDiffFileItem> shown, int file, int start, int end, ReviewCommentSide side)
+    {
         var builder = new System.Text.StringBuilder();
-        foreach (var hunk in files[file].Diff.Hunks)
+        foreach (var hunk in shown[file].Diff.Hunks)
         {
             foreach (var line in hunk.Lines)
             {
-                if (line.Kind != DiffLineKind.Removed && line.NewLineNumber >= start && line.NewLineNumber <= end)
+                var number = side == ReviewCommentSide.Base ? line.OldLineNumber : line.NewLineNumber;
+                var present = side == ReviewCommentSide.Base ? line.Kind != DiffLineKind.Added : line.Kind != DiffLineKind.Removed;
+                if (present && number >= start && number <= end)
                 {
                     if (builder.Length > 0)
                     {
@@ -330,10 +450,13 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
             var quotes = targets.ToDictionary(static draft => draft.Id, draft => infos.TryGetValue(draft, out var info) ? info.Quote : null);
             string? Quote(ReviewComment comment) => quotes.TryGetValue(comment.Id, out var quote) ? quote : null;
+            var ids = targets.Select(static draft => draft.Id).ToArray();
             var dispatcher = new ReviewDispatcher(svc.Store);
+            // Built from exactly the drafts of this surface: one file's drafts are split over the two editors of a split diff
+            // (new side and old side), so the file's whole draft set is not this editor's to send.
             var dispatch = single
                 ? await dispatcher.BuildSingleAsync(targets[0].Id, null, 2, Quote, CancellationToken.None).ConfigureAwait(true)
-                : await dispatcher.BuildFileAsync(scope.WorkspacePath, scope.SessionId, path, Quote).ConfigureAwait(true);
+                : await dispatcher.BuildSelectedAsync(ids, null, 2, Quote, CancellationToken.None).ConfigureAwait(true);
             if (dispatch is null)
             {
                 SetMessage(ReviewStrings.ReviewEditorNoDraftsText());
@@ -351,7 +474,6 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 return FailChanged();
             }
 
-            var ids = targets.Select(static draft => draft.Id).ToArray();
             var withdrawn = false;
             var marked = false;
             void OnWithdrawn()
@@ -426,15 +548,25 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
             return false;
         }
 
-        DiffAnchor anchor;
-        try
+        DiffAnchor? anchor;
+        if (side == ReviewCommentSide.Base)
         {
-            anchor = DiffAnchor.Create(item.Diff, info.NewStart, info.NewEnd - info.NewStart + 1);
+            // v1 deliberately does not re-anchor the old side: the base commit's content is fixed, so the stored lines only go
+            // stale if the base commit itself is gone, and a text anchor there would only add a second way to be wrong. A base
+            // comment is therefore stored with no anchor and keeps the old-side lines it was written on.
+            anchor = null;
         }
-        catch (ArgumentOutOfRangeException)
+        else
         {
-            SetMessage(ReviewStrings.ReviewEditorLostText());
-            return false;
+            try
+            {
+                anchor = DiffAnchor.Create(item.Diff, info.NewStart, info.NewEnd - info.NewStart + 1);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                SetMessage(ReviewStrings.ReviewEditorLostText());
+                return false;
+            }
         }
 
         var start = info.NewStart;
@@ -456,6 +588,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 Body = text,
                 BaseCommit = context.BaseCommit,
                 Anchor = anchor,
+                Side = side,
                 // The step the session is working on right now, so the comment counts against that step's completion gate
                 // (forge-core reads the step's open blocking findings). Read at creation time: the row keeps the step it was
                 // written for even after the agent moves on. Null when nothing is in progress.
@@ -519,33 +652,61 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         var resolvers = new DiffAnchorResolver?[shown.Count];
         foreach (var comment in comments)
         {
+            // The other side's comments belong to the other editor of a split diff; only this side's are drawn here.
+            if (comment.Side != side)
+            {
+                continue;
+            }
+
             var file = IndexOf(shown, comment.FilePath);
             if (file < 0 || !rows.Contains(rows.HeaderLine(file)))
             {
                 continue;
             }
 
-            var resolver = resolvers[file] ??= new DiffAnchorResolver(shown[file].Diff);
-            var match = comment.Anchor is { } anchor ? resolver.Resolve(anchor) : null;
-            var detached = match is null || match.State == DiffAnchorState.Stale || match.NewCount < 1;
             int start;
             int end;
             int first;
             int last;
-            if (detached)
+            bool detached;
+            if (side == ReviewCommentSide.Base)
             {
-                // The code is gone or unrecognisable, or the comment carries no anchor: it hangs on the file's header, where
-                // a collapsed file's comments go as well, so it stays visible as history instead of leaving the diff.
-                first = rows.HeaderLine(file);
-                last = first;
+                // v1 never re-anchors the old side (see PersistAsync): the comment keeps the base commit's lines it was written
+                // on, and they are looked up in this document's old-side rows. A line that is not on screen - a collapsed file,
+                // a folded stretch, a base commit that moved on - hangs its marker on the file's header rather than nowhere.
                 start = comment.NewLineStart;
                 end = comment.NewLineEnd;
+                detached = !TryFindLine(rows, file, start, out first);
+                if (detached)
+                {
+                    first = rows.HeaderLine(file);
+                    last = first;
+                }
+                else if (!TryFindLine(rows, file, end, out last) || last < first)
+                {
+                    last = first;
+                }
             }
             else
             {
-                start = match!.NewStart;
-                end = match.NewStart + match.NewCount - 1;
-                (first, last) = DisplayLines(rows, shown, file, start, end);
+                var resolver = resolvers[file] ??= new DiffAnchorResolver(shown[file].Diff);
+                var match = comment.Anchor is { } anchor ? resolver.Resolve(anchor) : null;
+                detached = match is null || match.State == DiffAnchorState.Stale || match.NewCount < 1;
+                if (detached)
+                {
+                    // The code is gone or unrecognisable, or the comment carries no anchor: it hangs on the file's header, where
+                    // a collapsed file's comments go as well, so it stays visible as history instead of leaving the diff.
+                    first = rows.HeaderLine(file);
+                    last = first;
+                    start = comment.NewLineStart;
+                    end = comment.NewLineEnd;
+                }
+                else
+                {
+                    start = match!.NewStart;
+                    end = match.NewStart + match.NewCount - 1;
+                    (first, last) = DisplayLines(rows, shown, file, start, end);
+                }
             }
 
             if (comment.Status != ReviewCommentStatus.Draft)
@@ -559,7 +720,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 : ReviewDraft.Create(doc, first, last, comment.Id, comment.Body);
             draft.IsSent = unmarked.Contains(comment.Id);
             drafts.Add(draft);
-            infos[draft] = new DraftInfo(file, start, end, detached ? string.Empty : QuoteOf(shown, file, start, end));
+            infos[draft] = new DraftInfo(file, start, end, detached ? string.Empty : QuoteOf(shown, file, start, end, side));
         }
 
         drafts.Sort(static (a, b) => a.StoredStart.CompareTo(b.StoredStart));
@@ -568,8 +729,8 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
     }
 
     /// <summary>
-    /// Document lines a draft over new lines start..end is displayed on: the lines themselves when visible, else the fold bar
-    /// that hides them, else the file's header (collapsed file).
+    /// Document lines a new-side draft over lines start..end is displayed on: the lines themselves when visible, else the fold
+    /// bar that hides them, else the file's header (collapsed file).
     /// </summary>
     private static (int First, int Last) DisplayLines(DiffRowMap rows, IReadOnlyList<IDiffFileItem> shown, int file, int start, int end)
     {
@@ -595,28 +756,6 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         }
 
         return (from, from);
-    }
-
-    private static string QuoteOf(IReadOnlyList<IDiffFileItem> shown, int file, int start, int end)
-    {
-        var builder = new System.Text.StringBuilder();
-        foreach (var hunk in shown[file].Diff.Hunks)
-        {
-            foreach (var line in hunk.Lines)
-            {
-                if (line.Kind != DiffLineKind.Removed && line.NewLineNumber >= start && line.NewLineNumber <= end)
-                {
-                    if (builder.Length > 0)
-                    {
-                        builder.Append('\n');
-                    }
-
-                    builder.Append(line.Text);
-                }
-            }
-        }
-
-        return builder.ToString();
     }
 
     private static int IndexOf(IReadOnlyList<IDiffFileItem> shown, string path)

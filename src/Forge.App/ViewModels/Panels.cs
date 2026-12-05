@@ -2921,10 +2921,27 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>The file, or the word that stands in for it when the comment is about the review as a whole.</summary>
     public string PathLabel => comment.FilePath.Length > 0 ? comment.FilePath : InspectorStrings.ReviewPanelReviewLevel;
 
-    public string Line => InspectorStrings.ReviewLine(lineStart, lineEnd);
+    /// <summary>The comment is about the review, not a line: it is stored with no file, no lines and no anchor.</summary>
+    public bool IsReviewLevel => comment.IsReviewLevel;
 
-    /// <summary>A review-level comment has no lines, so the row shows no line label for it (its stored lines are 0).</summary>
-    public bool HasLine => comment.Kind != ReviewCommentKind.Review;
+    /// <summary>The comment is about the base side of the diff, so its line numbers count the base commit's lines.</summary>
+    public bool IsBaseSide => comment.Side == ReviewCommentSide.Base;
+
+    /// <summary>
+    /// Where the comment sits: "L12" or "L12–14" on the new side, "旧侧 · L88" on the old one, and the word for the review
+    /// itself on a review-level comment - its stored lines are 0, which is not a position and would read as one.
+    /// </summary>
+    public string Line => IsReviewLevel
+        ? InspectorStrings.ReviewPanelReviewLevel
+        : IsBaseSide
+            ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, InspectorStrings.ReviewLine(lineStart, lineEnd))
+            : InspectorStrings.ReviewLine(lineStart, lineEnd);
+
+    /// <summary>
+    /// A review-level comment has no position of its own (its file slot already says "评审整体"), and a base-side one says which
+    /// side its numbers belong to. Drawing the word twice would spend the position column on a repeat.
+    /// </summary>
+    public bool HasLine => !IsReviewLevel;
 
     public string Body => comment.Body;
 
@@ -3169,6 +3186,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>Whether the status line's current text is a failure, which the next successful read withdraws.</summary>
     private bool receiptIsFailure;
 
+    /// <summary>Whether the inline editor of an overall comment (the unresolved section's「整体评论…」) is open.</summary>
+    private bool writingOverall;
+
+    /// <summary>What is typed in that editor; empty until somebody writes something.</summary>
+    private string overallText = string.Empty;
+
     /// <summary>
     /// One write at a time from this panel's own buttons: the batch buttons are disabled while one runs, because two sends that
     /// overlap would hand the same draft to the agent twice. A row's own decision shares the flag for its brief duration, so
@@ -3219,6 +3242,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             () => !busy && selectedClosed.Count > 0 && context.HasSession,
             Report);
         ReviewAllCommand = new AsyncRelayCommand(ReviewAllAsync, () => CanReviewAll, Report);
+        OpenOverallCommentCommand = new RelayCommand(OpenOverallComment, () => CanWriteOverallComment && !writingOverall);
+        SaveOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: false, ct), () => CanWriteOverallComment && HasOverallText, Report);
+        SendOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: true, ct), () => CanWriteOverallComment && HasOverallText, Report);
+        CancelOverallCommentCommand = new RelayCommand(CloseOverallComment, () => writingOverall);
         // One subscription for the life of the panel: the store never changes, and an event names its scope, which is
         // compared with the context attached at that moment (a tab switch re-reads on its own anyway).
         store.Changed += OnStoreChanged;
@@ -3260,6 +3287,46 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     public bool ShowReviewAll => stepReviews is not null;
 
     private bool CanReviewAll => !busy && stepReviews is not null && context.HasSession;
+
+    /// <summary>
+    /// "整体评论…": whether the panel may open the editor of a comment about the whole change. It needs a session (the comment
+    /// belongs to one) and no other write in flight; it needs no file, which is the whole point of the row.
+    /// </summary>
+    public bool CanWriteOverallComment => !busy && context.HasSession;
+
+    /// <summary>Whether the inline overall-comment editor is on screen.</summary>
+    public bool IsOverallCommentOpen => writingOverall;
+
+    /// <summary>What the overall-comment editor holds; a write needs something that is not only whitespace.</summary>
+    public string OverallCommentText
+    {
+        get => overallText;
+        set
+        {
+            if (!Set(ref overallText, value ?? string.Empty))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(HasOverallText));
+            NotifyActions();
+        }
+    }
+
+    /// <summary>Whether the editor holds text, which is what enables its two write buttons.</summary>
+    public bool HasOverallText => overallText.Trim().Length > 0;
+
+    /// <summary>Opens the inline editor below the overall-comment button; nothing is written until one of its buttons is pressed.</summary>
+    public RelayCommand OpenOverallCommentCommand { get; }
+
+    /// <summary>"保存草稿": stores the comment as a draft, where the drafts section picks it up like any other draft.</summary>
+    public AsyncRelayCommand SaveOverallCommentCommand { get; }
+
+    /// <summary>"发送": stores the comment and delivers it through <see cref="ReviewSender"/> in one press.</summary>
+    public AsyncRelayCommand SendOverallCommentCommand { get; }
+
+    /// <summary>"取消": closes the editor and drops what was typed; nothing was written yet, so nothing is deleted.</summary>
+    public RelayCommand CancelOverallCommentCommand { get; }
 
     public int DraftCount => draftCount;
 
@@ -3481,6 +3548,79 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
             var archived = await store.ArchiveAsync(ids, ct).ConfigureAwait(true);
             SetReceipt(InspectorStrings.ReviewPanelArchivedCountText(archived));
+        });
+
+    /// <summary>Opens the inline overall-comment editor; the text is whatever was left from a cancelled edit.</summary>
+    private void OpenOverallComment()
+    {
+        writingOverall = true;
+        OnPropertyChanged(nameof(IsOverallCommentOpen));
+        NotifyActions();
+    }
+
+    /// <summary>Closes it and forgets the text: nothing was stored, so nothing is deleted.</summary>
+    private void CloseOverallComment()
+    {
+        writingOverall = false;
+        overallText = string.Empty;
+        OnPropertyChanged(nameof(IsOverallCommentOpen));
+        OnPropertyChanged(nameof(OverallCommentText));
+        OnPropertyChanged(nameof(HasOverallText));
+        NotifyActions();
+    }
+
+    /// <summary>
+    /// The one write of the overall-comment editor: a comment about the review itself - no file, no line, no anchor,
+    /// <see cref="ReviewCommentKind.Review"/> - stored as a draft, and with <paramref name="send"/> also handed to
+    /// <see cref="ReviewSender"/> in the same press. Saving leaves it in the drafts section, where it is sent, edited or deleted
+    /// like any other draft; the store's change event is what puts it on screen.
+    /// </summary>
+    private Task WriteOverallCommentAsync(bool send, CancellationToken ct) =>
+        RunAsync(async () =>
+        {
+            if (!context.HasSession)
+            {
+                SetReceipt(InspectorStrings.ReviewNoSessionText());
+                return;
+            }
+
+            var svc = services();
+            if (send && svc is null)
+            {
+                SetReceipt(InspectorStrings.ReviewNoSessionText());
+                return;
+            }
+
+            if (overallText.Trim() is not { Length: > 0 } body)
+            {
+                return;
+            }
+
+            var added = await store.AddAsync(
+                new NewReviewComment
+                {
+                    WorkspacePath = context.WorkingDirectory,
+                    SessionId = context.SessionId,
+                    // About the review and no file: the store keeps such a row with an empty path and lines 0, which is what
+                    // makes it its own group in the panel and its own message here.
+                    FilePath = string.Empty,
+                    NewLineStart = 0,
+                    Body = body,
+                    Kind = ReviewCommentKind.Review,
+                    Severity = ReviewSeverity.Note,
+                },
+                ct).ConfigureAwait(true);
+            CloseOverallComment();
+            if (!send || svc is null)
+            {
+                // "Save draft" stops here: the row is in the drafts section, and nothing has been given to the agent yet.
+                SetReceipt(ReviewStrings.ReviewEditorSavedText());
+                return;
+            }
+
+            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc.Send);
+            var result = await sender.SendAsync([added.Id], ct).ConfigureAwait(true);
+            SetReceipt(SendResultText(result));
         });
 
     /// <summary>
@@ -3777,8 +3917,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         ReviewSendProblem.Withdrawn => InspectorStrings.ReviewPanelReasonWithdrawnText(),
         ReviewSendProblem.NotMarked => InspectorStrings.ReviewPanelReasonNotMarkedText(),
         ReviewSendProblem.RestoreFailed => InspectorStrings.ReviewPanelReasonRestoreFailedText(),
-        ReviewSendProblem.NoDrafts => InspectorStrings.ReviewPanelReasonNoDraftsText(),
-        _ => InspectorStrings.ReviewPanelReasonNoFileText(),
+        _ => InspectorStrings.ReviewPanelReasonNoDraftsText(),
     };
 
     private LocText StatusText()
@@ -3824,11 +3963,16 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ArchiveSelectedLabel));
         OnPropertyChanged(nameof(AllDraftsSelected));
         OnPropertyChanged(nameof(AllResolvedSelected));
+        OnPropertyChanged(nameof(CanWriteOverallComment));
         SendSelectedCommand.NotifyCanExecuteChanged();
         DeleteSelectedCommand.NotifyCanExecuteChanged();
         SendAllCommand.NotifyCanExecuteChanged();
         ArchiveSelectedCommand.NotifyCanExecuteChanged();
         ReviewAllCommand.NotifyCanExecuteChanged();
+        OpenOverallCommentCommand.NotifyCanExecuteChanged();
+        SaveOverallCommentCommand.NotifyCanExecuteChanged();
+        SendOverallCommentCommand.NotifyCanExecuteChanged();
+        CancelOverallCommentCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>A command that failed outside the store's own channel reports itself in the status line instead of vanishing.</summary>

@@ -36,6 +36,15 @@ internal sealed class ReviewOverlayParts
     public required Button CancelButton { get; init; }
     public required Button SendAllButton { get; init; }
     public required TextBlock StatusText { get; init; }
+
+    /// <summary>
+    /// Which side of the diff the editor under this overlay is. <see cref="ReviewCommentSide.Worktree"/> (the default) is the
+    /// new side: a file editor, the only document of a stacked diff, and the right editor of a split diff.
+    /// <see cref="ReviewCommentSide.Base"/> is the left editor of a split diff - the old side - and only changes the words: the
+    /// icon says which side is being commented and every position label carries the side's name, because its line numbers
+    /// count the base commit's lines and reading them as the new file's would point at the wrong code.
+    /// </summary>
+    public ReviewCommentSide Side { get; init; } = ReviewCommentSide.Worktree;
 }
 
 /// <summary>Anchors the floating composer and review markers to editor viewport coordinates.</summary>
@@ -64,6 +73,9 @@ internal sealed class ReviewOverlay : IDisposable
     private IPointer? gutterPointer;
     private TextDocument? gutterDocument;
     private ReviewDraft? active;
+
+    /// <summary>Whether the editor under this overlay shows the old (base) side of the diff; see <see cref="ReviewOverlayParts.Side"/>.</summary>
+    private bool IsBase => ui.Side == ReviewCommentSide.Base;
 
     /// <summary>The stored comment the popup shows read-only, or <c>null</c> while it shows a draft or nothing.</summary>
     private StoredReview? viewing;
@@ -553,8 +565,9 @@ internal sealed class ReviewOverlay : IDisposable
         ui.CancelButton.Content = loc[ReviewStrings.Keys.ReviewEditorCancel];
         ui.DeleteButton.Content = loc[ReviewStrings.Keys.ReviewEditorDelete];
         ui.BodyBox.PlaceholderText = loc[ReviewStrings.Keys.ReviewEditorPlaceholder];
-        ToolTip.SetTip(ui.Icon, loc[ReviewStrings.Keys.ReviewEditorAdd]);
-        AutomationProperties.SetName(ui.Icon, loc[ReviewStrings.Keys.ReviewEditorAdd]);
+        var add = loc[IsBase ? ReviewStrings.Keys.ReviewEditorAddBase : ReviewStrings.Keys.ReviewEditorAdd];
+        ToolTip.SetTip(ui.Icon, add);
+        AutomationProperties.SetName(ui.Icon, add);
         var send = loc.Format(ReviewStrings.Keys.ReviewEditorSendFile, TextFormat.Number(controller?.Drafts.Count ?? 0));
         ToolTip.SetTip(ui.SendAllButton, send);
         AutomationProperties.SetName(ui.SendAllButton, send);
@@ -585,7 +598,7 @@ internal sealed class ReviewOverlay : IDisposable
         ui.ComposerStatus.Text = status;
         ui.ComposerStatus.IsVisible = !string.IsNullOrEmpty(status);
         var (start, end) = draft.TryGetLines(out var s, out var e) ? (s, e) : (draft.StoredStart, draft.StoredEnd);
-        ui.RangeText.Text = InspectorStrings.ReviewLine(start, end);
+        ui.RangeText.Text = Position(start, end);
     }
 
     /// <summary>
@@ -620,8 +633,18 @@ internal sealed class ReviewOverlay : IDisposable
             InspectorStrings.ReviewPanelMetaLine(comment.Author, comment.Severity, comment.State));
 
     /// <summary>"L12" or "L12–14"; nothing for a comment that sits on no line at all.</summary>
-    private static string LineLabel(ReviewComment comment) =>
-        comment.NewLineStart >= 1 ? InspectorStrings.ReviewLine(comment.NewLineStart, comment.NewLineEnd) : string.Empty;
+    private string LineLabel(ReviewComment comment) =>
+        comment.NewLineStart >= 1 ? Position(comment.NewLineStart, comment.NewLineEnd) : string.Empty;
+
+    /// <summary>
+    /// "L12–14", or "旧侧 · L88" on the old side: those numbers count the base commit's lines, so the range alone would read as
+    /// the new file's.
+    /// </summary>
+    private string Position(int start, int end)
+    {
+        var range = InspectorStrings.ReviewLine(start, end);
+        return IsBase ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, range) : range;
+    }
 
     private Rect? Viewport()
     {

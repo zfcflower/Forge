@@ -82,6 +82,22 @@
   <data name="agents.review.maxRoundsHint" feature="agentSettings" xml:space="preserve">
     <value>How many fix-and-re-review rounds one step may run automatically (1–10). At the limit the agent must explain the situation and ask you how to proceed instead of looping on. Only used while auto-fix is on.</value>
   </data>
+  <data name="agents.review.model" feature="agentSettings" xml:space="preserve">
+    <value>Review model</value>
+  </data>
+  <data name="agents.review.modelHint" feature="agentSettings" xml:space="preserve">
+    <value>A model id, or a fragment of one, that the connected models match; empty keeps the Reviewer agent's own model (settings &gt; agents). Read when a review starts, so it applies to the next one, and a model it cannot resolve falls back to that same default without failing the review.</value>
+  </data>
+  <data name="agents.review.thinking" feature="agentSettings" xml:space="preserve">
+    <value>Review thinking effort</value>
+  </data>
+  <data name="agents.review.thinkingDefault" feature="agentSettings" xml:space="preserve">
+    <value>The Reviewer's own step</value>
+    <comment>Shown by the review thinking picker while no step is pinned.</comment>
+  </data>
+  <data name="agents.review.thinkingHint" feature="agentSettings" xml:space="preserve">
+    <value>off, minimal, low, medium, high, xhigh or max. Nothing chosen keeps the step the review model is configured with, and a step that model does not accept is lowered to the nearest one it does.</value>
+  </data>
   <data name="agents.maxParallel" feature="agentSettings" xml:space="preserve">
     <value>Agents running at once</value>
   </data>
@@ -3536,6 +3552,28 @@ Try again once it is idle.</value>
     <value>The review as a whole</value>
     <comment>Stands in for the file path of a comment that is about the review and not about a line.</comment>
   </data>
+  <data name="review.panel.baseSide" feature="inspector" xml:space="preserve">
+    <value>Old side</value>
+    <comment>Prefix of a base-side comment's position: its line numbers count the base commit's lines, not the new file's.</comment>
+  </data>
+  <data name="review.panel.overallComment" feature="inspector" xml:space="preserve">
+    <value>Overall comment…</value>
+    <comment>Opens the editor of a comment about the whole change rather than about a line.</comment>
+  </data>
+  <data name="review.panel.overallComment.tip" feature="inspector" xml:space="preserve">
+    <value>Write one comment about the whole change instead of about one of its lines</value>
+  </data>
+  <data name="review.panel.overallComment.placeholder" feature="inspector" xml:space="preserve">
+    <value>What about the whole change?</value>
+  </data>
+  <data name="review.panel.overallComment.save" feature="inspector" xml:space="preserve">
+    <value>Save draft</value>
+    <comment>Keeps the overall comment in the drafts section, where it can still be sent or deleted.</comment>
+  </data>
+  <data name="review.panel.overallComment.cancel" feature="inspector" xml:space="preserve">
+    <value>Cancel</value>
+    <comment>Closes the overall comment editor and drops what was typed.</comment>
+  </data>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
     <value>This session has no review comments yet</value>
   </data>
@@ -3597,9 +3635,6 @@ Try again once it is idle.</value>
   </data>
   <data name="review.panel.reason.noDrafts" feature="inspector" xml:space="preserve">
     <value>the file has no drafts left</value>
-  </data>
-  <data name="review.panel.reason.noFile" feature="inspector" xml:space="preserve">
-    <value>a review-level comment has no file, so it cannot go out file by file</value>
   </data>
   <data name="spec.noProject" feature="inspector" xml:space="preserve">
     <value>No project open</value>
@@ -7085,6 +7120,14 @@ Try again once it is idle.</value>
   </data>
   <data name="resources.settings.tailLinesHint" feature="resourceInspector" xml:space="preserve">
     <value>How many lines of a running command are shown (20-1000). The command's output buffer is capped at 16 KiB, so a larger line count still ends there.</value>
+  </data>
+  <data name="review.editor.addBase" feature="review" xml:space="preserve">
+    <value>Comment on the old side of this diff (only the split layout has an old side to click on)</value>
+    <comment>The add-comment icon of the left (base) editor of a split diff.</comment>
+  </data>
+  <data name="review.editor.noBase" feature="review" xml:space="preserve">
+    <value>This change set has no base commit, so the old side cannot take a comment</value>
+    <comment>Status of the left editor of a split diff when the change set is not read against a commit.</comment>
   </data>
   <data name="review.editor.add" feature="review" xml:space="preserve">
     <value>Add comment</value>
