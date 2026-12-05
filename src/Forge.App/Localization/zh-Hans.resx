@@ -7312,6 +7312,12 @@
   <data name="turn.dividerTip.model" feature="session" xml:space="preserve">
     <value>模型: {0}</value>
   </data>
+  <data name="turn.header.running" feature="session" xml:space="preserve">
+    <value>运行中 {0}</value>
+  </data>
+  <data name="turn.header.elapsed" feature="session" xml:space="preserve">
+    <value>耗时 {0}</value>
+  </data>
   <data name="subagent.queued" feature="session" xml:space="preserve">
     <value>排队中</value>
   </data>
