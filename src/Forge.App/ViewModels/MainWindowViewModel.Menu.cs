@@ -120,7 +120,7 @@ internal sealed partial class MainWindowViewModel
             // stale, so the flow asks git again before anything is offered.
             var defaultBranch = await BackgroundRead.RunAsync(token => git.GetDefaultBranchAsync(directory, token), ct)
                 .ConfigureAwait(true);
-            if (ProjectTreeViewModel.IsDefaultBranchName(oldName, defaultBranch))
+            if (GitBranchNames.IsDefault(oldName, defaultBranch))
             {
                 await dialogs.NotifyAsync(title, TreeMenuStrings.LifecycleRenameBranchDefault(oldName)).ConfigureAwait(true);
                 return;

@@ -547,7 +547,7 @@ public sealed class WorktreeManager
 
     /// <summary>
     /// Rollback of the branch that this manager's own <c>git worktree add -b</c> created for <paramref name="session"/>,
-    /// after the same creation failed (the only branch deletion Forge does, TASK-session-worktree-lifecycle 12.4). A
+    /// after the same creation failed (TASK-session-worktree-lifecycle 12.4; the other branch deletion is the app's "remove workspace" switch, after the directory was recycled). A
     /// session carries <see cref="WorktreeSession.CreatedBranch"/> only when it was built right after <c>add -b</c> succeeded,
     /// so its branch did not exist before that operation (an existing name makes <c>add -b</c> fail and no session is
     /// built); any other session, or one copied onto another branch name, is refused. The branch is deleted

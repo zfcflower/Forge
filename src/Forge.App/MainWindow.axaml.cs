@@ -240,6 +240,21 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         return await dialog.ShowDialog<Forge.App.Git.PullRequestMergeChoice?>(owner).ConfigureAwait(true);
     }
 
+    /// <summary>
+    /// The remove-workspace confirmation: the dialog owns only the rendering and the one switch, so this wires the request to a
+    /// window and waits for the answer. Cancelled and closed dialogs both come back null, and nothing is removed.
+    /// </summary>
+    public async Task<WorkspaceRemovalChoice?> ConfirmWorkspaceRemovalAsync(
+        WorkspaceRemovalDialogRequest request,
+        CancellationToken ct)
+    {
+        var dialog = new WorkspaceRemovalDialog
+        {
+            DataContext = new WorkspaceRemovalDialogViewModel(request),
+        };
+        return await dialog.ShowDialog<WorkspaceRemovalChoice?>(owner).ConfigureAwait(true);
+    }
+
     public async Task<Forge.App.Git.PullRequestDraft?> ComposePullRequestAsync(Forge.App.Git.PullRequestDraft draft, CancellationToken ct)
     {
         var dialog = new PullRequestDialog

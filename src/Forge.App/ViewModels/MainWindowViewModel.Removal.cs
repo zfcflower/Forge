@@ -117,7 +117,6 @@ internal sealed partial class MainWindowViewModel
     private async Task<string?> RemoveWorkspaceAsync(WorkspaceTarget target, string? baseBranch, bool report, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var title = RemovalStrings.LifecycleRemoveWorkspaceTitle;
         if (dialogs is null)
         {
             Status.SetWorkspaceProblem(LocText.Literal(RemovalStrings.LifecycleRemoveUnavailable));
@@ -168,7 +167,12 @@ internal sealed partial class MainWindowViewModel
         var confirm = plan.Active is { } active
             ? anyway ? RemovalStrings.LifecycleRemoveArchiveAndRemoveAnyway(active.Title) : RemovalStrings.LifecycleRemoveArchiveAndRemove(active.Title)
             : anyway ? RemovalStrings.LifecycleRemoveRemoveAnyway : RemovalStrings.LifecycleRemoveRemove;
-        if (await dialogs.ChooseAsync(title, string.Join("\n\n", message), [confirm, ShellStrings.DialogCancel]).ConfigureAwait(true) != 0)
+        var choice = await dialogs
+            .ConfirmWorkspaceRemovalAsync(
+                new WorkspaceRemovalDialogRequest(string.Join("\n\n", message), confirm, plan.BranchDeletion),
+                CancellationToken.None)
+            .ConfigureAwait(true);
+        if (choice is null)
         {
             return null;
         }
@@ -207,7 +211,7 @@ internal sealed partial class MainWindowViewModel
                 ReleaseBeforeTrash(target.Directory);
             }
 
-            outcome = await Task.Run(() => flow.ExecuteWorkspaceRemovalAsync(plan, CancellationToken.None), CancellationToken.None)
+            outcome = await Task.Run(() => flow.ExecuteWorkspaceRemovalAsync(plan, choice.DeleteBranch, CancellationToken.None), CancellationToken.None)
                 .ConfigureAwait(true);
         }
         finally

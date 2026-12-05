@@ -830,7 +830,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     private readonly WorktreeService worktrees;
     private readonly Func<string, CancellationToken, Task<GitHead>> readHead;
     private readonly Func<string, CancellationToken, Task> openSession;
-    private readonly Func<Func<CancellationToken, Task<SessionInfo>>, Task<bool>> createConfirmed;
+    private readonly Func<Func<CancellationToken, Task<SessionInfo>>, Task<bool>> createSession;
     private readonly Func<string, string, Task<string?>> promptText;
     private readonly Func<NewBranchRequest, CancellationToken, Task<NewBranchChoice?>> pickNewBranch;
     private readonly Func<string, Task> reveal;
@@ -860,7 +860,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         WorktreeService worktrees,
         Func<string, CancellationToken, Task<GitHead>> readHead,
         Func<string, CancellationToken, Task> openSession,
-        Func<Func<CancellationToken, Task<SessionInfo>>, Task<bool>> createConfirmed,
+        Func<Func<CancellationToken, Task<SessionInfo>>, Task<bool>> createSession,
         Func<string, string, Task<string?>> promptText,
         Func<NewBranchRequest, CancellationToken, Task<NewBranchChoice?>> pickNewBranch,
         Func<string, Task> reveal,
@@ -872,7 +872,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         this.worktrees = worktrees;
         this.readHead = readHead;
         this.openSession = openSession;
-        this.createConfirmed = createConfirmed;
+        this.createSession = createSession;
         this.promptText = promptText;
         this.pickNewBranch = pickNewBranch;
         this.reveal = reveal;
@@ -1567,7 +1567,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
             children.Add(PlanMainCheckout(project, mainHead, rootSessions, storedChildren, running, agents) with
             {
-                IsDefaultBranch = IsDefaultBranchName(mainHead.Branch, defaultBranch),
+                IsDefaultBranch = GitBranchNames.IsDefault(mainHead.Branch, defaultBranch),
             });
         }
 
@@ -1645,7 +1645,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 RowMark = mark,
                 PrunableReason = prunableReason,
                 GitState = git.States.TryGetValue(group.Key, out var state) ? state : null,
-                IsDefaultBranch = IsDefaultBranchName(branch, defaultBranch),
+                IsDefaultBranch = GitBranchNames.IsDefault(branch, defaultBranch),
             });
         }
 
@@ -1748,7 +1748,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 RowMark = mark,
                 PrunableReason = prunableReason,
                 GitState = state,
-                IsDefaultBranch = IsDefaultBranchName(branch, defaultBranch),
+                IsDefaultBranch = GitBranchNames.IsDefault(branch, defaultBranch),
             };
         }
     }
@@ -2508,7 +2508,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     private Task CreateGeneralSessionAsync(CancellationToken ct) =>
         CreateImmediatelyAsync(
-            token => BackgroundRead.RunAsync(
+            token => BackgroundRead.RunAsync<SessionInfo?>(
                 async backgroundToken =>
                 {
                     var general = await projects.ListAsync(backgroundToken).ConfigureAwait(false);
@@ -2525,12 +2525,13 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             ct);
 
     /// <summary>
-    /// A new session on a project gets its own worktree. The repository probe runs first on the thread pool, so a folder
-    /// that is not a git repository is reported without ever opening the new-branch dialog; only a repository then asks
-    /// for the start point and the branch name in that dialog, which validates the name itself. A cancelled dialog creates
-    /// nothing, and an unusable name that slipped through stops the creation and reports why through the same failure path
-    /// as the rest of the flow. Everything after the dialog (the worktree and the session row) runs on the thread pool
-    /// like the other tree operations.
+    /// A new workspace on a project gets its own worktree and branch, and - unless the dialog's "create a root session
+    /// too" switch was turned off - its root session. The repository probe runs first on the thread pool, so a folder that is
+    /// not a git repository is reported without ever opening the new-branch dialog; only a repository then asks for the start
+    /// point, the branch name, the sparse option and the session switch in that dialog, which validates the name itself. A
+    /// cancelled dialog creates nothing, and an unusable name that slipped through stops the creation and reports why through
+    /// the same failure path as the rest of the flow; nothing asks a second time after the dialog. Everything after the dialog
+    /// (the worktree and the session row) runs on the thread pool like the other tree operations.
     /// </summary>
     private async Task CreateWorktreeSessionAsync(ProjectInfo project, CancellationToken ct)
     {
@@ -2542,7 +2543,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             throw new InvalidOperationException(ProjectStrings.ProjectNotAGitRepository);
         }
 
-        var choice = await pickNewBranch(new NewBranchRequest(project.RootPath, DefaultBranchName(), OfferSparse: true), ct)
+        var choice = await pickNewBranch(
+                new NewBranchRequest(project.RootPath, DefaultBranchName(), OfferSparse: true, OfferRootSession: true),
+                ct)
             .ConfigureAwait(true);
         if (choice is null)
         {
@@ -2551,7 +2554,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
         // The dialog can outlive the command (the window closing, the flow being cancelled): nothing is created then.
         ct.ThrowIfCancellationRequested();
-        await CreateAsync(WorktreeSessionFactory(project, choice), ct).ConfigureAwait(true);
+        await CreateImmediatelyAsync(WorktreeSessionFactory(project, choice), ct).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -2561,13 +2564,18 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     internal Task NewWorktreeSessionAsync(ProjectInfo project, NewBranchChoice choice, CancellationToken ct) =>
         CreateImmediatelyAsync(WorktreeSessionFactory(project, choice), ct);
 
-    /// <summary>Creates the worktree <paramref name="choice"/> describes and its session row, on the thread pool.</summary>
-    private Func<CancellationToken, Task<SessionInfo>> WorktreeSessionFactory(ProjectInfo project, NewBranchChoice choice)
+    /// <summary>
+    /// Creates the worktree <paramref name="choice"/> describes, on the thread pool, plus its session row unless the
+    /// dialog's switch was turned off - then the answer is null and the workspace stays without a session until one is asked
+    /// for on its row.
+    /// </summary>
+    private Func<CancellationToken, Task<SessionInfo?>> WorktreeSessionFactory(ProjectInfo project, NewBranchChoice choice)
     {
         var branchName = choice.BranchName;
         var startPoint = choice.StartPoint;
         var sparse = choice.Sparse;
-        return token => BackgroundRead.RunAsync(
+        var createsSession = choice.CreateRootSession;
+        return token => BackgroundRead.RunAsync<SessionInfo?>(
             async backgroundToken =>
             {
                 var title = ProjectStrings.WorktreeSessionTitle();
@@ -2598,6 +2606,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                             ? GitStrings.GitWorktreeBranchUnavailable(branchName, exception.Message)
                             : TreeMenuStrings.LifecycleSparseCreateFailed(branchName, exception.Message),
                         exception);
+                }
+
+                if (!createsSession)
+                {
+                    return null;
                 }
 
                 try
@@ -2682,12 +2695,20 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             ct);
     }
 
-    private async Task CreateImmediatelyAsync(Func<CancellationToken, Task<SessionInfo>> factory, CancellationToken ct)
+    /// <summary>
+    /// Creates what the factory describes and opens its session: a workspace whose switch was turned off answers null, so
+    /// nothing opens and the tree refreshes onto the new, sessionless row. Failures land in the status line, never thrown;
+    /// the occupied cases are the shell's (they need its dialogs).
+    /// </summary>
+    private async Task CreateImmediatelyAsync(Func<CancellationToken, Task<SessionInfo?>> factory, CancellationToken ct)
     {
         try
         {
-            var session = await factory(ct).ConfigureAwait(true);
-            await openSession(session.Id, ct).ConfigureAwait(true);
+            if (await factory(ct).ConfigureAwait(true) is { } session)
+            {
+                await openSession(session.Id, ct).ConfigureAwait(true);
+            }
+
             await RefreshAsync(ct).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is GitException or InvalidOperationException or IOException or ArgumentException)
@@ -2698,8 +2719,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     private async Task CreateAsync(Func<CancellationToken, Task<SessionInfo>> factory, CancellationToken ct)
     {
-        var confirmed = await createConfirmed(factory).ConfigureAwait(true);
-        if (confirmed)
+        if (await createSession(factory).ConfigureAwait(true))
         {
             await RefreshAsync(ct).ConfigureAwait(true);
         }

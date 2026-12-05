@@ -5438,6 +5438,9 @@ Try again once it is idle.</value>
   <data name="project.newBranch.newWorkspace" feature="project" xml:space="preserve">
     <value>Start in a new workspace</value>
   </data>
+  <data name="project.newBranch.rootSession" feature="project" xml:space="preserve">
+    <value>Create a root session too</value>
+  </data>
   <data name="project.newBranch.yes" feature="project" xml:space="preserve">
     <value>Yes</value>
   </data>
@@ -6499,7 +6502,22 @@ Try again once it is idle.</value>
     <value>This session is still active; archive it before removing it.</value>
   </data>
   <data name="lifecycle.remove.workspaceTrash" feature="removal" xml:space="preserve">
-    <value>{0} goes to the {1}; every session on it (history included) is deleted directly, with its attached files, and cannot be restored; the branch is kept.</value>
+    <value>{0} goes to the {1}; every session on it (history included) is deleted directly, with its attached files, and cannot be restored.</value>
+  </data>
+  <data name="lifecycle.remove.branchOption" feature="removal" xml:space="preserve">
+    <value>Delete the local branch {0} as well</value>
+  </data>
+  <data name="lifecycle.remove.branchUnmerged" feature="removal" xml:space="preserve">
+    <value>The branch has commits that are not merged anywhere, so it cannot be deleted.</value>
+  </data>
+  <data name="lifecycle.remove.branchDefault" feature="removal" xml:space="preserve">
+    <value>{0} is the repository's default branch, so it cannot be deleted.</value>
+  </data>
+  <data name="lifecycle.remove.branchUnverifiable" feature="removal" xml:space="preserve">
+    <value>Could not tell whether the branch is merged ({0}), so it cannot be deleted.</value>
+  </data>
+  <data name="lifecycle.remove.branchFailed" feature="removal" xml:space="preserve">
+    <value>The workspace was removed, but the branch {0} was not: {1}</value>
   </data>
   <data name="lifecycle.remove.workspaceMissing" feature="removal" xml:space="preserve">
     <value>The directory no longer exists: its git registration is cleaned up and its session records are removed.</value>
@@ -7627,9 +7645,6 @@ Try again once it is idle.</value>
   <data name="dialog.continue" feature="shell" xml:space="preserve">
     <value>Continue</value>
   </data>
-  <data name="dialog.create" feature="shell" xml:space="preserve">
-    <value>Create</value>
-  </data>
   <data name="dialog.gitInit" feature="shell" xml:space="preserve">
     <value>Initialize repository</value>
   </data>
@@ -7643,12 +7658,6 @@ Try again once it is idle.</value>
     <value>{0}
 
 This folder is not a git repository. Run git init here?</value>
-  </data>
-  <data name="dialog.newSessionTitle" feature="shell" xml:space="preserve">
-    <value>New root session</value>
-  </data>
-  <data name="dialog.newSessionQuestion" feature="shell" xml:space="preserve">
-    <value>Create a new root session on this branch?</value>
   </data>
   <data name="terminal.tab.title" feature="terminal" xml:space="preserve">
     <value>Terminal {0}</value>

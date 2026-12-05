@@ -11,6 +11,19 @@ internal static partial class RemovalStrings
 
     public static string WorkspaceTrash(string directory) => LifecycleRemoveWorkspaceTrash(directory, TrashName);
 
+    /// <summary>The "delete the local branch as well" switch: its label carries the branch it would delete.</summary>
+    public static string BranchOption(string branch) => LifecycleRemoveBranchOption(branch);
+
+    /// <summary>Why that switch is greyed out: unmerged work, the default branch, or a check that could not answer.</summary>
+    public static string BranchUnmerged => LifecycleRemoveBranchUnmerged;
+
+    public static string BranchDefault(string branch) => LifecycleRemoveBranchDefault(branch);
+
+    public static string BranchUnverifiable(string reason) => LifecycleRemoveBranchUnverifiable(reason);
+
+    /// <summary>The branch stayed after the workspace went (whatever git said), never a rollback of the removal.</summary>
+    public static string BranchFailed(string branch, string reason) => LifecycleRemoveBranchFailed(branch, reason);
+
     public static string UnmergedForks(IEnumerable<string> branches) =>
         LifecycleRemoveUnmergedForks(string.Join(", ", branches));
 

@@ -5463,6 +5463,9 @@
   <data name="project.newBranch.newWorkspace" feature="project" xml:space="preserve">
     <value>是否新建工作区开始工作</value>
   </data>
+  <data name="project.newBranch.rootSession" feature="project" xml:space="preserve">
+    <value>同时创建根会话</value>
+  </data>
   <data name="project.newBranch.yes" feature="project" xml:space="preserve">
     <value>是</value>
   </data>
@@ -6525,7 +6528,22 @@
     <value>该会话仍在活动中,请先归档再移除。</value>
   </data>
   <data name="lifecycle.remove.workspaceTrash" feature="removal" xml:space="preserve">
-    <value>目录 {0} 将进{1};其上所有会话(含历史)的记录与附属文件直接删除,不可恢复;分支保留。</value>
+    <value>目录 {0} 将进{1};其上所有会话(含历史)的记录与附属文件直接删除,不可恢复。</value>
+  </data>
+  <data name="lifecycle.remove.branchOption" feature="removal" xml:space="preserve">
+    <value>同时删除本地分支 {0}</value>
+  </data>
+  <data name="lifecycle.remove.branchUnmerged" feature="removal" xml:space="preserve">
+    <value>该分支还有未合并到任何地方的提交,不能删除。</value>
+  </data>
+  <data name="lifecycle.remove.branchDefault" feature="removal" xml:space="preserve">
+    <value>{0} 是仓库的默认分支,不能删除。</value>
+  </data>
+  <data name="lifecycle.remove.branchUnverifiable" feature="removal" xml:space="preserve">
+    <value>无法判断该分支是否已合并({0}),不能删除。</value>
+  </data>
+  <data name="lifecycle.remove.branchFailed" feature="removal" xml:space="preserve">
+    <value>工作区已移除,分支 {0} 未删除:{1}</value>
   </data>
   <data name="lifecycle.remove.workspaceMissing" feature="removal" xml:space="preserve">
     <value>目录已不存在,将清理 git 登记并移除其会话记录。</value>
@@ -7656,9 +7674,6 @@
   <data name="dialog.continue" feature="shell" xml:space="preserve">
     <value>继续</value>
   </data>
-  <data name="dialog.create" feature="shell" xml:space="preserve">
-    <value>新建</value>
-  </data>
   <data name="dialog.gitInit" feature="shell" xml:space="preserve">
     <value>初始化仓库</value>
   </data>
@@ -7672,12 +7687,6 @@
     <value>{0}
 
 这个文件夹不是 git 仓库，要在这里执行 git init 吗？</value>
-  </data>
-  <data name="dialog.newSessionTitle" feature="shell" xml:space="preserve">
-    <value>新建根会话</value>
-  </data>
-  <data name="dialog.newSessionQuestion" feature="shell" xml:space="preserve">
-    <value>要在这个分支上新建一个根会话吗？</value>
   </data>
   <data name="terminal.tab.title" feature="terminal" xml:space="preserve">
     <value>终端 {0}</value>
