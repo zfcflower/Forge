@@ -90,9 +90,9 @@
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Direct",
-        "requested": "[4.151.1, )",
-        "resolved": "4.151.1",
-        "contentHash": "4FM5fSV6W3nMOeawrxkgu3sf3uWUfQEizZ+ww6kcByf9XERiSbZftf5dyJxOUFDLcrtj9aslN2Jb7uZsO/lfWw=="
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
       },
       "Svg.Skia": {
         "type": "Direct",
@@ -521,9 +521,9 @@
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Direct",
-        "requested": "[4.151.1, )",
-        "resolved": "4.151.1",
-        "contentHash": "4FM5fSV6W3nMOeawrxkgu3sf3uWUfQEizZ+ww6kcByf9XERiSbZftf5dyJxOUFDLcrtj9aslN2Jb7uZsO/lfWw=="
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
       },
       "Avalonia.Angle.Windows.Natives": {
         "type": "Transitive",
@@ -591,9 +591,9 @@
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Direct",
-        "requested": "[4.151.1, )",
-        "resolved": "4.151.1",
-        "contentHash": "4FM5fSV6W3nMOeawrxkgu3sf3uWUfQEizZ+ww6kcByf9XERiSbZftf5dyJxOUFDLcrtj9aslN2Jb7uZsO/lfWw=="
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
       },
       "Avalonia.Angle.Windows.Natives": {
         "type": "Transitive",
@@ -661,9 +661,9 @@
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Direct",
-        "requested": "[4.151.1, )",
-        "resolved": "4.151.1",
-        "contentHash": "4FM5fSV6W3nMOeawrxkgu3sf3uWUfQEizZ+ww6kcByf9XERiSbZftf5dyJxOUFDLcrtj9aslN2Jb7uZsO/lfWw=="
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
       },
       "Avalonia.Angle.Windows.Natives": {
         "type": "Transitive",

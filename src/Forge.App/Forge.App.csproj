@@ -50,7 +50,7 @@
          SkiaSharp.NativeAssets.Linux 3.119.4: the managed package unifies upwards and the native one does not, so the Linux
          build shipped libSkiaSharp 119 against managed 4.151 and every Skia call threw (Mermaid, SVG, image thumbnails).
          Win32 and macOS resolve 4.151.1 on their own, so only Linux needs the pin. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.151.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
     <PackageReference Include="ZLogger" Version="2.6.2" />
     <PackageReference Include="ZLinq" Version="1.6.1" />
   </ItemGroup>
@@ -86,10 +86,7 @@
     <PropertyGroup>
       <_JitDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'jit'))</_JitDir>
     </PropertyGroup>
-    <MSBuild Projects="..\Forge.ExtensionHost\Forge.ExtensionHost.csproj;..\Forge.PluginWorker\Forge.PluginWorker.csproj;..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj"
-             Targets="Publish"
-             BuildInParallel="false"
-             Properties="Configuration=$(Configuration);PublishDir=$(_JitDir);RuntimeIdentifier=;SelfContained=false;PublishAot=false" />
+    <MSBuild Projects="..\Forge.ExtensionHost\Forge.ExtensionHost.csproj;..\Forge.PluginWorker\Forge.PluginWorker.csproj;..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj" Targets="Publish" BuildInParallel="false" Properties="Configuration=$(Configuration);PublishDir=$(_JitDir);RuntimeIdentifier=;SelfContained=false;PublishAot=false" />
     <ItemGroup>
       <_JitRidDirectories Include="$([System.IO.Directory]::GetDirectories('$(_JitDir)runtimes'))" Condition="Exists('$(_JitDir)runtimes')" />
       <_JitForeignRidDirectories Include="@(_JitRidDirectories)" Condition="'%(Filename)%(Extension)' != '$(RuntimeIdentifier)'" />
