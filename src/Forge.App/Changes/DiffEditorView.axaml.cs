@@ -155,6 +155,9 @@ internal sealed partial class DiffEditorView : UserControl
         attached = true;
         attachedThread = Environment.CurrentManagedThreadId;
         Subscribe();
+        // The review drafts follow the store only while the diff is on screen: the store outlives every view of it, so a
+        // subscription held by a detached view would keep the whole tree alive (nothing ever disposes a control).
+        reviewController.FollowStore(true);
         ActualThemeVariantChanged += OnThemeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         palette.Refresh(this);
@@ -165,6 +168,7 @@ internal sealed partial class DiffEditorView : UserControl
     {
         attached = false;
         Unsubscribe();
+        reviewController.FollowStore(false);
         ActualThemeVariantChanged -= OnThemeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         base.OnDetachedFromVisualTree(e);

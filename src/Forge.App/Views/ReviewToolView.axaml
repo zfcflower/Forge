@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:loc="using:Forge.App.Localization"
              x:Class="Forge.App.Views.ReviewToolView"
              x:DataType="vm:ReviewPanelViewModel">
   <Grid RowDefinitions="Auto,*" Background="Transparent" Margin="8">
@@ -18,9 +19,62 @@
               <TextBlock Classes="mono" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Line}" />
             </Grid>
+            <TextBlock Classes="caption" Text="{Binding Meta}" Foreground="{DynamicResource TextSecondaryBrush}" />
             <TextBlock Classes="caption" Text="{Binding Body}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
             <TextBlock Classes="caption" Text="{Binding Reply}" IsVisible="{Binding HasReply}" TextWrapping="Wrap" />
             <TextBlock Classes="caption" Text="{Binding Status}" />
+            <!-- The comment's own actions: each one writes through the store and the store's change event refreshes the
+                 list, so nothing here touches the rows directly. The three plain ones are offered while the comment waits
+                 for nothing in particular; a disputed or awaiting one offers the decision it waits for instead. -->
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2,0,0" IsVisible="{Binding HasActions}">
+              <Button Classes="link"
+                      Command="{Binding ResolveCommand}"
+                      IsVisible="{Binding CanResolve}"
+                      Content="{Binding [review.panel.resolve], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-resolve"
+                      AutomationProperties.Name="{Binding [review.panel.resolve], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="link"
+                      Command="{Binding DismissCommand}"
+                      IsVisible="{Binding CanDismiss}"
+                      Content="{Binding [review.panel.dismiss], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-dismiss"
+                      AutomationProperties.Name="{Binding [review.panel.dismiss], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="link"
+                      Command="{Binding DowngradeCommand}"
+                      IsVisible="{Binding CanDowngrade}"
+                      Content="{Binding [review.panel.downgrade], Source={x:Static loc:Loc.Instance}}"
+                      ToolTip.Tip="{Binding [review.panel.downgrade.tip], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-downgrade"
+                      AutomationProperties.Name="{Binding [review.panel.downgrade.tip], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="link"
+                      Command="{Binding BlockCommand}"
+                      IsVisible="{Binding CanBlock}"
+                      Content="{Binding [review.panel.block], Source={x:Static loc:Loc.Instance}}"
+                      ToolTip.Tip="{Binding [review.panel.block.tip], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-block"
+                      AutomationProperties.Name="{Binding [review.panel.block.tip], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="link"
+                      Command="{Binding AcceptPushBackCommand}"
+                      IsVisible="{Binding CanAdjudicate}"
+                      Content="{Binding [review.panel.acceptPushBack], Source={x:Static loc:Loc.Instance}}"
+                      ToolTip.Tip="{Binding [review.panel.acceptPushBack.tip], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-accept-push-back"
+                      AutomationProperties.Name="{Binding [review.panel.acceptPushBack.tip], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="link"
+                      Command="{Binding UpholdCommand}"
+                      IsVisible="{Binding CanAdjudicate}"
+                      Content="{Binding [review.panel.uphold], Source={x:Static loc:Loc.Instance}}"
+                      ToolTip.Tip="{Binding [review.panel.uphold.tip], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-uphold"
+                      AutomationProperties.Name="{Binding [review.panel.uphold.tip], Source={x:Static loc:Loc.Instance}}" />
+              <Button Classes="link"
+                      Command="{Binding AnswerCommand}"
+                      IsVisible="{Binding CanAnswer}"
+                      Content="{Binding [review.panel.answer], Source={x:Static loc:Loc.Instance}}"
+                      ToolTip.Tip="{Binding [review.panel.answer.tip], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-comment-answer"
+                      AutomationProperties.Name="{Binding [review.panel.answer.tip], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
           </StackPanel>
         </DataTemplate>
       </ListBox.ItemTemplate>

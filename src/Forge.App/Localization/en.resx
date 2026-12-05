@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>Questions</value>
@@ -3396,6 +3396,70 @@ Try again once it is idle.</value>
   </data>
   <data name="review.draft" feature="inspector" xml:space="preserve">
     <value>Draft</value>
+  </data>
+  <data name="review.panel.meta" feature="inspector" xml:space="preserve">
+    <value>{0} · {1}</value>
+    <comment>Joins two parts of a review comment's meta line.</comment>
+  </data>
+  <data name="review.panel.author.user" feature="inspector" xml:space="preserve">
+    <value>Me</value>
+  </data>
+  <data name="review.panel.author.reviewer" feature="inspector" xml:space="preserve">
+    <value>Reviewer</value>
+  </data>
+  <data name="review.panel.severity.minor" feature="inspector" xml:space="preserve">
+    <value>Minor</value>
+  </data>
+  <data name="review.panel.severity.major" feature="inspector" xml:space="preserve">
+    <value>Major</value>
+  </data>
+  <data name="review.panel.severity.blocking" feature="inspector" xml:space="preserve">
+    <value>Blocking</value>
+  </data>
+  <data name="review.panel.state.disputed" feature="inspector" xml:space="preserve">
+    <value>Disputed</value>
+  </data>
+  <data name="review.panel.state.awaiting" feature="inspector" xml:space="preserve">
+    <value>Awaiting answer</value>
+  </data>
+  <data name="review.panel.state.dismissed" feature="inspector" xml:space="preserve">
+    <value>Dismissed</value>
+  </data>
+  <data name="review.panel.resolve" feature="inspector" xml:space="preserve">
+    <value>Resolve</value>
+  </data>
+  <data name="review.panel.dismiss" feature="inspector" xml:space="preserve">
+    <value>Dismiss</value>
+  </data>
+  <data name="review.panel.block" feature="inspector" xml:space="preserve">
+    <value>Make blocking</value>
+  </data>
+  <data name="review.panel.block.tip" feature="inspector" xml:space="preserve">
+    <value>Raise this comment to blocking: the step cannot be done until it is closed</value>
+  </data>
+  <data name="review.panel.downgrade" feature="inspector" xml:space="preserve">
+    <value>Downgrade</value>
+  </data>
+  <data name="review.panel.downgrade.tip" feature="inspector" xml:space="preserve">
+    <value>Lower it to minor, so it no longer holds its step back</value>
+  </data>
+  <data name="review.panel.acceptPushBack" feature="inspector" xml:space="preserve">
+    <value>Accept push back</value>
+  </data>
+  <data name="review.panel.acceptPushBack.tip" feature="inspector" xml:space="preserve">
+    <value>Agree with the agent's objection; this comment is dismissed</value>
+  </data>
+  <data name="review.panel.uphold" feature="inspector" xml:space="preserve">
+    <value>It stands</value>
+  </data>
+  <data name="review.panel.uphold.tip" feature="inspector" xml:space="preserve">
+    <value>The comment stands: it goes back to the open queue for a new answer</value>
+  </data>
+  <data name="review.panel.answer" feature="inspector" xml:space="preserve">
+    <value>Hand back</value>
+  </data>
+  <data name="review.panel.answer.tip" feature="inspector" xml:space="preserve">
+    <value>You answered the question: the comment returns to the open queue (the answer itself goes to the agent in the composer)</value>
   </data>
   <data name="spec.noProject" feature="inspector" xml:space="preserve">
     <value>No project open</value>

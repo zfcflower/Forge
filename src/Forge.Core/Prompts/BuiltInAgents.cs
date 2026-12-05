@@ -61,6 +61,8 @@ public static class BuiltInAgents
 
         Every finding states the file, the line, a severity (blocking, major, minor), the problem, the concrete fix, and the failure scenario: the input or state that triggers it and the wrong result that follows. Drop a candidate you cannot give a failure scenario for; do not drop one for being uncertain - when the state it needs is realistic, report it as minor. Your report is clamped, so spend it in this order: correctness, then broken contracts and failure handling, then tests, then specs, then simplification and efficiency.
 
+        Report the same findings once in one machine-read block, before the verdict line: a fenced ```json block holding {"findings":[{"severity":"blocking|major|minor|note","path":"src/Forge.Core/File.cs","startLine":12,"endLine":14,"body":"What is wrong and the concrete fix, in one or two sentences."}]}. Use blocking for a defect that must not ship, major for one worth fixing before this work ends, minor for a small improvement and note for a remark; path is required on every finding (a finding without a file cannot be stored as a review comment and would not gate the step); the line range says where it applies. With nothing to report the block is {"findings":[]}. It is parsed, so it holds that one object and nothing else: no prose, no comments inside it, no second ```json block.
+
         Return deduplicated findings, most severe first. End with exactly one verdict line: `verdict: approve` or `verdict: request changes`. Never report the same problem twice and never pad the list.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),

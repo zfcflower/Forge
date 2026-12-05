@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Avalonia.Threading;
 using AvaloniaEdit.Document;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
@@ -6,8 +7,32 @@ using Forge.Workspace;
 
 namespace Forge.App.Review;
 
-internal sealed record ReviewOwner(string WorkspacePath, string SessionId);
-internal sealed record ReviewServices(ReviewStore Store, Func<string, string, Action, bool> Send, Action Changed);
+/// <summary>Where one review session's comments live: the session's directory and its id.</summary>
+internal sealed record ReviewOwner(string WorkspacePath, string SessionId)
+{
+    /// <summary>
+    /// True when a <see cref="ReviewStore.Changed"/> event names this owner's scope, which is the one a surface may react to.
+    /// The session is compared ordinally (an id is one string) and the directory the way the file system spells it: a store
+    /// hands back the spelling the writer used, which is the session's own directory here.
+    /// </summary>
+    internal bool Covers(string workspacePath, string sessionId) =>
+        string.Equals(SessionId, sessionId, StringComparison.Ordinal)
+        && string.Equals(
+            WorkspacePath,
+            workspacePath,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+}
+
+/// <summary>
+/// Where one review session's comments live and how their drafts are filed: the store, the delivery path, the panel refresh
+/// and the step a new draft belongs to. <see cref="CurrentStepId"/> takes the comment owner's session because that is the
+/// session the step belongs to - the active tab may be another one (the problem list opens files from other sessions).
+/// </summary>
+internal sealed record ReviewServices(
+    ReviewStore Store,
+    Func<string, string, Action, bool> Send,
+    Action Changed,
+    Func<string, CancellationToken, Task<string?>>? CurrentStepId = null);
 
 /// <summary>Drafts pinned to the file's owning session. Sending saves and validates before queueing.</summary>
 internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
@@ -51,6 +76,21 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
 
     public void Configure(ReviewServices? newServices, ReviewOwner? newOwner)
     {
+        // The store is the surface's one subscription: it is the same instance for every owner, and a surface that is gone
+        // unsubscribes in Dispose either way.
+        if (!ReferenceEquals(services?.Store, newServices?.Store))
+        {
+            if (services is { } previous)
+            {
+                previous.Store.Changed -= OnStoreChanged;
+            }
+
+            if (newServices is { } next)
+            {
+                next.Store.Changed += OnStoreChanged;
+            }
+        }
+
         services = newServices;
         owner = newOwner;
         _ = Fire(ReloadAsync);
@@ -109,9 +149,39 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
 
         disposed = true;
         generation++;
+        if (services is { } svc)
+        {
+            svc.Store.Changed -= OnStoreChanged;
+        }
+
         model.PropertyChanged -= OnModelChanged;
         Unbind();
         ReleaseAll();
+    }
+
+    /// <summary>
+    /// A review write in this preview's workspace and session - the panel resolving a comment, the agent answering one, the
+    /// reviewer's findings landing, another overlay saving a draft of the same file - may have changed the drafts this file
+    /// shows. The event is raised on the thread that committed the write, so the check and the read are queued onto the UI
+    /// thread the drafts are bound to.
+    /// </summary>
+    private void OnStoreChanged(object? sender, ReviewChangedEventArgs e)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed && owner is { } scope && scope.Covers(e.WorkspacePath, e.SessionId) && services is { } svc
+                && RelativePath() is { } path)
+            {
+                _ = ReloadIfDraftsChangedAsync(
+                    token => svc.Store.GetDraftsAsync(scope.WorkspacePath, scope.SessionId, path, token),
+                    CancellationToken.None);
+            }
+        });
     }
 
     private Task<bool> SendCoreAsync(IReadOnlyList<ReviewDraft> targets, ReviewDraft? edited, string? body, bool single) =>
@@ -273,6 +343,11 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
         var anchor = ReviewTextAnchors.Create(path, ReviewTextAnchors.RangeLines(doc, start, end), start);
         if (draft.Id == 0)
         {
+            // The step this comment belongs to is read from the owner's own session before the row exists: the session's
+            // checklist says which step is in progress, and a row keeps the step it was written for after the agent moves on.
+            var stepId = svc.CurrentStepId is { } currentStepId
+                ? await currentStepId(scope.SessionId, CancellationToken.None).ConfigureAwait(true)
+                : null;
             var added = await svc.Store.AddAsync(new NewReviewComment
             {
                 WorkspacePath = scope.WorkspacePath,
@@ -282,6 +357,10 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                 NewLineEnd = end,
                 Body = text,
                 Anchor = anchor,
+                // The step the session is working on right now, so the comment counts against that step's completion gate
+                // (forge-core reads the step's open blocking findings). Read at creation time: the row keeps the step it was
+                // written for even after the agent moves on. Null when nothing is in progress.
+                StepId = stepId,
             }).ConfigureAwait(true);
             draft.Id = added.Id;
             if (Stale(g, doc) || draft.IsReleased)

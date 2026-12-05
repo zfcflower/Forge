@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>问题</value>
@@ -3423,6 +3423,70 @@
   </data>
   <data name="review.draft" feature="inspector" xml:space="preserve">
     <value>草稿</value>
+  </data>
+  <data name="review.panel.meta" feature="inspector" xml:space="preserve">
+    <value>{0} · {1}</value>
+    <comment>Joins two parts of a review comment's meta line.</comment>
+  </data>
+  <data name="review.panel.author.user" feature="inspector" xml:space="preserve">
+    <value>我</value>
+  </data>
+  <data name="review.panel.author.reviewer" feature="inspector" xml:space="preserve">
+    <value>评审</value>
+  </data>
+  <data name="review.panel.severity.minor" feature="inspector" xml:space="preserve">
+    <value>次要</value>
+  </data>
+  <data name="review.panel.severity.major" feature="inspector" xml:space="preserve">
+    <value>严重</value>
+  </data>
+  <data name="review.panel.severity.blocking" feature="inspector" xml:space="preserve">
+    <value>阻塞</value>
+  </data>
+  <data name="review.panel.state.disputed" feature="inspector" xml:space="preserve">
+    <value>有争议</value>
+  </data>
+  <data name="review.panel.state.awaiting" feature="inspector" xml:space="preserve">
+    <value>待回答</value>
+  </data>
+  <data name="review.panel.state.dismissed" feature="inspector" xml:space="preserve">
+    <value>已驳回</value>
+  </data>
+  <data name="review.panel.resolve" feature="inspector" xml:space="preserve">
+    <value>解决</value>
+  </data>
+  <data name="review.panel.dismiss" feature="inspector" xml:space="preserve">
+    <value>驳回</value>
+  </data>
+  <data name="review.panel.block" feature="inspector" xml:space="preserve">
+    <value>标为阻塞</value>
+  </data>
+  <data name="review.panel.block.tip" feature="inspector" xml:space="preserve">
+    <value>把这条意见升为阻塞：未解决前，该步骤不能标记完成</value>
+  </data>
+  <data name="review.panel.downgrade" feature="inspector" xml:space="preserve">
+    <value>降级</value>
+  </data>
+  <data name="review.panel.downgrade.tip" feature="inspector" xml:space="preserve">
+    <value>降为「次要」，这条意见不再阻塞它所属的步骤</value>
+  </data>
+  <data name="review.panel.acceptPushBack" feature="inspector" xml:space="preserve">
+    <value>接受驳回</value>
+  </data>
+  <data name="review.panel.acceptPushBack.tip" feature="inspector" xml:space="preserve">
+    <value>同意 Agent 的不同意，这条意见作废</value>
+  </data>
+  <data name="review.panel.uphold" feature="inspector" xml:space="preserve">
+    <value>维持</value>
+  </data>
+  <data name="review.panel.uphold.tip" feature="inspector" xml:space="preserve">
+    <value>意见成立，退回待处理，等 Agent 重新答复</value>
+  </data>
+  <data name="review.panel.answer" feature="inspector" xml:space="preserve">
+    <value>交回</value>
+  </data>
+  <data name="review.panel.answer.tip" feature="inspector" xml:space="preserve">
+    <value>已经在会话里回答过；交回给 agent 按你的回答重新判断</value>
   </data>
   <data name="spec.noProject" feature="inspector" xml:space="preserve">
     <value>没有打开的项目</value>

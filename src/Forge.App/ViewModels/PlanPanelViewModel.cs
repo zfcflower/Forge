@@ -39,6 +39,13 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     private readonly IPlanPanelHost host;
     private readonly IStepReviewStore? reviews;
 
+    /// <summary>
+    /// The review comments of this session (<c>reviews.db</c>), when the panel was given one: a resolve, a dismissal or a
+    /// finding the reviewer just reported changes what the step's review says, so the panel re-reads its verdict lines on every
+    /// change of its own session. Null: the panel only follows the checklist.
+    /// </summary>
+    private readonly ReviewStore? reviewComments;
+
     private PlanApprovalState approvalState = PlanApprovalState.NoSummary;
     private string approvedStamp = string.Empty;
     private string shownTextHash = string.Empty;
@@ -66,11 +73,16 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     private readonly int uiThread = Environment.CurrentManagedThreadId;
 
     /// <param name="reviews">Where each step's last review verdict is read from; null shows no verdicts.</param>
-    public PlanPanelViewModel(ITodoStore store, IPlanPanelHost host, IStepReviewStore? reviews = null)
+    /// <param name="reviewComments">
+    /// The session's review comments; their change events make the panel re-read the verdict lines, because a comment that was
+    /// just resolved or dismissed is a different answer from the one the rows show. Null: nothing is subscribed.
+    /// </param>
+    public PlanPanelViewModel(ITodoStore store, IPlanPanelHost host, IStepReviewStore? reviews = null, ReviewStore? reviewComments = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.reviews = reviews;
+        this.reviewComments = reviewComments;
         ApproveCommand = new AsyncRelayCommand(ApproveAsync, () => CanApprove, ReportFailure);
         RevokeCommand = new AsyncRelayCommand(RevokeAsync, () => CanRevoke, ReportFailure);
         RejectCommand = new AsyncRelayCommand(RejectAsync, () => CanReject, ReportFailure);
@@ -84,6 +96,11 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             () => this.host.CanOpenPlanPullRequest);
         BackToSummaryCommand = new RelayCommand(() => PreviewRevision(null));
         this.store.Changed += OnStoreChanged;
+        if (this.reviewComments is { } comments)
+        {
+            comments.Changed += OnReviewChanged;
+        }
+
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
@@ -438,6 +455,11 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         disposed = true;
         store.Changed -= OnStoreChanged;
+        if (reviewComments is { } comments)
+        {
+            comments.Changed -= OnReviewChanged;
+        }
+
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
     }
 
@@ -870,6 +892,27 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         }
 
         Dispatcher.UIThread.Post(() => _ = RefreshAsync(CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A review comment of this session was written or closed (<c>reviews.db</c>), which is what a step's verdict line reports:
+    /// re-read it. Read by session id alone - the plan panel knows one session, and an id names exactly one - and posted to the
+    /// UI thread, because the store raises the event on the thread that committed the write.
+    /// </summary>
+    private void OnReviewChanged(object? sender, ReviewChangedEventArgs e)
+    {
+        if (disposed || !string.Equals(e.SessionId, session?.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed && string.Equals(e.SessionId, session?.Id, StringComparison.Ordinal))
+            {
+                _ = RefreshAsync(CancellationToken.None);
+            }
+        });
     }
 
     /// <summary>The derived texts are resolved when they are read, so a language switch re-reads them without a new load.</summary>

@@ -4,17 +4,22 @@ using Forge.Abstractions;
 
 namespace Forge.Workspace;
 
-/// <summary>Marks one local review comment of this session resolved once the agent judged it (apply or push_back).</summary>
+/// <summary>
+/// Answers one local review comment of this session: apply resolves it, push_back disputes it (it stays open until the user
+/// decides) and clarify asks the user and keeps it open as awaiting an answer.
+/// </summary>
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     PrCommentTools.ReviewResolveName,
-    "Answer one local review comment. verdict is apply (you changed the code), push_back (you disagree: note is required " +
-    "and must give the reasons) or clarify (you cannot judge it yet: note is required and is your question to the reviewer; " +
-    "the comment stays open). apply and push_back also mark the comment resolved. Only comments of this session that " +
-    "were actually sent to the reviewer can be answered: a comment written in another session of the same worktree is " +
-    "answered like an unknown id, and a draft (never sent) has nobody to answer and is refused. " +
-    "The verdict and note are stored with the comment and shown to the reviewer in the review panel; a later answer " +
-    "replaces an earlier one. Read pr_workflow (phase review-comments) first.",
+    "Answer one local review comment, whether the user wrote it or a reviewer recorded it. verdict is apply (you changed the " +
+    "code: the comment is resolved), push_back (you disagree: note is required and must give the reasons; the comment stays " +
+    "open as disputed until the user decides whether the push back stands) or clarify (you cannot judge it yet: note is " +
+    "required and is your question to the reviewer; the comment stays open as awaiting an answer). Only comments of this " +
+    "session that were actually sent to the reviewer can be answered: a comment written in another session of the same " +
+    "worktree is answered like an unknown id, and a draft (never sent) has nobody to answer and is refused. A comment the " +
+    "user dismissed takes no answer, and a resolved one can be applied again (nothing to do) but not pushed back or " +
+    "questioned. The verdict and note are stored with the comment and shown to the reviewer in the review panel; a later " +
+    "answer replaces an earlier one. Read pr_workflow (phase review-comments) first.",
     """
     {"type":"object","properties":{"id":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["id","verdict"],"additionalProperties":false}
     """,
@@ -38,7 +43,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         if (verdict == PrReplyVerdict.PushBack && string.IsNullOrEmpty(note))
         {
             return new ToolResult(
-                "push_back needs 'note' with your reasons: a comment that is resolved without a change must say why.",
+                "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
                 IsError: true);
         }
 
@@ -65,16 +70,22 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
                 IsError: true);
         }
 
-        if (comment.IsResolved && verdict != PrReplyVerdict.Clarify)
+        if (comment.State == ReviewCommentState.Dismissed)
         {
-            return new ToolResult($"Review comment {idText} is already resolved. Nothing to do.");
+            // Dismissed is the user's own decision, not an unresolved comment waiting for an answer: applying has nothing to
+            // do, and a dispute or a question would put a comment the user already rejected back in the queue.
+            return verdict == PrReplyVerdict.Apply
+                ? new ToolResult($"Review comment {idText} was dismissed by the user: there is nothing to do.")
+                : new ToolResult($"Review comment {idText} was dismissed by the user; a dismissed comment takes no answer.", IsError: true);
         }
 
         if (comment.IsResolved)
         {
-            return new ToolResult(
-                $"Review comment {idText} is already resolved; a question on a resolved comment is not shown as open. Ask the user in your answer instead.",
-                IsError: true);
+            return verdict == PrReplyVerdict.Apply
+                ? new ToolResult($"Review comment {idText} is already resolved. Nothing to do.")
+                : new ToolResult(
+                    $"Review comment {idText} is already resolved; a question on a resolved comment is not shown as open. Ask the user in your answer instead.",
+                    IsError: true);
         }
 
         if (comment.Status != ReviewCommentStatus.Sent)
@@ -85,16 +96,32 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
                 IsError: true);
         }
 
-        var resolve = verdict != PrReplyVerdict.Clarify;
-        if (!await reviews.SetReplyAsync(id, PrReplyLedger.VerdictName(verdict), note, resolve, ct).ConfigureAwait(false))
+        if (comment.State == ReviewCommentState.Disputed)
+        {
+            // The user has not decided yet whether the agent's push back stands. An agent that could apply on top of its own
+            // dispute would decide for them, and the panel's two adjudication buttons would be the only place that decision
+            // was ever made - so this one waits for the person.
+            return new ToolResult(
+                $"Review comment {idText} is waiting for the user's decision on your push back: only the user can close it.",
+                IsError: true);
+        }
+
+        // One write per answer: the reply and the state it implies (apply resolves and clears a dispute, push_back disputes,
+        // clarify awaits), so the panel never reads half an answer and one tool call raises one change event.
+        var verdictName = PrReplyLedger.VerdictName(verdict);
+        var resolve = verdict == PrReplyVerdict.Apply;
+        if (!await reviews.SetReplyAsync(id, verdictName, note, resolve, ct).ConfigureAwait(false))
         {
             return new ToolResult($"Review comment {idText} disappeared before it could be answered.", IsError: true);
         }
 
         var place = $"({comment.FilePath}:{comment.NewLineStart.ToString(CultureInfo.InvariantCulture)})";
-        var result = resolve
-            ? $"Resolved review comment {idText} {place}, verdict {PrReplyLedger.VerdictName(verdict)}."
-            : $"Asked for clarification on review comment {idText} {place}; it stays open until the reviewer answers.";
+        var result = verdict switch
+        {
+            PrReplyVerdict.Apply => $"Resolved review comment {idText} {place}, verdict {verdictName}.",
+            PrReplyVerdict.PushBack => $"Disputed review comment {idText} {place}; it stays open until the user decides whether the push back stands.",
+            _ => $"Asked for clarification on review comment {idText} {place}; it stays open until the reviewer answers.",
+        };
         return new ToolResult(string.IsNullOrEmpty(note) ? result : result + "\nNote: " + note);
     }
 

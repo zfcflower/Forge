@@ -145,6 +145,20 @@ internal sealed record AgentRuntimeServices(
     public IReviewConclusionStore? ReviewConclusions { get; set; }
 
     /// <summary>
+    /// What the step completion gate reads the step's unresolved blocking review findings from (handed to
+    /// <c>AgentHostOptions.ReviewFindings</c>). Null: this condition does not exist and the gate answers as it did before
+    /// findings were stored.
+    /// </summary>
+    public Forge.Core.Tools.IReviewFindings? ReviewFindings { get; set; }
+
+    /// <summary>
+    /// Where <c>request_review</c> stores the reviewer's structured findings (handed to
+    /// <c>AgentHostOptions.ReviewFindingWriter</c>), so each one reaches the review panel and the gate. Null: findings are
+    /// not stored and the tool result says so.
+    /// </summary>
+    public Forge.Core.Tools.IReviewFindingWriter? ReviewFindingWriter { get; set; }
+
+    /// <summary>
     /// The window's side of session-to-session delivery (forge-core "session messaging"): running a root turn, the checkpoint numbering
     /// of a delivered user-session turn, a turn's change line and the receipt's way into a transcript. Handed to
     /// <see cref="AgentHostOptions.SessionMessages"/> as a lookup because the window is created after this record is built;
@@ -2323,6 +2337,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 ReviewFix = services.ReviewFix,
                 ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,
+                // Same rule as Reviews and StepChanges above: a General session shares its repository with every other
+                // General session, so its findings and the gate that reads them do not exist there.
+                ReviewFindings = gitToolsOn ? services.ReviewFindings : null,
+                ReviewFindingWriter = gitToolsOn ? services.ReviewFindingWriter : null,
                 StepReviewStore = services.StepReviewStore,
                 TurnLedger = services.TurnLedger,
                 Artifacts = services.Artifacts,

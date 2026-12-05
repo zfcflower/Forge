@@ -135,7 +135,7 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
             return;
         }
 
-        var panel = new PlanPanelViewModel(composition.Todos, this, composition.StepReviews);
+        var panel = new PlanPanelViewModel(composition.Todos, this, composition.StepReviews, reviews);
         Plan = panel;
         GitSync.ComposePullRequestCommand.CanExecuteChanged += OnPlanPullRequestGateChanged;
         panel.Open();

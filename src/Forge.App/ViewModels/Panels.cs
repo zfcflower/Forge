@@ -7,6 +7,7 @@ using Forge.Abstractions;
 using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.App.Review;
 using Forge.App.Services;
 using Forge.Editor.Highlighting;
 using Forge.Editor.TextMate;
@@ -21,6 +22,20 @@ internal sealed record PanelContext(string SessionId, string WorkingDirectory, s
     public static PanelContext Empty { get; } = new(string.Empty, string.Empty, null);
 
     public bool HasSession => SessionId.Length > 0;
+
+    /// <summary>
+    /// True when a <see cref="ReviewStore.Changed"/> event names this context's scope: the session shown and the directory it
+    /// runs in, which is what the review rows are queried with. The session is compared ordinally (an id is one string) and the
+    /// directory the way the file system spells it, because a store hands back the spelling its writer used - the session's own
+    /// directory.
+    /// </summary>
+    internal bool CoversReviewScope(string workspacePath, string sessionId) =>
+        HasSession
+        && string.Equals(SessionId, sessionId, StringComparison.Ordinal)
+        && string.Equals(
+            WorkingDirectory,
+            workspacePath,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>
     /// False for an agent-session tab: only the root session owns the branch and the remote, so the git row there keeps its
@@ -2854,66 +2869,140 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 // ---------------------------------------------------------------- review
 
 /// <summary>
-/// One review comment row. The line label and the status are formatted when they are read, so the row follows the language
-/// without subscribing to <see cref="Loc.LanguageChanged"/> itself; the body is the reviewer's own text and is never
-/// translated.
+/// One review comment row. The line label, the status and the meta line are formatted when they are read, so the row follows
+/// the language without subscribing to <see cref="Loc.LanguageChanged"/> itself; the body and the agent's answer are text
+/// somebody wrote and are never translated.
+/// <para>What the row offers is decided by the store's own facts - who wrote the comment, how heavy it is and what state it
+/// waits in - and every action writes through the panel's store and stops there: the change event the write raises is what
+/// refreshes the panel. The three plain actions (resolve, dismiss, downgrade) are offered only while a comment waits for
+/// nothing in particular, and a disputed or awaiting one offers the decision it is waiting for instead - two ways forward on
+/// one row would be two answers to the same question.</para>
 /// </summary>
 internal sealed class ReviewEntryViewModel : ObservableObject
 {
+    private readonly ReviewComment comment;
     private readonly int lineStart;
     private readonly int lineEnd;
-    private readonly bool resolved;
-    private readonly bool sent;
 
-    private readonly string? replyVerdict;
-    private readonly string? replyText;
-
-    public ReviewEntryViewModel(string path, int lineStart, int lineEnd, string body, bool resolved, bool sent, string? replyVerdict = null, string? replyText = null)
+    public ReviewEntryViewModel(ReviewPanelViewModel panel, ReviewComment comment)
     {
-        this.replyVerdict = replyVerdict;
-        this.replyText = replyText;
-        Path = path;
-        this.lineStart = lineStart;
-        this.lineEnd = lineEnd;
-        Body = body;
-        this.resolved = resolved;
-        this.sent = sent;
+        ArgumentNullException.ThrowIfNull(panel);
+        ArgumentNullException.ThrowIfNull(comment);
+        this.comment = comment;
+        lineStart = comment.NewLineStart;
+        lineEnd = comment.NewLineEnd;
+        ResolveCommand = new AsyncRelayCommand(ct => panel.ResolveAsync(Id, ct), () => CanResolve);
+        DismissCommand = new AsyncRelayCommand(ct => panel.DismissAsync(Id, ct), () => CanDismiss);
+        DowngradeCommand = new AsyncRelayCommand(ct => panel.DowngradeAsync(Id, ct), () => CanDowngrade);
+        BlockCommand = new AsyncRelayCommand(ct => panel.BlockAsync(Id, ct), () => CanBlock);
+        AcceptPushBackCommand = new AsyncRelayCommand(ct => panel.AcceptPushBackAsync(Id, ct), () => CanAdjudicate);
+        UpholdCommand = new AsyncRelayCommand(ct => panel.UpholdAsync(Id, ct), () => CanAdjudicate);
+        AnswerCommand = new AsyncRelayCommand(ct => panel.AnswerAsync(Id, ct), () => CanAnswer);
     }
 
-    public string Path { get; }
+    /// <summary>The review comment id in <c>review_comments</c> (the same id the agent answers with <c>review_comment_resolve</c>).</summary>
+    public long Id => comment.Id;
+
+    public string Path => comment.FilePath;
 
     public string Line => InspectorStrings.ReviewLine(lineStart, lineEnd);
 
-    public string Body { get; }
+    public string Body => comment.Body;
 
-    public string Status => InspectorStrings.ReviewStatusLine(resolved, sent);
+    public string Status => InspectorStrings.ReviewStatusLine(comment.IsResolved, comment.Status == ReviewCommentStatus.Sent);
+
+    /// <summary>"我 · 严重" / "Me · Major": who wrote the comment, how heavy it is and what it waits for; always at least the author.</summary>
+    public string Meta => InspectorStrings.ReviewPanelMetaLine(Author, Severity, State);
 
     /// <summary>The agent's answer (apply, push back or a clarifying question); empty until it has answered.</summary>
-    public string Reply => InspectorStrings.ReviewReplyLine(replyVerdict, replyText);
+    public string Reply => InspectorStrings.ReviewReplyLine(comment.ReplyVerdict, comment.ReplyText);
 
-    public bool HasReply => !string.IsNullOrWhiteSpace(replyVerdict);
+    public bool HasReply => !string.IsNullOrWhiteSpace(comment.ReplyVerdict);
 
-    /// <summary>Re-reads the two localized texts after a language switch; the panel calls this for every row.</summary>
+    /// <summary>The user, or the reviewer that reported the finding (the panel writes <c>author</c> and nothing else).</summary>
+    public ReviewAuthor Author => comment.Author;
+
+    public ReviewSeverity Severity => comment.Severity;
+
+    /// <summary>Nothing, a dispute waiting for the user's decision, a question waiting for an answer, or the user's own dismissal.</summary>
+    public ReviewCommentState State => comment.State;
+
+    /// <summary>Still to be dealt with: not resolved and not dismissed (the store's one definition).</summary>
+    public bool IsOpen => comment.IsOpen;
+
+    /// <summary>
+    /// Sent and waiting for no decision of the user's: the three plain actions apply to this one. A draft is not here because
+    /// it was never given to the agent - its only actions live in the overlay that created it (send, edit, delete).
+    /// </summary>
+    private bool IsPlain =>
+        comment.IsOpen && comment.Status == ReviewCommentStatus.Sent && comment.State == ReviewCommentState.None;
+
+    public bool CanResolve => IsPlain;
+
+    public bool CanDismiss => IsPlain;
+
+    /// <summary>Only a comment above <see cref="ReviewSeverity.Note"/> has anything to lower: note is already the lowest.</summary>
+    public bool CanDowngrade => IsPlain && comment.Severity != ReviewSeverity.Note;
+
+    /// <summary>
+    /// A note or minor comment can be raised to blocking: the user's explicit "this one has to gate the step". A new comment
+    /// starts as a note (writing a remark must not lock a step by accident), so this is the only way a person makes their own
+    /// finding block.
+    /// </summary>
+    public bool CanBlock =>
+        IsPlain && comment.StepId is not null && comment.Severity is ReviewSeverity.Note or ReviewSeverity.Minor;
+
+
+    /// <summary>The agent pushed back and the user has to say whether the push back stands.</summary>
+    public bool CanAdjudicate => comment.IsOpen && comment.State == ReviewCommentState.Disputed;
+
+    /// <summary>The agent asked a question; answering it puts the comment back in the open queue.</summary>
+    public bool CanAnswer => comment.IsOpen && comment.State == ReviewCommentState.Awaiting;
+
+    /// <summary>Whether the row offers any action at all, so a resolved row draws no empty button strip.</summary>
+    public bool HasActions => CanResolve || CanDismiss || CanDowngrade || CanBlock || CanAdjudicate || CanAnswer;
+
+    public AsyncRelayCommand ResolveCommand { get; }
+
+    public AsyncRelayCommand DismissCommand { get; }
+
+    public AsyncRelayCommand DowngradeCommand { get; }
+
+    public AsyncRelayCommand BlockCommand { get; }
+
+    public AsyncRelayCommand AcceptPushBackCommand { get; }
+
+    public AsyncRelayCommand UpholdCommand { get; }
+
+    public AsyncRelayCommand AnswerCommand { get; }
+
+    /// <summary>Re-reads the localized texts after a language switch; the panel calls this for every row.</summary>
     internal void RefreshText()
     {
         OnPropertyChanged(nameof(Line));
         OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(Meta));
         OnPropertyChanged(nameof(Reply));
     }
 }
 
 /// <summary>
-/// Review comments of the active tab's session, read-only for now; click opens the file in the changes document. A
-/// comment belongs to the session that wrote it, so the sessions sharing one worktree each read only their own. The
-/// summary is kept as a <see cref="LocText"/>; the rows are refreshed through the panel, never through the static event.
+/// Review comments of the active tab's session: rows a reviewer's findings and the user's own drafts both land in, with the
+/// actions that close, reject or lower one. A comment belongs to the session that wrote it, so the sessions sharing one
+/// worktree each read only their own. The summary is kept as a <see cref="LocText"/>; the rows are refreshed through the
+/// panel, never through the static event.
 /// </summary>
 internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 {
+    /// <summary>The <c>review_comments.resolved_by</c> word a resolve made in this panel is stored with.</summary>
+    private const string UserResolver = "user";
+
     private readonly ReviewStore store;
     private readonly Action<string> openChange;
     private PanelContext context = PanelContext.Empty;
     private LocText summary = InspectorStrings.ReviewNoSessionText();
     private int refreshGeneration;
+    private bool disposed;
 
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -2926,6 +3015,9 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             ct => RefreshAsync(ct),
             () => true,
             exception => SetSummary(LocText.Literal(exception.Message)));
+        // One subscription for the life of the panel: the store never changes, and an event names its scope, which is
+        // compared with the context attached at that moment (a tab switch re-reads on its own anyway).
+        store.Changed += OnStoreChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
@@ -2966,7 +3058,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                         token),
                     ct)
                 .ConfigureAwait(true);
-            if (generation != Volatile.Read(ref refreshGeneration))
+            if (generation != Volatile.Read(ref refreshGeneration) || disposed)
             {
                 // Another context was attached while this read ran: its rows belong to the session that asked for them.
                 return;
@@ -2975,15 +3067,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             Items.Clear();
             foreach (var comment in comments)
             {
-                Items.Add(new ReviewEntryViewModel(
-                    comment.FilePath,
-                    comment.NewLineStart,
-                    comment.NewLineEnd,
-                    comment.Body,
-                    comment.IsResolved,
-                    comment.Status == ReviewCommentStatus.Sent,
-                    comment.ReplyVerdict,
-                    comment.ReplyText));
+                Items.Add(new ReviewEntryViewModel(this, comment));
             }
 
             SetSummary(InspectorStrings.ReviewSummaryText(Items.Count));
@@ -2994,10 +3078,87 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// "Resolve": the comment was dealt with. Written as the user, so the row says who closed it; the store's change event
+    /// brings the panel to the new state.
+    /// </summary>
+    internal Task ResolveAsync(long id, CancellationToken ct) =>
+        WriteAsync(() => store.ResolveAsync(id, UserResolver, ct));
+
+    /// <summary>"Dismiss": the user rejects the comment. It stays unresolved on purpose (that is what dismissed means) and leaves the open queue.</summary>
+    internal Task DismissAsync(long id, CancellationToken ct) => WriteAsync(() => store.DismissAsync(id, ct));
+
+    /// <summary>
+    /// "Downgrade": the comment drops to <see cref="ReviewSeverity.Minor"/>, the severities below the two the step gate reads,
+    /// so it stops holding its step back without pretending it was dealt with.
+    /// </summary>
+    internal Task DowngradeAsync(long id, CancellationToken ct) =>
+        WriteAsync(() => store.SetSeverityAsync(id, ReviewSeverity.Minor, ct));
+
+    /// <summary>Raises one of the user's comments to blocking, so the step cannot be done until it is closed.</summary>
+    internal Task BlockAsync(long id, CancellationToken ct) =>
+        WriteAsync(() => store.SetSeverityAsync(id, ReviewSeverity.Blocking, ct));
+
+    /// <summary>"Accept the push back": the user agrees with the agent, and the store dismisses the comment as the agent's answer having been right.</summary>
+    internal Task AcceptPushBackAsync(long id, CancellationToken ct) =>
+        WriteAsync(() => store.AdjudicateAsync(id, accept: true, ct));
+
+    /// <summary>"It stands": the push back is rejected and the comment is open again for a new answer.</summary>
+    internal Task UpholdAsync(long id, CancellationToken ct) =>
+        WriteAsync(() => store.AdjudicateAsync(id, accept: false, ct));
+
+    /// <summary>
+    /// "Answer": the user answered the agent's question, so the comment returns to the open queue and waits for the agent to
+    /// act on it. The answer itself is not typed here - the user's words go to the agent in the composer, where they belong to
+    /// a turn.
+    /// </summary>
+    internal Task AnswerAsync(long id, CancellationToken ct) => WriteAsync(() => store.AnswerAsync(id, ct));
+
+    /// <summary>
+    /// Runs one row action. Nothing is refreshed afterwards: every write raises <see cref="ReviewStore.Changed"/>, which is the
+    /// panel's one refresh path, and a refresh here as well would read the same rows twice. An answer of false means the row
+    /// was stale (somebody else changed the comment first) and is not reported - the change event brings the truth. A store
+    /// failure lands in the summary line, exactly like a failed read.
+    /// </summary>
+    private async Task WriteAsync(Func<Task<bool>> write)
+    {
+        try
+        {
+            await write().ConfigureAwait(true);
+        }
+        catch (Exception exception) when (ReviewSurfaceCore.IsStoreFailure(exception))
+        {
+            AppLogs.Review.ZLogWarning($"review panel action failed: {exception.Message}");
+            SetSummary(LocText.Literal(exception.Message));
+        }
+    }
+
     private void SetSummary(LocText value)
     {
         summary = value;
         OnPropertyChanged(nameof(Summary));
+    }
+
+    /// <summary>
+    /// A review write in this panel's scope - one of the row actions, another overlay saving a draft, the agent answering a
+    /// comment, the reviewer's findings landing - means the rows on screen are stale. The event is raised on the thread that
+    /// committed the write, so the read is queued onto the UI thread the rows are bound to; another session or another
+    /// worktree is not this panel's business.
+    /// </summary>
+    private void OnStoreChanged(object? sender, ReviewChangedEventArgs e)
+    {
+        if (disposed || !context.CoversReviewScope(e.WorkspacePath, e.SessionId))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed && context.CoversReviewScope(e.WorkspacePath, e.SessionId))
+            {
+                _ = RefreshAsync(CancellationToken.None);
+            }
+        });
     }
 
     /// <summary>
@@ -3020,8 +3181,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Drops the language subscription; a panel that is gone must not be refreshed by the next language switch.</summary>
-    public void Dispose() => Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    /// <summary>Drops the store and language subscriptions; a panel that is gone must not be refreshed by either.</summary>
+    public void Dispose()
+    {
+        disposed = true;
+        store.Changed -= OnStoreChanged;
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    }
 }
 
 // ---------------------------------------------------------------- spec tree

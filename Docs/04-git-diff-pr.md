@@ -102,7 +102,7 @@
 | `pr_edit` | 写 | 读-改-核对 |
 | `pr_comment_reply` | 写 | 必须带 verdict（`apply`/`push_back`/`clarify`）；`apply` 引用的提交按 PR 实际 head 核对 |
 | `pr_comment_resolve` | 写 | 只对已回复且 verdict 为 apply/push_back 的线程生效；verdict 之后任何新评论都阻塞 |
-| `review_comment_resolve` | 写 | 本地评论；草稿（未 Sent）不可 resolve；verdict apply/push_back 存回答并解决，clarify 存提问、保持未解决 |
+| `review_comment_resolve` | 写 | 本地评论；草稿（未 Sent）不可 resolve；`apply` 关闭，`push_back` 置待裁决、`clarify` 置等你回答（后两者不关闭）；已被驳回的意见不接受答复 |
 
 - 没有工具会**合并 PR** 或**标记可评审**：这两个只有 UI 在用户点击后调用；接口默认实现直接拒绝，平台不支持时调用方拿到明确答复。
 - PR 工具与 git 工具同源（`Git/`，经 `AgentRuntimeServices.PullRequestTools` 注入），只依赖 `IPrPlatform`；工具名、参数与文案不随平台变（见 forge-workspace「PR 托管平台契约」）。目前唯一的适配器是 `GitHubPlatform`（基于 `GhCli`）；平台不可用时 PR 工具报明确错误，本地 git 不受影响。
@@ -132,6 +132,7 @@
 
 - 列出 PR 评审线程与本地行评审，草稿可批量发送或单条发送；`verdict` 之后任何新评论都阻塞 resolve。
 - 本地评论与 PR 意见共用“先判断再改”的指引；草稿（未 Sent）不可 resolve。
+- 每条本地意见带作者（你 / reviewer）与严重度（blocking/major/minor/note），**只有已发送的 blocking/major 意见参与阻塞**：未解决时该步骤不能标 done。面板每行按状态给一组动作——未解决给「解决 / 驳回 / 降级 / 标为阻塞」，待裁决给「接受驳回 / 维持」，等你回答给「回答」；人写的草稿默认 `note`，「标为阻塞」是让它拦步骤的唯一入口，没有进行中步骤时该入口不可用。
 - 发送目标固定为文件所属会话，忙时沿既有队列排队；消息与评论按 `ReviewStore` 串行化（线程、草稿、标记、结论都在 `reviews.db`）。
 
 ## 4.10 行评审（Diff 与文件）

@@ -113,6 +113,22 @@ public sealed record AgentHostOptions
     public IReviewConclusionStore? ReviewConclusions { get; init; }
 
     /// <summary>
+    /// The step's unresolved blocking review findings, read by the step completion gate (a narrow seam: Core has no
+    /// database, so the app answers it over <c>reviews.db</c>). A non-empty answer refuses the step even on an approving
+    /// verdict - the verdict proves somebody read the content, the findings prove the problems that reading reported are
+    /// closed - and the refusal names each one. Null means this condition does not exist, which is what a host without the
+    /// store (a script, a test) gets: the gate then answers exactly as it did before findings were read.
+    /// </summary>
+    public IReviewFindings? ReviewFindings { get; init; }
+
+    /// <summary>
+    /// Where <c>request_review</c> writes the reviewer's structured findings, so each one exists as an ordinary review
+    /// comment of the session (the review panel and <c>review_comments</c>) before the verdict that reports it is recorded.
+    /// Null records no findings: the verdict is still recorded and the tool result says they were not.
+    /// </summary>
+    public IReviewFindingWriter? ReviewFindingWriter { get; init; }
+
+    /// <summary>
     /// Where the step review ledger keeps its verdicts across restarts; the app writes them into <c>reviews.db</c>. Null keeps
     /// them in memory only (a restarted host asks for new reviews).
     /// </summary>
@@ -273,7 +289,7 @@ public sealed class AgentHost : IDisposable
             // an approving verdict, so gating there would make every code step impossible to finish rather than safer.
             var gate = options.Reviews is null
                 ? new StepGate(stepReviews)
-                : new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled);
+                : new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled, options.ReviewFindings);
             builtIns.Add(new TodoTool(todos, options.StepCommitter, gate, options.PlanApprovalRequired));
         }
 
@@ -319,7 +335,7 @@ public sealed class AgentHost : IDisposable
         if (options.Reviews is { } reviews)
         {
             builtIns.Add(new RequestReviewTool(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges));
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter));
         }
 
         // Dispatch-only: a turn's receipt exchange is in the model's history, so a call it copies must resolve. The tool is

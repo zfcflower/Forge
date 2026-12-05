@@ -38,6 +38,7 @@ public sealed class RequestReviewTool : ITool
     private readonly StepReviewLedger? ledger;
     private readonly Func<ReviewFixPolicy>? fixPolicy;
     private readonly IStepChangeProbe? changeProbe;
+    private readonly IReviewFindingWriter? findingWriter;
 
     /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
     /// <param name="changeSets">The git side of the review (Core has no git).</param>
@@ -50,6 +51,11 @@ public sealed class RequestReviewTool : ITool
     /// <param name="ledger">Where a step review's verdict is recorded for the step completion gate; null = nothing records verdicts.</param>
     /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = the default wording without a round limit.</param>
     /// <param name="changeProbe">Takes the worktree fingerprint a step review's verdict is bound to; null = the verdict carries none, which the step gate never accepts.</param>
+    /// <param name="findingWriter">
+    /// Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves
+    /// the report (with one sentence saying they were not recorded) and the verdict exactly as they were before findings
+    /// were stored.
+    /// </param>
     public RequestReviewTool(
         SubAgentScheduler scheduler,
         IReviewChangeSetSource changeSets,
@@ -58,10 +64,12 @@ public sealed class RequestReviewTool : ITool
         IReviewConclusionStore? conclusions = null,
         StepReviewLedger? ledger = null,
         Func<ReviewFixPolicy>? fixPolicy = null,
-        IStepChangeProbe? changeProbe = null)
+        IStepChangeProbe? changeProbe = null,
+        IReviewFindingWriter? findingWriter = null)
     {
         this.fixPolicy = fixPolicy;
         this.changeProbe = changeProbe;
+        this.findingWriter = findingWriter;
         ArgumentNullException.ThrowIfNull(scheduler);
         ArgumentNullException.ThrowIfNull(changeSets);
         this.scheduler = scheduler;
@@ -245,7 +253,7 @@ public sealed class RequestReviewTool : ITool
     /// What the caller reads while the reviewer runs: it is started, nothing has been judged yet, and a step review holds the
     /// step's completion back until the report lands.
     /// </summary>
-    private static string StartedText(SubAgentScheduler.BackgroundSpawn started, TodoItem? step, ReviewChangeSet changeSet)
+    private string StartedText(SubAgentScheduler.BackgroundSpawn started, TodoItem? step, ReviewChangeSet changeSet)
     {
         var builder = new StringBuilder(320);
         builder.Append("Review started: Reviewer '").Append(started.AgentId).Append("' (session ").Append(started.ChildSessionId)
@@ -271,6 +279,10 @@ public sealed class RequestReviewTool : ITool
         {
             builder.Append("\nStep #").Append(step.Id)
                 .Append(" cannot be marked done before that report is here: the completion gate reads the verdict from it.");
+            if (findingWriter is not null)
+            {
+                builder.Append("\nIts findings land as review comments of this session (the review panel, review_comments), so each one can be resolved or pushed back like any other.");
+            }
         }
 
         return builder.ToString();
@@ -326,6 +338,14 @@ public sealed class RequestReviewTool : ITool
         }
 
         var verdict = RequestReviewVerdict.Parse(outcome.Text);
+
+        // The findings land before the verdict is recorded: a step marked done on this report has to see the findings the same
+        // review left open, or the gate would pass it before the panel shows what the reviewer found. A step forgotten while
+        // the reviewer read records nothing, the same rule its verdict follows.
+        var findingsNote = ownsStep
+            ? await RecordFindingsAsync(context, step, outcome.Text).ConfigureAwait(false)
+            : null;
+
         await RecordAsync(context, step, changeSet, OutcomeOf(verdict), outcome.Text).ConfigureAwait(false);
 
         // Only a finished step review feeds the completion gate, under the step it reviewed: the empty change set returned
@@ -369,7 +389,82 @@ public sealed class RequestReviewTool : ITool
             builder.Append("\n\n[agent_id: ").Append(outcome.AgentId).Append(']');
         }
 
+        if (findingsNote is { } note)
+        {
+            builder.Append('\n').Append(note);
+        }
+
         return new ShapedReport(label, builder.ToString());
+    }
+
+    /// <summary>
+    /// Stores the reviewer's structured findings, so they reach the review panel and the gate's open-findings condition. Best
+    /// effort by contract: the verdict is what the caller waits for, so a text without a readable block and a failing store
+    /// only add one sentence to the report - the review itself still arrives. Nothing is said when there is nothing to store
+    /// (no writer, no step, the reviewer reported no finding): that is the ordinary case, not a problem.
+    /// <para>Not cancellable: the review is already over, and a turn that ends a moment later must not be the reason a finding
+    /// never lands.</para>
+    /// </summary>
+    /// <returns>The sentence the report ends with, or null when there is nothing to say.</returns>
+    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, string text)
+    {
+        if (findingWriter is null || step is null)
+        {
+            return null;
+        }
+
+        if (!ReviewFindings.TryParse(text, out var findings, out var error))
+        {
+            return "Findings were not recorded: " + (error ?? "the reviewer's text carries no readable findings block.");
+        }
+
+        if (findings.Count == 0)
+        {
+            return error is null ? null : "Findings were not recorded: " + error;
+        }
+
+        var pathless = 0;
+        var recorded = new NewReviewFinding[findings.Count];
+        for (var index = 0; index < findings.Count; index++)
+        {
+            var finding = findings[index];
+            if (string.IsNullOrWhiteSpace(finding.Path))
+            {
+                pathless++;
+            }
+
+            recorded[index] = new NewReviewFinding(finding.Path, finding.StartLine, finding.EndLine, finding.Severity, finding.Body);
+        }
+
+        try
+        {
+            await findingWriter.RecordAsync(context.SessionId, step.Id, recorded, CancellationToken.None).ConfigureAwait(false);
+            if (error is null && pathless == 0)
+            {
+                return null;
+            }
+
+            // Stored what could be stored; the sentence names what could not, so a person reading the report knows the panel is
+            // not the whole story.
+            var note = new StringBuilder("Findings not recorded: ");
+            if (error is not null)
+            {
+                note.Append(error);
+            }
+
+            if (pathless > 0)
+            {
+                note.Append(pathless == 1 ? " 1 finding named no file." : $" {pathless} findings named no file.");
+            }
+
+            return note.ToString();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Deliberately swallowed: the review is what the caller waits for, and the sentence below is what tells it that the
+            // findings are missing from the panel.
+            return "Findings were not recorded: " + exception.Message;
+        }
     }
 
     /// <summary>The receipt's task label: which step, or which change set, this review is about.</summary>

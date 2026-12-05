@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
@@ -398,6 +400,10 @@ public sealed record StepGateDecision(bool Allowed, string? Reason = null, strin
 /// worktree after the review (outside the ignore rules) changes the fingerprint and makes the verdict stale. A review that is
 /// still running (<see cref="StepReviewLedger.MarkReviewPending"/>) refuses the step with "wait for its report" rather than
 /// with "there is no verdict", so the tool that starts reviews can return before the reviewer does.</para>
+/// <para>Open findings. A verdict and a finding are two conditions, not two truths: the verdict proves somebody read this
+/// content, the findings prove the problems that reading reported are closed. A step with an open blocking or major review
+/// finding (<see cref="IReviewFindings"/>) is therefore refused even on an approving verdict, and the refusal names each one
+/// so the model or a person can resolve or dismiss it. A host without that seam has no such condition.</para>
 /// </summary>
 public sealed class StepGate
 {
@@ -406,18 +412,31 @@ public sealed class StepGate
 
     private const int ShortCommitLength = 7;
 
+    /// <summary>How many open findings a refusal lists before it counts the rest.</summary>
+    private const int MaxListedFindings = 5;
+
     private readonly IStepChangeProbe? probe;
     private readonly Func<bool>? enabled;
+    private readonly IReviewFindings? findings;
 
     /// <param name="ledger">Where the step review verdicts live; shared with the host's <c>request_review</c> tool.</param>
     /// <param name="probe">The git evidence source; null means this host has no gate.</param>
     /// <param name="enabled">Reads the "step completion requires a review" preference (<c>stepReviewRequired</c>) on every check; null means the gate is on whenever <paramref name="probe"/> is set.</param>
-    public StepGate(StepReviewLedger ledger, IStepChangeProbe? probe = null, Func<bool>? enabled = null)
+    /// <param name="findings">
+    /// The step's unresolved blocking review findings; null means this host has no such condition, which is what a host
+    /// without <c>reviews.db</c> (a script, a test) gets. Only read once every other condition has passed.
+    /// </param>
+    public StepGate(
+        StepReviewLedger ledger,
+        IStepChangeProbe? probe = null,
+        Func<bool>? enabled = null,
+        IReviewFindings? findings = null)
     {
         ArgumentNullException.ThrowIfNull(ledger);
         Ledger = ledger;
         this.probe = probe;
         this.enabled = enabled;
+        this.findings = findings;
     }
 
     /// <summary>The verdicts this gate reads; the host hands the same instance to <c>request_review</c>.</summary>
@@ -455,6 +474,11 @@ public sealed class StepGate
     /// hold after this call - the argument of the update, or the stored one when the call does not set it; null or blank
     /// counts as no evidence. <paramref name="workingDirectory"/> is the calling session's directory, used by the probe for
     /// the cases where the session has no worktree of its own.
+    /// <para>The open-findings condition (<see cref="IReviewFindings"/>) is read last, after the verdict, its fingerprint and
+    /// the verification, and only when the step has an id. A seam that throws answers "this condition cannot be judged" and
+    /// the step is let through - the same answer as a host without the seam - because failing closed would make every step
+    /// of a host without <c>reviews.db</c> impossible to finish, and the conditions before it still hold. That answer adds
+    /// nothing to the decision, so a gate without the seam refuses and allows exactly as it did before.</para>
     /// </summary>
     public async Task<StepGateDecision> CheckAsync(
         TodoItem step,
@@ -561,7 +585,80 @@ public sealed class StepGate
                 "Run the project's own checks (build, tests, lint), then pass what you ran and what came back as check → result in the verification argument of this update, and mark the step done again.");
         }
 
+        if (findings is not null && !string.IsNullOrWhiteSpace(step.Id))
+        {
+            IReadOnlyList<BlockingReviewFinding> open;
+            try
+            {
+                open = await findings.OpenBlockingAsync(step.SessionId, step.Id, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                // The seam exists, so this host has review findings to consult; a store that cannot answer leaves the one
+                // question the gate asked unanswered, and an unanswered question is a refusal. (A host without the seam is a
+                // different case and never reaches here - it has no condition at all.)
+                return new StepGateDecision(
+                    false,
+                    $"Step #{step.Id} cannot be marked done yet: its open review findings could not be read ({exception.Message}).",
+                    "Repair the review store (reviews.db) or reopen the review panel, then call update with status done again.");
+            }
+
+            if (open.Count > 0)
+            {
+                return BlockedByFindings(step, open);
+            }
+        }
+
         return StepGateDecision.Allow;
+    }
+
+    /// <summary>
+    /// The refusal of a step whose review left findings open: the verdict proved somebody read this content, the findings
+    /// prove what that reading reported is not closed yet. Names each open finding by its review comment id and, at most
+    /// <see cref="MaxListedFindings"/> of them, counts the rest.
+    /// </summary>
+    private static StepGateDecision BlockedByFindings(TodoItem step, IReadOnlyList<BlockingReviewFinding> open)
+    {
+        var listed = Math.Min(open.Count, MaxListedFindings);
+        var reason = new StringBuilder(64 + (listed * 48));
+        reason.Append("Step #").Append(step.Id).Append(" cannot be marked done yet: ")
+            .Append(open.Count.ToString(CultureInfo.InvariantCulture))
+            .Append(open.Count == 1 ? " open review finding:" : " open review findings:");
+        for (var index = 0; index < listed; index++)
+        {
+            reason.Append('\n').Append(DescribeFinding(open[index]));
+        }
+
+        if (open.Count > listed)
+        {
+            reason.Append("\n... and ").Append((open.Count - listed).ToString(CultureInfo.InvariantCulture)).Append(" more");
+        }
+
+        return new StepGateDecision(
+            false,
+            reason.ToString(),
+            "Resolve or dismiss them first - review_comment_resolve with apply (or push_back with your reason) closes one, and the review panel is where a person dismisses one - then mark the step done again. An approving verdict alone does not close a finding.");
+    }
+
+    /// <summary>One open finding as the model can act on it: its review comment id and where it points.</summary>
+    private static string DescribeFinding(BlockingReviewFinding finding)
+    {
+        var text = new StringBuilder(48);
+        text.Append("rc/").Append(finding.Id.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrWhiteSpace(finding.Path))
+        {
+            text.Append(" @ ").Append(finding.Path.Trim());
+            if (finding.StartLine is { } line)
+            {
+                text.Append(':').Append(line.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        return text.ToString();
     }
 
     /// <summary>The refusal of a probe that could not tell whether the step changed code: fail closed, and say what broke.</summary>

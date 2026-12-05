@@ -8,7 +8,10 @@ namespace Forge.Workspace;
 /// Review comments, review marks and review conclusions for every workspace in one SQLite database (WAL, outside the
 /// repository). Writes are short transactions on pooled connections, so concurrent sessions do not serialize on a shared
 /// writer. The schema is one idempotent script (<c>CREATE TABLE IF NOT EXISTS</c>), so a table added by a later wave appears
-/// on the next open of an existing database and no version number has to be bumped; nothing here drops or rewrites a column.
+/// on the next open of an existing database and no version number has to be bumped. A column added by a later wave is
+/// appended by <c>ALTER TABLE ... ADD COLUMN</c> only when <c>PRAGMA table_info</c> does not list it yet, so a database
+/// written by an older build still opens and its rows read back with the defaults those columns declare; nothing here
+/// drops, renames or rewrites a column.
 /// </summary>
 public sealed partial class ReviewStore : IDisposable
 {
@@ -16,8 +19,31 @@ public sealed partial class ReviewStore : IDisposable
     private const int CommandTimeoutSeconds = 30;
     private const int MaxQueryLimit = 5000;
 
+    /// <summary>
+    /// The <see cref="ReviewComment.ResolvedBy"/> value a resolve by the agent writes (<see cref="SetReplyAsync"/>); a
+    /// resolve by the user passes whatever word the caller wants to show.
+    /// </summary>
+    public const string AgentResolver = "agent";
+
     private const string Columns =
-        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text";
+        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by";
+
+    /// <summary>
+    /// The columns later waves added to <c>review_comments</c>, each as a complete <c>ADD COLUMN</c> clause. The definitions
+    /// are kept identical to the <see cref="SchemaSql"/> ones, so a database that was migrated and one that was created
+    /// fresh end up with the same shape. The defaults are what a row written before the column existed reads back as: the
+    /// author is the user, the severity is <see cref="ReviewSeverity.Major"/> (nobody read a severity then, and an old row
+    /// must not silently become a note), the state is <see cref="ReviewCommentState.None"/> and nothing is dismissed or
+    /// resolved by anybody. An old row has no <c>step_id</c>, so it never enters a step's blocking set.
+    /// </summary>
+    private static readonly (string Name, string Definition)[] AddedCommentColumns =
+    [
+        ("author", "author TEXT NOT NULL DEFAULT 'user'"),
+        ("severity", "severity INTEGER NOT NULL DEFAULT 2"),
+        ("step_id", "step_id TEXT NULL"),
+        ("state", "state INTEGER NOT NULL DEFAULT 0"),
+        ("resolved_by", "resolved_by TEXT NULL"),
+    ];
 
     private const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS review_comments (
@@ -36,10 +62,16 @@ public sealed partial class ReviewStore : IDisposable
             base_commit TEXT NULL,
             anchor_json TEXT NULL,
             reply_verdict TEXT NULL,
-            reply_text TEXT NULL
+            reply_text TEXT NULL,
+            author TEXT NOT NULL DEFAULT 'user',
+            severity INTEGER NOT NULL DEFAULT 2,
+            step_id TEXT NULL,
+            state INTEGER NOT NULL DEFAULT 0,
+            resolved_by TEXT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_comments_scope ON review_comments (workspace_path, session_id, status);
         CREATE INDEX IF NOT EXISTS ix_review_comments_file ON review_comments (workspace_path, session_id, file_path);
+        CREATE INDEX IF NOT EXISTS ix_review_comments_step ON review_comments (session_id, step_id);
         CREATE TABLE IF NOT EXISTS review_marks (
             workspace_path TEXT NOT NULL,
             session_id TEXT NOT NULL,
@@ -119,6 +151,14 @@ public sealed partial class ReviewStore : IDisposable
 
     public string DatabasePath { get; }
 
+    /// <summary>
+    /// Raised once after a write to the review comments or marks committed, carrying the scope that changed: a batch over
+    /// one scope fires once, never once per row. <c>review_conclusions</c> and the step verdict ledger are not announced —
+    /// their writers refresh themselves. A subscriber that throws cannot fail the write that already committed (see
+    /// <see cref="RaiseChanged(string, string)"/>).
+    /// </summary>
+    public event EventHandler<ReviewChangedEventArgs>? Changed;
+
     public async Task<ReviewComment> AddAsync(NewReviewComment comment, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(comment);
@@ -136,8 +176,9 @@ public sealed partial class ReviewStore : IDisposable
         command.CommandText = """
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                 created_at, updated_at, sent_at, base_commit, anchor_json)
-            VALUES ($workspace, $session, $file, $start, $end, $body, $status, 0, $now, $now, NULL, $base, $anchor)
+                 created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by)
+            VALUES ($workspace, $session, $file, $start, $end, $body, $status, 0, $now, $now, NULL, $base, $anchor,
+                    $author, $severity, $step, $state, NULL)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$workspace", comment.WorkspacePath);
@@ -150,9 +191,15 @@ public sealed partial class ReviewStore : IDisposable
         command.Parameters.AddWithValue("$now", FormatTimestamp(now));
         command.Parameters.AddWithValue("$base", (object?)comment.BaseCommit ?? DBNull.Value);
         command.Parameters.AddWithValue("$anchor", comment.Anchor is null ? DBNull.Value : JsonSerializer.Serialize(comment.Anchor, WorkspaceJsonContext.Default.DiffAnchor));
+        command.Parameters.AddWithValue("$author", AuthorText(comment.Author));
+        command.Parameters.AddWithValue("$severity", (int)comment.Severity);
+        command.Parameters.AddWithValue("$step", (object?)comment.StepId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
 
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
-        return (await GetAsync(id, ct).ConfigureAwait(false))!;
+        var added = (await GetAsync(id, ct).ConfigureAwait(false))!;
+        RaiseChanged(added.WorkspacePath, added.SessionId);
+        return added;
     }
 
     public async Task<ReviewComment?> GetAsync(long id, CancellationToken ct = default)
@@ -248,6 +295,7 @@ public sealed partial class ReviewStore : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(newLineStart, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(newLineEnd, newLineStart);
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "UPDATE review_comments SET new_line_start = $start, new_line_end = $end, anchor_json = $anchor, updated_at = $now WHERE id = $id AND status = $draft";
@@ -257,39 +305,66 @@ public sealed partial class ReviewStore : IDisposable
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
         command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
     }
 
     public async Task<bool> UpdateBodyAsync(long id, string body, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(body);
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE review_comments SET body = $body, updated_at = $now WHERE id = $id";
         command.Parameters.AddWithValue("$body", body);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
     }
 
     public async Task<bool> SetResolvedAsync(long id, bool resolved, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE review_comments SET is_resolved = $resolved, updated_at = $now WHERE id = $id";
         command.Parameters.AddWithValue("$resolved", resolved ? 1 : 0);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
     }
 
     public async Task<bool> DeleteAsync(long id, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM review_comments WHERE id = $id";
         command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
     }
 
     /// <summary>Marks drafts as sent in one statement and returns the updated rows, in the order given.</summary>
@@ -329,20 +404,29 @@ public sealed partial class ReviewStore : IDisposable
             updated.Add(ReadComment(reader));
         }
 
-        return updated.OrderBy(comment => order.TryGetValue(comment.Id, out var position) ? position : int.MaxValue).ToArray();
+        var ordered = updated.OrderBy(comment => order.TryGetValue(comment.Id, out var position) ? position : int.MaxValue).ToArray();
+        RaiseChanged(ordered.Select(static comment => new CommentScope(comment.WorkspacePath, comment.SessionId)));
+        return ordered;
     }
 
     public async Task<bool> UpdateDraftBodyAsync(long id, string body, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(body);
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE review_comments SET body = $body, updated_at = $now WHERE id = $id AND status = $draft";
         command.Parameters.AddWithValue("$body", body);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
         command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
     }
 
     public async Task<int> RestoreDraftsAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
@@ -366,7 +450,15 @@ public sealed partial class ReviewStore : IDisposable
         command.Parameters.AddWithValue("$sent", StatusText(ReviewCommentStatus.Sent));
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        var restored = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        if (restored > 0)
+        {
+            // The rows still exist after the update, only their status changed, so their scope is read now: one query for
+            // the whole batch and, since a batch normally spans one workspace and session, one event.
+            RaiseChanged(await ReadScopesAsync(connection, ids, ct).ConfigureAwait(false));
+        }
+
+        return restored;
     }
 
     /// <summary>
@@ -392,9 +484,11 @@ public sealed partial class ReviewStore : IDisposable
         command.CommandText = """
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                 created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text)
+                 created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
+                 author, severity, step_id, state, resolved_by)
             SELECT workspace_path, $to, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                   created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text
+                   created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
+                   author, severity, step_id, state, resolved_by
             FROM review_comments WHERE workspace_path = $workspace AND session_id = $from ORDER BY id;
             """;
         command.Parameters.AddWithValue("$workspace", workspacePath);
@@ -410,6 +504,7 @@ public sealed partial class ReviewStore : IDisposable
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await CopyConclusionsAsync(connection, transaction, fromSessionId, toSessionId, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        RaiseChanged(workspacePath, toSessionId);
         return copied;
     }
 
@@ -422,6 +517,16 @@ public sealed partial class ReviewStore : IDisposable
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$session", sessionId);
+        var workspaces = new List<string>();
+        command.CommandText = "SELECT DISTINCT workspace_path FROM review_comments WHERE session_id = $session";
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                workspaces.Add(reader.GetString(0));
+            }
+        }
+
         command.CommandText = "DELETE FROM review_comments WHERE session_id = $session";
         var removed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         command.CommandText = "DELETE FROM review_marks WHERE session_id = $session";
@@ -431,27 +536,326 @@ public sealed partial class ReviewStore : IDisposable
         command.CommandText = "DELETE FROM step_review_verdicts WHERE session_id = $session";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        RaiseChanged(workspaces.Select(workspace => new CommentScope(workspace, sessionId)));
         return removed;
     }
 
     /// <summary>
     /// Stores the agent's answer to a sent comment: the verdict (<c>apply</c>, <c>push_back</c> or <c>clarify</c>) and its
-    /// text, replacing an earlier answer. <paramref name="resolve"/> also marks the comment resolved in the same write; a
-    /// clarifying question leaves it open. Returns false when the comment does not exist.
+    /// text, replacing an earlier answer, and moves the comment to the state that answer implies in the same write.
+    /// <c>apply</c> (the caller passes <paramref name="resolve"/>) resolves it: the state returns to
+    /// <see cref="ReviewCommentState.None"/> and <see cref="ReviewComment.ResolvedBy"/> becomes
+    /// <see cref="AgentResolver"/>. <c>push_back</c> disputes it (<see cref="ReviewCommentState.Disputed"/>) and
+    /// <c>clarify</c> awaits the user's answer (<see cref="ReviewCommentState.Awaiting"/>); both stay open. One statement, so
+    /// a panel never reads half an answer. Returns false when the comment does not exist.
     /// </summary>
     public async Task<bool> SetReplyAsync(long id, string verdict, string? text, bool resolve, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(verdict);
+        var answer = verdict.Trim();
+        // Only a resolve and the two waiting states a reply can produce are written; any other verdict leaves the state as
+        // it is (the COALESCE below), so an unknown word cannot silently reopen or dismiss a comment.
+        ReviewCommentState? state = resolve
+            ? ReviewCommentState.None
+            : answer switch
+            {
+                "push_back" => ReviewCommentState.Disputed,
+                "clarify" => ReviewCommentState.Awaiting,
+                _ => null,
+            };
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = resolve
-            ? "UPDATE review_comments SET reply_verdict = $verdict, reply_text = $text, is_resolved = 1, updated_at = $now WHERE id = $id"
-            : "UPDATE review_comments SET reply_verdict = $verdict, reply_text = $text, updated_at = $now WHERE id = $id";
-        command.Parameters.AddWithValue("$verdict", verdict);
+        command.CommandText = """
+            UPDATE review_comments
+            SET reply_verdict = $verdict, reply_text = $text, is_resolved = $resolved,
+                state = COALESCE($state, state), resolved_by = COALESCE($resolver, resolved_by), updated_at = $now
+            WHERE id = $id
+            """;
+        command.Parameters.AddWithValue("$verdict", answer);
         command.Parameters.AddWithValue("$text", string.IsNullOrWhiteSpace(text) ? DBNull.Value : text.Trim());
+        command.Parameters.AddWithValue("$resolved", resolve ? 1 : 0);
+        command.Parameters.AddWithValue("$state", state is { } next ? (object)(int)next : DBNull.Value);
+        command.Parameters.AddWithValue("$resolver", resolve ? AgentResolver : DBNull.Value);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
+    }
+
+    /// <summary>
+    /// Marks a comment resolved by <paramref name="resolvedBy"/> (the user's own word, or <see cref="AgentResolver"/>) and
+    /// clears any dispute or question with the same write: a resolved comment is never disputed or awaiting. Returns false
+    /// when the comment does not exist.
+    /// </summary>
+    public async Task<bool> ResolveAsync(long id, string resolvedBy, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resolvedBy);
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE review_comments
+            SET is_resolved = 1, resolved_by = $by, state = $state, updated_at = $now
+            WHERE id = $id
+            """;
+        command.Parameters.AddWithValue("$by", resolvedBy.Trim());
+        command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
+        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("$id", id);
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
+    }
+
+    /// <summary>
+    /// The user rejects a comment: it becomes <see cref="ReviewCommentState.Dismissed"/> and stays unresolved (dismissed is
+    /// not resolved, it is "no action wanted"), which is what keeps it out of the open queue. Returns false when the comment
+    /// does not exist.
+    /// </summary>
+    public async Task<bool> DismissAsync(long id, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE review_comments
+            SET state = $state, is_resolved = 0, updated_at = $now
+            WHERE id = $id
+            """;
+        command.Parameters.AddWithValue("$state", (int)ReviewCommentState.Dismissed);
+        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("$id", id);
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
+    }
+
+    /// <summary>
+    /// The user's decision on a disputed comment: accepting the push back dismisses the comment (the agent was right; no
+    /// action wanted), rejecting it puts the comment back in the open queue for a new answer. Only a
+    /// <see cref="ReviewCommentState.Disputed"/> comment is decided; the return value says whether this call changed a row,
+    /// so a second click or a stale panel is a no-op rather than a silent rewrite.
+    /// </summary>
+    public async Task<bool> AdjudicateAsync(long id, bool accept, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE review_comments
+            SET state = $state, updated_at = $now
+            WHERE id = $id AND state = $disputed
+            """;
+        command.Parameters.AddWithValue("$state", accept ? (int)ReviewCommentState.Dismissed : (int)ReviewCommentState.None);
+        command.Parameters.AddWithValue("$disputed", (int)ReviewCommentState.Disputed);
+        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("$id", id);
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
+    }
+
+    /// <summary>
+    /// The user answered a question the agent asked: the comment returns to <see cref="ReviewCommentState.None"/> and stays
+    /// open. Only a <see cref="ReviewCommentState.Awaiting"/> comment is answered; the return value says whether this call
+    /// changed a row.
+    /// </summary>
+    public async Task<bool> AnswerAsync(long id, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE review_comments
+            SET state = $state, updated_at = $now
+            WHERE id = $id AND state = $awaiting
+            """;
+        command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
+        command.Parameters.AddWithValue("$awaiting", (int)ReviewCommentState.Awaiting);
+        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("$id", id);
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
+    }
+
+    /// <summary>
+    /// Sets the severity of one comment: the user's decision that a finding matters less (or more) than reported. A comment
+    /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
+    /// when the comment does not exist.
+    /// </summary>
+    public async Task<bool> SetSeverityAsync(long id, ReviewSeverity severity, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE review_comments SET severity = $severity, updated_at = $now WHERE id = $id";
+        command.Parameters.AddWithValue("$severity", (int)severity);
+        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("$id", id);
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(scopes);
+        return true;
+    }
+
+    /// <summary>
+    /// Stores a reviewer's findings as review comments of their own — the same rows as the user's comments, authored by the
+    /// reviewer and already sent (a reviewer writes no drafts) — in one transaction, and returns the inserted rows in the
+    /// order given. A finding that names its own step keeps it, otherwise the batch's step is stored. An empty batch writes
+    /// nothing and announces nothing.
+    /// </summary>
+    public async Task<IReadOnlyList<ReviewComment>> AddFindingsAsync(
+        string workspacePath,
+        string sessionId,
+        string stepId,
+        IReadOnlyList<NewReviewFinding> findings,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
+        ArgumentNullException.ThrowIfNull(findings);
+        if (findings.Count == 0)
+        {
+            return [];
+        }
+
+        foreach (var finding in findings)
+        {
+            ArgumentNullException.ThrowIfNull(finding);
+            ArgumentException.ThrowIfNullOrWhiteSpace(finding.FilePath);
+            ArgumentException.ThrowIfNullOrWhiteSpace(finding.Body);
+            ArgumentOutOfRangeException.ThrowIfLessThan(finding.NewLineStart, 1);
+            ArgumentOutOfRangeException.ThrowIfLessThan(finding.NewLineEnd ?? finding.NewLineStart, finding.NewLineStart);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO review_comments
+                (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
+                 created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by)
+            VALUES ($workspace, $session, $file, $start, $end, $body, $sent, 0, $now, $now, $now, $base, $anchor,
+                    $reviewer, $severity, $step, $state, NULL)
+            RETURNING id;
+            """;
+        command.Parameters.AddWithValue("$workspace", workspacePath);
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$sent", StatusText(ReviewCommentStatus.Sent));
+        command.Parameters.AddWithValue("$now", FormatTimestamp(now));
+        command.Parameters.AddWithValue("$reviewer", AuthorText(ReviewAuthor.Reviewer));
+        command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
+        var file = command.Parameters.Add("$file", SqliteType.Text);
+        var start = command.Parameters.Add("$start", SqliteType.Integer);
+        var end = command.Parameters.Add("$end", SqliteType.Integer);
+        var body = command.Parameters.Add("$body", SqliteType.Text);
+        var baseCommit = command.Parameters.Add("$base", SqliteType.Text);
+        var anchor = command.Parameters.Add("$anchor", SqliteType.Text);
+        var severity = command.Parameters.Add("$severity", SqliteType.Integer);
+        var step = command.Parameters.Add("$step", SqliteType.Text);
+
+        var ids = new List<long>(findings.Count);
+        foreach (var finding in findings)
+        {
+            file.Value = finding.FilePath;
+            start.Value = finding.NewLineStart;
+            end.Value = finding.NewLineEnd ?? finding.NewLineStart;
+            body.Value = finding.Body;
+            baseCommit.Value = (object?)finding.BaseCommit ?? DBNull.Value;
+            anchor.Value = finding.Anchor is null ? DBNull.Value : JsonSerializer.Serialize(finding.Anchor, WorkspaceJsonContext.Default.DiffAnchor);
+            severity.Value = (int)finding.Severity;
+            step.Value = finding.StepId is { } own ? own : stepId;
+            ids.Add(Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture));
+        }
+
+        command.Parameters.Clear();
+        var names = new List<string>(ids.Count);
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var name = "$id" + i.ToString(CultureInfo.InvariantCulture);
+            names.Add(name);
+            command.Parameters.AddWithValue(name, ids[i]);
+        }
+
+        command.CommandText = $"SELECT {Columns} FROM review_comments WHERE id IN ({string.Join(", ", names)})";
+        var inserted = new Dictionary<long, ReviewComment>(ids.Count);
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var comment = ReadComment(reader);
+                inserted[comment.Id] = comment;
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        RaiseChanged(workspacePath, sessionId);
+        return ids.Select(id => inserted[id]).ToArray();
+    }
+
+    /// <summary>
+    /// The findings that block finishing a step: its open <see cref="ReviewSeverity.Major"/> and
+    /// <see cref="ReviewSeverity.Blocking"/> comments, worst first and then by file and line. Only this session's rows of
+    /// this step are read, so another session's findings never gate this one; the judgement itself is
+    /// <see cref="ReviewComment.IsBlocking"/>, the same one the tools read.
+    /// </summary>
+    public async Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT {Columns} FROM review_comments WHERE session_id = $session AND step_id = $step AND status = 'sent'";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$step", stepId);
+        var blocking = new List<ReviewComment>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var comment = ReadComment(reader);
+            if (comment.IsBlocking)
+            {
+                blocking.Add(comment);
+            }
+        }
+
+        return blocking
+            .OrderByDescending(static comment => comment.Severity)
+            .ThenBy(static comment => comment.FilePath, StringComparer.Ordinal)
+            .ThenBy(static comment => comment.NewLineStart)
+            .ThenBy(static comment => comment.Id)
+            .Select(static comment => new BlockingReviewFinding(
+                comment.Id, comment.FilePath, comment.NewLineStart, comment.NewLineEnd, comment.Severity))
+            .ToArray();
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken ct)
@@ -504,6 +908,7 @@ public sealed partial class ReviewStore : IDisposable
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 command.CommandText = SchemaSql;
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                await AddMissingCommentColumnsAsync(connection, ct).ConfigureAwait(false);
                 initialized = true;
             }
             finally
@@ -533,7 +938,17 @@ public sealed partial class ReviewStore : IDisposable
         reader.IsDBNull(12) ? null : reader.GetString(12),
         reader.IsDBNull(13) ? null : JsonSerializer.Deserialize(reader.GetString(13), WorkspaceJsonContext.Default.DiffAnchor),
         reader.IsDBNull(14) ? null : reader.GetString(14),
-        reader.IsDBNull(15) ? null : reader.GetString(15));
+        reader.IsDBNull(15) ? null : reader.GetString(15),
+        ParseAuthor(reader.GetString(16)),
+        (ReviewSeverity)reader.GetInt32(17),
+        reader.IsDBNull(18) ? null : reader.GetString(18),
+        (ReviewCommentState)reader.GetInt32(19),
+        reader.IsDBNull(20) ? null : reader.GetString(20));
+
+    private static string AuthorText(ReviewAuthor author) => author == ReviewAuthor.Reviewer ? "reviewer" : "user";
+
+    private static ReviewAuthor ParseAuthor(string text) =>
+        string.Equals(text, "reviewer", StringComparison.Ordinal) ? ReviewAuthor.Reviewer : ReviewAuthor.User;
 
     private static string StatusText(ReviewCommentStatus status) => status == ReviewCommentStatus.Draft ? "draft" : "sent";
 
@@ -544,4 +959,113 @@ public sealed partial class ReviewStore : IDisposable
 
     private static DateTimeOffset ParseTimestamp(string value) =>
         DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    /// <summary>The (workspace, session) a comment belongs to: the scope a change event names.</summary>
+    private sealed record CommentScope(string WorkspacePath, string SessionId);
+
+    /// <summary>
+    /// Announces a committed write, once per changed scope: a batch over one session fires once, never once per row. The
+    /// event is raised on the thread that committed; a subscriber that throws is swallowed, because a panel that fails to
+    /// redraw must not turn a write that already committed into a failed call.
+    /// </summary>
+    private void RaiseChanged(string workspacePath, string sessionId)
+    {
+        var handlers = Changed;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        var args = new ReviewChangedEventArgs(workspacePath, sessionId);
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<ReviewChangedEventArgs>)handler)(this, args);
+            }
+            catch
+            {
+                // A subscriber's failure belongs to the subscriber: the row is committed either way.
+            }
+        }
+    }
+
+    private void RaiseChanged(IEnumerable<CommentScope> scopes)
+    {
+        foreach (var scope in scopes.Distinct())
+        {
+            RaiseChanged(scope.WorkspacePath, scope.SessionId);
+        }
+    }
+
+    /// <summary>
+    /// Reads the scope of comments before a write that names only ids, so the committed change can be announced. An id that is
+    /// gone cannot be written by the statement that follows, so nothing is announced for it.
+    /// </summary>
+    private static async Task<IReadOnlyList<CommentScope>> ReadScopesAsync(SqliteConnection connection, IReadOnlyList<long> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        await using var command = connection.CreateCommand();
+        var names = new List<string>(ids.Count);
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var name = "$scope" + i.ToString(CultureInfo.InvariantCulture);
+            names.Add(name);
+            command.Parameters.AddWithValue(name, ids[i]);
+        }
+
+        command.CommandText = $"SELECT DISTINCT workspace_path, session_id FROM review_comments WHERE id IN ({string.Join(", ", names)})";
+        var scopes = new List<CommentScope>(ids.Count);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            scopes.Add(new CommentScope(reader.GetString(0), reader.GetString(1)));
+        }
+
+        return scopes;
+    }
+
+    /// <summary>
+    /// Brings a database written by an earlier build up to the current shape of <c>review_comments</c>: every column
+    /// <see cref="AddedCommentColumns"/> lists that <c>PRAGMA table_info</c> does not show is appended with the default its old
+    /// rows read back as. <c>ALTER TABLE ... ADD COLUMN</c> has no <c>IF NOT EXISTS</c>, so the columns are read first; a
+    /// duplicate-column failure means another store of this process migrated the same file in between, which is the same
+    /// outcome.
+    /// </summary>
+    private static async Task AddMissingCommentColumnsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var info = connection.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(review_comments)";
+            await using var reader = await info.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        foreach (var (name, definition) in AddedCommentColumns)
+        {
+            if (existing.Contains(name))
+            {
+                continue;
+            }
+
+            await using var alter = connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE review_comments ADD COLUMN {definition}";
+            try
+            {
+                await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            catch (SqliteException exception) when (exception.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+            {
+                // Another store won the race for the same column: the shape is the one this call wanted.
+            }
+        }
+    }
 }

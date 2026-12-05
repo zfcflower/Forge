@@ -26,6 +26,21 @@ public sealed class StepGateTests
     private static StepGate Gate(StepChangeProbe probe, StepReviewLedger? ledger = null, Func<bool>? enabled = null) =>
         new(ledger ?? new StepReviewLedger(), new FakeProbe(() => probe), enabled);
 
+    private sealed class FakeFindings(Func<IReadOnlyList<BlockingReviewFinding>> answer) : IReviewFindings
+    {
+        public Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct) =>
+            Task.FromResult(answer());
+    }
+
+    private sealed class ThrowingFindings : IReviewFindings
+    {
+        public Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct) =>
+            throw new InvalidOperationException("the store is unreachable");
+    }
+
+    private static StepGate GateWithFindings(StepReviewLedger ledger, IReviewFindings findings) =>
+        new(ledger, new FakeProbe(() => new StepChangeProbe(StepChangeState.Dirty, Tree: "X")), null, findings);
+
     private static Task<StepGateDecision> Check(StepGate gate, TodoItem step, string? verification = "build ok") =>
         gate.CheckAsync(step, verification, "wd", CancellationToken.None);
 
@@ -172,5 +187,48 @@ public sealed class StepGateTests
     {
         var gate = new StepGate(new StepReviewLedger(), new ThrowingProbe(new OperationCanceledException()));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gate.CaptureBaselineAsync(Session, "wd", CancellationToken.None));
+    }
+
+    // forge-core-sessions/R6
+    [Fact]
+    public async Task An_open_blocking_finding_blocks_a_step_its_approving_review_would_let_through()
+    {
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", "X");
+        var gate = GateWithFindings(ledger, new FakeFindings(() => [new BlockingReviewFinding(42, "src/a.cs", 12, 14)]));
+
+        var decision = await Check(gate, Step("abc1234"));
+
+        Assert.False(decision.Allowed);
+        Assert.Contains("1 open review finding", decision.Reason);
+        Assert.Contains("42", decision.Reason);
+        Assert.Contains("src/a.cs:12", decision.Reason);
+        Assert.Contains("review_comment_resolve", decision.NextStep);
+    }
+
+    // forge-core-sessions/R6
+    [Fact]
+    public async Task No_open_finding_leaves_the_approving_review_deciding_alone()
+    {
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", "X");
+        var gate = GateWithFindings(ledger, new FakeFindings(() => []));
+
+        Assert.True((await Check(gate, Step("abc1234"))).Allowed);
+    }
+
+    // forge-core-sessions/R6
+    [Fact]
+    public async Task A_findings_source_that_cannot_answer_refuses_the_step()
+    {
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", "X");
+        var gate = GateWithFindings(ledger, new ThrowingFindings());
+
+        var decision = await Check(gate, Step("abc1234"));
+
+        Assert.False(decision.Allowed);
+        Assert.Contains("open review findings could not be read", decision.Reason);
+        Assert.Contains("reviews.db", decision.NextStep);
     }
 }

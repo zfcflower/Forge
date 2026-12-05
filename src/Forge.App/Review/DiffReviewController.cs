@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using AvaloniaEdit.Document;
 using Forge.App.Changes;
 using Forge.App.Localization;
@@ -18,6 +19,15 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
     private TextDocument? document;
     private DiffReviewContext? context;
 
+    /// <summary>The store this surface listens to, or null while it listens to none.</summary>
+    private ReviewStore? subscribedStore;
+
+    /// <summary>
+    /// Whether the view is on screen. Avalonia never disposes a control, so a diff that leaves the tree would otherwise be kept
+    /// alive for the process by the store's event list - the view's side calls <see cref="FollowStore"/> on both edges.
+    /// </summary>
+    private bool followStore;
+
     public override TextDocument? Document => document;
 
     public override bool CanCompose => !disposed && context is not null && document is not null && files.Count > 0;
@@ -36,7 +46,92 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
     public void Configure(DiffReviewContext? value)
     {
         context = value;
+        Subscribe(followStore ? value?.Services.Store : null);
         _ = Fire(ReloadAsync);
+    }
+
+    /// <summary>
+    /// Starts or stops following the review store, called by the view when it attaches to and detaches from the visual tree. A
+    /// diff that is not on screen has nothing to refresh, and the subscription would keep it alive: the store outlives every
+    /// view of it.
+    /// </summary>
+    internal void FollowStore(bool follow)
+    {
+        if (followStore == follow)
+        {
+            return;
+        }
+
+        followStore = follow;
+        Subscribe(follow ? context?.Services.Store : null);
+    }
+
+    /// <summary>The one place the store subscription is moved; null unsubscribes without subscribing anything else.</summary>
+    private void Subscribe(ReviewStore? store)
+    {
+        if (ReferenceEquals(subscribedStore, store))
+        {
+            return;
+        }
+
+        if (subscribedStore is { } previous)
+        {
+            previous.Changed -= OnStoreChanged;
+        }
+
+        if (store is not null)
+        {
+            store.Changed += OnStoreChanged;
+        }
+
+        subscribedStore = store;
+    }
+
+    /// <summary>
+    /// A review write in this diff's workspace and session - the panel resolving a comment, the agent answering one, the
+    /// reviewer's findings landing, the single-file editor saving a draft of one of these files - may have changed the drafts
+    /// this diff shows. The event is raised on the thread that committed the write, so the check and the read are queued onto
+    /// the UI thread the drafts are bound to.
+    /// </summary>
+    private void OnStoreChanged(object? sender, ReviewChangedEventArgs e)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed || context is not { } scope || !scope.Owner.Covers(e.WorkspacePath, e.SessionId))
+            {
+                return;
+            }
+
+            // Only the drafts of the files on screen are loaded by this surface, so only those can count as "ours changed".
+            var shown = files;
+            var services = scope.Services;
+            var owner = scope.Owner;
+            _ = ReloadIfDraftsChangedAsync(
+                async token => ShownOf(
+                    shown,
+                    await services.Store.GetDraftsAsync(owner.WorkspacePath, owner.SessionId, token).ConfigureAwait(false)),
+                CancellationToken.None);
+        });
+    }
+
+    /// <summary>The drafts of the files this diff shows; a comment of a file outside the loaded set is another surface's business.</summary>
+    private static IReadOnlyList<ReviewComment> ShownOf(IReadOnlyList<IDiffFileItem> shown, IReadOnlyList<ReviewComment> stored)
+    {
+        var mine = new List<ReviewComment>(stored.Count);
+        foreach (var comment in stored)
+        {
+            if (IndexOf(shown, comment.FilePath) >= 0)
+            {
+                mine.Add(comment);
+            }
+        }
+
+        return mine;
     }
 
     /// <summary>The diff document was rebuilt: re-resolve every stored draft of the shown files against it.</summary>
@@ -129,6 +224,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
         disposed = true;
         generation++;
+        Subscribe(null);
         ReleaseAll();
     }
 
@@ -331,6 +427,11 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
         var end = info.NewEnd;
         if (draft.Id == 0)
         {
+            // The step this comment belongs to is read from the owner's own session before the row exists (see
+            // ReviewServices.CurrentStepId): the session's checklist says which step is in progress.
+            var stepId = svc.CurrentStepId is { } currentStepId
+                ? await currentStepId(scope.SessionId, CancellationToken.None).ConfigureAwait(true)
+                : null;
             var added = await svc.Store.AddAsync(new NewReviewComment
             {
                 WorkspacePath = scope.WorkspacePath,
@@ -341,6 +442,10 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 Body = text,
                 BaseCommit = context.BaseCommit,
                 Anchor = anchor,
+                // The step the session is working on right now, so the comment counts against that step's completion gate
+                // (forge-core reads the step's open blocking findings). Read at creation time: the row keeps the step it was
+                // written for even after the agent moves on. Null when nothing is in progress.
+                StepId = stepId,
             }).ConfigureAwait(true);
             draft.Id = added.Id;
             if (Stale(g, doc) || draft.IsReleased)
