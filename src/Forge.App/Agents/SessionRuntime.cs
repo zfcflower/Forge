@@ -2411,8 +2411,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         lock (gate)
         {
             // A running turn or child keeps its host (its approval and question handlers live there); the stale flag stays so the
-            // reload can be applied once the turn has ended.
-            if (disposed || host is null || activeRoot is not null || outsideChildren > 0)
+            // reload can be applied once the turn has ended. A background child counts as running until it has reported, not until
+            // its last request: it outlives the turn that spawned it, and disposing the host under it would deny it approvals and
+            // leave the new host's step-review state without the verdict it is about to write.
+            if (disposed || host is null || activeRoot is not null || outsideChildren > 0 || host.HasLiveSubAgents)
             {
                 return false;
             }
@@ -2438,14 +2440,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>False while a turn or an outside-turn child holds the host; the same condition <see cref="HotReloadPrompts"/> refuses on.</summary>
+    /// <summary>False while a turn or an outside-turn child holds the host, or a sub-agent of this tree has not reported yet; the same condition <see cref="HotReloadPrompts"/> refuses on.</summary>
     internal bool CanHotReload
     {
         get
         {
             lock (gate)
             {
-                return !disposed && host is not null && activeRoot is null && outsideChildren == 0;
+                return !disposed && host is not null && activeRoot is null && outsideChildren == 0 && !host.HasLiveSubAgents;
             }
         }
     }

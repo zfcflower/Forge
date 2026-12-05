@@ -7072,7 +7072,7 @@
     <value>暂未重载提示词</value>
   </data>
   <data name="session.prompts.reloadSkipped" feature="session" xml:space="preserve">
-    <value>回合进行中或会话尚未开始，没有可重载的快照：新会话的第一条消息会读取最新提示词，回合结束后可再点一次。</value>
+    <value>回合进行中、有子 Agent 还在跑或尚未回报、或会话尚未开始，没有可重载的快照：等它回报（或先停掉它）后可再点一次；新会话的第一条消息会读取最新提示词。</value>
   </data>
   <data name="session.prompts.reloaded" feature="session" xml:space="preserve">
     <value>下一条消息起使用新提示词，提示缓存已失效一次。为避免长会话反复浪费成本，建议手动新开会话。</value>
