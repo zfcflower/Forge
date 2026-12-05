@@ -50,6 +50,8 @@ user edits it while you work, in parallel. A question or a fix that needs no pla
 
 - Move the step you are working on to `in_progress`; that returns the session's previous in-progress step to
   pending, so there is never more than one.
+- `in_progress` and `paused` only move the status; neither commits anything. Starting a step costs nothing, so
+  mark the step you are on before touching it.
 - `paused` waits for something outside the agent (an answer, a review, a dependency). A paused step never commits.
 - Finish a step before opening the next one. Do not interleave two groups unless the user asked for it.
 

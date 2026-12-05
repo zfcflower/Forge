@@ -106,7 +106,7 @@ internal static class BashPolicy
                 return refusal;
             }
 
-            note ??= owner is null ? null : Prefer(command.Name, owner);
+            note ??= owner is null ? null : Prefer(LabelOf(command), owner);
         }
 
         return null;
@@ -115,7 +115,16 @@ internal static class BashPolicy
     /// <summary>The note a result carries when a command did a held tool's job: guidance, never a refusal.</summary>
     private static string Prefer(string what, string owner) =>
         $"'{what}' is the {owner} tool's job; prefer {owner} next time - its output is bounded and its call is what the "
-        + "harness records (a whole-file write needs the file read by read; pr_create counts only git_diff).";
+        + "harness records.";
+
+    /// <summary>
+    /// The command as the note names it. Git is named by its subcommand, because what a tool covers is <c>git status</c>, not
+    /// git as a whole: the bare program name would tell a <c>git log</c> reader about <c>git_status</c>.
+    /// </summary>
+    private static string LabelOf(ShellCommand command) =>
+        string.Equals(command.Name, "git", StringComparison.Ordinal) && Subcommand(command.Arguments, out _) is { Length: > 0 } sub
+            ? "git " + sub
+            : command.Name;
 
     /// <summary>The arguments that hand an interpreter its script on the command line or on stdin.</summary>
     private static readonly HashSet<string> InlineScriptFlags = new(StringComparer.Ordinal)

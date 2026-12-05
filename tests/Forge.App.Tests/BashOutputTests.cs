@@ -75,6 +75,18 @@ public sealed class BashOutputTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stream_that_stopped_on_a_read_error_is_not_reported_as_the_whole_output()
+    {
+        // forge-io/R13: a pump that ended on a read error (a killed grandchild holding the pipe, a closed handle) captured less
+        // than the child wrote. The header has to say so, or a short capture reads exactly like a complete one.
+        var (result, _) = await RunAsync("cat build.log", Result("first line\n") with { StdoutIncomplete = true });
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Contains("--- stdout (11 bytes, cut by a read error) ---\nfirst line\n", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("truncated", result.Content);
+    }
+
+    [Fact]
     public async Task A_held_output_assembly_fails_the_build_before_anything_runs()
     {
         // File sharing locks are a Windows behaviour: elsewhere the assembly is readable while it is held, so the probe
