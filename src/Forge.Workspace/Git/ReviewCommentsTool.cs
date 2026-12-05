@@ -6,22 +6,27 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>
-/// Lists the local review comments written in this session's review panel, so the agent can work through them. A comment
-/// belongs to the session that wrote it, never to the worktree: the root session and its agent sessions share one worktree
-/// and each sees only its own comments, keyed like the review panel by workspace path plus session id.
+/// Lists the local review comments of this session's review panel, so the agent can work through them: the ones the user
+/// wrote and the findings a reviewer recorded are one object, each with an author, a severity and a state. A comment belongs
+/// to the session that wrote it, never to the worktree: the root session and its agent sessions share one worktree and each
+/// sees only its own comments, keyed like the review panel by workspace path plus session id.
 /// </summary>
 internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     PrCommentTools.ReviewListName,
-    "List the local review comments the user wrote in this session: id, file:lines, whether the user already sent it " +
-    "(a draft is not yet addressed to you: do not act on drafts unless asked), the base commit it was written against, " +
-    "and the text. A comment belongs to the session that wrote it: another session in the same worktree – the root " +
-    "session and its agent sessions share one – keeps its own comments, which are neither listed here nor answerable " +
-    "from this session. Unresolved comments only by default; all=true includes resolved ones. Judge every comment first " +
-    "(apply or push_back), then change code, then close each one with review_comment_resolve. Local comments and pull " +
+    "List the local review comments of this session: the ones the user wrote in the review panel and the findings a reviewer " +
+    "recorded for a step, as one kind of object with id, file:lines, author (user or reviewer), severity (note, minor, " +
+    "major, blocking) and state (open, disputed, awaiting an answer, resolved, dismissed), whether it was already sent (a " +
+    "draft is not yet addressed to you: do not act on drafts unless asked), the base commit it was written against and the " +
+    "text. A major or blocking comment that is still open blocks its step: the step cannot be completed until it is " +
+    "resolved (apply) or dismissed by the user, and pushing back keeps it open and blocking. A comment belongs to the " +
+    "session that wrote it: another session in the same worktree – the root session and its agent sessions share one – " +
+    "keeps its own comments, which are neither listed here nor answerable from this session. " +
+    "Open comments only by default; all=true includes resolved and dismissed ones. Judge every comment first (apply, " +
+    "push_back or clarify), then change code, then close each one with review_comment_resolve. Local comments and pull " +
     "request threads share one flow: read pr_workflow (phase review-comments) first. Read-only.",
     """
-    {"type":"object","properties":{"all":{"type":"boolean","description":"Also list resolved comments; default false (unresolved only)."}},"additionalProperties":false}
+    {"type":"object","properties":{"all":{"type":"boolean","description":"Also list resolved and dismissed comments; default false (open comments only)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {
@@ -51,17 +56,30 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
             },
             ct).ConfigureAwait(false);
 
-        var unresolved = 0;
+        var open = 0;
+        var blocking = 0;
+        var dismissed = 0;
         foreach (var comment in comments)
         {
-            if (!comment.IsResolved)
+            if (comment.State == ReviewCommentState.Dismissed)
             {
-                unresolved++;
+                dismissed++;
+            }
+
+            if (!comment.IsOpen)
+            {
+                continue;
+            }
+
+            open++;
+            if (comment.IsBlocking)
+            {
+                blocking++;
             }
         }
 
         var shown = comments
-            .Where(comment => all || !comment.IsResolved)
+            .Where(comment => all || comment.IsOpen)
             .OrderBy(static comment => comment.FilePath, StringComparer.Ordinal)
             .ThenBy(static comment => comment.NewLineStart)
             .ThenBy(static comment => comment.Id)
@@ -69,9 +87,12 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
 
         var text = new StringBuilder(512);
         text.Append("Local review comments: ")
-            .Append(unresolved.ToString(CultureInfo.InvariantCulture)).Append(" unresolved, ")
-            .Append((comments.Count - unresolved).ToString(CultureInfo.InvariantCulture)).Append(" resolved. ")
-            .Append(all ? "Showing all comments.\n" : "Showing unresolved comments; pass all=true to include resolved ones.\n");
+            .Append(open.ToString(CultureInfo.InvariantCulture)).Append(" open")
+            .Append(blocking > 0 ? " (" + blocking.ToString(CultureInfo.InvariantCulture) + " blocking)" : string.Empty)
+            .Append(", ").Append((comments.Count - open - dismissed).ToString(CultureInfo.InvariantCulture)).Append(" resolved, ")
+            .Append(dismissed.ToString(CultureInfo.InvariantCulture)).Append(" dismissed. ")
+            .Append(all ? "Showing all comments.\n" : "Showing open comments; pass all=true to include resolved and dismissed ones.\n")
+            .Append("A comment with severity major or blocking blocks its step while it is open: only resolving it (apply) or the user dismissing it lifts that, and pushing back keeps it open.\n");
         if (comments.Count >= QueryLimit)
         {
             text.Append("Only the newest ").Append(QueryLimit.ToString(CultureInfo.InvariantCulture))
@@ -80,15 +101,17 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
 
         if (shown.Length == 0)
         {
-            text.Append(comments.Count == 0 ? "\nThere are no local review comments.\n" : "\nThere are no unresolved local review comments.\n");
+            text.Append(comments.Count == 0 ? "\nThere are no local review comments.\n" : "\nThere are no open local review comments.\n");
             return new ToolResult(text.ToString());
         }
 
         foreach (var comment in shown)
         {
             text.Append("\nComment ").Append(comment.Id.ToString(CultureInfo.InvariantCulture)).Append(" [")
-                .Append(comment.IsResolved ? "resolved" : "unresolved").Append(", ")
-                .Append(comment.Status == ReviewCommentStatus.Sent ? "sent" : "draft").Append("] ")
+                .Append(StateText(comment)).Append(", ")
+                .Append(comment.Status == ReviewCommentStatus.Sent ? "sent" : "draft").Append(", ")
+                .Append(comment.Author == ReviewAuthor.Reviewer ? "reviewer" : "user").Append(", ")
+                .Append(SeverityText(comment.Severity)).Append("] ")
                 .Append(comment.FilePath).Append(':').Append(Lines(comment))
                 .Append(" · ").Append(PrCommentText.Timestamp(comment.CreatedAt));
             if (!string.IsNullOrWhiteSpace(comment.BaseCommit))
@@ -109,9 +132,26 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
             }
         }
 
-        text.Append("\nNext: judge each comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. See pr_workflow, phase review-comments.\n");
+        text.Append("\nNext: judge each comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. See pr_workflow, phase review-comments.\n");
         return new ToolResult(text.ToString());
     }
+
+    /// <summary>The state as the agent reads it: open, disputed, awaiting an answer, resolved or dismissed.</summary>
+    private static string StateText(ReviewComment comment) => comment.State switch
+    {
+        ReviewCommentState.Dismissed => "dismissed",
+        ReviewCommentState.Disputed => "disputed",
+        ReviewCommentState.Awaiting => "awaiting an answer",
+        _ => comment.IsResolved ? "resolved" : "open",
+    };
+
+    private static string SeverityText(ReviewSeverity severity) => severity switch
+    {
+        ReviewSeverity.Blocking => "blocking",
+        ReviewSeverity.Major => "major",
+        ReviewSeverity.Minor => "minor",
+        _ => "note",
+    };
 
     private static string Lines(ReviewComment comment) =>
         comment.NewLineEnd == comment.NewLineStart

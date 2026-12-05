@@ -276,6 +276,13 @@ internal sealed class AppComposition : IAsyncDisposable
     public Forge.Core.Tools.IStepReviewStore? StepReviews { get; private set; }
 
     /// <summary>
+    /// The one review-comments store (<c>reviews.db</c>) this composition gave the host's review seams (conclusions, the step
+    /// ledger, the findings writer and the gate), so the review panel and the two review overlays read and react to the very
+    /// instance a reviewer's findings and the agent's answers are written to. Set by <see cref="Create"/>.
+    /// </summary>
+    public ReviewStore? ReviewComments { get; private set; }
+
+    /// <summary>
     /// The one turn-metrics writer of the process: a bounded queue and a background task, handed to every session so a turn
     /// end only ever does one struct channel write. Best effort by contract — see <see cref="TurnMetricsRecorder"/>.
     /// </summary>
@@ -828,6 +835,13 @@ internal sealed class AppComposition : IAsyncDisposable
         var reviewStore = workspace?.Reviews ?? new ReviewStore(paths.ReviewsDirectory);
         runtimeServices.ReviewConclusions = new ReviewConclusionStore(reviewStore);
         runtimeServices.StepReviewStore = new StepReviewLedgerStore(reviewStore);
+        // One adapter for both finding seams: the gate reads the step's open blocking rows and request_review stores the
+        // reviewer's findings as the same rows a person resolves in the review panel. The session row names the workspace they
+        // are filed under (Core has no session store). A General session gets neither - SessionRuntime.BuildHost clears both
+        // with gitToolsOn, like Reviews and StepChanges.
+        var reviewFindings = new ReviewFindingSeam(reviewStore, sessions);
+        runtimeServices.ReviewFindings = reviewFindings;
+        runtimeServices.ReviewFindingWriter = reviewFindings;
         runtimeServices.TurnLedger = turnLedger;
         runtimeServices.Mcp = mcp;
         runtimeServices.ToolRouter = toolRouter;
@@ -882,6 +896,7 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.Approvals = approvals;
         composition.Artifacts = artifacts;
         composition.StepReviews = runtimeServices.StepReviewStore;
+        composition.ReviewComments = reviewStore;
         composition.Network = network;
         composition.NetworkProblem = networkSettings.LoadProblem;
         composition.Updates = updates;

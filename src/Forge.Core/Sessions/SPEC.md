@@ -16,6 +16,7 @@ parent: forge-core
 - **R3** TODO 按会话;Agent 会话的步骤完成只提交它自己轮次改过的路径,门禁按同一组路径的状态与内容指纹生效;模型派生的子 Agent 仍不提交。
 - **R4** 自动化发起的回合无人值守:工具审批与 `ask_user` 一律直接拒绝,用户此前给过的目录授权仍然生效。(manual)
 - **R5** 子 Agent 的自动复用、`resume_id` 续跑与 steer/followup/stop 只认发起会话自己那棵 Agent 树里的实例,重启恢复按同一边界还原。
+- **R6** 步骤完成门禁在 approve、内容指纹与 verification 之外,还要求该步骤没有未解决的 `blocking`/`major` 评审意见;意见来源缺失(宿主没有实现该 seam)时这一条不生效,与「没有评审工具就没有门禁」同一条规矩。
 
 ## 关键决策
 
@@ -62,6 +63,7 @@ parent: forge-core
   - **持久化**:内存是运行时权威;`AgentHostOptions.StepReviewStore`(`IStepReviewStore`,App 用 `StepReviewLedgerStore` 落 `reviews.db` 的 `step_review_verdicts`)非空时,每次 `Record`/`Forget` 经单一串行队列后写,`EnsureLoadedAsync(session)` 在门禁检查、`request_review` 记录与 `TodoTool` 的 `Forget` 之前把该会话的已存条目装入内存(本宿主已记/已忘的优先,装载排在已入队的写之后所以不会读到将被删的行;装载失败按“无条目”处理并在下次重试,写失败只意味着重启后重评)。无 store 时重启后不知道任何结论,每个步骤要重新评审一次(安全侧)。步骤离开 done 时 `Forget`,所以修复必须重新评审。
   - **基线**:`TodoTool` 在步骤首次转 `in_progress` 且尚无基线时调 `StepGate.CaptureBaselineAsync` 取一次指纹写进 `todos.baseline_tree`(`TodoStepFields.BaselineTree`);门禁关闭、无 probe、`NotApplicable`/`Unknown` 时不取,该步骤按无基线的旧规则判;重开的步骤保留原基线;换手复制 todos 时不带基线。剩余限制:没走过 `in_progress` 的步骤没有基线;评审之后构建/测试往工作树写入未被 ignore 的文件也会改变指纹使结论过期。
 - **自动修复循环由 `ReviewFixPolicy(AutoFix, MaxRounds)` 约束**(`AgentHostOptions.ReviewFix`,每次评审结果读取):ledger 另记每步“已完成的非 approve 评审”轮数(`Rounds`,approve 或 `Forget` 清零);`request_review` 的结果据此给下一步——自动修复开且未到上限:把本次全部发现合并一轮修完再评审;到上限:停止修复、不再评审、用 `ask_user` 问用户;自动修复关:只向用户汇报并等待。不带 `step_id` 的评审不计轮。`AgentHostOptions.Reviews` 为空即无 `request_review`,也就没有步骤门禁。
+- **意见与 verdict 是两道条件,不是两道真相。** `AgentHostOptions.ReviewFindings`(窄接口,App 用 `reviews.db` 实现)回答「这个步骤还有几条未解决的 blocking/major 意见」(带 id 与 `path:line`);非空时 gate 拒绝,话术点名每一条,叫模型或人去处理。它和 verdict 是「与」的关系:verdict 证明有人读过这个内容,意见证明读出来的问题都已关闭。没有该 seam 时这一条不生效(与下一条同一规矩)。
 - **没有评审工具就没有门禁**:`AgentHostOptions.Reviews` 为 null 时 gate 不带 probe——那种宿主拿不到 approve,装门禁只会让改代码的步骤永远做不完。`request_review` 只由允许清单决定是否提供,与 `spawn_agent` 的开关无关。
 - **剩余限制,不掩盖**:① 没走过 `in_progress` 的步骤没有基线,仍按 git status 与自己的提交判(`bash` 里自己 `git commit` 的代码会被当成「没改代码」);② 内容指纹来自 `git add --all` 到临时 index 后的 `write-tree`:子模块只记 gitlink,子模块内的未提交改动不进指纹;指纹取不到(锁住或超长路径的未跟踪文件)时探针仍答 Clean/Dirty 但 `Tree` 为空——不需要指纹的步骤照常放行,有改动的步骤要的 approve 因无指纹不被接受;③ `request_review` 带 `paths`(只看部分内容)时不记指纹,该结论不被门禁接受;④ 步骤交错进行时(A 开始→B 开始并提交→A 回来未改就 done),A 的旧基线与当前不同,会要求一次多余的评审;⑤ `Dirty` 的工作树即使与基线相同也要评审(基线之前就有的未提交改动会被该步骤的提交带走);⑥ 评审之后构建/测试写入未被 ignore 的文件会使结论过期,需重新评审;⑦ 台账写是后台串行写,进程在写落库前被杀会丢最后一条,表现为重启后多评审一次;⑧ 共享 worktree 只能按路径分:根或兄弟会话同时改过同一文件时,提交与评审看到的是这个文件现在的字节,分不到行。
 

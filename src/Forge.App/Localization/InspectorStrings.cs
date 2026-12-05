@@ -1,3 +1,5 @@
+using Forge.Workspace;
+
 namespace Forge.App.Localization;
 
 internal static partial class InspectorStrings
@@ -53,6 +55,41 @@ internal static partial class InspectorStrings
             _ => verdict,
         };
         return ReviewReply(name, text ?? string.Empty);
+    }
+
+    /// <summary>
+    /// "评审 · 阻塞 · 有争议" / "Reviewer · Blocking · Disputed": who wrote a review comment, how heavy it is and what it waits
+    /// for. The author is always named (a reviewer's findings and the user's own comments sit in one list); a plain note has
+    /// nothing to add about its weight, and a comment waiting for nothing has nothing to add about its state.
+    /// </summary>
+    public static string ReviewPanelMetaLine(ReviewAuthor author, ReviewSeverity severity, ReviewCommentState state)
+    {
+        var text = author == ReviewAuthor.Reviewer ? ReviewPanelAuthorReviewer : ReviewPanelAuthorUser;
+        var weight = severity switch
+        {
+            ReviewSeverity.Minor => ReviewPanelSeverityMinor,
+            ReviewSeverity.Major => ReviewPanelSeverityMajor,
+            ReviewSeverity.Blocking => ReviewPanelSeverityBlocking,
+            _ => string.Empty,
+        };
+        var waiting = state switch
+        {
+            ReviewCommentState.Disputed => ReviewPanelStateDisputed,
+            ReviewCommentState.Awaiting => ReviewPanelStateAwaiting,
+            ReviewCommentState.Dismissed => ReviewPanelStateDismissed,
+            _ => string.Empty,
+        };
+        if (weight.Length > 0)
+        {
+            text = ReviewPanelMeta(text, weight);
+        }
+
+        if (waiting.Length > 0)
+        {
+            text = ReviewPanelMeta(text, waiting);
+        }
+
+        return text;
     }
 
     /// <summary>"3 处引用" / "3 references".</summary>

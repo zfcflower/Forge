@@ -231,7 +231,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         InitializeSessionMessages();
         layoutState = new LayoutStateLoader(composition.UiState);
         composerSelections = new SessionComposerStore(composition.UiState);
-        reviews = composition.Workspace?.Reviews ?? new ReviewStore(composition.Paths.ReviewsDirectory);
+        reviews = composition.ReviewComments ?? composition.Workspace?.Reviews ?? new ReviewStore(composition.Paths.ReviewsDirectory);
 
         Status = new StatusBarViewModel(composition);
         Settings = new SettingsViewModel(composition);
@@ -3394,7 +3394,35 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         reviewServices ??= new(
             reviews,
             (sessionId, text, withdrawn) => sessions.TryGetValue(sessionId, out var target) && target.TryQueueMessage(text, withdrawn),
-            () => _ = RefreshReviewsAsync());
+            () => _ = RefreshReviewsAsync(),
+            // The step a comment written over a file belongs to: the in-progress row of the session that owns the comment,
+            // read from the plan store when the draft is created (null when nothing is in progress). It is the owner's plan,
+            // not the active tab's, because the problem list opens files from other sessions.
+            CurrentStepAsync);
+
+    /// <summary>
+    /// The step a review comment belongs to: the session's own in-progress checklist row, read from the plan store rather than
+    /// from a panel that may never have been attached. Null when that session has nothing in progress, which is the honest
+    /// answer - a comment written after the step finished belongs to no step and cannot hold one back.
+    /// </summary>
+    private async Task<string?> CurrentStepAsync(string sessionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        var items = await composition.Todos.ListAsync(sessionId, ct).ConfigureAwait(true);
+        foreach (var item in items)
+        {
+            if (item.Status == TodoStatus.InProgress)
+            {
+                return item.Id;
+            }
+        }
+
+        return null;
+    }
 
     private async Task RefreshReviewsAsync()
     {

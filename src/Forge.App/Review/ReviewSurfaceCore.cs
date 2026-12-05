@@ -179,6 +179,72 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     /// <summary>Reads the stored drafts into <see cref="drafts"/>; <paramref name="doc"/> is the document the reload started with.</summary>
     protected abstract Task LoadAsync(int current, TextDocument? doc);
 
+    /// <summary>
+    /// Reloads the drafts only when the stored ones are not the ones on screen. <see cref="ReviewStore.Changed"/> also
+    /// announces writes that leave this surface's drafts exactly as they were - a review mark toggled in the diff, a comment of
+    /// another file, the agent answering a comment of another one - and a reload releases every draft and raises
+    /// <see cref="DocumentReset"/>, which closes the composer the user is typing in. A change that changes nothing here is
+    /// therefore ignored; the read it costs is the read the reload would have done anyway.
+    /// </summary>
+    /// <param name="read">Reads the drafts of this surface's own scope, in the store's order.</param>
+    /// <param name="ct">Cancels the read.</param>
+    protected async Task ReloadIfDraftsChangedAsync(Func<CancellationToken, Task<IReadOnlyList<ReviewComment>>> read, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        if (disposed)
+        {
+            return;
+        }
+
+        IReadOnlyList<ReviewComment> stored;
+        try
+        {
+            stored = await Task.Run(() => read(ct), ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (IsStoreFailure(exception))
+        {
+            AppLogs.Review.ZLogWarning($"reading the drafts of a changed scope failed: {exception.Message}");
+            return;
+        }
+
+        if (disposed || DraftsMatch(stored))
+        {
+            return;
+        }
+
+        _ = Fire(ReloadAsync);
+    }
+
+    /// <summary>
+    /// True when <paramref name="stored"/> holds exactly the drafts on screen: the same ids, each with the same body, nothing
+    /// more and nothing less. Line numbers are left out on purpose - a draft's displayed lines are resolved from its stored
+    /// anchor (the diff's are new-file lines, the editor's are document lines), so comparing them would count a moved draft as a
+    /// change on every call; a change that only moved a draft therefore waits for the next reload.
+    /// </summary>
+    private bool DraftsMatch(IReadOnlyList<ReviewComment> stored)
+    {
+        if (stored.Count != drafts.Count)
+        {
+            return false;
+        }
+
+        var known = new Dictionary<long, string>(drafts.Count);
+        foreach (var draft in drafts)
+        {
+            known[draft.Id] = draft.Body;
+        }
+
+        foreach (var comment in stored)
+        {
+            if (!known.TryGetValue(comment.Id, out var body) || !string.Equals(body, comment.Body, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Marks this surface's ids sent through <see cref="ReviewMarking" /> and shows what it reported.</summary>
     protected async Task MarkAsync(ReviewServices svc, long[] ids, bool retry = false)
     {

@@ -86,6 +86,7 @@ public sealed partial class ReviewStore
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        RaiseChanged(workspacePath, sessionId);
     }
 
     /// <summary>Removes one mark; returns false when it did not exist.</summary>
@@ -106,7 +107,13 @@ public sealed partial class ReviewStore
         command.Parameters.AddWithValue("$kind", (int)kind);
         command.Parameters.AddWithValue("$file", NormalizeMarkPath(filePath));
         command.Parameters.AddWithValue("$hash", itemHash);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        RaiseChanged(workspacePath, sessionId);
+        return true;
     }
 
     private static string NormalizeMarkPath(string path) => path.Replace('\\', '/');
