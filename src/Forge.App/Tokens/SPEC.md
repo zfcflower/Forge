@@ -65,7 +65,7 @@ parent: forge-app
 | `CardBackgroundBrush` | `#FFFFFF` | `#121314` | **带页签条的 panel 正文**(主区、预览与检视区的页签组同一色;边栏里的普通 panel 用 `SidebarBackgroundBrush`)、浮层卡片、编辑区底色(**暗色比窗口深**);激活标签取它作填色,所以它必须与 chrome 差一档 |
 | `AssistantCardBrush` | `#FAFAFD` | `#1B1C1E` | 转录区回复卡(`Border.assistant-card`):与 `SidebarBackgroundBrush` 同值,回复卡与分组卡片读作同一种表面 |
 | `CardMutedBrush` | `#F0F0F3` | `#202122` | panel 正文上可按的中性卡片(首页灰卡):与 `SurfaceSubtleBrush` 同值 |
-| `SurfaceSubtleBrush` | `#F0F0F3` | `#202122` | 静态内嵌:行内代码、代码块、表格头、分段控件外壳、徽标底 |
+| `SurfaceSubtleBrush` | `#F0F0F3` | `#202122` | 静态内嵌:代码块、表格头、分段控件外壳、徽标底(**行内代码不用它**,见 `forge-app-sessions`「行内代码只靠字体与字色」) |
 | `PanelBandBrush` | `#ECECEC` | `#242526` | panel 内的横向带(文件面板的 git 区与范围分段行):亮色比 chrome 深、比 panel 正文深;暗色比 chrome 浅(1.04)、比 panel 正文浅(1.21) |
 | `SurfaceHoverBrush` | `#EBEBEB` | `#323233` | 行/按钮悬停底 |
 | `SurfaceSelectedBrush` | `#E5F0FA` | `#1E2C33` | 选中行、激活标签、开关打开态 |

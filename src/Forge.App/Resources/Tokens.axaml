@@ -232,7 +232,8 @@
 
       <!-- Surfaces. Window is the canvas behind everything, Card is a panel body, Sidebar is the softer surface beside a
            card (a dialog's navigation column, the composer's header band, a grouped card), Subtle is a static inset
-           (gutter, inline code, code block), Hover and Selected are the two row states, Input is the composer's input band.
+           (gutter, code block), Hover and Selected are the two row states, Input is the composer's input band. Inline
+           code deliberately has no inset fill: a run background is painted above the selection highlight.
            Light and dark run in opposite directions here on purpose: light puts the card above the window, dark sinks the
            card below it (see the same comment in the dark dictionary). -->
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FAFAFD" />

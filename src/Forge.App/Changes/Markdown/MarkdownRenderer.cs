@@ -96,9 +96,14 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                     break;
                 case MdInlineKind.Code:
                 {
+                    // No fill. A run's Background is painted after the selection highlight
+                    // (`SelectableTextBlock.RenderTextLayout` fills the selection rectangles, then the layout draws its runs),
+                    // so a filled span punched an opaque grey hole in the band wherever it was selected. Monospace plus one
+                    // step down in ink carries "this is code" instead, and it cannot fight any selection layer
+                    // (forge-app-sessions「转录与渲染」).
                     var run = new Run(inline.Text);
                     run.Bind(TextElement.FontFamilyProperty, this.GetResourceObservable("FontMono"));
-                    run.Bind(TextElement.BackgroundProperty, this.GetResourceObservable("SurfaceSubtleBrush"));
+                    run.Bind(TextElement.ForegroundProperty, this.GetResourceObservable("TextSecondaryBrush"));
                     target.Add(run);
                     if (LinkTarget.LooksLikeFilePath(inline.Text))
                     {
