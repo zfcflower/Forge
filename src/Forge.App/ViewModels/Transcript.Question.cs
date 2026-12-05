@@ -3,15 +3,19 @@ using Forge.App.Localization;
 
 namespace Forge.App.ViewModels;
 
-/// <summary>One option of an <c>ask_user</c> question: what it says and whether the user picked it.</summary>
-internal sealed record QuestionOptionItem(string Label, string Description, bool IsChosen)
+/// <summary>One option of an <c>ask_user</c> question: what it says, whether the user picked it, and the note they added to it.</summary>
+internal sealed record QuestionOptionItem(string Label, string Description, bool IsChosen, string Note = "")
 {
     public bool HasDescription => Description.Length > 0;
+
+    public bool HasNote => Note.Length > 0;
 }
 
-/// <summary>One question of an <c>ask_user</c> call as the transcript shows it: header, prompt, the options and the answer.</summary>
-internal sealed record QuestionCardItem(string Header, string Prompt, string Answer, IReadOnlyList<QuestionOptionItem> Options)
+/// <summary>One question of an <c>ask_user</c> call as the transcript shows it: header, prompt, what it is about, the options and the answer.</summary>
+internal sealed record QuestionCardItem(string Header, string Prompt, string About, string Answer, IReadOnlyList<QuestionOptionItem> Options)
 {
+    public bool HasAbout => About.Length > 0;
+
     public bool HasAnswer => Answer.Length > 0;
 
     public bool HasOptions => Options.Count > 0;
@@ -25,6 +29,7 @@ internal sealed partial class ToolRowViewModel
     private const string NoAnswerMarker = "(no answer)";
     private const string DiscussionMarker = "(discussion requested";
     private const string DismissedPrefix = "The user dismissed";
+    private const string NotePrefix = "  note ";
 
     private IReadOnlyList<QuestionCardItem>? questionItems;
 
@@ -131,6 +136,7 @@ internal sealed partial class ToolRowViewModel
             {
                 var header = element.TryGetProperty("header", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() ?? string.Empty : string.Empty;
                 var prompt = element.TryGetProperty("question", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() ?? string.Empty : string.Empty;
+                var about = element.TryGetProperty("about", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() ?? string.Empty : string.Empty;
                 var answer = string.Empty;
                 if (answered)
                 {
@@ -154,6 +160,24 @@ internal sealed partial class ToolRowViewModel
                     }
                 }
 
+                // The answer lists the picked labels separated by ", " (free text rides along as "; other: …"); every reader
+                // below - which options are picked, and which labels a note may name - reads that one split.
+                var chosen = answer.Split([", ", "; "], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+                // Each note the user added to a pick is its own "  note <label>: text" line right after the answer, so it
+                // can be handed back to the option it belongs to instead of becoming part of the answer text. Only a picked
+                // label may own one, which is also what keeps a note on "A" from landing on an offered "A: B".
+                var notes = new List<(string Label, string Text)>();
+                while (answered && cursor < lines.Length && lines[cursor].StartsWith(NotePrefix, StringComparison.Ordinal))
+                {
+                    if (NoteOf(element, lines[cursor][NotePrefix.Length..].TrimEnd('\r'), chosen) is { } note)
+                    {
+                        notes.Add(note);
+                    }
+
+                    cursor++;
+                }
+
                 // A settled card keeps only what the user decided: a question nobody answered is not part of the record,
                 // while a pending card still lists every question it is asking.
                 if (HasResult && answer.Length == 0)
@@ -161,7 +185,7 @@ internal sealed partial class ToolRowViewModel
                     continue;
                 }
 
-                items.Add(new QuestionCardItem(header, prompt, answer, OptionsOf(element, answer)));
+                items.Add(new QuestionCardItem(header, prompt, about, answer, OptionsOf(element, chosen, notes)));
             }
         }
         catch (JsonException)
@@ -173,18 +197,50 @@ internal sealed partial class ToolRowViewModel
     }
 
     /// <summary>
+    /// Reads one note line (the text after "  note ") against the labels the answer picked. The label must be one of the
+    /// picks, so a longer offered label the line also starts with can never capture the note; among the picks the longest
+    /// match wins.
+    /// </summary>
+    private static (string Label, string Text)? NoteOf(JsonElement question, string rest, IReadOnlyList<string> chosen)
+    {
+        if (!question.TryGetProperty("options", out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        string? bestLabel = null;
+        string? bestText = null;
+        foreach (var element in array.EnumerateArray())
+        {
+            var label = element.TryGetProperty("label", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() ?? string.Empty : string.Empty;
+            if (label.Length == 0
+                || (bestLabel is not null && label.Length <= bestLabel.Length)
+                || !chosen.Contains(label, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            if (rest.StartsWith(label + ": ", StringComparison.Ordinal))
+            {
+                bestLabel = label;
+                bestText = rest[(label.Length + 2)..].Trim();
+            }
+        }
+
+        return bestLabel is null || string.IsNullOrEmpty(bestText) ? null : (bestLabel, bestText);
+    }
+
+    /// <summary>
     /// The options the call offered, each marked with whether the answer picked it. The model-facing answer lists the chosen
     /// labels separated by "; " (free text rides along as "other: …"), so a segment that equals a label is a pick.
     /// </summary>
-    private static IReadOnlyList<QuestionOptionItem> OptionsOf(JsonElement question, string answer)
+    private static IReadOnlyList<QuestionOptionItem> OptionsOf(JsonElement question, IReadOnlyList<string> chosen, IReadOnlyList<(string Label, string Text)> notes)
     {
         if (!question.TryGetProperty("options", out var array) || array.ValueKind != JsonValueKind.Array)
         {
             return [];
         }
 
-        // The result joins the picked labels with ", " and rides free text along as "; other: …", so both separators split.
-        var chosen = answer.Split([", ", "; "], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var options = new List<QuestionOptionItem>(array.GetArrayLength() + 1);
         foreach (var element in array.EnumerateArray())
         {
@@ -195,7 +251,7 @@ internal sealed partial class ToolRowViewModel
             }
 
             var description = element.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() ?? string.Empty : string.Empty;
-            options.Add(new QuestionOptionItem(label, description, Array.IndexOf(chosen, label) >= 0));
+            options.Add(new QuestionOptionItem(label, description, chosen.Contains(label, StringComparer.Ordinal), NoteFor(notes, label)));
         }
 
         // A typed answer is a pick too, and it gets a card of its own: the answer text has already been stripped of its
@@ -219,5 +275,18 @@ internal sealed partial class ToolRowViewModel
         }
 
         return options;
+    }
+
+    private static string NoteFor(IReadOnlyList<(string Label, string Text)> notes, string label)
+    {
+        for (var i = 0; i < notes.Count; i++)
+        {
+            if (string.Equals(notes[i].Label, label, StringComparison.Ordinal))
+            {
+                return notes[i].Text;
+            }
+        }
+
+        return string.Empty;
     }
 }

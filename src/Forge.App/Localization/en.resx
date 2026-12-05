@@ -6234,6 +6234,12 @@ Try again once it is idle.</value>
   <data name="questions.card.freeText" feature="questions" xml:space="preserve">
     <value>Type your own answer…</value>
   </data>
+  <data name="questions.card.about" feature="questions" xml:space="preserve">
+    <value>About: {0}</value>
+  </data>
+  <data name="questions.card.note" feature="questions" xml:space="preserve">
+    <value>Add a note (optional)…</value>
+  </data>
   <data name="questions.tab.title" feature="questions" xml:space="preserve">
     <value>Question · {0}</value>
   </data>

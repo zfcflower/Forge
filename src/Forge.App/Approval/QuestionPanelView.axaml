@@ -25,6 +25,14 @@
     <Style Selector="Border.chip.current Button">
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
+    <!-- The question's own title above its text: the same quiet chip look as the strip, sitting still in the body. -->
+    <Style Selector="Border.qtitle">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="6,1" />
+    </Style>
     <!-- An option is one click target: the bullet and the two text lines sit in one toggle card, so the row is picked by
          clicking anywhere on it. Fluent's CheckBox/RadioButton pin the bullet to the top of a fixed 32 px box, which no
          amount of VerticalContentAlignment moves, so the bullet is drawn here: a ring for single select, a rounded square
@@ -134,14 +142,22 @@
           <DataTemplate x:DataType="ap:QuestionItemViewModel">
             <StackPanel Spacing="6" IsVisible="{Binding IsCurrent}">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0"
-                           Text="{Binding Prompt}"
-                           FontWeight="Bold"
-                           TextWrapping="Wrap"
-                           VerticalAlignment="Center" />
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <Border Classes="qtitle" HorizontalAlignment="Left">
+                    <TextBlock Classes="caption" Text="{Binding Header}" TextWrapping="Wrap" />
+                  </Border>
+                  <TextBlock Text="{Binding Prompt}"
+                             FontWeight="Bold"
+                             TextWrapping="Wrap" />
+                  <!-- What the question is about and why it is asked: one plain sentence from the agent, never cut. -->
+                  <TextBlock Classes="caption"
+                             Text="{Binding AboutText}"
+                             TextWrapping="Wrap" />
+                </StackPanel>
                 <Button Grid.Column="1"
                         Classes="tinted"
                         Margin="8,0,0,0"
+                        VerticalAlignment="Top"
                         Command="{Binding ToggleDiscussCommand}"
                         ToolTip.Tip="{Binding [questions.discuss.hint], Source={x:Static loc:Loc.Instance}}"
                         AutomationProperties.AutomationId="question-discuss">
@@ -197,9 +213,10 @@
                 <ItemsControl ItemsSource="{Binding Options}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="ap:QuestionOptionViewModel">
-                      <ToggleButton Classes="choice-card"
-                                    IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                    IsEnabled="{Binding IsEnabled}">
+                      <StackPanel>
+                        <ToggleButton Classes="choice-card"
+                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                      IsEnabled="{Binding IsEnabled}">
                         <Grid ColumnDefinitions="Auto,*">
                           <Panel Grid.Column="0" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
                             <Panel IsVisible="{Binding IsSingle}">
@@ -236,7 +253,17 @@
                                        TextWrapping="Wrap" />
                           </StackPanel>
                         </Grid>
-                      </ToggleButton>
+                        </ToggleButton>
+                        <!-- The note belongs to the pick, so it opens under a picked option and rides along with it. It sits
+                             outside the toggle card on purpose: typing into a box that the card itself would toggle on click
+                             is how a selection gets lost. -->
+                        <TextBox Margin="34,2,4,8"
+                                 IsVisible="{Binding ShowsNote}"
+                                 Text="{Binding Note, Mode=TwoWay}"
+                                 AcceptsReturn="False"
+                                 PlaceholderText="{Binding [questions.card.note], Source={x:Static loc:Loc.Instance}}"
+                                 AutomationProperties.AutomationId="question-option-note" />
+                      </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
