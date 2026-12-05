@@ -469,6 +469,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             case ReviewStartStatus.Busy:
                 SetStatus(PlanStrings.PlanStepReviewBusyText(), failure: true);
                 break;
+            case ReviewStartStatus.NothingToReview:
+                // Nothing changed since the last look: an ordinary answer, not a failure (forge-core-sessions).
+                SetStatus(PlanStrings.PlanStepReviewNothingText());
+                break;
             default:
                 SetStatus(
                     result.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : PlanStrings.PlanStepReviewRefusedText(),

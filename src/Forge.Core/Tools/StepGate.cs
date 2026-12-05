@@ -475,10 +475,9 @@ public sealed class StepGate
     /// counts as no evidence. <paramref name="workingDirectory"/> is the calling session's directory, used by the probe for
     /// the cases where the session has no worktree of its own.
     /// <para>The open-findings condition (<see cref="IReviewFindings"/>) is read last, after the verdict, its fingerprint and
-    /// the verification, and only when the step has an id. A seam that throws answers "this condition cannot be judged" and
-    /// the step is let through - the same answer as a host without the seam - because failing closed would make every step
-    /// of a host without <c>reviews.db</c> impossible to finish, and the conditions before it still hold. That answer adds
-    /// nothing to the decision, so a gate without the seam refuses and allows exactly as it did before.</para>
+    /// the verification, and only when the step has an id. A store that exists but cannot answer is a question the gate cannot
+    /// resolve, so the step is refused with what broke - failing open would quietly drop the one condition that reads what a
+    /// review found. A host without the seam has no such condition at all and refuses and allows exactly as it did before.</para>
     /// </summary>
     public async Task<StepGateDecision> CheckAsync(
         TodoItem step,
@@ -641,7 +640,7 @@ public sealed class StepGate
         return new StepGateDecision(
             false,
             reason.ToString(),
-            "Resolve or dismiss them first - review_comment_resolve with apply (or push_back with your reason) closes one, and the review panel is where a person dismisses one - then mark the step done again. An approving verdict alone does not close a finding.");
+            "Resolve them first: review_comment_resolve with apply closes one you fixed; push_back records why you disagree but leaves it open until a person decides, so the step stays blocked. A person can also dismiss one in the review panel. An approving verdict alone does not close a finding.");
     }
 
     /// <summary>One open finding as the model can act on it: its review comment id and where it points.</summary>

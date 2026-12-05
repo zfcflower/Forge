@@ -13,6 +13,9 @@ public enum ReviewStartStatus
     /// <summary>A review started from the same working directory is still running, so this one was not started.</summary>
     Busy,
 
+    /// <summary>There was nothing left to judge: the change set came back empty, so no reviewer ran and no verdict changed. Not a failure.</summary>
+    NothingToReview,
+
     /// <summary>The review could not be started at all; <see cref="ReviewStartResult.Reason"/> says why, in user-readable English.</summary>
     Refused,
 }
@@ -39,6 +42,9 @@ public sealed record ReviewStartResult(
     public static ReviewStartResult Busy { get; } = new(
         ReviewStartStatus.Busy,
         Reason: "A review in this working directory is still running: wait for its report before starting another one.");
+
+    /// <summary>Nothing was left to judge: the window says so as a plain notice, not a failure.</summary>
+    public static ReviewStartResult Empty { get; } = new(ReviewStartStatus.NothingToReview);
 
     /// <summary>The review could not be started; <paramref name="reason"/> is what the window shows.</summary>
     public static ReviewStartResult Refused(string reason)
@@ -175,7 +181,12 @@ public sealed class ReviewStarter : IReviewStarter
             return ReviewStartResult.Started(result.AgentId, result.ChildSessionId);
         }
 
-        // Nothing to review is a refusal from here on: nothing is running, so there is no agent to show and no reason to wait.
+        if (result.Status == ReviewRunStatus.NothingToReview)
+        {
+            return ReviewStartResult.Empty;
+        }
+
+        // A start that produced no agent is a refusal: nothing is running, so there is nothing to show or wait for.
         return ReviewStartResult.Refused(
             result.Text.Length > 0 ? result.Text : "The reviewer was started without an agent to name, so it cannot be shown or stopped.");
     }

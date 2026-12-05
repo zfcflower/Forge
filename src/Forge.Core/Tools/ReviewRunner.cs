@@ -157,6 +157,16 @@ public sealed class ReviewRunner
             var tree = request.BindToTree ? await TakeTreeAsync(context, ct).ConfigureAwait(false) : null;
 
             var result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
+            if (result.ChangeSet is null && deltaFrom is not null)
+            {
+                // The reviewed commit is gone (rebased away, amended, collected). Refusing here would leave the step with no way
+                // to ever earn a new verdict: every later attempt would ask for the same dead base. The full change set is the
+                // one answer that still lets this step be reviewed, and the package says the cut-off no longer applies.
+                brief = brief with { Focus = BaseLostFocus(brief.Focus, deltaFrom) };
+                wanted = request.ChangeSet;
+                result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
+            }
+
             if (result.ChangeSet is not { } changeSet)
             {
                 return new ReviewRunResult(
@@ -328,12 +338,20 @@ public sealed class ReviewRunner
             from);
     }
 
+    /// <summary>The sentence for a delta whose base no longer resolves: the review reads everything again, and says why.</summary>
+    private static string BaseLostFocus(string? focus, string commitId)
+    {
+        var line = "RE-REVIEW BASE LOST: the commit reviewed last (" + ReviewPackageText.ShortSha(commitId)
+            + ") no longer resolves, so this review covers the whole change set again.";
+        return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
+    }
+
     /// <summary>The sentence the reviewer reads at the end of its focus: which commit is the cut-off, and what an earlier round still decides.</summary>
     private static string RereviewFocus(string? focus, string commitId)
     {
         var line = "RE-REVIEW: only what changed since " + ReviewPackageText.ShortSha(commitId)
             + " is new; earlier findings that are already resolved stay closed.";
-        return string.IsNullOrWhiteSpace(focus) ? line : focus.TrimEnd() + "\n" + line;
+        return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
     }
 
     /// <summary>

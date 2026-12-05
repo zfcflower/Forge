@@ -3503,11 +3503,11 @@
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
   </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
-    <value>全部评审</value>
+    <value>评审下一步</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
   </data>
   <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
-    <value>把本会话计划里已完成和进行中的步骤逐个交给评审，不起回合</value>
+    <value>把计划里下一个已完成/进行中的步骤交给评审（一次只跑一个，评完再按）</value>
   </data>
   <data name="review.panel.reviewAll.done.other" feature="inspector" xml:space="preserve">
     <value>已开始 {0} 个步骤的评审</value>
@@ -3538,7 +3538,7 @@
     <comment>A draft row's own action: it sends the message of the draft's file.</comment>
   </data>
   <data name="review.panel.send.tip" feature="inspector" xml:space="preserve">
-    <value>发送这条草稿所在文件的消息（同一文件的草稿合成一条）</value>
+    <value>发送这条草稿（同一文件里被勾选的一起发，不勾选的不发）</value>
   </data>
   <data name="review.panel.edit" feature="inspector" xml:space="preserve">
     <value>编辑</value>
@@ -5218,6 +5218,10 @@
   </data>
   <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
     <value>这个工作目录已有一个评审在跑，等它回来。</value>
+  </data>
+  <data name="plan.stepReview.nothing" feature="plan" xml:space="preserve">
+    <value>没有可评审的改动：自上次评审以来什么都没变。</value>
+    <comment>An ordinary answer, not a failure: the change set came back empty.</comment>
   </data>
   <data name="plan.stepReview.readOnly" feature="plan" xml:space="preserve">
     <value>这是只读会话，不能评审它的步骤。</value>

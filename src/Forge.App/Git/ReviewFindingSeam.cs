@@ -65,7 +65,10 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
 
             stored.Add(new StoredFinding
             {
-                FilePath = finding.Path.Trim(),
+                // Normalized the way every other path in the review store is: a model that writes `src\A.cs` or `./src/a.cs`
+                // would otherwise file a finding the panel groups under one spelling and the diff's file under another, and the
+                // file-level "done" check (an Ordinal match) would miss it.
+                FilePath = NormalizePath(finding.Path),
 
                 // A finding that names a file but no line is filed on its first line: the row needs a positive line, and
                 // dropping it would silently unblock a step over a defect the reviewer did report.
@@ -102,6 +105,18 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
         }
 
         return session.WorkspacePath;
+    }
+
+    /// <summary>Repo-relative, forward slashes, no leading <c>./</c>: the spelling the diff and the review marks use.</summary>
+    private static string NormalizePath(string path)
+    {
+        var normalized = path.Trim().Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+        {
+            normalized = normalized[2..];
+        }
+
+        return normalized;
     }
 
     /// <summary>

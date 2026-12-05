@@ -329,9 +329,10 @@ public sealed record BlockingReviewFinding(long Id, string? Path, int? StartLine
 /// The step gate's only database capability: the blocking findings a step still has open. Core has no database, so the app
 /// answers this over <c>reviews.db</c> and hands it to <c>AgentHostOptions.ReviewFindings</c>. Null means the condition does
 /// not exist, which is what a host without the store (a script, a test) gets.
-/// <para>The implementation may throw: the gate treats a failure as "this one condition cannot be judged" and lets the step
-/// through, because failing closed would make every step of a host without the store impossible to finish. Cancellation is
-/// the one exception it passes on.</para>
+/// <para>The implementation may throw: the gate treats a failure as "this condition cannot be judged" and refuses the step,
+/// naming what broke - failing over would silently drop the only condition that reads a review's findings. Cancellation is the
+/// one exception it passes on. A host that has no store at all passes null instead, and then the condition simply does not
+/// exist.</para>
 /// </summary>
 public interface IReviewFindings
 {

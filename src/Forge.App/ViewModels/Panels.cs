@@ -3331,7 +3331,11 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                     async token =>
                     {
                         var comments = await store
-                            .QueryAsync(new ReviewQuery { WorkspacePath = workingDirectory, SessionId = sessionId }, token)
+                            // Same ceiling the gate's own reads use (the store clamps to its maximum): a panel that stopped at the
+                            // default page size would hide an old blocking row the step gate still counts.
+                            .QueryAsync(
+                                new ReviewQuery { WorkspacePath = workingDirectory, SessionId = sessionId, Limit = int.MaxValue },
+                                token)
                             .ConfigureAwait(false);
                         // The file heads of the unresolved section say how much each file still blocks; the counts are one
                         // query of their own, read with the rows so both describe the same moment.
@@ -3510,6 +3514,11 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 {
                     busy = true;
                     break;
+                }
+
+                if (result.Status == ReviewStartStatus.NothingToReview)
+                {
+                    continue;
                 }
 
                 if (refused.IsEmpty)

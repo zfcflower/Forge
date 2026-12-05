@@ -3479,7 +3479,7 @@ Try again once it is idle.</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
   </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
-    <value>Review all steps</value>
+    <value>Review next step</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
   </data>
   <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
@@ -5215,6 +5215,10 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
     <value>A review is already running in this working directory: wait for it to come back.</value>
+  </data>
+  <data name="plan.stepReview.nothing" feature="plan" xml:space="preserve">
+    <value>Nothing to review: nothing changed since the last review.</value>
+    <comment>An ordinary answer, not a failure: the change set came back empty.</comment>
   </data>
   <data name="plan.stepReview.readOnly" feature="plan" xml:space="preserve">
     <value>This session is read-only, so its steps cannot be reviewed.</value>
