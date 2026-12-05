@@ -102,9 +102,17 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// The background runs (<see cref="StartBackgroundAsync"/>) still in flight, by agent id, with the parent session each was
     /// spawned from. A background child is not linked to the turn it was spawned from, so this map - not a caller's token - is
     /// what a stop and a host shutdown walk; the session is what makes a stop scoped (one agent session's tab stops its own
-    /// children, a root's tab stops the whole tree). Guarded by <see cref="gate"/>.
+    /// children, a root's tab stops the whole tree). The sequence keeps two runs of one child apart: a child is reusable the
+    /// moment its run ends, so the second run's registration may already be here when the first one cleans up, and the first one
+    /// must not delete it. Guarded by <see cref="gate"/>.
     /// </summary>
-    private readonly Dictionary<string, string> backgroundRuns = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BackgroundRun> backgroundRuns = new(StringComparer.Ordinal);
+
+    /// <summary>One run's registration in <see cref="backgroundRuns"/>: whose stop reaches it, and which run it is.</summary>
+    private readonly record struct BackgroundRun(string SessionId, long Sequence);
+
+    /// <summary>Hands every background run its own number; only touched under <see cref="gate"/>.</summary>
+    private long backgroundRunSequence;
 
     /// <summary>
     /// Bumped by every stop: one number for all sessions (teardown, a root's whole-tree stop) and one per parent session (an agent
@@ -473,6 +481,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         var instance = prepared.Instance!;
         bool stale;
+        long run;
         lock (gate)
         {
             // The preparation waited on the store, so a stop - or the cancellation of the tool call that asked for this - may have
@@ -482,9 +491,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 || backgroundClosed
                 || epochAll != backgroundEpochAll
                 || epochSession != backgroundEpochs.GetValueOrDefault(context.SessionId);
+            run = ++backgroundRunSequence;
             if (!stale)
             {
-                backgroundRuns[instance.Id] = context.SessionId;
+                backgroundRuns[instance.Id] = new BackgroundRun(context.SessionId, run);
             }
         }
 
@@ -511,7 +521,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             owner.Stop(id, "the tool call that started it was cancelled");
         }, (this, instance.Id));
 
-        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, shapeReport);
+        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, shapeReport, run);
 
         if (!ct.IsCancellationRequested)
         {
@@ -520,13 +530,23 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         // The cancellation landed after the run was registered but before this call answers: the model will never learn the child's
         // id, so it must not keep running. The lease may have stopped it already (the run attaches synchronously); Stop is idempotent.
+        // The instance travels with the answer so the caller can tell this from a spawn that never started: the run is live, its
+        // report still arrives, and nothing else may record that child's outcome.
         Stop(instance.Id, "the tool call that started it was cancelled");
-        return new BackgroundSpawn(null, StoppedStarting(resumeId));
+        return new BackgroundSpawn(
+            instance,
+            new SubAgentOutcome(instance.Id, "The call was cancelled after the sub-agent was started, so it is being stopped.", IsError: true)
+            {
+                Stopped = true,
+                Reason = "the tool call that started it was cancelled",
+            });
     }
 
     /// <summary>
     /// The child of one <see cref="StartBackgroundAsync"/>: what the spawn's tool call names (its id and session) and nothing
-    /// else - it is still running when the call returns. <see cref="Refusal"/> is set instead when the spawn never started.
+    /// else - it is still running when the call returns. <see cref="Refusal"/> is set instead when the spawn never started;
+    /// with <see cref="Instance"/> also set it did start and is being stopped (the call was cancelled after the child went live),
+    /// so its report still arrives and the caller has nothing left to record.
     /// </summary>
     public sealed record BackgroundSpawn(AgentInstance? Instance, SubAgentOutcome? Refusal)
     {
@@ -573,7 +593,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             }
 
             ids = [.. backgroundRuns
-                .Where(entry => parentSessionId is null || string.Equals(entry.Value, parentSessionId, StringComparison.Ordinal))
+                .Where(entry => parentSessionId is null || string.Equals(entry.Value.SessionId, parentSessionId, StringComparison.Ordinal))
                 .Select(static entry => entry.Key)];
             foreach (var id in ids)
             {
@@ -664,7 +684,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         Stopwatch watch,
         bool reused,
         ToolContext context,
-        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport)
+        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport,
+        long run)
     {
         try
         {
@@ -682,8 +703,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             lock (gate)
             {
-                backgroundRuns.Remove(instance.Id);
-                backgroundStopPending.Remove(instance.Id);
+                // Only this run's own registration goes: the instance is reusable as soon as its run ended (the shaping and delivery
+                // of the report happen after that), so a second run of the same child may already own the slot - deleting it here
+                // would take that run out of every stop's reach.
+                if (backgroundRuns.TryGetValue(instance.Id, out var current) && current.Sequence == run)
+                {
+                    backgroundRuns.Remove(instance.Id);
+                    backgroundStopPending.Remove(instance.Id);
+                }
             }
         }
     }
