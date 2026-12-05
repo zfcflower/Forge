@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>Questions</value>
@@ -4914,7 +4914,7 @@ Try again once it is idle.</value>
     <value>Plan summary</value>
   </data>
   <data name="plan.summary.empty" feature="plan" xml:space="preserve">
-    <value>This session has no plan summary yet. The agent writes it with todo plan_summary_set, and it becomes the start of the pull request body.</value>
+    <value>This session has no plan summary yet. The agent writes it with the text of a todo add or update, and it becomes the start of the pull request body.</value>
   </data>
   <data name="plan.summary.updated" feature="plan" xml:space="preserve">
     <value>Updated {0}</value>

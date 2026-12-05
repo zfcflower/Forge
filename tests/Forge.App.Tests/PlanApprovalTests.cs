@@ -10,9 +10,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The plan approval gate seen through the <c>todo</c> tool over a real <c>forge.db</c>: with approval required, a step starts
-/// or finishes only while the user's approval matches the plan summary and the step set; everything else about the checklist
-/// behaves as before.
+/// The plan approval gate seen through the <c>todo</c> tool over a real <c>forge.db</c>: with approval required, a step of the
+/// plan is reminded once and then goes through, loose items are never judged, and a session's first step and its plan summary
+/// are written by one call.
 /// </summary>
 public sealed class PlanApprovalGateTests : IDisposable
 {
@@ -43,16 +43,30 @@ public sealed class PlanApprovalGateTests : IDisposable
     }
 
     /// <summary>Adds a step to the "Plan" group through the tool and returns its id ("Added #id to group ...").</summary>
-    private async Task<string> AddStepAsync(TodoTool tool, string title)
+    private async Task<string> AddStepAsync(TodoTool tool, string title, string? text = null)
     {
-        var added = await CallAsync(tool, $$"""{"operation":"add","title":"{{title}}","group":"Plan"}""");
+        var added = await CallAsync(
+            tool,
+            text is null
+                ? $$"""{"operation":"add","title":{{Json(title)}},"group":"Plan"}"""
+                : $$"""{"operation":"add","title":{{Json(title)}},"group":"Plan","text":{{Json(text)}}}""");
         Assert.False(added.IsError, added.Content);
         return added.Content.Split('#')[1].Split(' ')[0];
     }
 
+    /// <summary>A JSON string literal for <paramref name="value"/>, so a multi-line summary can be passed through the tool.</summary>
+    private static string Json(string value) =>
+        System.Text.Json.JsonSerializer.Serialize(value);
+    /// <summary>Puts a step into the "Plan" group straight into the store, for the states the tool does not write.</summary>
+    private static async Task<TodoItem> SeedStepAsync(SqliteTodoStore store, string title)
+    {
+        var group = await store.FindOrCreateGroupAsync(Session, "Plan", CancellationToken.None);
+        return await store.AddAsync(new TodoAddRequest(Session, title, GroupId: group.Id), CancellationToken.None);
+    }
+
     private const string NoSummaryLine =
-        "plan approval is required and there is no summary yet: no step can start - write the summary with plan_summary_set, "
-        + "then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).";
+        "plan approval is required and there is no summary yet: no step can start - write it with the 'text' of an add into "
+        + "a group, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).";
 
     private const string PendingLine =
         "plan approval is required and the plan is not approved: no step can start - tell the user the plan waits for "
@@ -65,25 +79,18 @@ public sealed class PlanApprovalGateTests : IDisposable
     {
         var store = TempDirectories.Todos(dir);
         var tool = new TodoTool(store, planApprovalRequired: () => true);
-        var step = await AddStepAsync(tool, "first");
+        await SeedStepAsync(store, "first");
 
         // Laid out with a group and no summary: the header answers before any step tries to start, which is the moment the
         // plan is chosen. Without it the agent learns the same fact only from a refused update.
         var listed = (await CallAsync(tool, """{"operation":"list"}""")).Content;
         Assert.StartsWith(NoSummaryLine + "\n1 group, 1 item:\nGroup ", listed, StringComparison.Ordinal);
-        Assert.EndsWith("\"Plan\" 0/1\n  1. [pending] " + step + " first", listed, StringComparison.Ordinal);
 
-        // The refusal states the same fact about the same plan, so a header and a refusal cannot describe two plans.
-        var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
-        Assert.True(refused.IsError);
-        Assert.StartsWith("The plan has no summary yet, so there is nothing for the user to approve.", refused.Content, StringComparison.Ordinal);
-
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v1"}""");
-        Assert.StartsWith(PendingLine + "\n1 group, 1 item:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
+        await CallAsync(tool, """{"operation":"add","title":"second","group":"Plan","text":"v1"}""");
+        Assert.StartsWith(PendingLine + "\n1 group, 2 items:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
 
         await ApproveAsync(store);
-        Assert.StartsWith(ApprovedLine + "\n1 group, 1 item:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
-        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""")).IsError);
+        Assert.StartsWith(ApprovedLine + "\n1 group, 2 items:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -101,7 +108,7 @@ public sealed class PlanApprovalGateTests : IDisposable
     {
         var store = TempDirectories.Todos(dir);
         var required = new TodoTool(store, planApprovalRequired: () => true);
-        await AddStepAsync(required, "first");
+        await SeedStepAsync(store, "first");
         var off = new TodoTool(store, planApprovalRequired: () => false);
         var none = new TodoTool(store);
 
@@ -111,84 +118,146 @@ public sealed class PlanApprovalGateTests : IDisposable
     }
 
     [Fact]
-    public async Task A_plan_without_a_summary_cannot_start_a_step_and_the_refusal_says_to_write_one()
+    public async Task The_first_add_into_a_group_writes_the_summary_with_it_and_without_it_the_add_is_refused()
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        var step = await AddStepAsync(tool, "first");
 
-        var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
-
+        // Without a summary there is nothing to approve, so the first step and the summary are one call. The refusal comes
+        // before the group is created: a refused add leaves no trace.
+        var refused = await CallAsync(tool, """{"operation":"add","title":"first","group":"Plan"}""");
         Assert.True(refused.IsError);
-        Assert.Contains("no summary", refused.Content, StringComparison.Ordinal);
-        Assert.Contains("plan_summary_set", refused.Content, StringComparison.Ordinal);
+        Assert.Equal(
+            "todo add into a group requires 'text' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
+            refused.Content);
+        Assert.Null(await store.GetPlanSummaryAsync(Session, CancellationToken.None));
+        Assert.Empty(await store.ListAsync(Session, CancellationToken.None));
+        Assert.Empty(await store.ListGroupsAsync(Session, CancellationToken.None));
+
+        var added = await CallAsync(tool, """{"operation":"add","title":"first","group":"Plan","text":"## Summary\nDo it"}""");
+        Assert.False(added.IsError, added.Content);
+        Assert.EndsWith("\nPlan summary saved (16 characters).", added.Content, StringComparison.Ordinal);
+        Assert.Equal("## Summary\nDo it", (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.Text);
+
+        // The summary exists now, so the next step of the same plan needs no text.
+        Assert.False((await CallAsync(tool, """{"operation":"add","title":"second","group":"Plan"}""")).IsError);
     }
 
     [Fact]
-    public async Task A_summary_without_approval_refuses_and_says_to_wait_without_ask_user_then_the_approval_lets_it_start()
+    public async Task A_loose_add_never_needs_a_summary()
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        var step = await AddStepAsync(tool, "first");
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"## Summary\nDo it"}""");
 
-        var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
-        Assert.True(refused.IsError);
-        Assert.Contains("waiting for the user's approval", refused.Content, StringComparison.Ordinal);
-        Assert.Contains("Do not use ask_user", refused.Content, StringComparison.Ordinal);
+        var added = await CallAsync(tool, """{"operation":"add","title":"queued thing"}""");
 
-        await ApproveAsync(store);
+        Assert.False(added.IsError, added.Content);
+        Assert.Null(await store.GetPlanSummaryAsync(Session, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task An_unapproved_plan_reminds_a_step_once_and_lets_the_next_attempt_through()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = ToolFor(store, required: true);
+        var step = await AddStepAsync(tool, "first", text: "## Summary\nDo it");
+
+        var reminded = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
+        Assert.True(reminded.IsError);
+        Assert.Equal(PlanApproval.Refusal(PlanApprovalState.Pending), reminded.Content);
+        Assert.Equal(TodoStatus.Pending, (await store.ListAsync(Session, CancellationToken.None)).Single().Status);
+
+        // The gate is a reminder, not a wall: the same step attempted again goes through, unapproved plan and all.
         var started = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
         Assert.False(started.IsError, started.Content);
+        Assert.Equal(TodoStatus.InProgress, (await store.ListAsync(Session, CancellationToken.None)).Single().Status);
     }
 
     [Fact]
-    public async Task Progress_updates_keep_the_approval_but_a_new_step_or_a_new_summary_withdraws_it()
+    public async Task A_plan_without_a_summary_reminds_once_too_and_the_reminder_names_the_way_to_write_one()
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        var first = await AddStepAsync(tool, "first");
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v1"}""");
-        await ApproveAsync(store);
+        var step = await SeedStepAsync(store, "first");
 
-        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{first}}","status":"in_progress","note":"working"}""")).IsError);
+        var reminded = await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""");
+        Assert.True(reminded.IsError);
+        Assert.Equal(PlanApproval.Refusal(PlanApprovalState.NoSummary), reminded.Content);
+        Assert.Contains("the 'text' of the first todo add into a group", reminded.Content, StringComparison.Ordinal);
 
-        // The agent adds a step: the step set is no longer the approved one, so the next step cannot start.
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""")).IsError);
+    }
+
+    [Fact]
+    public async Task Each_step_gets_its_own_reminder_and_revising_the_plan_does_not_repeat_one_already_given()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = ToolFor(store, required: true);
+        var first = await AddStepAsync(tool, "first", text: "v1");
         var second = await AddStepAsync(tool, "second");
-        var refusedAfterAdd = await CallAsync(tool, $$"""{"operation":"update","id":"{{second}}","status":"in_progress"}""");
-        Assert.True(refusedAfterAdd.IsError);
-        Assert.Equal(PlanApproval.Refusal(PlanApprovalState.Pending), refusedAfterAdd.Content);
 
-        // The step already in progress may still be finished: it started under an approval.
-        var finished = await CallAsync(tool, $$"""{"operation":"update","id":"{{first}}","status":"done","summary":"s","verification":"v"}""");
-        Assert.False(finished.IsError, finished.Content);
+        Assert.True((await CallAsync(tool, $$"""{"operation":"update","id":"{{first}}","status":"in_progress"}""")).IsError);
 
-        await ApproveAsync(store);
-        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{second}}","status":"in_progress"}""")).IsError);
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v2"}""");
-        var third = await AddStepAsync(tool, "third");
-        await ApproveAsync(store);
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v3"}""");
-        var refusedAfterRewrite = await CallAsync(tool, $$"""{"operation":"update","id":"{{third}}","status":"in_progress"}""");
-        Assert.Equal(PlanApproval.Refusal(PlanApprovalState.Pending), refusedAfterRewrite.Content);
+        // Revising the plan withdraws the approval again, but a step already told once is not interrupted a second time.
+        Assert.False((await CallAsync(tool, """{"operation":"update","text":"v2"}""")).IsError);
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{first}}","status":"in_progress"}""")).IsError);
+
+        // The step that was never reminded still gets exactly one.
+        var reminded = await CallAsync(tool, $$"""{"operation":"update","id":"{{second}}","status":"in_progress"}""");
+        Assert.Equal(PlanApproval.Refusal(PlanApprovalState.Pending), reminded.Content);
     }
 
     [Fact]
-    public async Task Reopening_a_done_step_needs_the_approval_too()
+    public async Task An_update_without_an_id_only_rewrites_the_plan_summary()
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        var step = await AddStepAsync(tool, "first");
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v1"}""");
+        var step = await AddStepAsync(tool, "first", text: "v1");
+
+        var rewritten = await CallAsync(tool, """{"operation":"update","text":"## Summary\nDone\n\n## Changes\nx\n\n## Testing\ny"}""");
+
+        Assert.False(rewritten.IsError, rewritten.Content);
+        Assert.Equal("## Summary\nDone\n\n## Changes\nx\n\n## Testing\ny", (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.Text);
+        Assert.Equal(TodoStatus.Pending, (await store.ListAsync(Session, CancellationToken.None)).Single(item => item.Id == step).Status);
+
+        // Without an id the other fields have no target, and without either there is nothing to do.
+        Assert.Equal(
+            "todo update without 'id' only rewrites the plan summary; give the 'id' of an item to change it.",
+            (await CallAsync(tool, """{"operation":"update","status":"done"}""")).Content);
+        Assert.Equal(
+            "todo update requires the 'id' of an item, or a non-empty 'text' for the plan summary.",
+            (await CallAsync(tool, """{"operation":"update"}""")).Content);
+    }
+
+    [Fact]
+    public async Task Loose_items_are_never_judged_by_the_plan_approval_gate()
+    {
+        var store = TempDirectories.Todos(dir);
+        var queued = await store.AddAsync(new TodoAddRequest(Session, "user queued", Origin: TodoOrigin.User), CancellationToken.None);
+        var tool = ToolFor(store, required: true);
+
+        // Not part of the plan, so neither starting nor finishing one is refused - not even once.
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{queued.Id}}","status":"in_progress"}""")).IsError);
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{queued.Id}}","status":"done","summary":"s","verification":"v"}""")).IsError);
+        Assert.Equal(TodoStatus.Done, (await store.ListAsync(Session, CancellationToken.None)).Single().Status);
+    }
+
+    [Fact]
+    public async Task Reopening_a_done_step_gets_the_reminder_too()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = ToolFor(store, required: true);
+        var step = await AddStepAsync(tool, "first", text: "v1");
         await ApproveAsync(store);
         await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
         await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"done","summary":"s","verification":"v"}""");
 
         await store.ClearPlanApprovalAsync(Session, CancellationToken.None);
 
-        var reopened = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
-        Assert.True(reopened.IsError);
-        Assert.Equal(PlanApproval.Refusal(PlanApprovalState.Pending), reopened.Content);
+        Assert.Equal(
+            PlanApproval.Refusal(PlanApprovalState.Pending),
+            (await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""")).Content);
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""")).IsError);
     }
 
     [Fact]
@@ -196,8 +265,7 @@ public sealed class PlanApprovalGateTests : IDisposable
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        var step = await AddStepAsync(tool, "first");
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v1"}""");
+        var step = await AddStepAsync(tool, "first", text: "v1");
         await ApproveAsync(store);
 
         var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress","title":"something else entirely"}""");
@@ -207,42 +275,13 @@ public sealed class PlanApprovalGateTests : IDisposable
     }
 
     [Fact]
-    public async Task A_loose_item_already_in_progress_cannot_be_finished_by_the_agent_while_approval_is_required()
-    {
-        var store = TempDirectories.Todos(dir);
-        var queued = await store.AddAsync(Session, "queued before the requirement", null, null, CancellationToken.None);
-        await store.UpdateAsync(queued.Id, null, TodoStatus.InProgress, null, CancellationToken.None);
-        var tool = ToolFor(store, required: true);
-
-        var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{queued.Id}}","status":"done"}""");
-
-        Assert.True(refused.IsError);
-        Assert.Contains("Promote it", refused.Content, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_loose_item_cannot_be_started_until_it_is_promoted_into_the_plan()
-    {
-        var store = TempDirectories.Todos(dir);
-        var tool = ToolFor(store, required: true);
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v1"}""");
-        await ApproveAsync(store);
-        var queued = await store.AddAsync(new TodoAddRequest(Session, "user queued", Origin: TodoOrigin.User), CancellationToken.None);
-
-        var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{queued.Id}}","status":"in_progress"}""");
-
-        Assert.True(refused.IsError);
-        Assert.Contains("Promote it", refused.Content, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task A_user_driven_child_session_is_not_gated()
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        var step = await AddStepAsync(tool, "first");
+        var step = await SeedStepAsync(store, "first");
 
-        var started = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""", depth: 1);
+        var started = await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""", depth: 1);
 
         Assert.False(started.IsError, started.Content);
     }
@@ -254,10 +293,10 @@ public sealed class PlanApprovalGateTests : IDisposable
     {
         var store = TempDirectories.Todos(dir);
         var tool = nullSwitch ? new TodoTool(store) : ToolFor(store, required: false);
-        var step = await AddStepAsync(tool, "first");
+        var step = await SeedStepAsync(store, "first");
         var loose = await store.AddAsync(Session, "queued", null, null, CancellationToken.None);
 
-        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""")).IsError);
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""")).IsError);
         Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{loose.Id}}","status":"in_progress"}""")).IsError);
     }
 
@@ -266,15 +305,14 @@ public sealed class PlanApprovalGateTests : IDisposable
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
-        await AddStepAsync(tool, "first");
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"what the user read"}""");
+        await AddStepAsync(tool, "first", text: "what the user read");
         var written = (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!;
         var items = await store.ListAsync(Session, CancellationToken.None);
         var seenText = PlanApproval.TextHash(written.Text);
         var seenSteps = PlanApproval.StepsFingerprint(items);
 
         // The agent rewrites the summary after the user read it and before the click lands.
-        await CallAsync(tool, """{"operation":"plan_summary_set","text":"what the agent wrote since"}""");
+        await CallAsync(tool, """{"operation":"update","text":"what the agent wrote since"}""");
         Assert.False(await store.SetPlanApprovalAsync(Session, seenText, seenSteps, CancellationToken.None));
         Assert.Null((await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.ApprovedAt);
 
@@ -289,6 +327,31 @@ public sealed class PlanApprovalGateTests : IDisposable
         var cleared = (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!;
         Assert.Null(cleared.ApprovedTextHash);
         Assert.Equal(PlanApprovalState.Pending, PlanApproval.Evaluate(cleared, items));
+    }
+
+    [Fact]
+    public async Task An_update_naming_an_item_of_another_session_writes_no_summary()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = ToolFor(store, required: true);
+        var step = await AddStepAsync(tool, "first", text: "v1");
+
+        // The item check runs before the summary write, so an id that is not this session's cannot leave a half-applied update.
+        var refused = await CallAsync(tool, """{"operation":"update","id":"not-an-item","text":"v2"}""");
+
+        Assert.Equal("No todo item 'not-an-item' in this session.", refused.Content);
+        Assert.Equal("v1", (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.Text);
+        Assert.Equal(TodoStatus.Pending, (await store.ListAsync(Session, CancellationToken.None)).Single(item => item.Id == step).Status);
+    }
+    [Fact]
+    public async Task The_standalone_summary_operation_is_gone_and_says_which_ones_exist()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = ToolFor(store, required: true);
+
+        Assert.Equal(
+            "todo operation must be one of list, add, update, remove, promote, plan_summary_get.",
+            (await CallAsync(tool, """{"operation":"plan_summary_set","text":"x"}""")).Content);
     }
 }
 

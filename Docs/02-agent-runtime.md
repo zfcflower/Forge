@@ -31,7 +31,7 @@
 | | `find` | 只读 | 遍历 + glob，最多 1000 条（上限 10000），深度上限 64，遵循完整 gitignore 语义 |
 | | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），默认 1000 条命中，单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
 | | `bash` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh pr|run|workflow|api` 对所有调用者开放，改动分别要求持有 `git_*` / `pr_*` 工具（持有任一 `pr_*` 则整个 `gh` 放行），切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时） |
-| 会话 | `todo` | 读/写按参数 | 7 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`/`plan_summary_set`；写操作先确认条目属于本会话 |
+| 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `text` 写入 |
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
 | | `skill` | 只读 | 按名返回 `SKILL.md` 全文（上限 64000 字符）；名字只在本会话发现的四个技能根里解析 |
@@ -113,7 +113,7 @@
 - 同一时刻只有一步 `in_progress`（存储层保证：写 `in_progress` 会把同会话其它 `in_progress` 退回 `pending`）；`paused` 表示等外部输入或依赖，永不触发步骤提交。
 - 序号层内致密：`(session_id, group_id)` 是一层（`group_id` 为 NULL 即待排区），插入/删除/移动只重排本层；分组顺序只增不减（没有分组删除入口）。
 - `update` 接受 `commit_subject` / `summary` / `verification`；状态变 `done` 先过**步骤完成门禁**（2.7），通过后才提交这一步，提交结果（短 sha 或失败原因）写进工具结果；提交失败不回滚 done。
-- `plan_summary_set` 写入计划摘要（**Summary / Changes / Testing** 三段），成为 PR 正文的来源。
+- 计划摘要随写入带上：会话还没有摘要时，把步骤加进组的那次 `add` 必须带 `text`；`update` 不带 `id`、只带 `text` 重写整份摘要。三段（**Summary / Changes / Testing**）成为 PR 正文的来源。
 - 面板：置顶排队输入行 → 未完成分组（组行 + 步骤，未完成组始终展开）→ 待排散项 → 完成区（已完成分组收成一行、可展开）→ 历史压底。面板**只读**：没有勾选框、不能改状态，只支持新建、删除、同层拖拽调序、失败步骤重试提交。
 
 ## 2.7 步骤完成门禁与评审
