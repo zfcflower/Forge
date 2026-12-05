@@ -13,7 +13,7 @@ namespace Forge.App.ViewModels;
 /// pull-request flow, and writes a hand-off message into that session's composer - the three things the panel needs and must
 /// not own.</para>
 /// </summary>
-internal sealed partial class MainWindowViewModel : IPlanPanelHost
+internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHost
 {
     private PlanPanelViewModel? plan;
 
@@ -39,7 +39,14 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost
     public bool PlanAwaitsApproval
     {
         get => planAwaitsApproval;
-        private set => Set(ref planAwaitsApproval, value);
+        private set
+        {
+            if (Set(ref planAwaitsApproval, value))
+            {
+                // The TODO panel carries the plan button now: its reminder dot follows the same answer.
+                Todos.RefreshPlanBadge();
+            }
+        }
     }
 
     /// <summary>Called once from the constructor, before the window binds the overlay.</summary>
@@ -155,6 +162,59 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost
 
     bool IPlanPanelHost.PlanApprovalRequired => composition.Preferences.PlanApprovalRequired;
 
+    /// <summary>
+    /// The changed-file counts the plan panel shows, cached per (worktree, commit): a plan of ten committed steps costs ten git
+    /// reads on its first open and none after that, across refreshes and re-opens. A failed read is not cached, so the next
+    /// refresh tries again instead of remembering an error as a fact.
+    /// </summary>
+    private readonly Dictionary<(string WorkDir, string Sha), int> stepFileCounts = [];
+    private readonly Lock stepFileCountLock = new();
+
+    /// <summary>How many counts are kept before the cache starts over; a session's plan is far below this.</summary>
+    private const int StepFileCountCacheLimit = 256;
+
+    async Task<int?> IPlanPanelHost.StepCommitFileCountAsync(string commitId, CancellationToken ct)
+    {
+        if (activeSession is not { WorkDir: { Length: > 0 } workDir })
+        {
+            return null;
+        }
+
+        var key = (workDir, commitId);
+        lock (stepFileCountLock)
+        {
+            if (stepFileCounts.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        int count;
+        try
+        {
+            // Called from the panel's pool read already, but the git call must not ride the UI thread if that ever changes.
+            var changes = await Task.Run(() => composition.Git.GetCommitChangesAsync(workDir, commitId, ct), ct).ConfigureAwait(false);
+            count = changes.Count;
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Session.ZLogWarning($"could not read the files of step commit '{commitId}': {exception.Message}");
+            return null;
+        }
+
+        lock (stepFileCountLock)
+        {
+            if (stepFileCounts.Count >= StepFileCountCacheLimit)
+            {
+                stepFileCounts.Clear();
+            }
+
+            stepFileCounts[key] = count;
+        }
+
+        return count;
+    }
+
     /// <summary>The same gate <see cref="IPlanPanelHost.OpenPlanPullRequest"/> runs through (it includes the row's busy state).</summary>
     bool IPlanPanelHost.CanOpenPlanPullRequest => GitSync.ComposePullRequestCommand.CanExecute(null);
 
@@ -172,22 +232,52 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost
 
     void IPlanPanelHost.ClosePlan() => ClosePlan();
 
+    // ---------------------------------------------------------------- ITodoPanelHost
+
+    void ITodoPanelHost.OpenPlan() => OpenPlanCommand.Execute(null);
+
+    bool ITodoPanelHost.PlanAwaitsApproval => PlanAwaitsApproval;
+
+    bool ITodoPanelHost.IsRunning => activeSession is { IsRunning: true };
+
+    bool ITodoPanelHost.HasQueuedWork => activeSession is { HasQueued: true };
+
+    /// <summary>
+    /// Handing an item the user just queued to the agent: the same path the plan panel's hand-off runs (a draft is never
+    /// overwritten, a read-only or handing-over session takes nothing), so a todo turns into a turn the user can see.
+    /// </summary>
+    AgentHandoff ITodoPanelHost.HandoffToAgent(string prompt) => HandoffToAgent(prompt);
+
+    /// <summary>
+    /// Stops the turn the panel started. It runs the same stop the composer's stop button runs, so the turn ends the way a stop
+    /// always ends (partial text kept, the session reported as stopped) instead of being cut off at the token.
+    /// </summary>
+    void ITodoPanelHost.StopTurn()
+    {
+        if (activeSession is { IsRunning: true } session)
+        {
+            session.Cancel();
+        }
+    }
+
     /// <summary>
     /// Writes the hand-off message into the session's composer and sends it, or queues it while a turn runs. An unsent draft
     /// the user typed (text or attachments) is never overwritten or sent along: the panel reports that instead. A read-only view, a handing-over session and a
     /// composer that cannot send (compacting, gated) all report "unavailable" and leave nothing behind.
     /// </summary>
-    PlanHandoff IPlanPanelHost.HandoffToAgent(string prompt)
+    AgentHandoff IPlanPanelHost.HandoffToAgent(string prompt) => HandoffToAgent(prompt);
+
+    private AgentHandoff HandoffToAgent(string prompt)
     {
         if (activeSession is not { } session || session.IsReadOnlyView || session.IsHandingOver)
         {
-            return PlanHandoff.Unavailable;
+            return AgentHandoff.Unavailable;
         }
 
         // Attachments count as unsent input too: the send would take them into the hand-off message.
         if (!string.IsNullOrWhiteSpace(session.Draft) || session.Composer.HasAttachments)
         {
-            return PlanHandoff.BlockedByDraft;
+            return AgentHandoff.BlockedByDraft;
         }
 
         session.Draft = prompt;
@@ -196,20 +286,20 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost
             if (!session.QueueCommand.CanExecute(null))
             {
                 session.Draft = string.Empty;
-                return PlanHandoff.Unavailable;
+                return AgentHandoff.Unavailable;
             }
 
             session.QueueCommand.Execute(null);
-            return PlanHandoff.Queued;
+            return AgentHandoff.Queued;
         }
 
         if (!session.SendCommand.CanExecute(null))
         {
             session.Draft = string.Empty;
-            return PlanHandoff.Unavailable;
+            return AgentHandoff.Unavailable;
         }
 
         session.SendCommand.Execute(null);
-        return PlanHandoff.Sent;
+        return AgentHandoff.Sent;
     }
 }

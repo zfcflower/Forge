@@ -8,22 +8,6 @@ namespace Forge.App.ViewModels;
 /// </summary>
 internal sealed record PlanPanelSession(string Id, string Title, bool IsReadOnly);
 
-/// <summary>What happened to a step the panel handed to the agent.</summary>
-internal enum PlanHandoff
-{
-    /// <summary>The message became the session's next turn.</summary>
-    Sent,
-
-    /// <summary>A turn was running, so the message waits in the session's queue.</summary>
-    Queued,
-
-    /// <summary>The composer holds unsent text the panel must not overwrite; the message was not written anywhere.</summary>
-    BlockedByDraft,
-
-    /// <summary>No session, a read-only session, or one handing over; nothing was written.</summary>
-    Unavailable,
-}
-
 /// <summary>
 /// The shell's side of the plan panel: everything that needs a window, a session or the git row lives behind this seam, so
 /// <see cref="PlanPanelViewModel"/> stays a read-only projection of the store with no shell dependency.
@@ -46,7 +30,13 @@ internal interface IPlanPanelHost
     /// Writes <paramref name="prompt"/> into the session's composer and sends it, or queues it while a turn runs. A
     /// composer holding unsent text is left alone: the panel reports that instead of overwriting the user's typing.
     /// </summary>
-    PlanHandoff HandoffToAgent(string prompt);
+    AgentHandoff HandoffToAgent(string prompt);
+
+    /// <summary>
+    /// How many files the step's commit changed, read once per commit and then cached by the shell. Null when there is
+    /// nothing to read: no worktree, a commit this repository does not hold, or git failing - the row then shows no count.
+    /// </summary>
+    Task<int?> StepCommitFileCountAsync(string commitId, CancellationToken ct);
 
     /// <summary>Closes the overlay (its close button, Escape, or a session switch).</summary>
     void ClosePlan();

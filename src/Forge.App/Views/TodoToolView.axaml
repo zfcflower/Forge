@@ -13,7 +13,6 @@
          centred in a column of the same width, runs exactly through the icon's centre. -->
     <DataTemplate x:Key="TodoRowTemplate" x:DataType="vm:TodoRowViewModel">
       <Border Classes="todo-row"
-              Classes.readonly="{Binding IsReadOnly}"
               AutomationProperties.AutomationId="todo-row"
               DragDrop.AllowDrop="True"
               DragDrop.DragOver="OnRowDragOver"
@@ -57,8 +56,10 @@
                          AutomationProperties.Name="{Binding [todo.source.user], Source={x:Static loc:Loc.Instance}}" />
 
           <!-- The delete button, hidden until the row is hovered or keyboard focused (the styles below toggle it), and
-               hidden for good in the done section, which is a record and not an editor. -->
-          <Panel Grid.Row="0" Grid.Column="3" Classes="todo-actions" Margin="0,0,6,0" VerticalAlignment="Center">
+               hidden for good in the done section, which is a record and not an editor, and on every item the agent put here:
+               a step of the plan is the agent's to finish or correct. -->
+          <Panel Grid.Row="0" Grid.Column="3" Classes="todo-actions" Margin="0,0,6,0" VerticalAlignment="Center"
+                 IsVisible="{Binding CanRemove}">
             <Button Classes="todo-x"
                     Command="{Binding RemoveCommand}"
                     ToolTip.Tip="{Binding [todo.delete], Source={x:Static loc:Loc.Instance}}"
@@ -237,8 +238,43 @@
     <Style Selector="Border.todo-row:focus-within Button.todo-x">
       <Setter Property="IsVisible" Value="True" />
     </Style>
-    <Style Selector="Border.todo-row.readonly Panel.todo-actions">
-      <Setter Property="IsVisible" Value="False" />
+    <!-- The panel's two input-row buttons: the plan overlay's entry at the head of the row and the add button at its end,
+         both the same 26/24 box so the field between them keeps the panel's 8 px rhythm. -->
+    <Style Selector="Button.todo-plan">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.todo-plan:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.todo-add">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.todo-add:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
+    </Style>
+    <Style Selector="Button.todo-add:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
     </Style>
 
     <Style Selector="Button.todo-x">
@@ -300,20 +336,45 @@
   <!-- The body's 8 px is the panel's padding (SPEC「面板内边距」): the pinned field, the divider and the list sit inside it and
        the list adds none of its own, so nothing stacks into 12 or 16. -->
   <Grid RowDefinitions="Auto,Auto,Auto,*" Background="Transparent" Margin="8">
-    <!-- The queue row is pinned: adding a task never scrolls away with the list below it. -->
-    <Grid Grid.Row="0" ColumnDefinitions="30,*" Margin="0,0,0,3">
-      <wc:FluentIcon Grid.Column="0"
-                     Data="{StaticResource IconPlus}"
-                     Width="14" Height="14"
-                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                     Foreground="{DynamicResource TextMutedBrush}" />
+    <!-- The queue row is pinned: adding a task never scrolls away with the list below it. It is the panel's one toolbar:
+         the plan overlay's entry on the left, the field, then the button that runs the same add as Enter. -->
+    <Grid Grid.Row="0" ColumnDefinitions="26,*,24" Margin="0,0,0,3">
+      <Button Grid.Column="0"
+              Classes="todo-plan"
+              Command="{Binding OpenPlanCommand}"
+              ToolTip.Tip="{Binding [plan.tooltip], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="plan-open"
+              AutomationProperties.Name="{Binding [plan.title], Source={x:Static loc:Loc.Instance}}">
+        <Panel>
+          <wc:FluentIcon Data="{StaticResource IconPlan}" Width="14" Height="14" />
+          <!-- The plan waits for the user's approval. -->
+          <Ellipse Width="7"
+                   Height="7"
+                   Margin="0,-2,-3,0"
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Top"
+                   Fill="{DynamicResource StatusWarningBrush}"
+                   IsVisible="{Binding PlanAwaitsApproval}"
+                   AutomationProperties.AutomationId="plan-awaits-approval" />
+        </Panel>
+      </Button>
       <TextBox Grid.Column="1"
+               x:Name="NewTaskBox"
                Classes="row-input"
                Text="{Binding NewTitle, Mode=TwoWay}"
                PlaceholderText="{Binding [todo.addPlaceholder], Source={x:Static loc:Loc.Instance}}"
                AutomationProperties.AutomationId="new-task"
                AutomationProperties.Name="{Binding [todo.newTask.name], Source={x:Static loc:Loc.Instance}}"
                KeyDown="OnNewTaskKeyDown" />
+      <Button Grid.Column="2"
+              Classes="todo-add"
+              Command="{Binding AddCommand}"
+              Click="OnAddClick"
+              ToolTip.Tip="{Binding [todo.add], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="todo-add"
+              AutomationProperties.Name="{Binding [todo.add], Source={x:Static loc:Loc.Instance}}">
+        <wc:FluentIcon Data="{StaticResource IconPlus}" Width="14" Height="14" />
+      </Button>
     </Grid>
     <Border Grid.Row="1" Height="1" Background="{DynamicResource SurfaceSubtleBrush}" />
 

@@ -1,3 +1,4 @@
+using System.Text;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.Core.Tools;
@@ -7,8 +8,9 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// One line of the plan panel: a group's header row or one step. Both shapes live in this one type because the list renders
 /// them with a single template - a group row carries the title, the count of its done steps and the status they add up to, a
-/// step row adds the note, the recorded change, the verification and the commit (or why that commit failed). A group row's
-/// step-only members stay at their defaults, which is what the template's visibility bindings read.
+/// step row carries its title, a one-line summary preview and, once opened, the recorded change, the verification checks, the
+/// last review verdict, the commit (or why that commit failed) and the changed-file count. A group row's step-only members
+/// stay at their defaults, which is what the template's visibility bindings read.
 /// <para>Rows are keyed and patched in place: a refresh updates the row it already holds instead of rebuilding the list, so
 /// the panel keeps its scroll position while the agent works, and a realized row is never replaced for a field it did not
 /// change.</para>
@@ -18,6 +20,9 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>Length of the commit id shown on a step row (the same seven characters the PR body and the TODO row use).</summary>
     internal const int ShortCommitLength = 7;
 
+    /// <summary>How much of a step's summary the collapsed row previews, before the rest is only in the expanded detail.</summary>
+    internal const int PreviewLength = 180;
+
     private readonly PlanPanelViewModel? owner;
     private string title;
     private TodoStatus status;
@@ -25,10 +30,16 @@ internal sealed class PlanRowViewModel : NotifyingObject
     private int total;
     private string? note;
     private string? summary;
+    private string summaryPreview = string.Empty;
     private string? verification;
+    private string[] verificationLines = [];
     private string? commitId;
+    private string? commitSubject;
     private string? commitError;
+    private int? fileCount;
     private bool isNext;
+    private bool isExpanded;
+    private bool expandedByUser;
     private StepReviewEntry? review;
 
     /// <summary>A group's header row: its title, and whether it is the heading of the steps that belong to no group.</summary>
@@ -48,13 +59,17 @@ internal sealed class PlanRowViewModel : NotifyingObject
         Id = item.Id;
         GroupTitle = groupTitle;
         HandoffCommand = new RelayCommand(() => owner.Handoff(this), () => !IsDone);
+        ToggleCommand = new RelayCommand(Toggle);
         Source = item;
         title = item.Title;
         status = item.Status;
         note = Normalize(item.Note);
         summary = Normalize(item.Summary);
+        summaryPreview = Normalize(item.Summary) is { } text ? Preview(text) : string.Empty;
         verification = Normalize(item.Verification);
+        verificationLines = SplitVerification(verification);
         commitId = Normalize(item.CommitId);
+        commitSubject = Normalize(item.CommitSubject);
         commitError = Normalize(item.CommitError);
     }
 
@@ -115,6 +130,33 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>True when the step belongs to a named group (the loose section has no title of its own to show).</summary>
     public bool HasGroupTitle => GroupTitle is { Length: > 0 };
 
+    /// <summary>
+    /// Open on the step's receipt: the collapsed row is a title and one line of summary, and the full changes, the results and
+    /// the commit sit under it. The panel opens the step it says is next and leaves every other row as the user left it: the
+    /// rows are patched in place, so a row that a refresh did not touch keeps its state.
+    /// </summary>
+    public bool IsExpanded
+    {
+        get => isExpanded;
+        private set
+        {
+            if (Set(ref isExpanded, value))
+            {
+                OnPropertyChanged(nameof(ToggleName));
+                OnPropertyChanged(nameof(ShowPreview));
+            }
+        }
+    }
+
+    /// <summary>The one-line summary preview: only while the receipt is closed, which is where it adds something.</summary>
+    public bool ShowPreview => !isExpanded && summaryPreview.Length > 0;
+
+    /// <summary>"Expand" / "Collapse": what the row's chevron does next, as its accessible name.</summary>
+    public string ToggleName => Loc.Instance[IsExpanded ? InspectorStrings.Keys.TodoCollapse : InspectorStrings.Keys.TodoExpand];
+
+    /// <summary>Opens or closes this row; a row the user opened stays open across refreshes. Null on a group row.</summary>
+    public RelayCommand? ToggleCommand { get; }
+
     /// <summary>The step to work on next: the first in-progress one, else the first pending one, in plan order.</summary>
     public bool IsNext
     {
@@ -129,7 +171,13 @@ internal sealed class PlanRowViewModel : NotifyingObject
     public string? Note
     {
         get => note;
-        private set => SetAndNotify(ref note, value, nameof(HasNote));
+        private set
+        {
+            if (SetAndNotify(ref note, value, nameof(HasNote)))
+            {
+                OnPropertyChanged(nameof(HasResults));
+            }
+        }
     }
 
     public bool HasNote => note is { Length: > 0 };
@@ -143,20 +191,21 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     public bool HasSummary => summary is { Length: > 0 };
 
-    /// <summary>"Changes: …" - the step's recorded change, with its label.</summary>
-    public string SummaryText => summary is { Length: > 0 } text ? PlanStrings.PlanStepSummaryText(text).Resolve() : string.Empty;
+    /// <summary>The one line of summary a collapsed row shows: the first line, its whitespace collapsed and cut to a preview.</summary>
+    public string SummaryPreview => summaryPreview;
 
-    /// <summary>How the step was checked, as the agent recorded it, or null.</summary>
-    public string? Verification
-    {
-        get => verification;
-        private set => SetAndNotify(ref verification, value, nameof(HasVerification));
-    }
+    /// <summary>
+    /// The verification split into its checks, one line each: the agent writes <c>check → result</c> pairs, several of them as
+    /// a Markdown list, and each is its own line under the result's heading. Empty before anything was recorded.
+    /// </summary>
+    public IReadOnlyList<string> VerificationLines => verificationLines;
 
-    /// <summary>"Verification: …" - the line that says how the step was proven.</summary>
-    public string VerificationText => verification is { Length: > 0 } text ? PlanStrings.PlanVerificationText(text).Resolve() : string.Empty;
-
-    public bool HasVerification => verification is { Length: > 0 };
+    /// <summary>
+    /// True when the step recorded any outcome at all: a check, a review verdict, a commit, why that commit failed, or the note
+    /// the agent attached. Every one of them lives in the receipt, so none may sit beside the "nothing recorded yet" line.
+    /// </summary>
+    public bool HasResults =>
+        verificationLines.Length > 0 || review is not null || commitId is not null || commitError is not null || note is not null;
 
     /// <summary>The full commit id of the step, or null when the step produced no commit.</summary>
     public string? CommitId
@@ -170,11 +219,44 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     public bool HasCommitId => commitId is not null;
 
+    /// <summary>"3f2a1c9 · the commit subject" - the step's commit as one line; empty when it produced none.</summary>
+    public string CommitLine => commitId is null
+        ? string.Empty
+        : commitSubject is { Length: > 0 } subject
+            ? PlanStrings.PlanCommit(CommitShort, subject)
+            : CommitShort;
+
+    /// <summary>How many files the step's commit changed; null while nothing is known about it.</summary>
+    public int? FileCount
+    {
+        get => fileCount;
+        private set
+        {
+            if (Set(ref fileCount, value))
+            {
+                OnPropertyChanged(nameof(FilesText));
+                OnPropertyChanged(nameof(HasFiles));
+                OnPropertyChanged(nameof(HasResults));
+            }
+        }
+    }
+
+    /// <summary>"3 files"; empty until the count is known.</summary>
+    public string FilesText => fileCount is { } count ? PlanStrings.PlanFiles(count) : string.Empty;
+
+    public bool HasFiles => fileCount is not null;
+
     /// <summary>Why the step commit failed (git's message, English), or null.</summary>
     public string? CommitError
     {
         get => commitError;
-        private set => SetAndNotify(ref commitError, value, nameof(HasCommitError));
+        private set
+        {
+            if (SetAndNotify(ref commitError, value, nameof(HasCommitError)))
+            {
+                OnPropertyChanged(nameof(HasResults));
+            }
+        }
     }
 
     public bool HasCommitError => commitError is not null;
@@ -198,6 +280,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
         review = entry;
         OnPropertyChanged(nameof(ReviewText));
         OnPropertyChanged(nameof(HasReview));
+        OnPropertyChanged(nameof(HasResults));
     }
 
     /// <summary>Patches a group row from a fresh read, raising a notification only for what actually changed.</summary>
@@ -227,20 +310,43 @@ internal sealed class PlanRowViewModel : NotifyingObject
         if (!string.Equals(summary, newSummary, StringComparison.Ordinal))
         {
             Summary = newSummary;
-            OnPropertyChanged(nameof(SummaryText));
+            summaryPreview = newSummary is { } text ? Preview(text) : string.Empty;
+            OnPropertyChanged(nameof(SummaryPreview));
+            OnPropertyChanged(nameof(ShowPreview));
         }
 
         var newVerification = Normalize(item.Verification);
         if (!string.Equals(verification, newVerification, StringComparison.Ordinal))
         {
-            Verification = newVerification;
-            OnPropertyChanged(nameof(VerificationText));
+            verification = newVerification;
+            verificationLines = SplitVerification(newVerification);
+            OnPropertyChanged(nameof(VerificationLines));
+            OnPropertyChanged(nameof(HasResults));
         }
 
         CommitId = Normalize(item.CommitId);
+        commitSubject = Normalize(item.CommitSubject);
         CommitError = Normalize(item.CommitError);
+        OnPropertyChanged(nameof(CommitLine));
+        OnPropertyChanged(nameof(HasResults));
         IsNext = next;
+
+        // The step the plan says is next opens itself; a row the user opened or closed keeps that choice.
+        if (!expandedByUser)
+        {
+            IsExpanded = next;
+        }
+
         SetStatus(item.Status);
+    }
+
+    /// <summary>Patches the step's changed-file count, which comes from git rather than the store and lands after the read.</summary>
+    internal void UpdateFileCount(int? count)
+    {
+        if (fileCount != count)
+        {
+            FileCount = count;
+        }
     }
 
     /// <summary>Re-reads the texts that follow the interface language.</summary>
@@ -248,9 +354,82 @@ internal sealed class PlanRowViewModel : NotifyingObject
     {
         OnPropertyChanged(nameof(StatusName));
         OnPropertyChanged(nameof(ProgressText));
-        OnPropertyChanged(nameof(SummaryText));
-        OnPropertyChanged(nameof(VerificationText));
         OnPropertyChanged(nameof(ReviewText));
+        OnPropertyChanged(nameof(ToggleName));
+        OnPropertyChanged(nameof(CommitLine));
+        OnPropertyChanged(nameof(FilesText));
+    }
+
+    private void Toggle()
+    {
+        expandedByUser = true;
+        IsExpanded = !IsExpanded;
+    }
+
+    /// <summary>
+    /// The collapsed row's one line: the first line with anything on it, whitespace collapsed, cut to <see cref="PreviewLength"/>.
+    /// A summary is Markdown, so bullets and emphasis are left in place rather than half-rendered in a single line.
+    /// </summary>
+    private static string Preview(string text)
+    {
+        foreach (var line in text.Split('\n'))
+        {
+            var trimmed = Collapse(line);
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            return trimmed.Length <= PreviewLength ? trimmed : trimmed[..PreviewLength].TrimEnd() + "…";
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>The verification as its lines, with list markers removed: the agent writes <c>check → result</c> pairs as a list.</summary>
+    private static string[] SplitVerification(string? text)
+    {
+        if (text is null)
+        {
+            return [];
+        }
+
+        var lines = new List<string>();
+        foreach (var line in text.Split('\n'))
+        {
+            var trimmed = line.Trim().TrimStart('-', '*', '•').Trim();
+            if (trimmed.Length > 0)
+            {
+                lines.Add(trimmed);
+            }
+        }
+
+        return [.. lines];
+    }
+
+    /// <summary>One line of text with every run of whitespace turned into a single space.</summary>
+    private static string Collapse(string line)
+    {
+        var builder = new StringBuilder(line.Length);
+        var space = false;
+        foreach (var character in line)
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                space = true;
+                continue;
+            }
+
+            if (space && builder.Length > 0)
+            {
+                builder.Append(' ');
+            }
+
+            space = false;
+            builder.Append(character);
+        }
+
+        return builder.ToString();
     }
 
     private void SetStatus(TodoStatus value)

@@ -66,6 +66,33 @@ public sealed partial class GitCli
     }
 
     /// <summary>
+    /// The paths one commit changed, as the name/status list its own diff yields (<c>git diff-tree --root -r --name-status</c>):
+    /// a root commit is compared against the empty tree, and a merge commit lists what it introduced relative to its first
+    /// parent, which is the set a step's "changed files" means. One git call, parsed by the same parser as every other
+    /// name/status read. Renames carry their old path in <see cref="GitStatusEntry.OriginalPath"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<GitStatusEntry>> GetCommitChangesAsync(
+        string workingDirectory,
+        string commit,
+        CancellationToken ct = default)
+    {
+        Reference(commit, nameof(commit));
+        var arguments = Args(
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "-r",
+            "--name-status",
+            "-z",
+            "--no-ext-diff",
+            "--find-renames",
+            "--end-of-options",
+            commit);
+        var output = await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
+        return GitStatusParser.ParseNameStatus(output);
+    }
+
+    /// <summary>
     /// Like <see cref="GetTreeDiffAsync(string, string, string, CancellationToken)"/> (also accepts commit-ish on either side)
     /// with an explicit context-line count. <paramref name="fromTree"/> null means the empty tree (root commit).
     /// </summary>

@@ -3363,6 +3363,24 @@
   <data name="todo.status.done" feature="inspector" xml:space="preserve">
     <value>已完成</value>
   </data>
+  <data name="todo.add" feature="inspector" xml:space="preserve">
+    <value>添加这条待办</value>
+  </data>
+  <data name="todo.handoff.sent" feature="inspector" xml:space="preserve">
+    <value>已交给 Agent：{0}</value>
+  </data>
+  <data name="todo.handoff.queued" feature="inspector" xml:space="preserve">
+    <value>已排队等 Agent：{0}</value>
+  </data>
+  <data name="todo.handoff.blocked" feature="inspector" xml:space="preserve">
+    <value>输入框里还有没发的文字，这条没有交给 Agent，仍留在清单里。</value>
+  </data>
+  <data name="todo.handoff.unavailable" feature="inspector" xml:space="preserve">
+    <value>这个会话现在收不到消息，这条没有交给 Agent，仍留在清单里。</value>
+  </data>
+  <data name="todo.stopped" feature="inspector" xml:space="preserve">
+    <value>已停下当前回合：「{0}」被删除了。</value>
+  </data>
   <data name="todo.delete" feature="inspector" xml:space="preserve">
     <value>删除</value>
   </data>
@@ -4965,11 +4983,23 @@
   <data name="plan.otherSteps" feature="plan" xml:space="preserve">
     <value>其他步骤</value>
   </data>
-  <data name="plan.verification" feature="plan" xml:space="preserve">
-    <value>验证:{0}</value>
+  <data name="plan.changes" feature="plan" xml:space="preserve">
+    <value>改动</value>
   </data>
-  <data name="plan.step.summary" feature="plan" xml:space="preserve">
-    <value>改动:{0}</value>
+  <data name="plan.changes.empty" feature="plan" xml:space="preserve">
+    <value>还没有记录：agent 用它写的摘要填在这里。</value>
+  </data>
+  <data name="plan.results" feature="plan" xml:space="preserve">
+    <value>执行结果</value>
+  </data>
+  <data name="plan.results.empty" feature="plan" xml:space="preserve">
+    <value>还没有记录：验证、评审和提交会显示在这里。</value>
+  </data>
+  <data name="plan.files.other" feature="plan" xml:space="preserve">
+    <value>{0} 个文件</value>
+  </data>
+  <data name="plan.commit" feature="plan" xml:space="preserve">
+    <value>{0} · {1}</value>
   </data>
   <data name="plan.next" feature="plan" xml:space="preserve">
     <value>下一步</value>

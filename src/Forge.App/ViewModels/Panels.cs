@@ -6,10 +6,12 @@ using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Git;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Services;
 using Forge.Editor.Highlighting;
 using Forge.Editor.TextMate;
 using Forge.Workspace;
+using ZLogger;
 
 namespace Forge.App.ViewModels;
 
@@ -1912,62 +1914,103 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 // ---------------------------------------------------------------- todo
 
 /// <summary>
-/// One row of the TODO panel: a loose item of the session queue, or a step of a group. The row shows the outcome of its
-/// step commit below the title (the short sha once committed, or the failure reason with a "Retry commit" button), marks an
-/// item the user queued with an outline user icon, and offers a delete button that only appears while the row is hovered or
-/// keyboard focused. Nothing here writes the status: the agent's <c>todo</c> tool is the only writer, so the panel cannot
-/// tick a row done and a tick never commits a step (the agent's own done does, inside Core).
+/// One row of the TODO panel: a loose item of the session queue, or a step of a group. The row shows the outcome of its step
+/// commit below the title (the short sha once committed, or the failure reason with a "Retry commit" button) and marks an item
+/// the user queued with an outline user icon.
+/// <para>A row is patched in place when the store changes - its status, title, layer and commit outcome are re-read into the
+/// object that is already on screen - so a status the agent writes appears on that row at the next read instead of waiting for
+/// the panel to be rebuilt or reopened.</para>
+/// <para>Only an item the user added carries a delete button: a step of the plan is the agent's to finish or correct, and a
+/// click in the panel must not be able to throw one away. Nothing here writes the status either - the agent's <c>todo</c> tool
+/// is the only writer, so the panel cannot tick a row done and a tick never commits a step.</para>
 /// </summary>
-internal sealed class TodoRowViewModel : ObservableObject
+internal sealed class TodoRowViewModel : NotifyingObject
 {
     /// <summary>Length of the commit id shown on the row.</summary>
     internal const int ShortCommitLength = 7;
 
     private readonly TodoListViewModel owner;
+    private string title = string.Empty;
+    private TodoStatus status;
+    private int order;
+    private string? groupId;
+    private string? commitId;
+    private string? commitError;
+    private bool isReadOnly;
 
     /// <param name="owner">The panel the row acts on (delete, retry).</param>
-    /// <param name="item">The stored item the row mirrors; a refresh rebuilds the row from the store.</param>
+    /// <param name="item">The stored item the row mirrors; a refresh patches the row from a fresh read.</param>
     /// <param name="readOnly">True for a row of the panel's done section, which is a record and not an editor.</param>
     public TodoRowViewModel(TodoListViewModel owner, TodoItem item, bool readOnly = false)
     {
         this.owner = owner;
         Id = item.Id;
-        GroupId = item.GroupId;
-        Order = item.Order;
-        Title = item.Title;
-        Status = item.Status;
         Origin = item.Origin;
-        IsReadOnly = readOnly;
-        CommitId = string.IsNullOrEmpty(item.CommitId) ? null : item.CommitId;
-        CommitError = string.IsNullOrWhiteSpace(item.CommitError) ? null : item.CommitError;
+
+        // The commands come first: patching the row notifies them (a row that moves into the done section cannot be deleted).
         RetryCommitCommand = new AsyncRelayCommand(
             ct => owner.RetryCommitAsync(Id, ct),
             () => HasCommitError,
             owner.ReportFailure);
-        RemoveCommand = new RelayCommand(() => owner.Remove(Id));
+        RemoveCommand = new AsyncRelayCommand(
+            ct => owner.RemoveAsync(this, ct),
+            () => CanRemove,
+            owner.ReportFailure);
+        Apply(item, readOnly);
     }
 
+    /// <summary>The stored item's id: what the agent's <c>todo</c> call needs to find the row.</summary>
     public string Id { get; }
 
     /// <summary>The group this row is a step of, or null for a loose item of the session queue (both are a layer of their own).</summary>
-    public string? GroupId { get; }
+    public string? GroupId
+    {
+        get => groupId;
+        private set => Set(ref groupId, value);
+    }
 
     /// <summary>Dense, zero-based position inside the row's own layer (the loose queue, or one group).</summary>
-    public int Order { get; }
+    public int Order
+    {
+        get => order;
+        private set => Set(ref order, value);
+    }
 
-    public string Title { get; }
+    public string Title
+    {
+        get => title;
+        private set => Set(ref title, value);
+    }
 
-    public TodoStatus Status { get; }
+    public TodoStatus Status
+    {
+        get => status;
+        private set
+        {
+            if (!Set(ref status, value))
+            {
+                return;
+            }
 
+            OnPropertyChanged(nameof(IsDone));
+            OnPropertyChanged(nameof(IsPaused));
+            OnPropertyChanged(nameof(IsInProgress));
+            OnPropertyChanged(nameof(IsPending));
+            OnPropertyChanged(nameof(StatusName));
+            OnPropertyChanged(nameof(CanDrag));
+        }
+    }
+
+    /// <summary>Who added the item; it decides whether the panel may delete it, and never changes.</summary>
     public TodoOrigin Origin { get; }
 
-    public bool IsDone => Status == TodoStatus.Done;
+    public bool IsDone => status == TodoStatus.Done;
 
-    public bool IsPaused => Status == TodoStatus.Paused;
+    public bool IsPaused => status == TodoStatus.Paused;
 
-    public bool IsInProgress => Status == TodoStatus.InProgress;
+    public bool IsInProgress => status == TodoStatus.InProgress;
 
-    public bool IsPending => Status == TodoStatus.Pending;
+    public bool IsPending => status == TodoStatus.Pending;
 
     /// <summary>Only a not-started row may be dragged, and a drag only ever reorders it inside its own layer.</summary>
     public bool CanDrag => IsPending;
@@ -1976,23 +2019,56 @@ internal sealed class TodoRowViewModel : ObservableObject
     public bool IsUserAdded => Origin == TodoOrigin.User;
 
     /// <summary>True for a row of the done section: it has no delete button, the section is a record of what happened.</summary>
-    public bool IsReadOnly { get; }
+    public bool IsReadOnly
+    {
+        get => isReadOnly;
+        private set
+        {
+            if (SetAndNotify(ref isReadOnly, value, nameof(CanRemove)))
+            {
+                RemoveCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>True only for a live item the user added: the plan's items are the agent's to remove, this panel's are the user's.</summary>
+    public bool CanRemove => !isReadOnly && IsUserAdded;
 
     /// <summary>The accessible name of the row's status icon ("not started", "in progress", "paused", "done").</summary>
     public string StatusName => Loc.Instance[StatusKey(Status)];
 
     /// <summary>The full commit id of the step, or null when the step has no commit.</summary>
-    public string? CommitId { get; }
+    public string? CommitId
+    {
+        get => commitId;
+        private set
+        {
+            if (SetAndNotify(ref commitId, value, nameof(HasCommitId)) | SetDetail())
+            {
+                OnPropertyChanged(nameof(CommitShort));
+            }
+        }
+    }
 
     /// <summary>The first <see cref="ShortCommitLength"/> characters of <see cref="CommitId"/>; empty when there is none.</summary>
-    public string CommitShort => CommitId is null ? string.Empty : CommitId[..Math.Min(ShortCommitLength, CommitId.Length)];
+    public string CommitShort => commitId is null ? string.Empty : commitId[..Math.Min(ShortCommitLength, commitId.Length)];
 
-    public bool HasCommitId => CommitId is not null;
+    public bool HasCommitId => commitId is not null;
 
     /// <summary>Why the step commit failed (git's message, English), or null.</summary>
-    public string? CommitError { get; }
+    public string? CommitError
+    {
+        get => commitError;
+        private set
+        {
+            if (SetAndNotify(ref commitError, value, nameof(HasCommitError)) | SetDetail())
+            {
+                RetryCommitCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
 
-    public bool HasCommitError => CommitError is not null;
+    public bool HasCommitError => commitError is not null;
 
     /// <summary>The row's second line: the short sha of the step's commit, or the failure that has to be dealt with.</summary>
     public bool HasDetailLine => HasCommitId || HasCommitError;
@@ -2000,8 +2076,8 @@ internal sealed class TodoRowViewModel : ObservableObject
     /// <summary>Commits the step again (the failure was a hook, a rebase in progress, a detached HEAD, ...).</summary>
     public AsyncRelayCommand RetryCommitCommand { get; }
 
-    /// <summary>Deletes the row (a loose item or a step); the done section never shows it.</summary>
-    public RelayCommand RemoveCommand { get; }
+    /// <summary>Deletes the row; only a row of a user-added item offers it.</summary>
+    public AsyncRelayCommand RemoveCommand { get; }
 
     /// <summary>The table key of one status, shared by a row and the group it belongs to.</summary>
     internal static string StatusKey(TodoStatus status) => status switch
@@ -2012,8 +2088,27 @@ internal sealed class TodoRowViewModel : ObservableObject
         _ => InspectorStrings.Keys.TodoStatusPending,
     };
 
+    /// <summary>Patches the row from a fresh read of its item, raising a notification only for what actually changed.</summary>
+    internal void Apply(TodoItem item, bool readOnly)
+    {
+        GroupId = item.GroupId;
+        Order = item.Order;
+        Title = item.Title;
+        CommitId = string.IsNullOrEmpty(item.CommitId) ? null : item.CommitId;
+        CommitError = string.IsNullOrWhiteSpace(item.CommitError) ? null : item.CommitError;
+        IsReadOnly = readOnly;
+        Status = item.Status;
+    }
+
     /// <summary>Re-reads the texts that follow the interface language (the panel calls this on a language switch).</summary>
     internal void RefreshTexts() => OnPropertyChanged(nameof(StatusName));
+
+    /// <summary>Raises the detail line's own notification; true so the callers can use it as a short-circuit operand.</summary>
+    private bool SetDetail()
+    {
+        OnPropertyChanged(nameof(HasDetailLine));
+        return true;
+    }
 }
 
 /// <summary>
@@ -2024,46 +2119,72 @@ internal sealed class TodoRowViewModel : ObservableObject
 /// </summary>
 internal sealed class TodoGroupViewModel : NotifyingObject
 {
+    private readonly TodoListViewModel owner;
+    private string title = string.Empty;
+    private int order;
+    private TodoStatus status;
+    private bool isReadOnly;
     private bool isExpanded;
 
     /// <param name="owner">The panel its step rows act on.</param>
     /// <param name="group">The stored group the row mirrors.</param>
-    /// <param name="steps">The group's steps, already in their own layer order.</param>
     /// <param name="readOnly">True when the group is finished and sits in the done section.</param>
-    public TodoGroupViewModel(TodoListViewModel owner, TodoGroup group, IReadOnlyList<TodoItem> steps, bool readOnly)
+    public TodoGroupViewModel(TodoListViewModel owner, TodoGroup group, bool readOnly)
     {
+        this.owner = owner;
         Id = group.Id;
-        Order = group.Order;
-        Title = group.Title;
-        foreach (var step in steps)
-        {
-            Entries.Add(new TodoRowViewModel(owner, step, readOnly));
-        }
-
-        Status = DeriveStatus(Entries);
         ToggleCommand = new RelayCommand(() => IsExpanded = !IsExpanded);
+        Apply(group, readOnly);
+        Recompute();
     }
 
     public string Id { get; }
 
+    /// <summary>The panel the group's rows belong to, for the rows the panel creates while patching.</summary>
+    internal TodoListViewModel Owner => owner;
+
     /// <summary>Dense, zero-based position across the session's groups.</summary>
-    public int Order { get; }
+    public int Order
+    {
+        get => order;
+        private set => Set(ref order, value);
+    }
 
-    public string Title { get; }
+    public string Title
+    {
+        get => title;
+        private set => Set(ref title, value);
+    }
 
-    /// <summary>The group's steps, in their own layer order.</summary>
+    /// <summary>The group's steps, in their own layer order; the panel patches this list in place.</summary>
     public ObservableCollection<TodoRowViewModel> Entries { get; } = [];
 
-    /// <summary>What the steps add up to when the group was built (a panel row never changes status on its own).</summary>
-    public TodoStatus Status { get; }
+    /// <summary>What the steps add up to, recomputed from <see cref="Entries"/> after every patch.</summary>
+    public TodoStatus Status
+    {
+        get => status;
+        private set
+        {
+            if (!Set(ref status, value))
+            {
+                return;
+            }
 
-    public bool IsDone => Status == TodoStatus.Done;
+            OnPropertyChanged(nameof(IsDone));
+            OnPropertyChanged(nameof(IsPaused));
+            OnPropertyChanged(nameof(IsInProgress));
+            OnPropertyChanged(nameof(IsPending));
+            OnPropertyChanged(nameof(StatusName));
+        }
+    }
 
-    public bool IsPaused => Status == TodoStatus.Paused;
+    public bool IsDone => status == TodoStatus.Done;
 
-    public bool IsInProgress => Status == TodoStatus.InProgress;
+    public bool IsPaused => status == TodoStatus.Paused;
 
-    public bool IsPending => Status == TodoStatus.Pending;
+    public bool IsInProgress => status == TodoStatus.InProgress;
+
+    public bool IsPending => status == TodoStatus.Pending;
 
     public int TotalCount => Entries.Count;
 
@@ -2081,6 +2202,9 @@ internal sealed class TodoGroupViewModel : NotifyingObject
     /// <summary>"展开" / "收起": what the done section's fold row does next.</summary>
     public string ToggleName => IsExpanded ? InspectorStrings.TodoCollapse : InspectorStrings.TodoExpand;
 
+    /// <summary>True for a group of the done section, folded to one row.</summary>
+    public bool IsReadOnly => isReadOnly;
+
     /// <summary>Open in the done section (a finished group is folded by default); an unfinished group is always open.</summary>
     public bool IsExpanded
     {
@@ -2090,9 +2214,28 @@ internal sealed class TodoGroupViewModel : NotifyingObject
 
     public RelayCommand ToggleCommand { get; }
 
-    /// <summary>All done, else one in progress, else one paused, else pending; an empty group is pending.</summary>
-    internal static TodoStatus DeriveStatus(IReadOnlyList<TodoRowViewModel> steps) =>
-        TodoStatusRule.Derive(steps, static step => step.Status);
+    /// <summary>Patches the group from a fresh read; a group that just finished folds itself back to its one row.</summary>
+    internal void Apply(TodoGroup group, bool readOnly)
+    {
+        Title = group.Title;
+        Order = group.Order;
+        if (isReadOnly != readOnly)
+        {
+            isReadOnly = readOnly;
+            IsExpanded = false;
+            OnPropertyChanged(nameof(IsReadOnly));
+        }
+    }
+
+    /// <summary>Re-reads the status and the counts its steps add up to, after the panel patched <see cref="Entries"/>.</summary>
+    internal void Recompute()
+    {
+        Status = TodoStatusRule.Derive(Entries, static step => step.Status);
+        OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(DoneCount));
+        OnPropertyChanged(nameof(Progress));
+        OnPropertyChanged(nameof(StepsText));
+    }
 
     /// <summary>Re-reads the texts that follow the interface language (the panel calls this on a language switch).</summary>
     internal void RefreshTexts()
@@ -2111,18 +2254,32 @@ internal sealed class TodoGroupViewModel : NotifyingObject
 /// <summary>
 /// The TODO panel of the active session: the pinned queue row on top, then the unfinished groups with their steps, the loose
 /// queue, and last the done section (finished groups folded, then finished loose items). The agent's <c>todo</c> tool is the
-/// only writer of the status; the panel queues an item, deletes a row, reorders a row inside its own layer and retries a
-/// failed step commit. The status line is kept as a <see cref="LocText"/> and resolved when it is read, so a language switch
-/// only has to re-raise it.
+/// only writer of the status; the panel queues an item, deletes an item the user added, reorders a row inside its own layer,
+/// retries a failed step commit, and opens the plan overlay.
+/// <para>A store change never rebuilds the panel: it coalesces into one read (a change arriving while a read runs schedules
+/// one follow-up read instead of a second one), and the read patches the rows it already holds, so a status the agent writes
+/// lands on the row on screen and neither the scroll position nor the row under the pointer is lost.</para>
+/// <para>Adding an item also starts the work: while the session runs nothing and has nothing queued, the new item is handed to
+/// the agent as a message, and deleting that item while it is being worked on stops the turn.</para>
 /// </summary>
 internal sealed class TodoListViewModel : ObservableObject, IDisposable
 {
     private readonly ITodoStore store;
     private readonly IStepCommitter? committer;
+    private readonly ITodoPanelHost? host;
     private string sessionId = string.Empty;
     private string newTitle = string.Empty;
     private LocText statusText = InspectorStrings.TodoNoSessionText();
-    private int generation;
+    private bool statusIsFailure;
+    private bool statusIsReport;
+    private bool statusIsReadFailure;
+    private bool refreshing;
+    private bool refreshQueued;
+    private bool disposed;
+    private Task refreshTask = Task.CompletedTask;
+
+    /// <summary>The item whose hand-off is what the running turn is working on; null when the panel started nothing.</summary>
+    private string? workItemId;
 
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -2132,14 +2289,20 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
     /// Commits a step again when its row's "Retry commit" button runs; null means the panel only reads and
     /// edits the checklist. The agent's own updates commit inside Core, never through here.
     /// </param>
-    public TodoListViewModel(ITodoStore store, IStepCommitter? committer = null)
+    /// <param name="host">
+    /// The shell seam: the plan overlay's entry, and the hand-off to the agent a newly queued item triggers. Null leaves the
+    /// panel a plain checklist (no plan button, nothing started) - what a window-less composition and the tests get.
+    /// </param>
+    public TodoListViewModel(ITodoStore store, IStepCommitter? committer = null, ITodoPanelHost? host = null)
     {
         this.store = store;
         this.committer = committer;
+        this.host = host;
         AddCommand = new AsyncRelayCommand(
             ct => AddAsync(ct),
             () => sessionId.Length > 0 && !string.IsNullOrWhiteSpace(newTitle),
-            exception => SetStatus(LocText.Literal(exception.Message)));
+            exception => SetStatus(LocText.Literal(exception.Message), failure: true));
+        OpenPlanCommand = new RelayCommand(() => host?.OpenPlan(), () => host is not null && sessionId.Length > 0);
         store.Changed += OnStoreChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
@@ -2158,6 +2321,12 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand AddCommand { get; }
 
+    /// <summary>Opens the plan overlay of this session: the plan button at the head of the panel's input row.</summary>
+    public RelayCommand OpenPlanCommand { get; }
+
+    /// <summary>True while the session's plan waits for the user's approval; the plan button then carries its reminder dot.</summary>
+    public bool PlanAwaitsApproval => host?.PlanAwaitsApproval ?? false;
+
     public string SessionId => sessionId;
 
     public string NewTitle
@@ -2172,11 +2341,14 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Why there is nothing to show (no session, an empty checklist, a store failure); empty while the panel has rows.</summary>
+    /// <summary>Why there is nothing to show, a store failure, or what happened to the last hand-off; empty when there is nothing to say.</summary>
     public string StatusText => statusText.Resolve();
 
-    /// <summary>Only "nothing to show" and failures get a line of their own; a panel with rows shows no summary at all.</summary>
+    /// <summary>Only "nothing to show", failures and hand-off reports get a line; a panel with rows shows none of its own.</summary>
     public bool HasStatus => StatusText.Length > 0;
+
+    /// <summary>True when the status line reports a failure (the view draws it in the danger colour).</summary>
+    public bool StatusIsFailure => statusIsFailure;
 
     /// <summary>True when the done section has anything in it.</summary>
     public bool HasDone => DoneGroups.Count > 0 || DoneLoose.Count > 0;
@@ -2193,39 +2365,58 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
         }
 
         sessionId = next;
+        workItemId = null;
         ClearLists();
+        SetInformation(next.Length == 0 ? InspectorStrings.TodoNoSessionText() : default);
         AddCommand.NotifyCanExecuteChanged();
+        OpenPlanCommand.NotifyCanExecuteChanged();
         _ = RefreshAsync(CancellationToken.None);
     }
 
-    /// <summary>Reads the session's items and groups (one read each) and rebuilds the panel's four lists from them.</summary>
-    public async Task RefreshAsync(CancellationToken ct)
+    /// <summary>
+    /// Reads the session's items and groups (one read each) and patches the panel from them. A change that arrives while the
+    /// read runs schedules exactly one follow-up read, so a burst of writes settles into the newest state instead of queueing a
+    /// read per write; a failure lands in the status line and never leaves the panel silently stale.
+    /// </summary>
+    public Task RefreshAsync(CancellationToken ct)
     {
-        if (sessionId.Length == 0)
+        if (disposed)
         {
-            SetStatus(InspectorStrings.TodoNoSessionText());
-            ClearLists();
-            return;
+            return Task.CompletedTask;
         }
 
-        var current = Interlocked.Increment(ref generation);
+        if (refreshing)
+        {
+            // One follow-up read, not a read per change: the caller waits for the run that already covers its change.
+            refreshQueued = true;
+            return refreshTask;
+        }
+
+        refreshing = true;
+        refreshTask = RefreshLoopAsync(ct);
+        return refreshTask;
+    }
+
+    /// <summary>The read loop behind <see cref="RefreshAsync"/>: one read now, plus one more if a change arrived meanwhile.</summary>
+    private async Task RefreshLoopAsync(CancellationToken ct)
+    {
         try
         {
-            var id = sessionId;
-            var items = await BackgroundRead.RunAsync(token => store.ListAsync(id, token), ct).ConfigureAwait(true);
-            var groups = await BackgroundRead.RunAsync(token => store.ListGroupsAsync(id, token), ct).ConfigureAwait(true);
-            if (current != Volatile.Read(ref generation))
+            do
             {
-                return;
+                refreshQueued = false;
+                await LoadAsync(ct).ConfigureAwait(true);
             }
-
-            Rebuild(items, groups);
+            while (refreshQueued && !disposed);
         }
-        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        finally
         {
-            SetStatus(LocText.Literal(exception.Message));
+            refreshing = false;
         }
     }
+
+    /// <summary>The shell's plan badge moved: the panel's plan button follows it.</summary>
+    public void RefreshPlanBadge() => OnPropertyChanged(nameof(PlanAwaitsApproval));
 
     /// <summary>
     /// The "Retry commit" button: reads the item again (the agent may have changed its summary or committed meanwhile),
@@ -2253,22 +2444,42 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Shows an unexpected failure of a row command in the panel's status line.</summary>
-    internal void ReportFailure(Exception exception) => SetStatus(LocText.Literal(exception.Message));
+    internal void ReportFailure(Exception exception) => SetStatus(LocText.Literal(exception.Message), failure: true);
 
-    /// <summary>Deletes a row (a loose item or a step) on the thread pool; a failure lands in the status line.</summary>
-    internal void Remove(string id) =>
-        _ = Task.Run(
-            async () =>
+    /// <summary>
+    /// Deletes a row the user added. Deleting the item the panel handed to the agent while that turn is still running stops the
+    /// turn: the work the user just took back must not keep going. A plan item is never deleted here - its row offers no button,
+    /// and the guard keeps a command that outlived its row from taking one out.
+    /// </summary>
+    internal async Task RemoveAsync(TodoRowViewModel row, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!row.CanRemove)
+        {
+            return;
+        }
+
+        // The stop comes first: the turn must not keep working on an item that is already on its way out of the checklist.
+        if (string.Equals(workItemId, row.Id, StringComparison.Ordinal))
+        {
+            workItemId = null;
+            if (host is { IsRunning: true } running)
             {
-                try
-                {
-                    await store.RemoveAsync(id, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
-                {
-                    await Dispatcher.UIThread.InvokeAsync(() => SetStatus(LocText.Literal(exception.Message)));
-                }
-            });
+                running.StopTurn();
+                SetStatus(InspectorStrings.TodoStoppedText(row.Title));
+            }
+        }
+
+        try
+        {
+            var id = row.Id;
+            await BackgroundRead.RunAsync(token => store.RemoveAsync(id, token), ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        {
+            SetStatus(LocText.Literal(exception.Message), failure: true);
+        }
+    }
 
     /// <summary>
     /// Reorders a row inside its own layer (a drag inside the loose queue or inside one group); the store clamps the order to
@@ -2284,13 +2495,17 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
                 }
                 catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() => SetStatus(LocText.Literal(exception.Message)));
+                    await Dispatcher.UIThread.InvokeAsync(() => SetStatus(LocText.Literal(exception.Message), failure: true));
                 }
             },
             ct);
 
-    /// <summary>Queues a loose item for the agent; the agent promotes it into a group when it takes the work on.</summary>
-    private async Task AddAsync(CancellationToken ct)
+    /// <summary>
+    /// Queues a loose item for the agent, then offers it to the agent when nothing is running and nothing is queued: a todo the
+    /// user added would otherwise sit there until the user also typed a message. The agent promotes the item into a group when
+    /// it takes the work on.
+    /// </summary>
+    internal async Task AddAsync(CancellationToken ct)
     {
         var title = newTitle.Trim();
         if (title.Length == 0 || sessionId.Length == 0)
@@ -2300,43 +2515,264 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 
         NewTitle = string.Empty;
         var id = sessionId;
-        await BackgroundRead
+        var added = await BackgroundRead
             .RunAsync(token => store.AddAsync(new TodoAddRequest(id, title, Origin: TodoOrigin.User), token), ct)
             .ConfigureAwait(true);
+        OfferToAgent(added);
     }
 
     /// <summary>
-    /// Splits what the store returned into the panel's four lists. A step belongs to the group named by its
-    /// <see cref="TodoItem.GroupId"/>; a loose item (no group) stands in the session queue. Finished groups (folded, in group
-    /// order) come last, before the finished loose items.
+    /// Hands a freshly added item to the agent when the session is idle and its queue is empty - the case where nobody would
+    /// pick the item up. The message is the user's, so it appears in the transcript and can be stopped like any other turn.
     /// </summary>
-    private void Rebuild(IReadOnlyList<TodoItem> items, IReadOnlyList<TodoGroup> groups)
+    private void OfferToAgent(TodoItem item)
     {
-        ClearLists();
+        if (host is not { IsRunning: false, HasQueuedWork: false } current)
+        {
+            return;
+        }
 
+        var outcome = current.HandoffToAgent(TodoPrompts.WorkItemPrompt(item.Title, item.Id));
+        switch (outcome)
+        {
+            case AgentHandoff.Sent:
+                workItemId = item.Id;
+                SetStatus(InspectorStrings.TodoHandoffSentText(item.Title));
+                break;
+            case AgentHandoff.Queued:
+                workItemId = item.Id;
+                SetStatus(InspectorStrings.TodoHandoffQueuedText(item.Title));
+                break;
+            case AgentHandoff.BlockedByDraft:
+                SetStatus(InspectorStrings.TodoHandoffBlockedText(), failure: true);
+                break;
+            default:
+                SetStatus(InspectorStrings.TodoHandoffUnavailableText(), failure: true);
+                break;
+        }
+    }
+
+    /// <summary>One read of the checklist; a failure is reported instead of leaving the previous rows in place unannounced.</summary>
+    private async Task LoadAsync(CancellationToken ct)
+    {
+        if (sessionId.Length == 0)
+        {
+            SetInformation(InspectorStrings.TodoNoSessionText());
+            ClearLists();
+            return;
+        }
+
+        try
+        {
+            var id = sessionId;
+            var items = await BackgroundRead.RunAsync(token => store.ListAsync(id, token), ct).ConfigureAwait(true);
+            var groups = await BackgroundRead.RunAsync(token => store.ListGroupsAsync(id, token), ct).ConfigureAwait(true);
+            if (disposed)
+            {
+                return;
+            }
+
+            Apply(items, groups);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogWarning($"could not read the TODO panel of session '{sessionId}': {exception.Message}");
+            SetStatus(LocText.Literal(exception.Message), failure: true);
+            statusIsReadFailure = true;
+        }
+    }
+
+    /// <summary>
+    /// Patches the panel to what the store returned: groups and rows keep the objects already on screen (by id), a row that
+    /// changed layer - a step that finished, a group that finished, a promoted loose item - moves to its section, and the ones
+    /// the store no longer holds leave. Sections are the same four collections the panel has always had.
+    /// </summary>
+    private void Apply(IReadOnlyList<TodoItem> items, IReadOnlyList<TodoGroup> groups)
+    {
+        var rows = new Dictionary<string, TodoRowViewModel>(StringComparer.Ordinal);
+        var groupModels = new Dictionary<string, TodoGroupViewModel>(StringComparer.Ordinal);
+        foreach (var group in Groups.Concat(DoneGroups))
+        {
+            groupModels[group.Id] = group;
+            foreach (var row in group.Entries)
+            {
+                rows[row.Id] = row;
+            }
+        }
+
+        foreach (var row in Loose.Concat(DoneLoose))
+        {
+            rows[row.Id] = row;
+        }
+
+        var stepsByGroup = new Dictionary<string, List<TodoItem>>(StringComparer.Ordinal);
+        var loose = new List<TodoItem>();
+        foreach (var item in items)
+        {
+            if (item.GroupId is { Length: > 0 } groupId)
+            {
+                if (!stepsByGroup.TryGetValue(groupId, out var steps))
+                {
+                    stepsByGroup[groupId] = steps = [];
+                }
+
+                steps.Add(item);
+            }
+            else
+            {
+                loose.Add(item);
+            }
+        }
+
+        var openGroups = new List<TodoGroupViewModel>();
+        var finishedGroups = new List<TodoGroupViewModel>();
         foreach (var group in groups.OrderBy(static group => group.Order).ThenBy(static group => group.Id, StringComparer.Ordinal))
         {
-            var steps = items
-                .Where(item => string.Equals(item.GroupId, group.Id, StringComparison.Ordinal))
-                .OrderBy(static item => item.Order)
-                .ThenBy(static item => item.Id, StringComparer.Ordinal)
-                .ToList();
+            stepsByGroup.Remove(group.Id, out var steps);
+            steps ??= [];
+            SortLayer(steps);
             var finished = steps.Count > 0 && steps.All(static step => step.Status == TodoStatus.Done);
-            var model = new TodoGroupViewModel(this, group, steps, readOnly: finished);
-            (finished ? DoneGroups : Groups).Add(model);
+            if (!groupModels.TryGetValue(group.Id, out var model))
+            {
+                model = new TodoGroupViewModel(this, group, readOnly: finished);
+                groupModels[group.Id] = model;
+            }
+            else
+            {
+                model.Apply(group, readOnly: finished);
+            }
+
+            SyncGroupSteps(model, steps, finished, rows);
+            (finished ? finishedGroups : openGroups).Add(model);
         }
 
-        foreach (var item in items
-                     .Where(static item => item.GroupId is null)
-                     .OrderBy(static item => item.Order)
-                     .ThenBy(static item => item.Id, StringComparer.Ordinal))
+        // A step whose group the store no longer returns falls into the queue instead of vanishing (the plan panel's rule).
+        foreach (var orphaned in stepsByGroup.Values)
+        {
+            loose.AddRange(orphaned);
+        }
+
+        SortLayer(loose);
+        var openLoose = new List<TodoRowViewModel>();
+        var doneLoose = new List<TodoRowViewModel>();
+        foreach (var item in loose)
         {
             var done = item.Status == TodoStatus.Done;
-            (done ? DoneLoose : Loose).Add(new TodoRowViewModel(this, item, readOnly: done));
+            if (!rows.TryGetValue(item.Id, out var row))
+            {
+                row = new TodoRowViewModel(this, item, readOnly: done);
+                rows[item.Id] = row;
+            }
+            else
+            {
+                row.Apply(item, readOnly: done);
+            }
+
+            (done ? doneLoose : openLoose).Add(row);
         }
 
-        SetStatus(IsEmpty ? InspectorStrings.TodoEmptyText() : default);
+        SyncSection(Groups, DoneGroups, openGroups);
+        SyncSection(DoneGroups, Groups, finishedGroups);
+        SyncSection(Loose, DoneLoose, openLoose);
+        SyncSection(DoneLoose, Loose, doneLoose);
+
+        OnPropertyChanged(nameof(HasDone));
+        OnPropertyChanged(nameof(IsEmpty));
+
+        // A read that succeeds again retires the report of the one that failed; a hand-off or stop report stays.
+        if (statusIsReadFailure || !statusIsReport)
+        {
+            SetInformation(IsEmpty ? InspectorStrings.TodoEmptyText() : default);
+        }
     }
+
+    /// <summary>Patches one group's steps in place, keeping the row objects it already holds.</summary>
+    private static void SyncGroupSteps(
+        TodoGroupViewModel group,
+        IReadOnlyList<TodoItem> steps,
+        bool readOnly,
+        Dictionary<string, TodoRowViewModel> rows)
+    {
+        var desired = new List<TodoRowViewModel>(steps.Count);
+        foreach (var step in steps)
+        {
+            if (!rows.TryGetValue(step.Id, out var row))
+            {
+                row = new TodoRowViewModel(group.Owner, step, readOnly);
+                rows[step.Id] = row;
+            }
+            else
+            {
+                row.Apply(step, readOnly);
+            }
+
+            desired.Add(row);
+        }
+
+        Sync(group.Entries, desired);
+        group.Recompute();
+    }
+
+    /// <summary>Moves the wanted models into <paramref name="primary"/>, in order, out of <paramref name="secondary"/>.</summary>
+    private static void SyncSection(
+        ObservableCollection<TodoGroupViewModel> primary,
+        ObservableCollection<TodoGroupViewModel> secondary,
+        IReadOnlyList<TodoGroupViewModel> desired)
+    {
+        foreach (var model in desired)
+        {
+            secondary.Remove(model);
+        }
+
+        Sync(primary, desired);
+    }
+
+    private static void SyncSection(
+        ObservableCollection<TodoRowViewModel> primary,
+        ObservableCollection<TodoRowViewModel> secondary,
+        IReadOnlyList<TodoRowViewModel> desired)
+    {
+        foreach (var model in desired)
+        {
+            secondary.Remove(model);
+        }
+
+        Sync(primary, desired);
+    }
+
+    /// <summary>Brings one collection to exactly <paramref name="desired"/>, moving the items it already holds instead of replacing them.</summary>
+    private static void Sync<T>(ObservableCollection<T> target, IReadOnlyList<T> desired)
+    {
+        for (var index = 0; index < desired.Count; index++)
+        {
+            var item = desired[index];
+            var current = target.IndexOf(item);
+            if (current < 0)
+            {
+                target.Insert(index, item);
+            }
+            else if (current != index)
+            {
+                target.Move(current, index);
+            }
+        }
+
+        while (target.Count > desired.Count)
+        {
+            target.RemoveAt(target.Count - 1);
+        }
+    }
+
+    /// <summary>One layer's order: the stored order, ties broken by id so a refresh never reorders two equal entries by chance.</summary>
+    private static void SortLayer(List<TodoItem> items) =>
+        items.Sort(static (left, right) =>
+        {
+            var byOrder = left.Order.CompareTo(right.Order);
+            return byOrder != 0 ? byOrder : string.CompareOrdinal(left.Id, right.Id);
+        });
 
     private void ClearLists()
     {
@@ -2350,17 +2786,36 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 
     private void OnStoreChanged(string changedSessionId)
     {
-        if (string.Equals(changedSessionId, sessionId, StringComparison.Ordinal))
+        if (disposed || !string.Equals(changedSessionId, sessionId, StringComparison.Ordinal))
         {
-            Dispatcher.UIThread.Post(() => _ = RefreshAsync(CancellationToken.None));
+            return;
         }
+
+        Dispatcher.UIThread.Post(() => _ = RefreshAsync(CancellationToken.None));
     }
 
-    private void SetStatus(LocText value)
+    /// <summary>A line that says what the panel has to say about itself (nothing to show, a read failure, a hand-off).</summary>
+    private void SetStatus(LocText value, bool failure = false)
     {
         statusText = value;
+        statusIsFailure = failure;
+        statusIsReport = true;
+        statusIsReadFailure = false;
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(HasStatus));
+        OnPropertyChanged(nameof(StatusIsFailure));
+    }
+
+    /// <summary>The panel's own state, which a refresh recomputes: a report from a row command is not cleared by a later read.</summary>
+    private void SetInformation(LocText value)
+    {
+        statusText = value;
+        statusIsFailure = false;
+        statusIsReport = false;
+        statusIsReadFailure = false;
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(HasStatus));
+        OnPropertyChanged(nameof(StatusIsFailure));
     }
 
     /// <summary>The status line and the rows' derived texts are resolved when they are read; a language switch re-reads them.</summary>
@@ -2375,6 +2830,7 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(HasStatus));
+        OnPropertyChanged(nameof(StatusIsFailure));
         foreach (var group in Groups.Concat(DoneGroups))
         {
             group.RefreshTexts();
@@ -2386,8 +2842,13 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Drops the language subscription; a panel that is gone must not be refreshed by the next language switch.</summary>
-    public void Dispose() => Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    /// <summary>Drops the store and language subscriptions; a panel that is gone must not be refreshed by either.</summary>
+    public void Dispose()
+    {
+        disposed = true;
+        store.Changed -= OnStoreChanged;
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    }
 }
 
 // ---------------------------------------------------------------- review

@@ -371,9 +371,12 @@ public sealed class PlanPanelApprovalTests : IDisposable
         TempDirectories.Delete(dir);
     }
 
-    private sealed class FakeHost(PlanHandoff outcome, bool required = true) : IPlanPanelHost
+    private sealed class FakeHost(AgentHandoff outcome, bool required = true) : IPlanPanelHost
     {
         public List<string> Prompts { get; } = [];
+
+        /// <summary>What the host reports as each commit's changed-file count; a commit missing here reads as unknown.</summary>
+        public Dictionary<string, int> FileCounts { get; } = new(StringComparer.Ordinal);
 
         public PlanPanelSession? PlanSession => new(SessionId, "session", IsReadOnly: false);
 
@@ -385,11 +388,14 @@ public sealed class PlanPanelApprovalTests : IDisposable
         {
         }
 
-        public PlanHandoff HandoffToAgent(string prompt)
+        public AgentHandoff HandoffToAgent(string prompt)
         {
             Prompts.Add(prompt);
             return outcome;
         }
+
+        public Task<int?> StepCommitFileCountAsync(string commitId, CancellationToken ct) =>
+            Task.FromResult(FileCounts.TryGetValue(commitId, out var count) ? count : (int?)null);
 
         public void ClosePlan()
         {
@@ -419,7 +425,7 @@ public sealed class PlanPanelApprovalTests : IDisposable
     public Task Approving_writes_the_record_even_when_the_agent_cannot_be_told_and_says_so() => SharedUi.RunAsync(async () =>
     {
         var (store, _) = await PlanAsync();
-        var host = new FakeHost(PlanHandoff.BlockedByDraft);
+        var host = new FakeHost(AgentHandoff.BlockedByDraft);
         using var panel = new PlanPanelViewModel(store, host);
         await panel.RefreshAsync(CancellationToken.None);
 
@@ -435,7 +441,7 @@ public sealed class PlanPanelApprovalTests : IDisposable
     public Task An_approval_of_a_plan_the_agent_rewrote_after_the_panel_read_it_is_refused_and_nobody_is_told() => SharedUi.RunAsync(async () =>
     {
         var (store, _) = await PlanAsync();
-        var host = new FakeHost(PlanHandoff.Sent);
+        var host = new FakeHost(AgentHandoff.Sent);
         using var panel = new PlanPanelViewModel(store, host);
         await panel.RefreshAsync(CancellationToken.None);
 
@@ -452,7 +458,7 @@ public sealed class PlanPanelApprovalTests : IDisposable
     public Task Sending_the_plan_back_clears_the_approval_and_keeps_the_reason_only_while_the_agent_was_not_told() => SharedUi.RunAsync(async () =>
     {
         var (store, _) = await PlanAsync();
-        var blocked = new FakeHost(PlanHandoff.BlockedByDraft);
+        var blocked = new FakeHost(AgentHandoff.BlockedByDraft);
         using (var panel = new PlanPanelViewModel(store, blocked))
         {
             await panel.RefreshAsync(CancellationToken.None);
@@ -467,7 +473,7 @@ public sealed class PlanPanelApprovalTests : IDisposable
             Assert.Equal(PlanStrings.RejectedPrompt("split step one"), blocked.Prompts[^1]);
         }
 
-        var delivered = new FakeHost(PlanHandoff.Queued);
+        var delivered = new FakeHost(AgentHandoff.Queued);
         using var second = new PlanPanelViewModel(store, delivered);
         await second.RefreshAsync(CancellationToken.None);
         second.RejectReason = "split step one";
@@ -486,7 +492,7 @@ public sealed class PlanPanelApprovalTests : IDisposable
         var unreviewed = await store.AddAsync(new TodoAddRequest(SessionId, "second", GroupId: group.Id), CancellationToken.None);
         var verdicts = new FixedVerdicts(
             new StepReviewEntry(reviewed.Id, new StepReviewRecord(ReviewVerdict.RequestChanges, null, DateTimeOffset.UtcNow), Rounds: 2));
-        using var panel = new PlanPanelViewModel(store, new FakeHost(PlanHandoff.Sent), verdicts);
+        using var panel = new PlanPanelViewModel(store, new FakeHost(AgentHandoff.Sent), verdicts);
 
         await panel.RefreshAsync(CancellationToken.None);
 
@@ -499,11 +505,89 @@ public sealed class PlanPanelApprovalTests : IDisposable
     public Task Without_the_requirement_the_panel_offers_no_approval() => SharedUi.RunAsync(async () =>
     {
         var (store, _) = await PlanAsync();
-        using var panel = new PlanPanelViewModel(store, new FakeHost(PlanHandoff.Sent, required: false));
+        using var panel = new PlanPanelViewModel(store, new FakeHost(AgentHandoff.Sent, required: false));
 
         await panel.RefreshAsync(CancellationToken.None);
 
         Assert.False(panel.ShowApproval);
         Assert.False(panel.ApproveCommand.CanExecute(null));
+    });
+
+    /// <summary>
+    /// The step row's receipt: closed it is a title and one line of the change, opened it carries the change, each verification
+    /// check and the commit, and the changed-file count comes from git rather than the store. The step the plan says is next
+    /// opens itself; every other row stays closed until the user opens it, and a row keeps that choice across a refresh.
+    /// </summary>
+    [Fact]
+    public Task A_step_shows_a_one_line_preview_and_opens_into_its_recorded_result() => SharedUi.RunAsync(async () =>
+    {
+        var (store, first) = await PlanAsync();
+        var group = (await store.ListGroupsAsync(SessionId, CancellationToken.None)).Single();
+        var second = await store.AddAsync(new TodoAddRequest(SessionId, "second", GroupId: group.Id), CancellationToken.None);
+        await store.UpdateAsync(
+            first.Id,
+            title: null,
+            status: TodoStatus.Done,
+            note: null,
+            new TodoStepFields(
+                CommitSubject: "cap the bubble",
+                Summary: "The bubble scrolls inside a 240 DIP box.\nWhy: the transcript must not grow with the message.",
+                Verification: "- dotnet build src/Forge.App → 0 errors\n- dotnet test --filter-class \"*TurnTests*\" → 2 passed"),
+            CancellationToken.None);
+        await store.SetCommitResultAsync(first.Id, "3f2a1c9d4e5f", null, CancellationToken.None);
+        var host = new FakeHost(AgentHandoff.Sent);
+        host.FileCounts["3f2a1c9d4e5f"] = 3;
+        using var panel = new PlanPanelViewModel(store, host);
+
+        await panel.RefreshAsync(CancellationToken.None);
+
+        var rows = panel.Rows.Where(static row => row.IsStepRow).ToDictionary(static row => row.Id!);
+        var done = rows[first.Id];
+        Assert.Equal("The bubble scrolls inside a 240 DIP box.", done.SummaryPreview);
+        Assert.Equal(["dotnet build src/Forge.App → 0 errors", "dotnet test --filter-class \"*TurnTests*\" → 2 passed"], done.VerificationLines);
+        Assert.Equal("3f2a1c9 · cap the bubble", done.CommitLine);
+        Assert.Equal(PlanStrings.PlanFiles(3), done.FilesText);
+        Assert.True(done.HasResults);
+
+        // The pending step is the plan's next step, so it opens itself; the done one stays closed until it is opened.
+        Assert.False(done.IsExpanded);
+        Assert.True(rows[second.Id].IsExpanded);
+        done.ToggleCommand!.Execute(null);
+        Assert.True(done.IsExpanded);
+        Assert.False(done.ShowPreview);
+
+        await panel.RefreshAsync(CancellationToken.None);
+
+        // The refresh patched the same rows: the row the user opened is still open.
+        Assert.Same(done, panel.Rows.Single(row => row.Id == first.Id));
+        Assert.True(panel.Rows.Single(row => row.Id == first.Id).IsExpanded);
+    });
+
+    /// <summary>
+    /// A step that recorded anything at all - a refused commit here, a note there - has an outcome to show, so the receipt must
+    /// not also read "nothing recorded yet": that line is for a step the agent has not finished, and beside a red failure or a
+    /// note it says the opposite of what the same block shows.
+    /// </summary>
+    [Fact]
+    public Task A_recorded_outcome_never_sits_beside_the_empty_hint() => SharedUi.RunAsync(async () =>
+    {
+        var (store, failed) = await PlanAsync();
+        await store.UpdateAsync(failed.Id, null, TodoStatus.Done, null, new TodoStepFields(Summary: "did it"), CancellationToken.None);
+        await store.SetCommitResultAsync(failed.Id, null, "pre-commit hook refused", CancellationToken.None);
+        var group = (await store.ListGroupsAsync(SessionId, CancellationToken.None)).Single();
+        var noted = await store.AddAsync(new TodoAddRequest(SessionId, "waiting on the answer", GroupId: group.Id), CancellationToken.None);
+        await store.UpdateAsync(noted.Id, null, null, "blocked until the user answers", CancellationToken.None);
+        using var panel = new PlanPanelViewModel(store, new FakeHost(AgentHandoff.Sent));
+
+        await panel.RefreshAsync(CancellationToken.None);
+
+        var refused = panel.Rows.Single(candidate => candidate.Id == failed.Id);
+        Assert.Equal("pre-commit hook refused", refused.CommitError);
+        Assert.True(refused.HasCommitError);
+        Assert.True(refused.HasResults);
+
+        var withNote = panel.Rows.Single(candidate => candidate.Id == noted.Id);
+        Assert.True(withNote.HasNote);
+        Assert.True(withNote.HasResults);
     });
 }

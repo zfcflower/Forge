@@ -61,6 +61,42 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
     </Style>
 
+    <!-- Opening a step's receipt: the chevron is the button, and the row's one-line summary gives way to the receipt itself. -->
+    <Style Selector="Button.plan-toggle">
+      <Setter Property="Width" Value="22" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.plan-toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="wc|FluentIcon.plan-chevron">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.plan-preview">
+      <Setter Property="Margin" Value="0,1,0,0" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+
+    <!-- The receipt under an opened step: one tinted block, its two labels in a 44 px column so the two value columns line up. -->
+    <Style Selector="Border.plan-receipt">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="Margin" Value="0,4,0,2" />
+    </Style>
+    <Style Selector="TextBlock.plan-receipt-label">
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
+
     <Style Selector="Border.plan-group-row">
       <Setter Property="Padding" Value="4,8,8,2" />
       <Setter Property="Background" Value="Transparent" />
@@ -242,10 +278,13 @@
                           </Grid>
                         </Border>
 
+                        <!-- A step: a title row with the status icon, the changed-file count and the next-step mark, then one
+                             line of summary while it is closed. Opening it shows the step's receipt - the change, each
+                             verification check, the review verdict, the commit - and the hand-off button. -->
                         <Border Classes="plan-row" Classes.next="{Binding IsNext}"
                                 IsVisible="{Binding IsStepRow}"
                                 AutomationProperties.AutomationId="plan-step-row">
-                          <Grid ColumnDefinitions="28,*,Auto" RowDefinitions="Auto,Auto">
+                          <Grid ColumnDefinitions="28,*,Auto" RowDefinitions="Auto,Auto,Auto">
                             <Panel Grid.Row="0" Grid.Column="0" Width="14" Height="14"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    AutomationProperties.Name="{Binding StatusName}">
@@ -266,68 +305,132 @@
                                          TextTrimming="CharacterEllipsis"
                                          Text="{Binding Title}"
                                          AutomationProperties.AutomationId="plan-step-title" />
-                              <Border Grid.Column="1" Classes="plan-next-chip" IsVisible="{Binding IsNext}" Margin="6,0,0,0">
-                                <TextBlock Classes="caption" Text="{Binding [plan.next], Source={x:Static loc:Loc.Instance}}" />
-                              </Border>
+                              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Classes="caption"
+                                           IsVisible="{Binding HasFiles}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Text="{Binding FilesText}"
+                                           AutomationProperties.AutomationId="plan-step-files" />
+                                <Border Classes="plan-next-chip" IsVisible="{Binding IsNext}">
+                                  <TextBlock Classes="caption" Text="{Binding [plan.next], Source={x:Static loc:Loc.Instance}}" />
+                                </Border>
+                              </StackPanel>
                             </Grid>
 
+                            <!-- > while the receipt is closed, pointing down once it is open. -->
                             <Button Grid.Row="0" Grid.Column="2"
-                                    MinHeight="0"
-                                    MinWidth="0"
-                                    Classes="ghost icon"
-                                    Width="24" Height="22"
-                                    IsVisible="{Binding CanHandoff}"
-                                    Command="{Binding HandoffCommand}"
-                                    ToolTip.Tip="{Binding [plan.handoff], Source={x:Static loc:Loc.Instance}}"
-                                    AutomationProperties.AutomationId="plan-handoff"
-                                    AutomationProperties.Name="{Binding [plan.handoff], Source={x:Static loc:Loc.Instance}}">
-                              <wc:FluentIcon Data="{StaticResource IconSend}" Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" />
+                                    MinHeight="0" MinWidth="0"
+                                    Classes="plan-toggle"
+                                    Command="{Binding ToggleCommand}"
+                                    ToolTip.Tip="{Binding ToggleName}"
+                                    AutomationProperties.AutomationId="plan-step-toggle"
+                                    AutomationProperties.Name="{Binding ToggleName}"
+                                    AutomationProperties.HelpText="{Binding Title}">
+                              <wc:FluentIcon Classes="plan-chevron"
+                                             Rotated="{Binding IsExpanded}"
+                                             Data="{StaticResource TreeChevronGeometry}"
+                                             Width="9" Height="9" />
                             </Button>
 
-                            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="1" Margin="0,2,0,0">
-                              <TextBlock Classes="caption"
-                                         IsVisible="{Binding HasSummary}"
-                                         TextWrapping="Wrap"
-                                         Foreground="{DynamicResource TextSecondaryBrush}"
-                                         Text="{Binding SummaryText}"
-                                         AutomationProperties.AutomationId="plan-step-summary" />
-                              <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding HasVerification}">
-                                <wc:FluentIcon Grid.Column="0"
-                                               Data="{StaticResource IconCheck}"
-                                               Width="10" Height="10"
-                                               Margin="0,0,6,0"
-                                               VerticalAlignment="Center"
-                                               Foreground="{DynamicResource StatusSuccessBrush}" />
-                                <TextBlock Grid.Column="1"
-                                           Classes="caption"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Text="{Binding VerificationText}"
-                                           AutomationProperties.AutomationId="plan-step-verification" />
-                              </Grid>
-                              <TextBlock Classes="caption"
-                                         IsVisible="{Binding HasReview}"
-                                         TextWrapping="Wrap"
-                                         Foreground="{DynamicResource TextSecondaryBrush}"
-                                         Text="{Binding ReviewText}"
-                                         AutomationProperties.AutomationId="plan-step-review" />
-                              <TextBlock Classes="caption"
-                                         IsVisible="{Binding HasNote}"
-                                         TextWrapping="Wrap"
-                                         Foreground="{DynamicResource TextMutedBrush}"
-                                         Text="{Binding Note}" />
-                              <TextBlock Classes="caption mono"
-                                         IsVisible="{Binding HasCommitId}"
-                                         Text="{Binding CommitShort}"
-                                         ToolTip.Tip="{Binding CommitId}"
-                                         AutomationProperties.AutomationId="plan-step-commit" />
-                              <TextBlock Classes="caption"
-                                         IsVisible="{Binding HasCommitError}"
-                                         TextWrapping="Wrap"
-                                         Foreground="{DynamicResource StatusErrorBrush}"
-                                         Text="{Binding CommitError}"
-                                         AutomationProperties.AutomationId="plan-step-commit-error" />
-                            </StackPanel>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                       Classes="caption plan-preview"
+                                       IsVisible="{Binding ShowPreview}"
+                                       TextWrapping="NoWrap"
+                                       TextTrimming="CharacterEllipsis"
+                                       Text="{Binding SummaryPreview}"
+                                       AutomationProperties.AutomationId="plan-step-summary-preview" />
+
+                            <Border Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2"
+                                    Classes="plan-receipt"
+                                    IsVisible="{Binding IsExpanded}"
+                                    AutomationProperties.AutomationId="plan-step-receipt">
+                              <StackPanel Spacing="6">
+                                <Grid ColumnDefinitions="44,*">
+                                  <TextBlock Grid.Column="0" Classes="caption plan-receipt-label"
+                                             Text="{Binding [plan.changes], Source={x:Static loc:Loc.Instance}}" />
+                                  <StackPanel Grid.Column="1" Spacing="1">
+                                    <TextBlock Classes="caption"
+                                               IsVisible="{Binding HasSummary}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Text="{Binding Summary}"
+                                               AutomationProperties.AutomationId="plan-step-summary" />
+                                    <TextBlock Classes="caption"
+                                               IsVisible="{Binding !HasSummary}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Text="{Binding [plan.changes.empty], Source={x:Static loc:Loc.Instance}}"
+                                               AutomationProperties.AutomationId="plan-step-summary-empty" />
+                                  </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="44,*">
+                                  <TextBlock Grid.Column="0" Classes="caption plan-receipt-label"
+                                             Text="{Binding [plan.results], Source={x:Static loc:Loc.Instance}}" />
+                                  <StackPanel Grid.Column="1" Spacing="1">
+                                    <ItemsControl ItemsSource="{Binding VerificationLines}">
+                                      <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                          <Grid ColumnDefinitions="Auto,*">
+                                            <wc:FluentIcon Grid.Column="0"
+                                                           Data="{StaticResource IconShieldCheck}"
+                                                           Width="10" Height="10"
+                                                           Margin="0,0,6,0"
+                                                           VerticalAlignment="Top"
+                                                           Foreground="{DynamicResource StatusSuccessBrush}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Classes="caption"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Text="{Binding}"
+                                                       AutomationProperties.AutomationId="plan-step-verification" />
+                                          </Grid>
+                                        </DataTemplate>
+                                      </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Classes="caption"
+                                               IsVisible="{Binding HasReview}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Text="{Binding ReviewText}"
+                                               AutomationProperties.AutomationId="plan-step-review" />
+                                    <TextBlock Classes="caption mono"
+                                               IsVisible="{Binding HasCommitId}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Text="{Binding CommitLine}"
+                                               ToolTip.Tip="{Binding CommitId}"
+                                               AutomationProperties.AutomationId="plan-step-commit" />
+                                    <TextBlock Classes="caption"
+                                               IsVisible="{Binding !HasResults}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Text="{Binding [plan.results.empty], Source={x:Static loc:Loc.Instance}}"
+                                               AutomationProperties.AutomationId="plan-step-results-empty" />
+                                    <TextBlock Classes="caption"
+                                               IsVisible="{Binding HasNote}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Text="{Binding Note}"
+                                               AutomationProperties.AutomationId="plan-step-note" />
+                                    <TextBlock Classes="caption"
+                                               IsVisible="{Binding HasCommitError}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource StatusErrorBrush}"
+                                               Text="{Binding CommitError}"
+                                               AutomationProperties.AutomationId="plan-step-commit-error" />
+                                  </StackPanel>
+                                </Grid>
+
+                                <Button Classes="plan-handoff"
+                                        HorizontalAlignment="Left"
+                                        IsVisible="{Binding CanHandoff}"
+                                        Command="{Binding HandoffCommand}"
+                                        Content="{Binding [plan.handoff], Source={x:Static loc:Loc.Instance}}"
+                                        AutomationProperties.AutomationId="plan-handoff"
+                                        AutomationProperties.Name="{Binding [plan.handoff], Source={x:Static loc:Loc.Instance}}" />
+                              </StackPanel>
+                            </Border>
                           </Grid>
                         </Border>
                       </Panel>

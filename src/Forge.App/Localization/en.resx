@@ -3334,6 +3334,24 @@ Try again once it is idle.</value>
   <data name="todo.status.done" feature="inspector" xml:space="preserve">
     <value>Done</value>
   </data>
+  <data name="todo.add" feature="inspector" xml:space="preserve">
+    <value>Add the item</value>
+  </data>
+  <data name="todo.handoff.sent" feature="inspector" xml:space="preserve">
+    <value>Handed to the agent: {0}</value>
+  </data>
+  <data name="todo.handoff.queued" feature="inspector" xml:space="preserve">
+    <value>Queued for the agent: {0}</value>
+  </data>
+  <data name="todo.handoff.blocked" feature="inspector" xml:space="preserve">
+    <value>The composer holds unsent text, so this item was not handed to the agent. It waits in the checklist.</value>
+  </data>
+  <data name="todo.handoff.unavailable" feature="inspector" xml:space="preserve">
+    <value>This session takes no message right now, so the item was not handed to the agent. It waits in the checklist.</value>
+  </data>
+  <data name="todo.stopped" feature="inspector" xml:space="preserve">
+    <value>Stopped the running turn: "{0}" was deleted.</value>
+  </data>
   <data name="todo.delete" feature="inspector" xml:space="preserve">
     <value>Delete</value>
   </data>
@@ -4937,11 +4955,26 @@ Try again once it is idle.</value>
   <data name="plan.otherSteps" feature="plan" xml:space="preserve">
     <value>Other steps</value>
   </data>
-  <data name="plan.verification" feature="plan" xml:space="preserve">
-    <value>Verification: {0}</value>
+  <data name="plan.changes" feature="plan" xml:space="preserve">
+    <value>Changes</value>
   </data>
-  <data name="plan.step.summary" feature="plan" xml:space="preserve">
-    <value>Changes: {0}</value>
+  <data name="plan.changes.empty" feature="plan" xml:space="preserve">
+    <value>Nothing recorded yet: the agent writes it with the step’s summary.</value>
+  </data>
+  <data name="plan.results" feature="plan" xml:space="preserve">
+    <value>Results</value>
+  </data>
+  <data name="plan.results.empty" feature="plan" xml:space="preserve">
+    <value>Nothing recorded yet: verification, review and commit appear here.</value>
+  </data>
+  <data name="plan.files.one" feature="plan" xml:space="preserve">
+    <value>{0} file</value>
+  </data>
+  <data name="plan.files.other" feature="plan" xml:space="preserve">
+    <value>{0} files</value>
+  </data>
+  <data name="plan.commit" feature="plan" xml:space="preserve">
+    <value>{0} · {1}</value>
   </data>
   <data name="plan.next" feature="plan" xml:space="preserve">
     <value>Next step</value>
