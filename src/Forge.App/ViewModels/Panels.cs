@@ -9,6 +9,7 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.Review;
 using Forge.App.Services;
+using Forge.Core.Tools;
 using Forge.Editor.Highlighting;
 using Forge.Editor.TextMate;
 using Forge.Workspace;
@@ -3101,6 +3102,18 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
 }
 
 /// <summary>
+/// What the review panel's "review all steps" needs from the shell: the session's checklist (the steps to review, in the
+/// order the plan holds them) and the one entry that starts a step review without a turn - the same entry the plan panel's row
+/// uses, so a review started from either door is the same review. Null when the panel was built without it, which is what a
+/// panel in a test has: the button is then not drawn at all.
+/// </summary>
+/// <param name="Todos">Where the session's plan is read from; the panel knows the session, not the steps.</param>
+/// <param name="Start">Starts one review of a step of that session; the answer is Core's three-way result.</param>
+internal sealed record StepReviewSeam(
+    ITodoStore Todos,
+    Func<string, string, CancellationToken, Task<ReviewStartResult>> Start);
+
+/// <summary>
 /// Review comments of the active tab's session, in the three sections the user works through them in: the drafts (nothing has
 /// been given to the agent yet, so they can still be sent, opened and deleted), the unresolved ones (each carries the one
 /// decision its state waits for, grouped under the file it is about) and the closed ones (a record, which can be filed away).
@@ -3119,6 +3132,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private readonly ReviewStore store;
     private readonly Action<string> openChange;
     private readonly Func<ReviewServices?> services;
+
+    /// <summary>
+    /// The review panel's "review all steps": where this session's plan is read and the one entry that starts a step review
+    /// without a turn. Null when the panel was built without it (a test, a window with no runtime), and the button is then not
+    /// drawn instead of failing on every press.
+    /// </summary>
+    private readonly StepReviewSeam? stepReviews;
 
     /// <summary>The drafts the user ticked, by id; the rows of that section are rebuilt on every refresh.</summary>
     private readonly HashSet<long> selectedDrafts = [];
@@ -3148,7 +3168,11 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
 
-    public ReviewPanelViewModel(ReviewStore store, Action<string> openChange, Func<ReviewServices?> services)
+    public ReviewPanelViewModel(
+        ReviewStore store,
+        Action<string> openChange,
+        Func<ReviewServices?> services,
+        StepReviewSeam? stepReviews = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(openChange);
@@ -3156,6 +3180,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         this.store = store;
         this.openChange = openChange;
         this.services = services;
+        this.stepReviews = stepReviews;
         RefreshCommand = new AsyncRelayCommand(
             ct => RefreshAsync(ct),
             () => true,
@@ -3176,6 +3201,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             ct => ArchiveAsync([.. selectedClosed], ct),
             () => !busy && selectedClosed.Count > 0 && context.HasSession,
             Report);
+        ReviewAllCommand = new AsyncRelayCommand(ReviewAllAsync, () => CanReviewAll, Report);
         // One subscription for the life of the panel: the store never changes, and an event names its scope, which is
         // compared with the context attached at that moment (a tab switch re-reads on its own anyway).
         store.Changed += OnStoreChanged;
@@ -3204,6 +3230,19 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>Files away the ticked closed comments (the store archives only a resolved or dismissed row).</summary>
     public AsyncRelayCommand ArchiveSelectedCommand { get; }
+
+    /// <summary>
+    /// Reviews this session's plan one step at a time: no turn, no queue, nothing waiting for a reviewer - each step of the
+    /// plan that has a change set (done, or being worked on) is handed to the same entry the plan panel's row uses, in plan
+    /// order, and Core's one-review-per-working-directory rule is what a press meets after the first step (the status line then
+    /// says how many started and how many are left).
+    /// </summary>
+    public AsyncRelayCommand ReviewAllCommand { get; }
+
+    /// <summary>True when this panel was given the step-review seam at all: without it there is no button to draw.</summary>
+    public bool ShowReviewAll => stepReviews is not null;
+
+    private bool CanReviewAll => !busy && stepReviews is not null && context.HasSession;
 
     public int DraftCount => draftCount;
 
@@ -3402,6 +3441,97 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
             var archived = await store.ArchiveAsync(ids, ct).ConfigureAwait(true);
             SetReceipt(InspectorStrings.ReviewPanelArchivedCountText(archived));
+        });
+
+    /// <summary>
+    /// "全部评审": one review per step of this session's plan, one after another and never in parallel - a review runs in the
+    /// background and Core keeps one per working directory, so the second step's start is answered "busy" while the first one
+    /// is still reading. That answer ends the walk (nothing more can start here) and the status line says how many started and
+    /// how many are left; a refusal is about one step, so it is remembered and the walk goes on, and the line then names that
+    /// reason after the two counts. Nothing here waits for a reviewer or starts another turn, and a plan that cannot be read, or
+    /// one without a step that has a change set, says so instead of pressing the same button twice.
+    /// </summary>
+    internal Task ReviewAllAsync(CancellationToken ct) =>
+        RunAsync(async () =>
+        {
+            if (stepReviews is not { } seam)
+            {
+                return;
+            }
+
+            if (!context.HasSession)
+            {
+                SetReceipt(InspectorStrings.ReviewNoSessionText());
+                return;
+            }
+
+            var sessionId = context.SessionId;
+            IReadOnlyList<TodoItem> plan;
+            try
+            {
+                // The store reads run on the thread pool: forge.db is busy with the session store's writes, and the UI thread
+                // must not wait for it.
+                plan = await BackgroundRead
+                    .RunAsync(token => seam.Todos.ListAsync(sessionId, token), ct)
+                    .ConfigureAwait(true);
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                AppLogs.Review.ZLogWarning($"could not read the plan of session '{sessionId}': {exception.Message}");
+                SetReceipt(InspectorStrings.ReviewPanelReviewAllFailedText(LocText.Literal(exception.Message)), failure: true);
+                return;
+            }
+
+            // The steps a reviewer has something to read: the done ones and the one being worked on. A pending step has no change
+            // set yet, so a review of it could only be refused.
+            var steps = plan.Where(static item => item.Status is TodoStatus.Done or TodoStatus.InProgress).ToArray();
+            if (steps.Length == 0)
+            {
+                SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
+                return;
+            }
+
+            var started = 0;
+            var busy = false;
+            var refused = default(LocText);
+            foreach (var step in steps)
+            {
+                var result = await seam.Start(sessionId, step.Id, ct).ConfigureAwait(true);
+                if (result.Status == ReviewStartStatus.Started)
+                {
+                    started++;
+                    continue;
+                }
+
+                // "Busy" is about the working directory, not about this step: nothing more can start here, so the walk ends
+                // and the status line says to wait. A refusal is about the step - a done step whose commit never landed has
+                // nothing to read - so it is remembered and the next step is still tried.
+                if (result.Status == ReviewStartStatus.Busy)
+                {
+                    busy = true;
+                    break;
+                }
+
+                if (refused.IsEmpty)
+                {
+                    refused = result.Reason is { Length: > 0 } reason
+                        ? LocText.Literal(reason)
+                        : InspectorStrings.ReviewPanelReviewAllNotStartedText();
+                }
+            }
+
+            var left = steps.Length - started;
+            if (busy)
+            {
+                SetReceipt(InspectorStrings.ReviewPanelReviewAllBusyText(started, left), failure: true);
+                return;
+            }
+
+            SetReceipt(
+                refused.IsEmpty
+                    ? InspectorStrings.ReviewPanelReviewAllDoneText(started)
+                    : InspectorStrings.ReviewPanelReviewAllStoppedText(started, left, refused),
+                failure: !refused.IsEmpty);
         });
 
     /// <summary>
@@ -3653,6 +3783,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         DeleteSelectedCommand.NotifyCanExecuteChanged();
         SendAllCommand.NotifyCanExecuteChanged();
         ArchiveSelectedCommand.NotifyCanExecuteChanged();
+        ReviewAllCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>A command that failed outside the store's own channel reports itself in the status line instead of vanishing.</summary>

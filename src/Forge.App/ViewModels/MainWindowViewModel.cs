@@ -338,7 +338,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             clipboard: fileClipboard);
         Services.EditorFileOpener.Handler = path => OpenFile(path, newTab: false);
         Todos = new TodoListViewModel(composition.Todos, composition.TodoStepCommitter, this);
-        Reviews = new ReviewPanelViewModel(reviews, path => ShowChangesAsync(path), () => CreateReviewServices());
+        Reviews = new ReviewPanelViewModel(
+            reviews,
+            path => ShowChangesAsync(path),
+            () => CreateReviewServices(),
+            // "全部评审": the panel reads the session's plan itself and starts each step's review through the one entry the plan
+            // panel's row uses, so a review started from either tab is the same review.
+            new StepReviewSeam(composition.Todos, (sessionId, stepId, ct) => StartStepReviewAsync(sessionId, stepId, ct)));
         Specs = new SpecTreeViewModel(root => new SpecGraph(root), path => OpenFile(path, newTab: false));
         Artifacts = new ArtifactsPanelViewModel(
             // The named set is what the agent's own replies point at: one read of this session's messages, nothing cached.

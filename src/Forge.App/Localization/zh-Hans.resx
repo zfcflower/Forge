@@ -3502,6 +3502,34 @@
     <value>发送全部</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
   </data>
+  <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
+    <value>全部评审</value>
+    <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
+  </data>
+  <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
+    <value>把本会话计划里已完成和进行中的步骤逐个交给评审，不起回合</value>
+  </data>
+  <data name="review.panel.reviewAll.done.other" feature="inspector" xml:space="preserve">
+    <value>已开始 {0} 个步骤的评审</value>
+  </data>
+  <data name="review.panel.reviewAll.busy" feature="inspector" xml:space="preserve">
+    <value>已开始 {0} 个，剩 {1} 个：工作目录已有评审在跑</value>
+    <comment>One review at a time per worktree, so the walk stops at the second step while the first one is still reading.</comment>
+  </data>
+  <data name="review.panel.reviewAll.stopped" feature="inspector" xml:space="preserve">
+    <value>已开始 {0} 个，剩 {1} 个：{2}</value>
+    <comment>The third placeholder is Core's own refusal, shown as it came.</comment>
+  </data>
+  <data name="review.panel.reviewAll.none" feature="inspector" xml:space="preserve">
+    <value>本会话计划里没有已完成或进行中的步骤，没有可评审的步骤。</value>
+  </data>
+  <data name="review.panel.reviewAll.failed" feature="inspector" xml:space="preserve">
+    <value>读不到本会话的计划：{0}</value>
+  </data>
+  <data name="review.panel.reviewAll.notStarted" feature="inspector" xml:space="preserve">
+    <value>评审没能开始</value>
+    <comment>The third placeholder of review.panel.reviewAll.stopped when the refusal carries no reason.</comment>
+  </data>
   <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
     <value>归档所选 {0}</value>
   </data>
@@ -5175,6 +5203,28 @@
   </data>
   <data name="plan.handoff.unavailable" feature="plan" xml:space="preserve">
     <value>agent 现在接不了这一步:会话正在交接、压缩,或在等别的东西。稍后再试。</value>
+  </data>
+  <data name="plan.stepReview" feature="plan" xml:space="preserve">
+    <value>评审这一步</value>
+    <comment>A step row's second action: starts one review of that step without a turn.</comment>
+  </data>
+  <data name="plan.stepReview.tip" feature="plan" xml:space="preserve">
+    <value>让评审员现在就读这一步的改动；结果回到会话里，不起回合</value>
+    <comment>Offered for a done step and the one being worked on - a pending step has no change set to review.</comment>
+  </data>
+  <data name="plan.stepReview.started" feature="plan" xml:space="preserve">
+    <value>已开始评审：{0}</value>
+    <comment>The reviewer's agent id: who is reading, not a translated word.</comment>
+  </data>
+  <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
+    <value>这个工作目录已有一个评审在跑，等它回来。</value>
+  </data>
+  <data name="plan.stepReview.readOnly" feature="plan" xml:space="preserve">
+    <value>这是只读会话，不能评审它的步骤。</value>
+  </data>
+  <data name="plan.stepReview.refused" feature="plan" xml:space="preserve">
+    <value>评审没能开始。</value>
+    <comment>Stands in for the reason when Core refuses the review without one.</comment>
   </data>
   <data name="plan.copy" feature="plan" xml:space="preserve">
     <value>复制 Markdown</value>

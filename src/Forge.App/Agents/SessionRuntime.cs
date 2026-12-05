@@ -876,6 +876,60 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
+    /// Starts one review of a checklist step outside a turn (forge-core <see cref="ReviewStarter"/>): the Reviewer reads the
+    /// step's change set in the background and its report reaches this session as a reply, exactly as the one
+    /// <c>request_review</c> asks for leaves behind - no turn is started, nothing is queued, and the caller gets the three
+    /// answers <see cref="ReviewStartResult"/> has.
+    /// <para>The session's host is resolved first, building it (and resuming the root) when no turn has needed it yet - the
+    /// same entry the automations use. A runtime that is gone answers <see cref="ReviewStartResult.Refused(string)"/> rather
+    /// than throwing into a button's click handler.</para>
+    /// </summary>
+    public async Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(stepId))
+        {
+            return ReviewStartResult.Refused("The review names no checklist step.");
+        }
+
+        if (Session.WorkspacePath is not { Length: > 0 } workingDirectory)
+        {
+            return ReviewStartResult.Refused("The session has no working directory, so there is nothing to review.");
+        }
+
+        // Counted before the host is resolved, exactly like SpawnChildAsync: the reviewer asks for approvals in the background,
+        // so a prompt reload must not swap the host (and dispose its approval handlers) while it is being started. Once it is
+        // running, the host's own live-sub-agent count keeps the reload off for as long as it reads.
+        lock (gate)
+        {
+            outsideChildren++;
+        }
+
+        try
+        {
+            AgentHost? live;
+            try
+            {
+                live = await ResolveHostAsync(ct).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                live = null;
+            }
+
+            return live is null
+                ? ReviewStartResult.Refused("This session's agent runtime is gone, so no reviewer can be started for it.")
+                : await live.StartReviewAsync(SessionId, workingDirectory, stepId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (gate)
+            {
+                outsideChildren--;
+            }
+        }
+    }
+
+    /// <summary>
     /// Starts a <paramref name="kind"/> sub-agent under this session's root outside a turn (automations, e.g. the Scout
     /// that analyses a CI failure). Its events reach <paramref name="sink"/> on a worker thread, like a tool-spawned child.
     /// </summary>
