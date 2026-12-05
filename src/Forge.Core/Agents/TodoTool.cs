@@ -24,22 +24,28 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     private const int ListErrorLimit = 200;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get","plan_summary_set"],"description":"list reads the checklist; add, update, remove and promote change it; plan_summary_get reads the session's plan summary and plan_summary_set replaces it."},"id":{"type":"string","description":"Item id from a previous list; required by update, remove and promote."},"title":{"type":"string","description":"Item title for add, or the new title for update; for promote the group title when it should differ from the item title."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status for update."},"note":{"type":"string","description":"Short note for add or update."},"group":{"type":"string","description":"Title of the plan group an added step belongs to: an existing group with that title is reused, a missing one is created. Without group the item joins the loose queue."},"commit_subject":{"type":"string","description":"Commit subject line, in the repo's commit style; the item title when absent. Update only; an empty string clears it."},"summary":{"type":"string","description":"What the step changed. Update only; an empty string clears it."},"verification":{"type":"string","description":"How the step was verified (tests run, checks made); required for a step that changed code. Update only; an empty string clears it."},"text":{"type":"string","description":"Plan summary for plan_summary_set, with Summary, Changes and Testing sections; it becomes the PR description."},"after_id":{"type":"string","description":"Insert a new item right after this item of the same layer (the same group, or the loose queue); default appends."}},"required":["operation"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get"],"description":"list reads the checklist; add, update, remove and promote change it; plan_summary_get reads the session's plan summary, which is written with the 'text' of add or update."},"id":{"type":"string","description":"Item id from a previous list; required by remove and promote, optional for update (an update without id only rewrites the plan summary)."},"title":{"type":"string","description":"Item title for add, or the new title for update; for promote the group title when it should differ from the item title."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status for update."},"note":{"type":"string","description":"Short note for add or update."},"group":{"type":"string","description":"Title of the plan group an added step belongs to: an existing group with that title is reused, a missing one is created. Without group the item joins the loose queue."},"commit_subject":{"type":"string","description":"Commit subject line, in the repo's commit style; the item title when absent. Update only; an empty string clears it."},"summary":{"type":"string","description":"What the step changed. Update only; an empty string clears it."},"verification":{"type":"string","description":"How the step was verified (tests run, checks made); required for a step that changed code. Update only; an empty string clears it."},"text":{"type":"string","description":"The plan summary, with Summary, Changes and Testing sections; it becomes the PR description. add: required when this session has no summary yet and the item goes into a group. update: rewrites the summary, with or without id."},"after_id":{"type":"string","description":"Insert a new item right after this item of the same layer (the same group, or the loose queue); default appends."}},"required":["operation"],"additionalProperties":false}""";
 
     private const string Description =
-        "Read and edit this session's checklist, which the user sees and edits too. Operations: list, add, update, remove, promote, plan_summary_get, plan_summary_set. "
+        "Read and edit this session's checklist, which the user sees and edits too. Operations: list, add, update, remove, promote, plan_summary_get. "
         + "The checklist is plan groups plus a loose queue, where the tasks the user queued for you land. add with group puts a step into that group (created when missing); add without group joins the loose queue. To take over a loose item, promote it (it becomes a group of its own), then add its steps with group set to that title. "
         + "At most one step is in_progress: setting one returns the previous in-progress step to pending. paused is for a step waiting on something outside the agent (an answer, a review, a dependency) and never commits. "
         + "done commits every uncommitted change in the worktree as that step, so set it only when the step is finished and verified; a failed commit does not undo done, so fix the cause and set done again. "
         + "Read git_log before writing commit_subject and follow the repo's style; without one the item title is used. summary becomes the commit body and the step's entry in the PR plan; verification records how the step was verified and stays out of the commit message. "
         + "Where the host runs the workflow gates, done is checked first: a step that changed code (uncommitted worktree changes, or a commit of its own) needs an approving review verdict from request_review with its step_id plus a real verification; a step that changed nothing passes; a step that leaves done needs a new review before it can be done again. "
-        + "plan_summary_set stores the plan summary (Summary, Changes and Testing sections) that becomes the PR description; plan_summary_get reads it. "
-        + "Where the user requires plan approval, a step can start (in_progress, or done without having been started) or be reopened only while the user has approved the current plan summary and group steps in the plan panel (a step already in progress may still be finished); a loose item must be promoted first. Write the summary and add every step, then tell the user the plan awaits approval and end the turn instead of asking with ask_user.";
+        + "The plan summary (Summary, Changes and Testing sections) becomes the PR description: plan_summary_get reads it, and add or update writes it through 'text'. "
+        + "Where the user requires plan approval, starting a step of a group (in_progress, or done without having been started) or reopening a done one is refused once per step: the first attempt says what is missing and the same step tried again goes through. Loose items are never refused. When a step is refused, write the summary with the 'text' of the first add into a group, add every step, then tell the user the plan awaits approval and end the turn instead of asking with ask_user.";
 
     private readonly ITodoStore store;
     private readonly IStepCommitter? committer;
     private readonly StepGate? gate;
     private readonly Func<bool>? planApprovalRequired;
+
+    // The gate is a reminder, not a wall: a step of the plan whose start was refused once by the plan-approval gate goes
+    // through on the next attempt. Kept per (session, step) in memory on purpose - it is not part of the checklist, and a
+    // host rebuilt from storage simply reminds that step once more.
+    private readonly HashSet<(string SessionId, string StepId)> reminded = [];
+    private readonly Lock remindedLock = new();
 
     /// <param name="store">The session's checklist.</param>
     /// <param name="committer">Commits a step when it is marked done; null leaves step commits to the host application.</param>
@@ -125,7 +131,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return operation switch
             {
                 "list" => await ListAsync(context.SessionId, context.AgentDepth, ct).ConfigureAwait(false),
-                "add" => await AddAsync(context.SessionId, title, note, afterId, group, ct).ConfigureAwait(false),
+                "add" => await AddAsync(context.SessionId, title, note, afterId, group, text, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(
                         context.SessionId,
                         id,
@@ -135,6 +141,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
                         commitSubject,
                         summary,
                         verification,
+                        text,
                         context.WorkingDirectory,
                         context.AgentDepth,
                         ct)
@@ -142,8 +149,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
                 "remove" => await RemoveAsync(context.SessionId, id, ct).ConfigureAwait(false),
                 "promote" => await PromoteAsync(context.SessionId, id, title, ct).ConfigureAwait(false),
                 "plan_summary_get" => await PlanSummaryGetAsync(context.SessionId, ct).ConfigureAwait(false),
-                "plan_summary_set" => await PlanSummarySetAsync(context.SessionId, text, ct).ConfigureAwait(false),
-                _ => new ToolResult($"{Name} operation must be one of list, add, update, remove, promote, plan_summary_get, plan_summary_set.", IsError: true),
+                _ => new ToolResult($"{Name} operation must be one of list, add, update, remove, promote, plan_summary_get.", IsError: true),
             };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -270,18 +276,39 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         return new ToolResult(builder.ToString().TrimEnd('\n'));
     }
 
-    private async ValueTask<ToolResult> AddAsync(string sessionId, string? title, string? note, string? afterId, string? group, CancellationToken ct)
+    private async ValueTask<ToolResult> AddAsync(string sessionId, string? title, string? note, string? afterId, string? group, string? text, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(title))
         {
             return new ToolResult($"{Name} add requires a non-empty 'title'.", IsError: true);
         }
 
-        // The item's layer: a group found or created by title, or the session's loose queue when no group is given.
-        TodoGroup? target = null;
-        if (!string.IsNullOrWhiteSpace(group))
+        var intoGroup = !string.IsNullOrWhiteSpace(group);
+
+        // A session's first step and its summary are written by one call: until a summary exists there is nothing the user
+        // could approve, so a plan that starts without it can only be laid out twice. Judged before the group is created,
+        // so a refused add leaves no trace at all.
+        if (intoGroup
+            && string.IsNullOrWhiteSpace(text)
+            && await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null)
         {
-            target = await store.FindOrCreateGroupAsync(sessionId, group, ct).ConfigureAwait(false);
+            return new ToolResult(
+                $"{Name} add into a group requires 'text' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
+                IsError: true);
+        }
+
+        // The item's layer: a group found or created by title, or the session's loose queue when no group is given.
+        TodoGroup? target = intoGroup
+            ? await store.FindOrCreateGroupAsync(sessionId, group!, ct).ConfigureAwait(false)
+            : null;
+
+        // Summary first, item second: an add that then fails leaves "a summary and no step", which is harmless and lets the
+        // retry go without 'text'.
+        var summaryNote = string.Empty;
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var summary = await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
+            summaryNote = $"\nPlan summary saved ({summary.Text.Length} characters).";
         }
 
         // The store owns the layer rules (the group belongs to the session, after_id sits in the same layer); a mismatch
@@ -289,8 +316,8 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         var item = await store.AddAsync(new TodoAddRequest(sessionId, title, note, afterId, target?.Id, TodoOrigin.Agent), ct)
             .ConfigureAwait(false);
         return target is null
-            ? new ToolResult($"Added #{item.Id}: {item.Title}")
-            : new ToolResult($"Added #{item.Id} to group \"{target.Title}\": {item.Title}");
+            ? new ToolResult($"Added #{item.Id}: {item.Title}{summaryNote}")
+            : new ToolResult($"Added #{item.Id} to group \"{target.Title}\": {item.Title}{summaryNote}");
     }
 
     private async ValueTask<ToolResult> PromoteAsync(string sessionId, string? id, string? title, CancellationToken ct)
@@ -330,19 +357,33 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         string? commitSubject,
         string? summary,
         string? verification,
+        string? text,
         string workingDirectory,
         int agentDepth,
         CancellationToken ct)
     {
+        // An update without an id only rewrites the plan summary: that is how the closing Summary/Changes/Testing text is
+        // written, at the end of the session and with no step behind it.
         if (string.IsNullOrWhiteSpace(id))
         {
-            return new ToolResult($"{Name} update requires the 'id' of an item.", IsError: true);
+            if (title is not null || status is not null || note is not null || commitSubject is not null
+                || summary is not null || verification is not null)
+            {
+                return new ToolResult(
+                    $"{Name} update without 'id' only rewrites the plan summary; give the 'id' of an item to change it.",
+                    IsError: true);
+            }
+
+            return string.IsNullOrWhiteSpace(text)
+                ? new ToolResult($"{Name} update requires the 'id' of an item, or a non-empty 'text' for the plan summary.", IsError: true)
+                : await PlanSummarySetAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 
-        if (title is null && status is null && note is null && commitSubject is null && summary is null && verification is null)
+        if (title is null && status is null && note is null && commitSubject is null && summary is null && verification is null
+            && string.IsNullOrWhiteSpace(text))
         {
             return new ToolResult(
-                $"{Name} update requires 'title', 'status', 'note', 'commit_subject', 'summary' or 'verification'.",
+                $"{Name} update requires 'title', 'status', 'note', 'commit_subject', 'summary', 'verification' or 'text'.",
                 IsError: true);
         }
 
@@ -357,11 +398,19 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             parsed = value;
         }
 
-        // The same read tells whether the item belongs to this session and whether this call finishes it.
+        // The same read tells whether the item belongs to this session and whether this call finishes it. It runs before
+        // the summary is written: an update naming an item of another session must leave nothing behind.
         var before = await FindAsync(sessionId, id, ct).ConfigureAwait(false);
         if (before is null)
         {
             return NotInSession(id);
+        }
+
+        // The summary is written before the item and before the gate: rewriting it withdraws the approval (its text hash
+        // changed), so the gate judges the plan this same call would leave behind.
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 
         // The approval gate runs first: an unapproved plan refuses before any review or git evidence is looked at.
@@ -442,13 +491,13 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     }
 
     /// <summary>
-    /// The plan approval gate. A loose item is never part of the approved plan, so the agent can neither start nor finish
-    /// one: it has to promote it into a group first. A step of a group is judged when the update starts work - from pending
-    /// or paused to in_progress or done, or a done step reopened; a step already in progress may be finished, and a done
-    /// step may say done again (the commit retry). The plan is judged as the update would leave it, so a title changed in the
-    /// same call cannot start a step under the approval of its old title. A session driven as a user's own child
-    /// (<c>AgentDepth</c> above 0) is not gated: the user is the one driving it. Returns the refusal, or null when the update
-    /// may go on.
+    /// The plan approval gate. It is a reminder, not a wall: a step of a group whose start it refused once goes through when
+    /// it is attempted again, so a model that ignored the reminder cannot be locked out of its own plan. Judged when the
+    /// update starts work - from pending or paused to in_progress or done, or a done step reopened; a step already in
+    /// progress may be finished, and a done step may say done again (the commit retry). The plan is judged as the update
+    /// would leave it, so a title changed in the same call cannot start a step under the approval of its old title. Loose
+    /// items are not part of the plan and are never judged. A session driven as a user's own child (<c>AgentDepth</c> above
+    /// 0) is not gated: the user is the one driving it. Returns the refusal, or null when the update may go on.
     /// </summary>
     private async ValueTask<ToolResult?> CheckPlanApprovalAsync(
         string sessionId,
@@ -459,19 +508,9 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         CancellationToken ct)
     {
         if (agentDepth > 0 || planApprovalRequired is not { } required || !required()
-            || target is not (TodoStatus.InProgress or TodoStatus.Done) || before.Status == target)
-        {
-            return null;
-        }
-
-        if (before.GroupId is null)
-        {
-            return new ToolResult(
-                $"#{before.Id} is a loose item, and loose items are not part of the approved plan. Promote it into a group, add its steps with that group, then wait for the user to approve the plan.",
-                IsError: true);
-        }
-
-        if (before.Status == TodoStatus.InProgress)
+            || target is not (TodoStatus.InProgress or TodoStatus.Done) || before.Status == target
+            || before.GroupId is null
+            || before.Status == TodoStatus.InProgress)
         {
             return null;
         }
@@ -483,7 +522,22 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             newTitle is null
                 ? items
                 : [.. items.Select(item => string.Equals(item.Id, before.Id, StringComparison.Ordinal) ? item with { Title = newTitle } : item)]);
-        return state == PlanApprovalState.Approved ? null : new ToolResult(PlanApproval.Refusal(state), IsError: true);
+        if (state == PlanApprovalState.Approved)
+        {
+            return null;
+        }
+
+        // The first attempt is refused and remembered; the second goes through. Remembering is keyed by the step, so a plan
+        // revised in between does not re-interrupt a step that was already told once.
+        lock (remindedLock)
+        {
+            if (!reminded.Add((sessionId, before.Id)))
+            {
+                return null;
+            }
+        }
+
+        return new ToolResult(PlanApproval.Refusal(state), IsError: true);
     }
 
     /// <summary>
@@ -598,7 +652,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return new ToolResult($"{Name} plan_summary_set requires a non-empty 'text'.", IsError: true);
+            return new ToolResult($"{Name} requires a non-empty 'text' for the plan summary.", IsError: true);
         }
 
         var summary = await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);

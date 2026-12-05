@@ -24,11 +24,11 @@ user edits it while you work, in parallel. A question or a fix that needs no pla
 | operation | what it does |
 |---|---|
 | `list` | reads the whole checklist: groups with their steps and ids, and the loose queue |
-| `add` | `title` plus `group` puts a step into that group (an existing group of that title is reused, a missing one is created); without `group` the item joins the loose queue; `note` and `after_id` are optional |
-| `update` | changes `title`, `status`, `note` and the step fields by `id`; `status` is `pending`, `in_progress`, `paused` or `done` |
+| `add` | `title` plus `group` puts a step into that group (an existing group of that title is reused, a missing one is created); without `group` the item joins the loose queue; `note` and `after_id` are optional; `text` writes the plan summary (required on the first `add` into a group of a session without one) |
+| `update` | changes `title`, `status`, `note` and the step fields by `id`; `status` is `pending`, `in_progress`, `paused` or `done`; `text` rewrites the plan summary, and without `id` it does only that |
 | `promote` | turns a loose item into a group of its own (`id`, plus `title` only when the group title must differ from the item title) |
 | `remove` | deletes an item by `id`; for mistakes only, never for finished steps |
-| `plan_summary_get` / `plan_summary_set` | reads or replaces the session's plan summary (see the last section) |
+| `plan_summary_get` | reads the session's plan summary (see the last section) |
 
 ## Groups and steps
 
@@ -99,16 +99,18 @@ the plan and from the PR body.
 
 ## When the user requires plan approval
 
-The user can require approval of the plan (`preferences.planApprovalRequired`, off by default). Then a step of a group cannot
-start, and a loose item cannot start or finish, until the user has approved the plan summary and the steps as they are now;
-`pr_create` is refused the same way. The refusal says what is missing.
+The user can require approval of the plan (`preferences.planApprovalRequired`, off by default). Then starting a step of a
+group - or reopening a done one - is refused **once per step**: the first attempt comes back with what is missing, and the
+same step tried again goes through. Loose items are not part of the plan and are never refused. `pr_create` is the hard
+one: it is refused every time until the user approves the summary and the steps as they are now.
 
 - Whenever the preference is on, `todo list` opens with one `plan approval is required …` line, whatever the state: no
   summary yet, waiting for approval, or approved and steps may start. It is there on an empty checklist too. Read it
   before you pick the next step; when it says a step may not start, it also says what to write first.
-- Right after adding every step of the plan, write a first `plan_summary_set` (the three sections below, `## Changes` and
-  `## Testing` as the plan states them), tell the user the plan waits for approval in the plan panel, and end the turn.
-  Do not ask for approval with `ask_user`: the approval or the rejection reaches you as the user's next message.
+- The summary goes in with the steps: the first `add` into a group of a session with no summary must carry `text` (the
+  three sections below, `## Changes` and `## Testing` as the plan states them). Then tell the user the plan waits for
+  approval in the plan panel and end the turn. Do not ask for approval with `ask_user`: the approval or the rejection
+  reaches you as the user's next message.
 - Adding or renaming a step, or rewriting the summary, withdraws the approval; progress updates (status, note, summary,
   verification) do not. A step already in progress may still be finished.
 - When the user sends the plan back, revise the summary and the steps as their reason says, then wait for approval again.
@@ -117,7 +119,8 @@ start, and a loose item cannot start or finish, until the user has approved the 
 
 ## The plan summary
 
-After the last step is done, write `plan_summary_set` with `text` holding exactly three sections:
+After the last step is done, rewrite it with `update` and no `id`: `text` holding exactly three sections (rewriting the
+summary withdraws the approval, so this waits for one too when the preference is on):
 
 ```
 ## Summary

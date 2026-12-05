@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>问题</value>
@@ -4942,7 +4942,7 @@
     <value>计划摘要</value>
   </data>
   <data name="plan.summary.empty" feature="plan" xml:space="preserve">
-    <value>这个会话还没有计划摘要。agent 用 todo 的 plan_summary_set 写入,它同时是 PR 正文的开头。</value>
+    <value>这个会话还没有计划摘要。agent 用 todo 的 add/update 的 text 写入,它同时是 PR 正文的开头。</value>
   </data>
   <data name="plan.summary.updated" feature="plan" xml:space="preserve">
     <value>更新于 {0}</value>
