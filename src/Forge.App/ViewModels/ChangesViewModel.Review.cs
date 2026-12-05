@@ -10,11 +10,19 @@ using ZLogger;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The review half of the changes document: view mode/layout, per-file "viewed" and per-block "kept" marks (persisted per
+/// The review half of the changes document: view mode/layout, per-file "done" and per-block "kept" marks (persisted per
 /// session in <see cref="ReviewStore"/>, content-addressed so a changed diff drops them), block/file revert and navigation.
+/// A file is done once its diff was reviewed end to end; the review itself can refuse that - a file whose comments still hold
+/// open blocking findings is not done, and the refusal names them.
 /// </summary>
 internal sealed partial class ChangesViewModel
 {
+    /// <summary>How many blocked files the "mark all done" refusal names before it stops listing them.</summary>
+    private const int MaxNamedBlockedFiles = 3;
+
+    /// <summary>What a file with no open blocking findings answers with; shared, because it is the common case.</summary>
+    private static readonly IReadOnlyDictionary<string, int> NoOpenBlocking = new Dictionary<string, int>(StringComparer.Ordinal);
+
     private ReviewServices? reviewServices;
     private Func<string, string, string, string, Task<bool>>? confirm;
     private string repositoryRoot = string.Empty;
@@ -33,6 +41,9 @@ internal sealed partial class ChangesViewModel
     private int marksLoadsInFlight;
     private bool marksReloadPending;
 
+    /// <summary>True while the status line carries this document's own refusal, so completing a file can take it back.</summary>
+    private bool messageIsDoneRefusal;
+
     public RelayCommand InlineModeCommand { get; private set; } = null!;
 
     public RelayCommand SplitModeCommand { get; private set; } = null!;
@@ -45,7 +56,7 @@ internal sealed partial class ChangesViewModel
 
     public RelayCommand NextUnviewedCommand { get; private set; } = null!;
 
-    public RelayCommand MarkAllViewedCommand { get; private set; } = null!;
+    public RelayCommand MarkAllDoneCommand { get; private set; } = null!;
 
     /// <summary>Asks the view to put a path on the clipboard (the view model has no clipboard).</summary>
     public event Action<string>? CopyPathRequested;
@@ -78,14 +89,13 @@ internal sealed partial class ChangesViewModel
 
     public string TotalRemovedText => "−" + TextFormat.Number(files.Sum(static file => ((IDiffFileItem)file).Removed));
 
-    public int ViewedCount => files.Count(static file => file.IsViewed);
+    public int CompletedCount => files.Count(static file => file.IsViewed);
 
-    public string ViewedText => ChangesReviewStrings.ChangesReviewViewed(TextFormat.Number(ViewedCount), TextFormat.Number(files.Count));
-
-    public string ReviewedText => ChangesReviewStrings.ChangesReviewReviewed(TextFormat.Number(ViewedCount), TextFormat.Number(files.Count));
+    /// <summary>"Done a/N": one label for the whole document, read from the same stored mark that the file headers tick.</summary>
+    public string CompletedText => ChangesReviewStrings.ChangesReviewCompleted(TextFormat.Number(CompletedCount), TextFormat.Number(files.Count));
 
     /// <summary>0–100 for the footer progress bar.</summary>
-    public double ReviewedPercent => files.Count == 0 ? 0 : 100.0 * ViewedCount / files.Count;
+    public double CompletedPercent => files.Count == 0 ? 0 : 100.0 * CompletedCount / files.Count;
 
     /// <summary>Wires the review store and the confirmation dialog; called once by the composition root.</summary>
     public void ConfigureReview(ReviewServices? services, Func<string, string, string, string, Task<bool>>? confirmAsync)
@@ -117,7 +127,7 @@ internal sealed partial class ChangesViewModel
             OnPropertyChanged(nameof(WordWrap));
         });
         NextUnviewedCommand = new RelayCommand(SelectNextUnviewed, () => files.Any(static file => !file.IsViewed));
-        MarkAllViewedCommand = new RelayCommand(MarkAllViewed, () => files.Any(static file => !file.IsViewed));
+        MarkAllDoneCommand = new RelayCommand(MarkAllDone, () => files.Any(static file => !file.IsViewed));
     }
 
     public void SetViewMode(DiffViewMode value)
@@ -238,6 +248,8 @@ internal sealed partial class ChangesViewModel
         UpdateReviewContext();
         UpdateVisibleFiles();
         RaiseReviewTotals();
+        // The status line belongs to the load that follows: a refusal this document wrote is about the files it replaced.
+        messageIsDoneRefusal = false;
 
         // Every replacement builds new file view models with nothing viewed until the marks are read back onto them.
         MarksReady = files.Count == 0 || reviewServices is null || !context.HasSession;
@@ -273,12 +285,11 @@ internal sealed partial class ChangesViewModel
 
     private void RaiseReviewTotals()
     {
-        OnPropertyChanged(nameof(ViewedCount));
-        OnPropertyChanged(nameof(ViewedText));
-        OnPropertyChanged(nameof(ReviewedText));
-        OnPropertyChanged(nameof(ReviewedPercent));
+        OnPropertyChanged(nameof(CompletedCount));
+        OnPropertyChanged(nameof(CompletedText));
+        OnPropertyChanged(nameof(CompletedPercent));
         NextUnviewedCommand.NotifyCanExecuteChanged();
-        MarkAllViewedCommand.NotifyCanExecuteChanged();
+        MarkAllDoneCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshReviewTexts()
@@ -436,15 +447,105 @@ internal sealed partial class ChangesViewModel
         return full is not null && file.ApplyFullContext(full);
     }
 
-    internal void OnViewedToggled(FileDiffViewModel file)
+    /// <summary>
+    /// The file's header tick (or the model's <see cref="FileDiffViewModel.IsViewed"/>): completing asks the review first. A
+    /// file with open blocking findings is not completed - the tick goes back, nothing is written and the status line names how
+    /// many findings are in the way; unticking is always allowed, because the file that just turned out to be held back must be
+    /// reopenable.
+    /// </summary>
+    internal async void OnViewedToggled(FileDiffViewModel file)
     {
-        var viewed = file.IsViewed;
         var path = file.Path;
         var hash = file.Fingerprint;
-        Persist((store, workspace, session) => viewed
-            ? store.SetMarkAsync(workspace, session, ReviewMarkKind.Viewed, path, hash)
-            : store.ClearMarkAsync(workspace, session, ReviewMarkKind.Viewed, path, hash));
+        if (!file.IsViewed)
+        {
+            Persist((store, workspace, session) => store.ClearMarkAsync(workspace, session, ReviewMarkKind.Viewed, path, hash));
+            RaiseReviewTotals();
+            return;
+        }
+
+        var blocking = await ReadOpenBlockingAsync().ConfigureAwait(true);
+        if (!file.IsViewed)
+        {
+            // The user unticked the box while this read ran: that tick already wrote its own clear, and the file is not done.
+            RaiseReviewTotals();
+            return;
+        }
+
+        if (blocking.TryGetValue(path, out var open))
+        {
+            // Refused: the tick is taken back, so the file stays unfinished until the findings are resolved or dismissed.
+            file.SetViewed(false);
+            ReportRefusal(ChangesReviewStrings.ChangesReviewBlockedText(open));
+            RaiseReviewTotals();
+            return;
+        }
+
+        ClearRefusal();
+        Persist((store, workspace, session) => store.SetMarkAsync(workspace, session, ReviewMarkKind.Viewed, path, hash));
         RaiseReviewTotals();
+    }
+
+    /// <summary>Writes the refusal on the status line and remembers that it is ours to take back.</summary>
+    private void ReportRefusal(LocText text)
+    {
+        SetMessage(text);
+        messageIsDoneRefusal = true;
+    }
+
+    /// <summary>Takes back a refusal this document wrote; a message of the document's own (a failed load) stays.</summary>
+    private void ClearRefusal()
+    {
+        if (!messageIsDoneRefusal)
+        {
+            return;
+        }
+
+        messageIsDoneRefusal = false;
+        SetMessage(default);
+    }
+
+    /// <summary>
+    /// How many blocking comments each file still has, by repository-relative path (the store's own key: the same path the
+    /// comments were written with). Read on demand rather than cached, so a finding resolved a moment ago no longer holds its
+    /// file back. A store that cannot be read answers "nothing blocks" and is logged: a broken database must not lock the
+    /// checklist. Review-level comments belong to no file and so hold no file back.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, int>> ReadOpenBlockingAsync()
+    {
+        if (reviewServices is not { } services || !context.HasSession)
+        {
+            return NoOpenBlocking;
+        }
+
+        var workspace = context.WorkingDirectory;
+        var session = context.SessionId;
+        try
+        {
+            var counts = await Task.Run(async () =>
+                    await services.Store.OpenBlockingByFileAsync(workspace, session).ConfigureAwait(false))
+                .ConfigureAwait(true);
+            if (counts.Count == 0)
+            {
+                return NoOpenBlocking;
+            }
+
+            var byFile = new Dictionary<string, int>(counts.Count, StringComparer.Ordinal);
+            foreach (var count in counts)
+            {
+                if (count.FilePath.Length > 0)
+                {
+                    byFile[count.FilePath] = count.Count;
+                }
+            }
+
+            return byFile;
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Changes.ZLogWarning($"reading the open review findings of this change set failed: {exception.Message}");
+            return NoOpenBlocking;
+        }
     }
 
     internal void ToggleKept(FileDiffViewModel file, ChangeBlockItemViewModel block)
@@ -458,11 +559,23 @@ internal sealed partial class ChangesViewModel
             : store.ClearMarkAsync(workspace, session, ReviewMarkKind.Kept, path, hash));
     }
 
-    private void MarkAllViewed()
+    /// <summary>
+    /// "Mark all done": completes every file the review does not hold back and names the ones it skipped, so one click never
+    /// claims a file was reviewed while a reviewer's finding is still open on it.
+    /// </summary>
+    private async void MarkAllDone()
     {
+        var blocking = await ReadOpenBlockingAsync().ConfigureAwait(true);
         var items = new List<(string FilePath, string ItemHash)>();
+        var skipped = new List<string>();
         foreach (var file in files)
         {
+            if (!file.IsViewed && blocking.TryGetValue(file.Path, out _))
+            {
+                skipped.Add(file.Path);
+                continue;
+            }
+
             if (file.SetViewed(true))
             {
                 items.Add((file.Path, file.Fingerprint));
@@ -474,10 +587,25 @@ internal sealed partial class ChangesViewModel
             Persist((store, workspace, session) => store.SetMarksAsync(workspace, session, ReviewMarkKind.Viewed, items));
         }
 
+        if (skipped.Count > 0)
+        {
+            ReportRefusal(ChangesReviewStrings.ChangesReviewBlockedAllText(skipped.Count, NameBlockedFiles(skipped)));
+        }
+        else
+        {
+            ClearRefusal();
+        }
+
         RaiseReviewTotals();
     }
 
-    /// <summary>"下一个未评审的" (J): the first unviewed file after the selected one, wrapping around.</summary>
+    /// <summary>The skipped files as one line, cut to <see cref="MaxNamedBlockedFiles"/> so a long review still fits the status line.</summary>
+    private static string NameBlockedFiles(List<string> paths) =>
+        paths.Count <= MaxNamedBlockedFiles
+            ? string.Join(", ", paths)
+            : string.Join(", ", paths.Take(MaxNamedBlockedFiles)) + ", …";
+
+    /// <summary>"Next unfinished" (J): the first file that is not done yet after the selected one, wrapping around.</summary>
     private void SelectNextUnviewed()
     {
         if (files.Count == 0)

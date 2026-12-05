@@ -69,10 +69,10 @@
                        Text="{Binding TotalRemovedText}"
                        AutomationProperties.AutomationId="changes-total-removed" />
           </StackPanel>
-          <TextBlock Text="{Binding ViewedText}"
+          <TextBlock Text="{Binding CompletedText}"
                      Foreground="{DynamicResource TextMutedBrush}"
                      VerticalAlignment="Center"
-                     AutomationProperties.AutomationId="changes-viewed" />
+                     AutomationProperties.AutomationId="changes-completed" />
         </StackPanel>
 
         <!-- Two file-navigation icons and the wrap switch are one cluster (2 px apart); the two single-choice pairs that
@@ -152,43 +152,39 @@
                        AutomationProperties.AutomationId="changes-rows"
                        AutomationProperties.Name="{Binding [changes.rows.name], Source={x:Static loc:Loc.Instance}}" />
 
-    <!-- Footer: reviewed x/N progress | next unreviewed (J) | mark all viewed -->
+    <!-- Footer: done progress | next unfinished (J) | mark all done. The count itself lives in the top band, so this strip
+         carries the bar and the two actions instead of repeating "done a/N" a second time. -->
     <Border Grid.Row="3" Classes="changes-bar" BorderThickness="0,1,0,0" IsVisible="{Binding HasFiles}">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" VerticalAlignment="Center">
-        <TextBlock Text="{Binding ReviewedText}"
-                   Foreground="{DynamicResource TextMutedBrush}"
-                   VerticalAlignment="Center"
-                   AutomationProperties.AutomationId="changes-reviewed" />
-        <ProgressBar Grid.Column="1"
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
+        <ProgressBar Grid.Column="0"
                      Classes="review-progress"
-                     Margin="10,0,0,0"
                      Minimum="0"
                      Maximum="100"
-                     Value="{Binding ReviewedPercent}"
+                     Value="{Binding CompletedPercent}"
                      VerticalAlignment="Center"
-                     AutomationProperties.AutomationId="changes-reviewed-progress"
+                     AutomationProperties.AutomationId="changes-completed-progress"
                      AutomationProperties.Name="{Binding [changes.review.progress.name], Source={x:Static loc:Loc.Instance}}" />
-        <Button Grid.Column="3"
+        <Button Grid.Column="2"
                 Classes="ghost"
                 Command="{Binding NextUnviewedCommand}"
-                AutomationProperties.AutomationId="changes-next-unviewed"
-                AutomationProperties.Name="{Binding [changes.review.nextUnviewed], Source={x:Static loc:Loc.Instance}}">
+                AutomationProperties.AutomationId="changes-next-undone"
+                AutomationProperties.Name="{Binding [changes.review.nextUndone], Source={x:Static loc:Loc.Instance}}">
           <StackPanel Orientation="Horizontal">
-            <TextBlock Text="{Binding [changes.review.nextUnviewed], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding [changes.review.nextUndone], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
             <Border Classes="key-hint">
               <TextBlock x:Name="NextUnviewedGestureHint" Classes="mono" Foreground="{DynamicResource TextMutedBrush}" />
             </Border>
           </StackPanel>
         </Button>
-        <Button Grid.Column="4"
+        <Button Grid.Column="3"
                 Classes="ghost"
                 Margin="6,0,0,0"
-                Command="{Binding MarkAllViewedCommand}"
-                AutomationProperties.AutomationId="changes-mark-all-viewed"
-                AutomationProperties.Name="{Binding [changes.review.markAllViewed], Source={x:Static loc:Loc.Instance}}">
+                Command="{Binding MarkAllDoneCommand}"
+                AutomationProperties.AutomationId="changes-mark-all-done"
+                AutomationProperties.Name="{Binding [changes.review.markAllDone], Source={x:Static loc:Loc.Instance}}">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <wc:FluentIcon Data="{StaticResource IconCheck}" Width="14" Height="14" />
-            <TextBlock Text="{Binding [changes.review.markAllViewed], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding [changes.review.markAllDone], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
       </Grid>
