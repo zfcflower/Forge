@@ -56,6 +56,9 @@ public sealed record ProcessRequest
 /// <summary>What one process run did. Output is captured as bytes with a hard cap per stream, then decoded once.</summary>
 /// <param name="Signal">The signal that ended the process when the operating system reports one; null for a normal exit
 /// and always on Windows, which has no signals - a killed child there reports only its exit code.</param>
+/// <param name="StdoutIncomplete">A read error ended the stdout pump, so the child may have written more than was captured.
+/// <see cref="StdoutTruncated"/> is the cap dropping bytes; this is every other reason the stream stopped short.</param>
+/// <param name="StderrIncomplete">The same for stderr.</param>
 public sealed record ProcessResult(
     int ExitCode,
     string Stdout,
@@ -66,7 +69,9 @@ public sealed record ProcessResult(
     bool StderrTruncated,
     ProcessEndReason EndReason,
     TimeSpan Duration,
-    PosixSignal? Signal = null)
+    PosixSignal? Signal = null,
+    bool StdoutIncomplete = false,
+    bool StderrIncomplete = false)
 {
     public bool Success => EndReason == ProcessEndReason.Exited && ExitCode == 0;
 }

@@ -84,9 +84,10 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("rm -rf build", "rm", "delete")]
     [InlineData("Remove-Item x -Recurse", "remove-item", "delete")]
     [InlineData("curl https://example.com/x", "curl", "web_fetch")]
-    [InlineData("git status", "git", "git_status")]
-    [InlineData("git diff HEAD~1", "git", "git_diff")]
-    [InlineData("git fetch origin", "git", "git_fetch")]
+    [InlineData("git status", "git status", "git_status")]
+    [InlineData("git -C src status", "git status", "git_status")]
+    [InlineData("git diff HEAD~1", "git diff", "git_diff")]
+    [InlineData("git fetch origin", "git fetch", "git_fetch")]
     public async Task A_command_doing_a_held_tools_job_runs_and_its_result_names_the_tool(string command, string what, string owner)
     {
         // Guidance instead of a refusal: a refusal costs the model a turn, and inside run_code it ends the whole script.

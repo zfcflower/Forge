@@ -68,6 +68,9 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             "copy/move/delete, git_status/git_log/git_diff, web_fetch: their output is bounded and their calls are what the harness " +
             "records (a whole-file write needs the file read by read; pr_create counts only git_diff). The shell equivalents still run, " +
             "with a note; switching branches and pull/push/rebase/merge stay with git_branch/git_sync. " +
+            "An empty stream is an answer, not a lost one: exit 0 with nothing under `--- stdout` means the program printed nothing " +
+            "(`git status --porcelain` prints nothing on a clean tree), and only a command that could not start is an error result; a stream " +
+            "that stopped on a read error is labeled so. " +
             "A line of reading commands joined only by | (cat, ls, grep, find, wc, diff, and PowerShell's Get-ChildItem, Get-Content, "
             + "Select-String and friends; no redirection, no ~) is approved like read, anywhere - a glob is fine except on find, "
             + "whose options can act on what a glob expands to. Any other line asks only when it names a path outside the workspace, "
@@ -353,16 +356,24 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 
         var (stdout, stdoutFolded) = OutputFold.Squeeze(result.Stdout);
         var (stderr, stderrFolded) = OutputFold.Squeeze(result.Stderr);
-        AppendStream(text, "stdout", stdout, result.StdoutBytes, result.StdoutTruncated, stdoutFolded);
-        AppendStream(text, "stderr", stderr, result.StderrBytes, result.StderrTruncated, stderrFolded);
+        AppendStream(text, "stdout", stdout, result.StdoutBytes, result.StdoutTruncated, result.StdoutIncomplete, stdoutFolded);
+        AppendStream(text, "stderr", stderr, result.StderrBytes, result.StderrTruncated, result.StderrIncomplete, stderrFolded);
         return text.ToString();
     }
 
-    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, bool folded)
+    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, bool incomplete, bool folded)
     {
         text.Append("--- ").Append(name).Append(" (").Append(bytes.ToString(CultureInfo.InvariantCulture));
         text.Append(truncated ? " bytes, truncated" : " bytes");
-        text.Append(folded ? ", repeated lines folded) ---\n" : ") ---\n");        if (content.Length == 0)
+        if (incomplete)
+        {
+            // A read error is not the cap: it means the stream stopped short of what the child may have written, and the byte
+            // count above is all this run will ever have.
+            text.Append(", cut by a read error");
+        }
+
+        text.Append(folded ? ", repeated lines folded) ---\n" : ") ---\n");
+        if (content.Length == 0)
         {
             return;
         }

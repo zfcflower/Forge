@@ -161,6 +161,12 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             // even though the pump task may still be unwinding.
             var pumpsDone = await FinishPumpsAsync(pumps, pumpStop).ConfigureAwait(false);
 
+            // A pump that ended on a read error saw output it never captured: the result says so instead of reporting a short
+            // stream as the whole of it. An abandoned pump is not read here - its task is still unwinding, and a timeout or a
+            // signal already tells the caller the run did not end by itself.
+            var stdoutIncomplete = pumpsDone && pumps.Result[0] == PumpEnd.ReadError;
+            var stderrIncomplete = pumpsDone && pumps.Result[1] == PumpEnd.ReadError;
+
             try
             {
                 var capturedOut = stdout.Capture();
@@ -185,7 +191,9 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                     capturedError.Truncated,
                     killed ? ProcessEndReason.TimedOut : ProcessEndReason.Exited,
                     stopwatch.Elapsed,
-                    status?.Signal);
+                    status?.Signal,
+                    stdoutIncomplete,
+                    stderrIncomplete);
             }
             finally
             {
@@ -264,8 +272,10 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
     }
 
     /// <summary>Reads a stream to its end into <paramref name="capture"/>; never throws, because a killed process makes the
-    /// pipe fail in platform specific ways and a failed pump must not turn into a failed tool call.</summary>
-    private static async Task PumpAsync(Stream stream, ProcessOutputCollector capture, ProcessOutputTail? tail, CancellationToken cancellationToken)
+    /// pipe fail in platform specific ways and a failed pump must not turn into a failed tool call. It reports how it ended, so
+    /// a read error can be told apart from end of stream (see <see cref="ProcessResult.StdoutIncomplete"/>) instead of being
+    /// lost in a short capture that looks complete.</summary>
+    private static async Task<PumpEnd> PumpAsync(Stream stream, ProcessOutputCollector capture, ProcessOutputTail? tail, CancellationToken cancellationToken)
     {
         var decoder = tail is null ? null : ProcessTextDecoding.CreateDecoder();
         var buffer = ArrayPool<byte>.Shared.Rent(ReadChunkBytes);
@@ -278,15 +288,19 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                 {
                     read = await stream.ReadAsync(buffer.AsMemory(0, ReadChunkBytes), cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception exception) when (exception is OperationCanceledException or IOException
-                    or ObjectDisposedException or InvalidOperationException or NotSupportedException)
+                catch (OperationCanceledException)
                 {
-                    return;
+                    return PumpEnd.Stopped;
+                }
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException
+                    or InvalidOperationException or NotSupportedException)
+                {
+                    return PumpEnd.ReadError;
                 }
 
                 if (read == 0)
                 {
-                    return;
+                    return PumpEnd.EndOfStream;
                 }
 
                 capture.Append(buffer.AsSpan(0, read));
@@ -297,6 +311,14 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>How one stream's pump ended: at end of stream, on a read error, or because the run was stopped.</summary>
+    private enum PumpEnd
+    {
+        EndOfStream,
+        ReadError,
+        Stopped,
     }
 
     /// <summary>Waits a bounded time for both pumps; on expiry cancels their reads (an orphaned grandchild can hold the
