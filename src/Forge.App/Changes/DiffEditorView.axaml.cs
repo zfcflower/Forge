@@ -33,6 +33,13 @@ internal sealed partial class DiffEditorView : UserControl
     private readonly Side primary;
     private readonly Side secondary;
     private readonly DiffReviewController reviewController = new();
+
+    /// <summary>
+    /// The old side's review surface, drawn on the left editor of a split diff. It reads, draws and sends only the comments stored
+    /// with <c>side=base</c>; in the inline and stacked layouts it is bound to no document, because those layouts have no left side
+    /// to write a base comment on.
+    /// </summary>
+    private readonly DiffReviewController baseReviewController = new(ReviewCommentSide.Base);
     private readonly Dictionary<IDiffFileItem, int> indexOf = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<int> dirty = [];
     private readonly HashSet<int> primeFiles = [];
@@ -49,6 +56,7 @@ internal sealed partial class DiffEditorView : UserControl
     private double[] embedHeights = [];
     private ReviewOverlay? overlay;
     private TextEditor? overlayEditor;
+    private ReviewOverlay? baseOverlay;
     private FileDiff[] diffs = [];
     private bool flushPending;
     private bool fullPending;
@@ -158,6 +166,7 @@ internal sealed partial class DiffEditorView : UserControl
         // The review drafts follow the store only while the diff is on screen: the store outlives every view of it, so a
         // subscription held by a detached view would keep the whole tree alive (nothing ever disposes a control).
         reviewController.FollowStore(true);
+        baseReviewController.FollowStore(true);
         ActualThemeVariantChanged += OnThemeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         palette.Refresh(this);
@@ -169,6 +178,7 @@ internal sealed partial class DiffEditorView : UserControl
         attached = false;
         Unsubscribe();
         reviewController.FollowStore(false);
+        baseReviewController.FollowStore(false);
         ActualThemeVariantChanged -= OnThemeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         base.OnDetachedFromVisualTree(e);
@@ -195,6 +205,7 @@ internal sealed partial class DiffEditorView : UserControl
         else if (change.Property == ReviewProperty)
         {
             reviewController.Configure(Review);
+            baseReviewController.Configure(Review);
         }
         else if (change.Property == MarkdownPreviewFactoryProperty || change.Property == ImageDiffFactoryProperty)
         {
@@ -417,6 +428,10 @@ internal sealed partial class DiffEditorView : UserControl
         var reviewSide = split ? secondary : primary;
         EnsureOverlay();
         reviewController.Rebind(reviewSide.Editor.Document, reviewSide.Map, items);
+        baseReviewController.Rebind(
+            split ? primary.Editor.Document : null,
+            split ? primary.Map : DiffRowMap.Empty,
+            split ? items : []);
         lastTopFile = -1;
         embedPasses = 0;
         calibrations = 0;
@@ -523,6 +538,10 @@ internal sealed partial class DiffEditorView : UserControl
 
         var reviewSide = split ? secondary : primary;
         reviewController.Rebind(reviewSide.Editor.Document, reviewSide.Map, items);
+        baseReviewController.Rebind(
+            split ? primary.Editor.Document : null,
+            split ? primary.Map : DiffRowMap.Empty,
+            split ? items : []);
         embedPasses = 0;
         if (attached)
         {
@@ -645,32 +664,58 @@ internal sealed partial class DiffEditorView : UserControl
         }
     }
 
+    /// <summary>
+    /// The overlay of the new side (the only document of a stacked diff, the right one of a split diff), and the one of the old
+    /// side. The base overlay exists only in split mode: a comment on the old side has to be written on the old side's lines, and
+    /// the stacked and inline layouts draw no left editor to click on (they comment on the new side only). The base overlay is
+    /// built once and bound to nothing while the layout has no left side, so switching layouts never rebuilds its controls.
+    /// </summary>
     private void EnsureOverlay()
     {
         var editor = split ? SecondaryEditor : PrimaryEditor;
-        if (overlay is not null && ReferenceEquals(overlayEditor, editor))
+        if (overlay is null || !ReferenceEquals(overlayEditor, editor))
         {
-            return;
+            overlay?.Dispose();
+            overlayEditor = editor;
+            overlay = new ReviewOverlay(editor, new ReviewOverlayParts
+            {
+                Layer = ReviewLayer,
+                Icon = ReviewIconButton,
+                Composer = ReviewComposer,
+                RangeText = ReviewRangeText,
+                BodyBox = ReviewBodyBox,
+                ComposerStatus = ReviewComposerStatus,
+                SaveButton = ReviewSaveButton,
+                SendButton = ReviewSendButton,
+                DeleteButton = ReviewDeleteButton,
+                CancelButton = ReviewCancelButton,
+                SendAllButton = ReviewSendAll,
+                StatusText = ReviewStatus,
+            });
+            overlay.Bind(reviewController);
         }
 
-        overlay?.Dispose();
-        overlayEditor = editor;
-        overlay = new ReviewOverlay(editor, new ReviewOverlayParts
+        if (baseOverlay is null)
         {
-            Layer = ReviewLayer,
-            Icon = ReviewIconButton,
-            Composer = ReviewComposer,
-            RangeText = ReviewRangeText,
-            BodyBox = ReviewBodyBox,
-            ComposerStatus = ReviewComposerStatus,
-            SaveButton = ReviewSaveButton,
-            SendButton = ReviewSendButton,
-            DeleteButton = ReviewDeleteButton,
-            CancelButton = ReviewCancelButton,
-            SendAllButton = ReviewSendAll,
-            StatusText = ReviewStatus,
-        });
-        overlay.Bind(reviewController);
+            baseOverlay = new ReviewOverlay(PrimaryEditor, new ReviewOverlayParts
+            {
+                Layer = BaseReviewLayer,
+                Icon = BaseReviewIconButton,
+                Composer = BaseReviewComposer,
+                RangeText = BaseReviewRangeText,
+                BodyBox = BaseReviewBodyBox,
+                ComposerStatus = BaseReviewComposerStatus,
+                SaveButton = BaseReviewSaveButton,
+                SendButton = BaseReviewSendButton,
+                DeleteButton = BaseReviewDeleteButton,
+                CancelButton = BaseReviewCancelButton,
+                SendAllButton = BaseReviewSendAll,
+                StatusText = BaseReviewStatus,
+                Side = ReviewCommentSide.Base,
+            });
+        }
+
+        baseOverlay.Bind(split ? baseReviewController : null);
     }
 
     // ----------------------------------------------------- scroll and layout

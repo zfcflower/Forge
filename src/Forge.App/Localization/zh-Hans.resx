@@ -82,6 +82,22 @@
   <data name="agents.review.maxRoundsHint" feature="agentSettings" xml:space="preserve">
     <value>同一步骤“修复 → 重新评审”最多自动进行几轮（1–10）。达到上限后 Agent 必须向你说明情况并询问怎么办，不再继续循环。仅在开启自动修复时有效。</value>
   </data>
+  <data name="agents.review.model" feature="agentSettings" xml:space="preserve">
+    <value>评审模型</value>
+  </data>
+  <data name="agents.review.modelHint" feature="agentSettings" xml:space="preserve">
+    <value>一个模型 id，或它的一小段，连接的模型会按它匹配；留空则沿用 Reviewer 这个 Agent 自己的模型（见 agents 设置）。评审开始时读取，所以改动对下一次评审生效；匹配不到的模型会退回同一个默认值，不会让评审失败。</value>
+  </data>
+  <data name="agents.review.thinking" feature="agentSettings" xml:space="preserve">
+    <value>评审推理强度</value>
+  </data>
+  <data name="agents.review.thinkingDefault" feature="agentSettings" xml:space="preserve">
+    <value>跟随 Reviewer 自身档位</value>
+    <comment>Shown by the review thinking picker while no step is pinned.</comment>
+  </data>
+  <data name="agents.review.thinkingHint" feature="agentSettings" xml:space="preserve">
+    <value>off、minimal、low、medium、high、xhigh、max。不选则沿用评审模型自身的档位；模型不支持的档位会降到最接近的一档。</value>
+  </data>
   <data name="agents.maxParallel" feature="agentSettings" xml:space="preserve">
     <value>同时运行的 Agent 上限</value>
   </data>
@@ -3557,6 +3573,28 @@
     <value>评审整体</value>
     <comment>Stands in for the file path of a comment that is about the review and not about a line.</comment>
   </data>
+  <data name="review.panel.baseSide" feature="inspector" xml:space="preserve">
+    <value>旧侧</value>
+    <comment>Prefix of a base-side comment's position: its line numbers count the base commit's lines, not the new file's.</comment>
+  </data>
+  <data name="review.panel.overallComment" feature="inspector" xml:space="preserve">
+    <value>整体评论…</value>
+    <comment>Opens the editor of a comment about the whole change rather than about a line.</comment>
+  </data>
+  <data name="review.panel.overallComment.tip" feature="inspector" xml:space="preserve">
+    <value>对整个改动写一条意见，而不是针对其中某一行</value>
+  </data>
+  <data name="review.panel.overallComment.placeholder" feature="inspector" xml:space="preserve">
+    <value>对整个改动有什么意见？</value>
+  </data>
+  <data name="review.panel.overallComment.save" feature="inspector" xml:space="preserve">
+    <value>保存草稿</value>
+    <comment>Keeps the overall comment in the drafts section, where it can still be sent or deleted.</comment>
+  </data>
+  <data name="review.panel.overallComment.cancel" feature="inspector" xml:space="preserve">
+    <value>取消</value>
+    <comment>Closes the overall comment editor and drops what was typed.</comment>
+  </data>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
     <value>这个会话还没有评审意见</value>
   </data>
@@ -3602,9 +3640,6 @@
   </data>
   <data name="review.panel.reason.noDrafts" feature="inspector" xml:space="preserve">
     <value>这个文件已经没有草稿了</value>
-  </data>
-  <data name="review.panel.reason.noFile" feature="inspector" xml:space="preserve">
-    <value>评审整体没有文件，不能按文件发送</value>
   </data>
   <data name="spec.noProject" feature="inspector" xml:space="preserve">
     <value>没有打开的项目</value>
@@ -7083,6 +7118,14 @@
   </data>
   <data name="resources.settings.tailLinesHint" feature="resourceInspector" xml:space="preserve">
     <value>运行中的命令显示最后多少行(20–1000)。命令输出的缓冲上限是 16 KiB,行数再大也只到这么多。</value>
+  </data>
+  <data name="review.editor.addBase" feature="review" xml:space="preserve">
+    <value>在旧侧写评论（只有拆分模式才有可点的旧侧）</value>
+    <comment>The add-comment icon of the left (base) editor of a split diff.</comment>
+  </data>
+  <data name="review.editor.noBase" feature="review" xml:space="preserve">
+    <value>这次改动没有基线提交，旧侧不能写评论</value>
+    <comment>Status of the left editor of a split diff when the change set is not read against a commit.</comment>
   </data>
   <data name="review.editor.add" feature="review" xml:space="preserve">
     <value>添加评论</value>
