@@ -221,6 +221,11 @@ public sealed class ReviewRunner
                         model: reviewModel?.Invoke(),
                         shapeReport: outcome => ReviewReportAsync(
                             context, request.Step, changeSet, package, tree, token, outcome, ended),
+
+                        // The slot goes back on the scheduler's own completion path too: a run cancelled before it shaped a
+                        // report never reaches the hook above, and a caller counting "one review per directory" would sit on a
+                        // busy answer forever. `ended` is once-only, so whichever path fires first releases it.
+                        onCompleted: ended,
                         ct: ct)
                     .ConfigureAwait(false);
             }

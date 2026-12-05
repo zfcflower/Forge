@@ -837,6 +837,32 @@ public sealed partial class ReviewStore : IDisposable
     /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
     /// when the comment does not exist.
     /// </summary>
+    /// <summary>
+    /// Re-binds one comment to a step. A draft written while step A was in progress keeps A as its step even after A is done,
+    /// so raising it to blocking later would hold back a step nobody is working on; the panel re-stamps it with the step that is
+    /// in progress now, and a comment with no step blocks nothing.
+    /// </summary>
+    public async Task<bool> SetStepAsync(long id, string? stepId, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE review_comments SET step_id = $step, updated_at = $now WHERE id = $id RETURNING workspace_path, session_id";
+        command.Parameters.AddWithValue("$step", string.IsNullOrWhiteSpace(stepId) ? DBNull.Value : stepId);
+        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("$id", id);
+        var scopes = new List<CommentScope>(1);
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                scopes.Add(new CommentScope(reader.GetString(0), reader.GetString(1)));
+            }
+        }
+
+        RaiseChanged(scopes);
+        return scopes.Count > 0;
+    }
+
     public async Task<bool> SetSeverityAsync(long id, ReviewSeverity severity, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
