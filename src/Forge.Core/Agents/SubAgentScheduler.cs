@@ -477,6 +477,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ModelSettings? model = null,
         bool reuse = true,
         Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport = null,
+        Action? onCompleted = null,
         CancellationToken ct = default)
     {
         // One event, one route: a background child outlives the turn that started it, so the session that owns it - not that
@@ -548,7 +549,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             owner.Stop(id, "the tool call that started it was cancelled");
         }, (this, instance.Id));
 
-        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, shapeReport, run);
+        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, shapeReport, run, onCompleted);
 
         if (!ct.IsCancellationRequested)
         {
@@ -712,7 +713,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         bool reused,
         ToolContext context,
         Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport,
-        long run)
+        long run,
+        Action? onCompleted)
     {
         try
         {
@@ -728,6 +730,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         finally
         {
+            // Runs on every path, including a cancellation that never shapes a report: a caller holding a "one at a time" slot
+            // must not be left waiting on a run that is already over.
+            onCompleted?.Invoke();
             lock (gate)
             {
                 // Its own count goes whatever happened, by its own number: this run's report is over, and no other run can have

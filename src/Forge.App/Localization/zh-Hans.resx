@@ -3458,6 +3458,9 @@
   <data name="review.panel.dismiss" feature="inspector" xml:space="preserve">
     <value>驳回</value>
   </data>
+  <data name="review.panel.blockNeedsStep" feature="inspector" xml:space="preserve">
+    <value>这个会话没有进行中的步骤：标为阻塞也拦不住任何步骤。</value>
+  </data>
   <data name="review.panel.block" feature="inspector" xml:space="preserve">
     <value>标为阻塞</value>
   </data>

@@ -3434,6 +3434,9 @@ Try again once it is idle.</value>
   <data name="review.panel.dismiss" feature="inspector" xml:space="preserve">
     <value>Dismiss</value>
   </data>
+  <data name="review.panel.blockNeedsStep" feature="inspector" xml:space="preserve">
+    <value>No step is in progress in this session, so a blocking comment would hold nothing back.</value>
+  </data>
   <data name="review.panel.block" feature="inspector" xml:space="preserve">
     <value>Make blocking</value>
   </data>

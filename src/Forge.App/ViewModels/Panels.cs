@@ -3111,7 +3111,24 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
 /// <param name="Start">Starts one review of a step of that session; the answer is Core's three-way result.</param>
 internal sealed record StepReviewSeam(
     ITodoStore Todos,
-    Func<string, string, CancellationToken, Task<ReviewStartResult>> Start);
+    Func<string, string, CancellationToken, Task<ReviewStartResult>> Start)
+{
+    /// <summary>The step a session is working on right now, read from its own plan: what a comment must be bound to before it can
+    /// hold anything back. Null when nothing is in progress - a comment raised to blocking then would gate nothing.</summary>
+    internal async Task<string?> CurrentStepIdAsync(string sessionId, CancellationToken ct)
+    {
+        var items = await Todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        foreach (var item in items)
+        {
+            if (item.Status == TodoStatus.InProgress)
+            {
+                return item.Id;
+            }
+        }
+
+        return null;
+    }
+}
 
 /// <summary>
 /// Review comments of the active tab's session, in the three sections the user works through them in: the drafts (nothing has
@@ -3379,8 +3396,27 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         WriteAsync(() => store.SetSeverityAsync(id, ReviewSeverity.Minor, ct));
 
     /// <summary>Raises one of the user's comments to blocking, so the step cannot be done until it is closed.</summary>
-    internal Task BlockAsync(long id, CancellationToken ct) =>
-        WriteAsync(() => store.SetSeverityAsync(id, ReviewSeverity.Blocking, ct));
+    internal async Task BlockAsync(long id, CancellationToken ct)
+    {
+        // A comment keeps the step it was written for, and that step may be done by now: binding it to nothing would show a
+        // "blocking" row that holds no step back. So the step is re-stamped to whatever is in progress now, and when nothing is,
+        // the raise is refused with that reason rather than pretending.
+        var sessionId = context.SessionId;
+        var stepId = stepReviews is null || sessionId.Length == 0
+            ? null
+            : await stepReviews.CurrentStepIdAsync(sessionId, ct).ConfigureAwait(true);
+        if (string.IsNullOrEmpty(stepId))
+        {
+            SetReceipt(InspectorStrings.ReviewPanelBlockNeedsStepText(), failure: true);
+            return;
+        }
+
+        await WriteAsync(async () =>
+        {
+            await store.SetStepAsync(id, stepId, ct).ConfigureAwait(false);
+            return await store.SetSeverityAsync(id, ReviewSeverity.Blocking, ct).ConfigureAwait(false);
+        }).ConfigureAwait(true);
+    }
 
     /// <summary>"Accept the push back": the user agrees with the agent, and the store dismisses the comment as the agent's answer having been right.</summary>
     internal Task AcceptPushBackAsync(long id, CancellationToken ct) =>
