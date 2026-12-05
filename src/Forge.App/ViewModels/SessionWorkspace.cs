@@ -480,9 +480,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Hot reload: the next turn runs on freshly read prompts (see <see cref="SessionRuntime.HotReloadPrompts"/>).</summary>
     internal bool HotReloadPrompts() => runtime?.HotReloadPrompts() ?? false;
 
-    /// <summary>Raised on the UI thread when <see cref="PromptsStale"/> may have changed.</summary>
-    internal event Action? PromptsStaleChanged;
-
     private void OnRuntimePromptsStaleChanged() => Forge.App.Approval.UiThreadDispatcher.Instance.Post(() =>
     {
         if (disposed)
@@ -495,7 +492,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         OnPropertyChanged(nameof(PromptsStale));
         // The strip's resource chip is the way to the window that holds the reload button, so it carries the same dot.
         Instruments.NotePromptsStale(PromptsStale);
-        PromptsStaleChanged?.Invoke();
         RunningResourcesChanged?.Invoke(this, EventArgs.Empty);
         if (PromptsStale)
         {
