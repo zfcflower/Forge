@@ -84,7 +84,8 @@ public static class ForgeLogStart
 
     /// <summary>
     /// Logs unhandled exceptions as Critical and, when the process is going down, disposes <paramref name="logging"/> so
-    /// the buffered lines (and the crash itself) reach the file. Unobserved task exceptions are Warnings.
+    /// the buffered lines (and the crash itself) reach the file. Unobserved task exceptions are Warnings, each with the
+    /// exception itself — its inner exceptions and stacks are the only record of what the task that nobody awaited did.
     /// </summary>
     public static void CaptureCrashes(IDisposable logging)
     {
@@ -105,8 +106,17 @@ public static class ForgeLogStart
                 logging.Dispose();
             }
         };
-        TaskScheduler.UnobservedTaskException += static (_, args) =>
-            ForgeLog.Warn(CrashCategory, $"unobserved task exception: {args.Exception?.GetType().FullName}");
+        TaskScheduler.UnobservedTaskException += static (_, args) => ReportUnobservedTaskException(args.Exception);
+    }
+
+    /// <summary>
+    /// The one line an unobserved task exception gets. The exception goes in whole: it is an <see cref="AggregateException"/>
+    /// whose message alone says nothing, and its inner exceptions are what name the faulted task's own code.
+    /// </summary>
+    internal static void ReportUnobservedTaskException(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ForgeLog.Warn(CrashCategory, "unobserved task exception", exception);
     }
 
     /// <summary>Parses <c>FORGE_LOG_LEVEL</c>; anything other than the five documented names (case-insensitive) is Information.</summary>

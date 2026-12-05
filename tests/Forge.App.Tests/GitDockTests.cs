@@ -6,7 +6,9 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Media;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Logging;
 using Avalonia.VisualTree;
+using Forge.App.Logging;
 using Forge.App.Workbench.Controls;
 using Forge.App.Git;
 using Forge.App.Localization;
@@ -591,6 +593,43 @@ public sealed class GitDockTests : IDisposable
     });
 
     [Fact]
+    public Task A_folder_row_draws_its_eye_slot_without_a_binding_warning() => SharedUi.RunAsync(async () =>
+    {
+        // The eye only ever belongs to a file, and a folder row has none: reaching it through the row's null File produced one
+        // binding warning per folder row per render - over a thousand lines a day - while the eye itself stayed hidden by its
+        // fallback, so nothing looked wrong. (forge-app-ui)
+        Directory.CreateDirectory(Path.Combine(repo, "docs"));
+        File.WriteAllText(Path.Combine(repo, "docs", "x.md"), "doc");
+        var context = new PanelContext("session", repo, null);
+        using var sync = NewSync([]);
+        var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        sync.Attach(context);
+        review.Attach(context);
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        await UntilAsync(sync, () => sync.HasChanges && sync.IsIdle && !sync.IsBusy);
+        panel.SelectedTab = 1;
+
+        var warnings = new WarningLog();
+        var previous = Logger.Sink;
+        Logger.Sink = warnings;
+        try
+        {
+            var window = new Window { Width = 460, Height = 560, Content = new FilesToolView { DataContext = panel } };
+            window.Show();
+            SharedUi.Settle(window);
+
+            Assert.Contains(panel.ChangedRows, static row => row.IsDirectory);
+            Assert.DoesNotContain(warnings.Lines, static line => line.Contains("IsViewed", StringComparison.Ordinal));
+            window.Close();
+        }
+        finally
+        {
+            Logger.Sink = previous;
+        }
+    });
+
+    [Fact]
     public Task A_reused_old_name_is_not_swept_up_with_the_renamed_file() => SharedUi.RunAsync(async () =>
     {
         Run("mv", "a.txt", "c.txt");
@@ -761,4 +800,23 @@ public sealed class GitDockTests : IDisposable
         sync.FreezeMenu();
         Assert.True(sync.MenuIsIdle);
     });
+
+    /// <summary>Keeps Avalonia's warnings as the app's own sink would word them, so a case can assert on what reached the log.</summary>
+    private sealed class WarningLog : ILogSink
+    {
+        public List<string> Lines { get; } = [];
+
+        public bool IsEnabled(LogEventLevel level, string area) => level >= LogEventLevel.Warning;
+
+        public void Log(LogEventLevel level, string area, object? source, string messageTemplate)
+            => Log(level, area, source, messageTemplate, []);
+
+        public void Log(LogEventLevel level, string area, object? source, string messageTemplate, params object?[] propertyValues)
+        {
+            if (level >= LogEventLevel.Warning)
+            {
+                Lines.Add(area + ": " + AvaloniaLogSink.Render(messageTemplate, propertyValues));
+            }
+        }
+    }
 }

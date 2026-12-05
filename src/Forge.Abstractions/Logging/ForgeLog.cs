@@ -39,6 +39,13 @@ public static class ForgeLog
 
     public static void Warn(string area, string message) => Write(LogLevel.Warning, area, message, null);
 
+    /// <summary>
+    /// Warns about <paramref name="error"/> with the same shape as <see cref="Error"/>: for a failure nobody in this flow can
+    /// handle but nobody may lose either — an unobserved task exception, whose owner is already gone and whose stack is the only
+    /// thing that can still point at the code that let it happen.
+    /// </summary>
+    public static void Warn(string area, string message, Exception error) => Write(LogLevel.Warning, area, message, error);
+
     public static void Error(string area, string message, Exception? error = null) => Write(LogLevel.Error, area, message, error);
 
     /// <summary>For a failure that ends the process — an unhandled exception — so the level alone says how bad it is.</summary>

@@ -356,6 +356,9 @@ internal sealed partial class MermaidRenderService
                 Surface = request.Palette.Surface,
                 Border = request.Palette.Border,
                 Line = request.Palette.Line,
+                // px, not Mermaider's default rem: the four text steps then land as 12/14/16/18, which Svg.Skia can read
+                // (forge-app-sessions/R8).
+                FontSize = "16px",
                 // The chat surface is the background; painting it again would square off the block's rounded corner.
                 Transparent = true,
                 // Flat fills keep the SVG free of the gradient stops whose color-mix() Svg.Skia cannot resolve; the shapes

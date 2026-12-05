@@ -28,6 +28,27 @@ public sealed class ForgeLogTests
         Assert.IsType<InvalidOperationException>(line.Error);
     }
 
+    /// <summary>
+    /// A task nobody awaited fails long after its owner is gone, so the line is the whole record: the exception itself is what
+    /// names the faulted code, and its type name alone names nothing a reader could open. (forge-app-settings/R5)
+    /// </summary>
+    [Fact]
+    public void An_unobserved_task_exception_is_recorded_with_its_own_exception()
+    {
+        var captured = new CapturingLoggerFactory();
+        var fault = new AggregateException(new InvalidOperationException("the store was already closed"));
+
+        using (ForgeLog.Use(captured))
+        {
+            ForgeLogStart.ReportUnobservedTaskException(fault);
+        }
+
+        var line = Assert.Single(captured.Lines, static record => record.Category == ForgeLogStart.CrashCategory);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal("unobserved task exception", line.Message);
+        Assert.Same(fault, line.Error);
+    }
+
     [Fact]
     public void A_blank_area_does_not_throw_at_the_caller()
     {

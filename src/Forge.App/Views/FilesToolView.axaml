@@ -55,7 +55,8 @@
                                    HorizontalAlignment="Center" />
                     <wc:FluentIcon Data="{StaticResource IconEye}"
                                    Classes="viewed-eye"
-                                   IsVisible="{Binding File.IsViewed, FallbackValue=False}"
+                                   DataContext="{Binding File}"
+                                   IsVisible="{Binding IsViewed, FallbackValue=False}"
                                    Width="12"
                                    Height="12"
                                    HorizontalAlignment="Center"
