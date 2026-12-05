@@ -1434,7 +1434,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         state.HistoryVersionAtRequest = versionAtRequest;
     }
 
-    /// <summary>The slot-yield a tool may use while it waits on another agent (see <see cref="ToolContext.YieldSlot"/>).</summary>
+    /// <summary>The slot-yield a tool may use while it waits on another command in the same workspace (see <see cref="ToolContext.YieldSlot"/>).</summary>
     /// <param name="ct">The turn's token, not a call's: the slot is taken back with it, so cancelling one waiting call cannot leave the agent without its permit.</param>
     private static IAsyncDisposable YieldCurrentSlot(CancellationToken ct) =>
         AgentScope.Current is { } scope ? (IAsyncDisposable)scope.Permit.Detach(ct) : NoYield.Instance;
