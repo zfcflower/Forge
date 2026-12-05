@@ -162,92 +162,80 @@
 
     <ResourceDictionary x:Key="Light">
 
-      <!-- Fluent system colours. SystemAccentColor is BrandActionBrush, not BrandPrimaryBrush: Fluent paints white
-           foregrounds on it (check box tick, button text, focus), and #0ABAB5 would put white text at 2.41:1. -->
-      <Color x:Key="SystemAccentColor">#067A76</Color>
-      <Color x:Key="SystemAccentColorLight1">#33928F</Color>
-      <Color x:Key="SystemAccentColorLight2">#51A29F</Color>
-      <Color x:Key="SystemAccentColorLight3">#76B6B4</Color>
-      <Color x:Key="SystemAccentColorDark1">#056461</Color>
-      <Color x:Key="SystemAccentColorDark2">#04524F</Color>
-      <Color x:Key="SystemAccentColorDark3">#033F3D</Color>
-      <Color x:Key="SystemBaseHighColor">#1D2129</Color>
-      <Color x:Key="SystemBaseMediumHighColor">#363D49</Color>
-      <Color x:Key="SystemBaseMediumColor">#66717D</Color>
-      <Color x:Key="SystemBaseMediumLowColor">#8A949E</Color>
-      <Color x:Key="SystemBaseLowColor">#D8DEE1</Color>
+      <!-- Fluent system colours. SystemAccentColor is the brand fill, not BrandPrimaryBrush: Fluent paints white
+           foregrounds on it (check box tick, button text, focus), and #0069CC carries white at 5.39:1. -->
+      <Color x:Key="SystemAccentColor">#0069CC</Color>
+      <Color x:Key="SystemAccentColorLight1">#3389D6</Color>
+      <Color x:Key="SystemAccentColorLight2">#5FA6E0</Color>
+      <Color x:Key="SystemAccentColorLight3">#8CC2EA</Color>
+      <Color x:Key="SystemAccentColorDark1">#00549E</Color>
+      <Color x:Key="SystemAccentColorDark2">#004585</Color>
+      <Color x:Key="SystemAccentColorDark3">#003A75</Color>
+      <Color x:Key="SystemBaseHighColor">#202020</Color>
+      <Color x:Key="SystemBaseMediumHighColor">#38393D</Color>
+      <Color x:Key="SystemBaseMediumColor">#63646B</Color>
+      <Color x:Key="SystemBaseMediumLowColor">#8A8B91</Color>
+      <Color x:Key="SystemBaseLowColor">#D8D8D8</Color>
       <Color x:Key="SystemChromeMediumColor">#FFFFFF</Color>
-      <Color x:Key="SystemChromeMediumLowColor">#FCFDFD</Color>
-      <Color x:Key="SystemChromeLowColor">#FAFAFA</Color>
-      <Color x:Key="SystemChromeHighColor">#E4EBEC</Color>
+      <Color x:Key="SystemChromeMediumLowColor">#FAFAFD</Color>
+      <Color x:Key="SystemChromeLowColor">#FAFAFD</Color>
+      <Color x:Key="SystemChromeHighColor">#E9E9EC</Color>
       <Color x:Key="SystemAltHighColor">#FFFFFF</Color>
-      <Color x:Key="SystemAltMediumHighColor">#F2F5F6</Color>
-      <Color x:Key="RegionColor">#FAFAFA</Color>
-      <Color x:Key="SystemListLowColor">#EDF3F4</Color>
+      <Color x:Key="SystemAltMediumHighColor">#F0F0F3</Color>
+      <Color x:Key="RegionColor">#FAFAFD</Color>
+      <Color x:Key="SystemListLowColor">#EBEBEB</Color>
 
       <!-- Brand. BrandPrimaryBrush identifies, BrandInteractiveBrush takes non-text interaction (3:1 is enough there),
-           BrandActionBrush carries every readable brand pixel — it is the only tier that clears 4.5:1 in both
-           directions: as a foreground on the card body (#067A76 on #FFFFFF = 5.18:1, 4.97:1 on the #FAFAFA window)
-           and as a fill with white text (the same 5.18:1, contrast is symmetric). -->
-      <SolidColorBrush x:Key="BrandPrimaryBrush" Color="#0ABAB5" />
-      <SolidColorBrush x:Key="BrandInteractiveBrush" Color="#078A86" />
-      <SolidColorBrush x:Key="BrandActionBrush" Color="#067A76" />
-      <SolidColorBrush x:Key="BrandHoverBrush" Color="#066E6A" />
+           BrandActionBrush carries every readable brand pixel — one step deeper than the identifying blue because that one
+           only reaches 4.53-4.86:1 on the brand tints and the row hover (#0063C1 reaches 4.96-5.33:1). This is the one
+           place in the table where the readable tier is darker than the identifying one; do not fold them back together. -->
+      <SolidColorBrush x:Key="BrandPrimaryBrush" Color="#0069CC" />
+      <SolidColorBrush x:Key="BrandInteractiveBrush" Color="#0069CC" />
+      <SolidColorBrush x:Key="BrandActionBrush" Color="#0063C1" />
+      <SolidColorBrush x:Key="BrandHoverBrush" Color="#00549E" />
       <!-- The fill and ink of the one brand-filled button tier (`Button.primary`, see "控件形态 › 按钮"). They exist as a
-           pair of their own because the two themes cannot share one rule: light keeps the action tier's deep teal under white
-           type, dark has to name a fill dark enough for white type instead of reusing the bright `BrandActionBrush`. Values
-           here are the action tier's own, so the light theme is unchanged. -->
-      <SolidColorBrush x:Key="BrandFillBrush" Color="#067A76" />
-      <!-- The filled tier's 1 px edge: a deeper step of the same teal, so the button keeps a rim against both a white card and
-           the light mint that used to be its border. Deeper than the pressed fill on purpose - an edge that matches the press
-           would disappear exactly while the user is holding it. -->
-      <SolidColorBrush x:Key="BrandFillEdgeBrush" Color="#04413E" />
-      <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#066E6A" />
-      <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#055E5A" />
+           pair of their own because the two themes cannot share one rule: light puts white type on the identifying blue,
+           dark has to name a fill dark enough for white type instead of reusing the bright `BrandActionBrush`. -->
+      <SolidColorBrush x:Key="BrandFillBrush" Color="#0069CC" />
+      <!-- The filled tier's 1 px edge: a deeper step of the same blue, so the button keeps a rim against the card body.
+           Deeper than the pressed fill on purpose - an edge that matches the press would disappear exactly while the user
+           is holding it. -->
+      <SolidColorBrush x:Key="BrandFillEdgeBrush" Color="#002448" />
+      <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#0063C1" />
+      <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#00549E" />
       <SolidColorBrush x:Key="TextOnBrandFillBrush" Color="#FFFFFF" />
       <!-- One step past hover, for the pressed state of a brand-filled button: the scale needs a third stop so a
            press reads differently from a hover without an opacity trick. -->
-      <SolidColorBrush x:Key="BrandPressedBrush" Color="#055E5A" />
-      <SolidColorBrush x:Key="BrandSoftBrush" Color="#81D8D0" />
-      <!-- BrandSoftBrush is deliberately the same mint in both themes, so its ink cannot be a theme-dependent brand tier:
-           BrandActionBrush on it is 3.13:1 in light and 1.28:1 in dark (where BrandAction is #26C6C1). This is the one
-           foreground that is identical in both variants, and it is 9.65:1 on the soft mint. -->
-      <SolidColorBrush x:Key="OnBrandSoftBrush" Color="#072625" />
-      <SolidColorBrush x:Key="BrandTintBrush" Color="#E8F8F7" />
-      <!-- The mint's second surface step: deep enough to read apart from the pale Tiffany editable tint beside it
-           (BrandTint is nearly the same lightness as that tint, so "mine" vanished), still light enough that the table's
-           normal ink on it keeps its contrast. Worn by values the user set themselves. -->
-      <SolidColorBrush x:Key="BrandTintStrongBrush" Color="#C8ECE7" />
+      <SolidColorBrush x:Key="BrandPressedBrush" Color="#003A75" />
+      <SolidColorBrush x:Key="BrandSoftBrush" Color="#A8CBF0" />
+      <!-- BrandSoftBrush is the disabled brand fill, so its ink is a theme step of its own rather than BrandActionBrush:
+           this ink is 9.22:1 on the soft blue where the readable brand tier is only 3.51:1. -->
+      <SolidColorBrush x:Key="OnBrandSoftBrush" Color="#0A2540" />
+      <SolidColorBrush x:Key="BrandTintBrush" Color="#EDF4FB" />
+      <!-- The tint's second surface step, for a value the user set themselves. Against BrandTintBrush it is only 1.05
+           apart, so it does not carry "mine vs inherited" on its own: the model-metadata table tells those apart by ink
+           (TextSecondaryBrush on an inherited value) and by the tooltip. Do not read this pair as a two-step ramp, and do
+           not deepen this value to make it one - the table is the authority for it. -->
+      <SolidColorBrush x:Key="BrandTintStrongBrush" Color="#E3EFFA" />
       <!-- The tinted button's hover / pressed fill. It used to borrow SelectionBackgroundBrush; the text selection turned
            translucent so the ink under it shows through, so the button keeps this opaque step of its own. -->
-      <SolidColorBrush x:Key="BrandTintHoverBrush" Color="#D7F2EF" />
-      <!-- The outline of a tinted card (the home page's mint cards): one step deeper than the tint so the card keeps an edge
-           without the neutral grey line reading as a second colour on the mint. -->
-      <SolidColorBrush x:Key="BrandTintBorderBrush" Color="#A9DCD7" />
+      <SolidColorBrush x:Key="BrandTintHoverBrush" Color="#E6F1FA" />
+      <!-- The outline of a tinted card (the home page's tinted cards): one step deeper than the tint so the card keeps an edge
+           without the neutral grey line reading as a second colour on the tint. -->
+      <SolidColorBrush x:Key="BrandTintBorderBrush" Color="#BBD7F2" />
       <!-- Display-size brand type (the home page's wordmark): one step deeper than BrandActionBrush, because at 44px the
            action tier reads lighter than the logo mark beside it. -->
-      <SolidColorBrush x:Key="BrandDisplayBrush" Color="#056461" />
+      <SolidColorBrush x:Key="BrandDisplayBrush" Color="#00549E" />
       <!-- A neutral action card on the panel body (the home page's grey cards): the same light step as the static
            insets of SurfaceSubtleBrush (the light step is one value across the app). -->
-      <SolidColorBrush x:Key="CardMutedBrush" Color="#FCFDFD" />
-
-      <!-- The requested Tiffany accent: the ink is the side-note colour (round marker, running sub-agent tab, live history dot),
-           the same in both themes; the rest are its surfaces: the pale tint marks the
-           editable cells of a table, the two deeper stops are its row states. A second family rather than another step of
-           the brand teal, because it is a different hue: the brand's mint reads "ours", this blue reads "this is a cell you
-           can act on / the row you are acting on". -->
-      <!-- Three quarters opaque on purpose: the tint sits inside a row, so a selected row's own Tiffany background still reads
-           through the editable cells (a solid fill would hide the selection in exactly the columns the user just clicked). -->
-      <SolidColorBrush x:Key="TiffanyTintBrush" Color="#BFE7F6F8" />
-      <SolidColorBrush x:Key="TiffanySelectionBrush" Color="#CFECF1" />
-      <SolidColorBrush x:Key="TiffanySelectionStrongBrush" Color="#BFE5EC" />
-      <SolidColorBrush x:Key="TiffanyInkBrush" Color="#1B9EAA" />
+      <SolidColorBrush x:Key="CardMutedBrush" Color="#F0F0F3" />
 
       <!-- Surfaces. Window is the canvas behind everything, Card is a panel body, Sidebar is the two side panels,
            Subtle is a static inset (gutter, inline code, code block), Hover and Selected are the two row states,
-           Input is the composer's input band. -->
-      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FAFAFA" />
-      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#FBFCFD" />
+           Input is the composer's input band. Light and dark run in opposite directions here on purpose: light puts the
+           card above the window, dark sinks the card below it (see the same comment in the dark dictionary). -->
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FAFAFD" />
+      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#FAFAFD" />
       <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF" />
       <!-- The fill of a grouped card (one group title + one card of rows). It is the sidebar's own surface, by the user's
            call: a group reads as a plate of the chrome beside it rather than as a third depth of its own, so the card and the
@@ -255,65 +243,74 @@
            copy - if the sidebar surface ever moves, the card follows it instead of drifting. See Resources/GroupedCards.axaml
            and SPEC「分组卡片」. -->
       <StaticResource x:Key="GroupCardBrush" ResourceKey="SidebarBackgroundBrush" />
-      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#FCFDFD" />
-      <!-- A band inside a panel (the file panel's git rows and its scope row): one step lighter than the chrome above them,
-           one step deeper than the panel body, so the band reads as part of the panel without disappearing into it. -->
-      <SolidColorBrush x:Key="PanelBandBrush" Color="#F3F7F8" />
-      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#EDF3F4" />
-      <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#E8F8F7" />
+      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#F0F0F3" />
+      <!-- A band inside a panel (the file panel's git rows and its scope row). It steps away from the panel body in
+           whichever direction that theme builds in: deeper in light (1.18 from white), lighter in dark (1.21 from the
+           sunken panel), so in both it separates from the body without becoming a second surface. -->
+      <SolidColorBrush x:Key="PanelBandBrush" Color="#ECECEC" />
+      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#EBEBEB" />
+      <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#E5F0FA" />
+      <!-- Selected and then pointed at: the tables and trees need a second selected step, the way VS Code 2026 has one,
+           or a selected row gives no feedback under the pointer at all. -->
+      <SolidColorBrush x:Key="SurfaceSelectedStrongBrush" Color="#D9E8FA" />
       <SolidColorBrush x:Key="SurfaceInputBrush" Color="#FFFFFF" />
-      <!-- An input that cannot be edited: one step below the white field and the same grey the panel band wears, so an
-           inert field reads as part of the surface it has stopped accepting text on. It is a token rather than Fluent's
-           own disabled wash because disabled is one of a field's six states and must follow the theme with the other five. -->
-      <SolidColorBrush x:Key="SurfaceInputDisabledBrush" Color="#F3F7F8" />
-      <!-- The reply card of the transcript: a neutral near-white one step below the white page, so a long answer reads as a
-           single surface without competing with the turn beside it. -->
-      <SolidColorBrush x:Key="AssistantCardBrush" Color="#FBFCFD" />
+      <!-- An input that cannot be edited: the static-inset grey, so an inert field reads as part of the surface it has
+           stopped accepting text on. It is a token rather than Fluent's own disabled wash because disabled is one of a
+           field's six states and must follow the theme with the other five. -->
+      <SolidColorBrush x:Key="SurfaceInputDisabledBrush" Color="#F0F0F3" />
+      <!-- The reply card of the transcript: the sidebar surface, so a long answer reads as one plate beside the turn
+           rather than as a third depth of its own. -->
+      <SolidColorBrush x:Key="AssistantCardBrush" Color="#FAFAFD" />
 
-      <SolidColorBrush x:Key="TextPrimaryBrush" Color="#1D2129" />
-      <SolidColorBrush x:Key="TextSecondaryBrush" Color="#4E5969" />
-      <SolidColorBrush x:Key="TextMutedBrush" Color="#66717D" />
-      <!-- Disabled is not a dimmed Muted: Muted still has to be read (#66717D on white = 4.97:1), Disabled never does,
-           and WCAG exempts it. -->
-      <SolidColorBrush x:Key="TextDisabledBrush" Color="#9AA3AC" />
+      <SolidColorBrush x:Key="TextPrimaryBrush" Color="#202020" />
+      <SolidColorBrush x:Key="TextSecondaryBrush" Color="#606060" />
+      <!-- Not VS Code's own #8E8E90: that one is 3.27:1 on white and 2.74:1 on the hover surface, and muted still has to
+           be read. This one is 5.89:1 / 4.94:1 / 4.99:1 on white / hover / band. -->
+      <SolidColorBrush x:Key="TextMutedBrush" Color="#63646B" />
+      <!-- Disabled is not a dimmed Muted: Muted still has to be read, Disabled never does, and WCAG exempts it. -->
+      <SolidColorBrush x:Key="TextDisabledBrush" Color="#BBBBBB" />
       <SolidColorBrush x:Key="TextOnBrandBrush" Color="#FFFFFF" />
 
-      <SolidColorBrush x:Key="StatusSuccessBrush" Color="#16845B" />
-      <SolidColorBrush x:Key="StatusWarningBrush" Color="#A85B00" />
-      <SolidColorBrush x:Key="StatusErrorBrush" Color="#C43D4D" />
-      <SolidColorBrush x:Key="StatusInfoBrush" Color="#2769B0" />
-      <!-- Warm emphasis, kept apart from StatusWarning so "已停止" never reads as "警告". -->
-      <SolidColorBrush x:Key="AccentWarmBrush" Color="#E97818" />
+      <SolidColorBrush x:Key="StatusSuccessBrush" Color="#2A7028" />
+      <SolidColorBrush x:Key="StatusWarningBrush" Color="#895503" />
+      <SolidColorBrush x:Key="StatusErrorBrush" Color="#AD0707" />
+      <SolidColorBrush x:Key="StatusInfoBrush" Color="#0F5FA8" />
+      <!-- Warm emphasis, kept apart from StatusWarning so "已停止" never reads as "警告". At 4.99:1 it needs no
+           decorative-placement exemption any more: it is readable as an icon too. -->
+      <SolidColorBrush x:Key="AccentWarmBrush" Color="#9E6208" />
 
-      <SolidColorBrush x:Key="FocusRingBrush" Color="#078A86" />
-      <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#3D0ABAB5" />
+      <SolidColorBrush x:Key="FocusRingBrush" Color="#0069CC" />
+      <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#3D0069CC" />
       <!-- Fluent's TextBox reads this key for its own selection: point it at the one selection brush so the composer, the
            search boxes and the dialogs select with the same translucent tint instead of the theme's opaque accent. -->
       <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="SelectionBackgroundBrush" />
 
       <!-- Extension: dividers and chrome. A colour specification does not model a 1 px line, so the neutral ramp is
-           extended two steps below the darkest surface; the existing rule that an icon button's hover equals the
-           divider and its pressed state equals the stronger outline is preserved by using the two same values. -->
-      <SolidColorBrush x:Key="BorderBrush" Color="#CFD7DA" />
-      <SolidColorBrush x:Key="BorderStrongBrush" Color="#C3CDD0" />
-      <!-- The edge of an outlined button under the pointer's press: the pressed fill IS the divider grey, so naming the same
+           extended below the darkest surface. The icon button's hover and pressed fills are their own tokens, not aliases
+           of the divider greys: in light they sit 1.02 off BorderBrush / BorderStrongBrush (close enough to read as the
+           same family), in dark the hover is 1.11 off and the pressed value IS BorderStrongBrush - which is the point,
+           because dark's fills sit on a much darker body and need more separation than the light pair does. -->
+      <SolidColorBrush x:Key="BorderBrush" Color="#E4E5E6" />
+      <SolidColorBrush x:Key="BorderStrongBrush" Color="#D8D8D8" />
+      <!-- The edge of an outlined button under the pointer's press: the pressed fill IS the hover grey, so naming the same
            colour here would erase the 1 px line. One step deeper instead. -->
-      <SolidColorBrush x:Key="BorderPressedBrush" Color="#AAB4B9" />
+      <SolidColorBrush x:Key="BorderPressedBrush" Color="#C4C5C7" />
       <!-- A divider that separates two parts of one surface rather than two surfaces (the home page's rule under the
            wordmark): one step lighter than BorderBrush, which stays the line between panels and regions. -->
-      <SolidColorBrush x:Key="DividerSubtleBrush" Color="#E3E8EA" />
+      <SolidColorBrush x:Key="DividerSubtleBrush" Color="#EEEEF1" />
 
       <!-- Form controls take Forge's own line colours instead of Fluent's greys: the same hairline as every divider, one
            step deeper under the pointer, and the brand tier for the focused frame (whose thickness token below makes the
            bottom edge the heaviest line) and for errors. Aliases, not copies, so an input can never drift from the divider
            it sits next to. -->
-      <!-- The table's own states: pressed and selected rows are the Tiffany accent, not the brand mint - the requested blue
-           is what marks the row the pointer is acting on. Hover stays neutral (a row under the pointer is not a choice yet),
-           and the selected+pointerover / selected+pressed pair steps up together, as Fluent's three accent stops did. -->
-      <StaticResource x:Key="TableViewRowBackgroundPressed" ResourceKey="TiffanyTintBrush" />
-      <StaticResource x:Key="TableViewRowBackgroundSelected" ResourceKey="TiffanySelectionBrush" />
-      <StaticResource x:Key="TableViewRowBackgroundSelectedPointerOver" ResourceKey="TiffanySelectionStrongBrush" />
-      <StaticResource x:Key="TableViewRowBackgroundSelectedPressed" ResourceKey="TiffanySelectionStrongBrush" />
+      <!-- The table's own states: a pressed row is the brand tint and a selected one the selection surface - the brand is
+           what marks the row the pointer is acting on, and there is no second blue to mark it with. Hover stays neutral (a
+           row under the pointer is not a choice yet), and the selected+pointerover / selected+pressed pair steps up
+           together to the strong selection step, as Fluent's three accent stops did. -->
+      <StaticResource x:Key="TableViewRowBackgroundPressed" ResourceKey="BrandTintBrush" />
+      <StaticResource x:Key="TableViewRowBackgroundSelected" ResourceKey="SurfaceSelectedBrush" />
+      <StaticResource x:Key="TableViewRowBackgroundSelectedPointerOver" ResourceKey="SurfaceSelectedStrongBrush" />
+      <StaticResource x:Key="TableViewRowBackgroundSelectedPressed" ResourceKey="SurfaceSelectedStrongBrush" />
 
       <StaticResource x:Key="TextControlBorderBrush" ResourceKey="BorderBrush" />
       <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="BorderStrongBrush" />
@@ -355,21 +352,21 @@
       <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="BrandActionBrush" />
       <!-- The bottom edge of an input at rest: the field closes on a line of ink, while its top and sides keep the divider
            colour. It is a brush, not a recoloured border, because the frame's four edges share one BorderBrush. -->
-      <SolidColorBrush x:Key="FieldEdgeBrush" Color="#4E5969" />
+      <SolidColorBrush x:Key="FieldEdgeBrush" Color="#606060" />
       <StaticResource x:Key="SystemControlErrorTextForegroundBrush" ResourceKey="StatusErrorBrush" />
       <!-- One chrome colour: the window header row, every panel title bar (and the tab strip drawn on it), the dock
-           strips and a floated panel's own title bar. One step below the darkest surface, so chrome never borrows the
-           sidebar's or the card's grey. -->
-      <SolidColorBrush x:Key="PanelTitleBarBrush" Color="#E9EFF0" />
+           strips and a floated panel's own title bar. In light it is the window's own value - chrome reads apart from the
+           body by its 1 px line alone, which is what the theme does; dark is the one that needs a step of its own. -->
+      <SolidColorBrush x:Key="PanelTitleBarBrush" Color="#FAFAFD" />
       <!-- A count badge's fill: one neutral step below the card body and its sidebar grey, so a number stays legible in
            a toolbar without becoming a second button. Never brand — the brand belongs to the selected item. -->
-      <SolidColorBrush x:Key="CountBadgeBrush" Color="#E4EBEC" />
-      <!-- The 3px bar on a dock strip label, in its resting state: one step of the brand ramp above BrandActionBrush is
-           the label on show, so two steps above it is the strip that is not. Light #51A29F / dark #6BD8D5 are each theme's
-           SystemAccentColorLight2. -->
-      <SolidColorBrush x:Key="DockIndicatorIdleBrush" Color="#51A29F" />
-      <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#CFD7DA" />
-      <SolidColorBrush x:Key="IconButtonPressedBrush" Color="#C3CDD0" />
+      <SolidColorBrush x:Key="CountBadgeBrush" Color="#E9E9EC" />
+      <!-- The 3px bar on a dock strip label, in its resting state: the label on show wears BrandActionBrush, so the strip
+           that is not wears a lighter step of the same blue (3.25:1 on the light window, 10.23:1 on the dark one). It is not
+           a SystemAccentColor step and not a second hue - keep it inside this one ramp. -->
+      <SolidColorBrush x:Key="DockIndicatorIdleBrush" Color="#4A8FD8" />
+      <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#E3E3E5" />
+      <SolidColorBrush x:Key="IconButtonPressedBrush" Color="#D6D6D6" />
 
       <!-- Extension: the modal scrim. One token instead of four literals in four views. -->
       <SolidColorBrush x:Key="BackdropScrimBrush" Color="#5A000000" />
@@ -381,21 +378,27 @@
 
       <!-- Extension: chat and diff surfaces, both tints of a status colour. DiffRemove and ErrorBubble share a value on
            purpose — a deleted line and an error are the same failure semantics at different scales. -->
-      <SolidColorBrush x:Key="DiffAddBrush" Color="#E7F4EF" />
-      <SolidColorBrush x:Key="DiffRemoveBrush" Color="#FBE9EC" />
-      <SolidColorBrush x:Key="DiffHunkBrush" Color="#F2F6F7" />
-      <SolidColorBrush x:Key="ErrorBubbleBrush" Color="#FBE9EC" />
+      <SolidColorBrush x:Key="DiffAddBrush" Color="#E6EBDB" />
+      <!-- Lighter than the #FBE9EC it replaces, and that is the trade this pair makes: the removed-line tint now
+           separates from white at 1.22 instead of 1.17, and pays for it with muted text at 4.81:1 (was 5.04) and brand
+           type at 4.83:1 (was 5.05) - both still AA, both closer to the floor. -->
+      <SolidColorBrush x:Key="DiffRemoveBrush" Color="#F6E4E6" />
+      <SolidColorBrush x:Key="DiffHunkBrush" Color="#F2F2F4" />
+      <SolidColorBrush x:Key="ErrorBubbleBrush" Color="#F6E4E6" />
 
-      <!-- Extension: the editor palette (VS Code Light+). Deliberately not re-derived — a syntax palette is a tuned
-           third-party artifact, and seeding it from the brand ramp would make code less readable, not more. -->
-      <SolidColorBrush x:Key="SyntaxKeywordBrush" Color="#0000FF" />
-      <SolidColorBrush x:Key="SyntaxStringBrush" Color="#A31515" />
-      <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#008000" />
-      <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#098658" />
-      <SolidColorBrush x:Key="SyntaxTypeBrush" Color="#267F99" />
-      <SolidColorBrush x:Key="SyntaxFunctionBrush" Color="#795E26" />
-      <SolidColorBrush x:Key="SyntaxVariableBrush" Color="#001080" />
-      <SolidColorBrush x:Key="SyntaxPreprocessorBrush" Color="#AF00DB" />
+      <!-- Extension: the editor palette (VS Code 2026 Light). Deliberately not re-derived — a syntax palette is a tuned
+           third-party artifact, and seeding it from the brand ramp would make code less readable, not more. These eight
+           are re-picked rather than copied: the 2026 Light set drops to 3.85-4.5 on the panel band and the subtle inset,
+           and every value below clears 4.5 on the panel, the band and the inset. Number is a teal of its own rather than
+           the keyword blue, so `const` and `42` stay two semantics the way they do in the dark palette. -->
+      <SolidColorBrush x:Key="SyntaxKeywordBrush" Color="#0B4EA2" />
+      <SolidColorBrush x:Key="SyntaxStringBrush" Color="#0A3069" />
+      <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#5C6570" />
+      <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#0B6B6B" />
+      <SolidColorBrush x:Key="SyntaxTypeBrush" Color="#0F5A22" />
+      <SolidColorBrush x:Key="SyntaxFunctionBrush" Color="#6A3BC0" />
+      <SolidColorBrush x:Key="SyntaxVariableBrush" Color="#7A3A00" />
+      <SolidColorBrush x:Key="SyntaxPreprocessorBrush" Color="#B01A26" />
 
       <!-- A menu's Fluent keys are aliases of the tokens the hand-built menu rows use, not copies of their values: one
            source per colour. The presenter pair reaches every MenuFlyout, every ContextMenu and the submenu popup inside
@@ -415,108 +418,108 @@
     <ResourceDictionary x:Key="Dark">
 
       <!-- SystemAccentColor is the brand tier that carries white in this theme, exactly as in light — Fluent fills a
-           checked box with it and paints the tick #FFFFFF, so #26C6C1 (the spec's dark brand, 2.11:1 with white) cannot
-           be the base here; its own Dark1 step can (3.27:1). The rest of the ramp keeps the previous steps around it. -->
-      <Color x:Key="SystemAccentColor">#1E9E9A</Color>
-      <Color x:Key="SystemAccentColorLight1">#4DD0CC</Color>
-      <Color x:Key="SystemAccentColorLight2">#6BD8D5</Color>
-      <Color x:Key="SystemAccentColorLight3">#8AE0DE</Color>
-      <Color x:Key="SystemAccentColorDark1">#19817D</Color>
-      <Color x:Key="SystemAccentColorDark2">#136361</Color>
-      <Color x:Key="SystemAccentColorDark3">#0F4F4E</Color>
-      <Color x:Key="SystemBaseHighColor">#F2F4F5</Color>
-      <Color x:Key="SystemBaseMediumHighColor">#CBD1D6</Color>
-      <Color x:Key="SystemBaseMediumColor">#A9B2B8</Color>
-      <Color x:Key="SystemBaseMediumLowColor">#7B868D</Color>
-      <Color x:Key="SystemBaseLowColor">#313B3E</Color>
-      <Color x:Key="SystemChromeMediumColor">#1C2224</Color>
-      <Color x:Key="SystemChromeMediumLowColor">#161B1D</Color>
-      <Color x:Key="SystemChromeLowColor">#121617</Color>
-      <Color x:Key="SystemChromeHighColor">#242C2E</Color>
-      <Color x:Key="SystemAltHighColor">#1C2224</Color>
-      <Color x:Key="SystemAltMediumHighColor">#242C2E</Color>
-      <Color x:Key="RegionColor">#121617</Color>
-      <Color x:Key="SystemListLowColor">#293235</Color>
+           checked box with it and paints the tick #FFFFFF, so neither the readable brand tier #6FBCDF (2.11:1 with white)
+           nor the identifying #3994BC (3.42:1) can be the base here; #297AA0 carries white at 4.79:1. -->
+      <Color x:Key="SystemAccentColor">#297AA0</Color>
+      <Color x:Key="SystemAccentColorLight1">#3F9BB8</Color>
+      <Color x:Key="SystemAccentColorLight2">#57AAD0</Color>
+      <Color x:Key="SystemAccentColorLight3">#6FBCDF</Color>
+      <Color x:Key="SystemAccentColorDark1">#21678A</Color>
+      <Color x:Key="SystemAccentColorDark2">#1B5570</Color>
+      <Color x:Key="SystemAccentColorDark3">#16445C</Color>
+      <Color x:Key="SystemBaseHighColor">#E2E2E2</Color>
+      <Color x:Key="SystemBaseMediumHighColor">#CFD0D3</Color>
+      <Color x:Key="SystemBaseMediumColor">#A6A8AB</Color>
+      <Color x:Key="SystemBaseMediumLowColor">#7B7C82</Color>
+      <Color x:Key="SystemBaseLowColor">#2A2B2C</Color>
+      <Color x:Key="SystemChromeMediumColor">#121314</Color>
+      <Color x:Key="SystemChromeMediumLowColor">#191A1B</Color>
+      <Color x:Key="SystemChromeLowColor">#191A1B</Color>
+      <Color x:Key="SystemChromeHighColor">#2C2D30</Color>
+      <Color x:Key="SystemAltHighColor">#121314</Color>
+      <Color x:Key="SystemAltMediumHighColor">#202122</Color>
+      <Color x:Key="RegionColor">#191A1B</Color>
+      <Color x:Key="SystemListLowColor">#323233</Color>
 
-      <SolidColorBrush x:Key="BrandPrimaryBrush" Color="#26C6C1" />
-      <SolidColorBrush x:Key="BrandInteractiveBrush" Color="#26C6C1" />
-      <SolidColorBrush x:Key="BrandActionBrush" Color="#26C6C1" />
-      <SolidColorBrush x:Key="BrandHoverBrush" Color="#3CD4CF" />
-      <SolidColorBrush x:Key="BrandPressedBrush" Color="#1E9E9B" />
-      <!-- The filled button tier on dark: the action tier is a light mint here, so its fill cannot carry white type (2.1:1)
-           and carried near-black type instead (#072625, which reads as black - the reported bug). This is the one fill that
-           puts the brand under white words: #0B7C78 clears 5.0:1 with white and still stands 3.2:1 off the card body, so the
-           button keeps an edge. Marks that stay small and dark on the bright mint (check squares, count discs, the composer's
-           send arrow) keep using `BrandActionBrush`/`TextOnBrandBrush`. -->
-      <SolidColorBrush x:Key="BrandFillBrush" Color="#0B7C78" />
-      <SolidColorBrush x:Key="BrandFillEdgeBrush" Color="#053E3B" />
-      <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#0F817D" />
-      <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#075F5C" />
+      <SolidColorBrush x:Key="BrandPrimaryBrush" Color="#3994BC" />
+      <SolidColorBrush x:Key="BrandInteractiveBrush" Color="#3994BC" />
+      <SolidColorBrush x:Key="BrandActionBrush" Color="#6FBCDF" />
+      <SolidColorBrush x:Key="BrandHoverBrush" Color="#8ACBE8" />
+      <SolidColorBrush x:Key="BrandPressedBrush" Color="#57AAD0" />
+      <!-- The filled button tier on dark: the readable brand tier is a light blue here, so its fill cannot carry white type
+           (2.11:1) and carried near-black type instead, which reads as black - the reported bug. This is the one fill that
+           puts the brand under white words: #297AA0 clears 4.79:1 with white and still stands 3.88:1 off the panel body, so
+           the button keeps an edge. Marks that stay small and dark on the bright blue (check squares, count discs, the
+           composer's send arrow) keep using `BrandActionBrush`/`TextOnBrandBrush`. -->
+      <SolidColorBrush x:Key="BrandFillBrush" Color="#297AA0" />
+      <SolidColorBrush x:Key="BrandFillEdgeBrush" Color="#16445C" />
+      <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#2B7DA3" />
+      <SolidColorBrush x:Key="BrandFillPressedBrush" Color="#21678A" />
       <SolidColorBrush x:Key="TextOnBrandFillBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="BrandSoftBrush" Color="#81D8D0" />
-      <SolidColorBrush x:Key="OnBrandSoftBrush" Color="#072625" />
-      <SolidColorBrush x:Key="BrandTintBrush" Color="#0D3F3E" />
-      <!-- The same second mint step on dark: above the panel body and greener than the Tiffany blue steps, so a user-set
-           cell reads apart from the inherited/empty ones the same way it does in light. -->
-      <SolidColorBrush x:Key="BrandTintStrongBrush" Color="#14514D" />
-      <SolidColorBrush x:Key="BrandTintHoverBrush" Color="#17413F" />
-      <SolidColorBrush x:Key="BrandTintBorderBrush" Color="#1F5F5B" />
-      <SolidColorBrush x:Key="BrandDisplayBrush" Color="#26C6C1" />
-      <SolidColorBrush x:Key="CardMutedBrush" Color="#242C2E" />
+      <SolidColorBrush x:Key="BrandSoftBrush" Color="#1E3A4C" />
+      <SolidColorBrush x:Key="OnBrandSoftBrush" Color="#9FC0D6" />
+      <SolidColorBrush x:Key="BrandTintBrush" Color="#16262E" />
+      <!-- The tint's second surface step on dark, one step above the panel body so a user-set cell reads apart from the
+           inherited/empty ones the same way it does in light. -->
+      <SolidColorBrush x:Key="BrandTintStrongBrush" Color="#1B3340" />
+      <SolidColorBrush x:Key="BrandTintHoverBrush" Color="#1A2F3B" />
+      <SolidColorBrush x:Key="BrandTintBorderBrush" Color="#25414E" />
+      <SolidColorBrush x:Key="BrandDisplayBrush" Color="#6FBCDF" />
+      <SolidColorBrush x:Key="CardMutedBrush" Color="#202122" />
 
-      <!-- The Tiffany surfaces on dark: the same three steps, kept in the bluish range above the panel body so the editable
-           cells still read as a band without glowing against the window. -->
-      <SolidColorBrush x:Key="TiffanyTintBrush" Color="#B3103036" />
-      <SolidColorBrush x:Key="TiffanySelectionBrush" Color="#14424A" />
-      <SolidColorBrush x:Key="TiffanySelectionStrongBrush" Color="#1A5158" />
-      <SolidColorBrush x:Key="TiffanyInkBrush" Color="#1B9EAA" />
-
-      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#121617" />
-      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#181E20" />
-      <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1C2224" />
+      <!-- The sunken layer, the opposite direction from light: the window is the middle value, the panel body sits
+           BELOW it (darker) and the sidebar just above it, so a panel reads as recessed into the window instead of
+           floating on it. Every "the card is brighter than the page" assumption (shadows, 1 px lines) has to be
+           re-checked against this; a popover card reads out of a list by its 1 px BorderBrush, not by a shadow. -->
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#191A1B" />
+      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#1B1C1E" />
+      <SolidColorBrush x:Key="CardBackgroundBrush" Color="#121314" />
       <!-- See the light theme's note: the sidebar's surface, aliased. -->
       <StaticResource x:Key="GroupCardBrush" ResourceKey="SidebarBackgroundBrush" />
-      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#242C2E" />
-      <SolidColorBrush x:Key="PanelBandBrush" Color="#121A1B" />
-      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#293235" />
-      <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#193332" />
+      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#202122" />
+      <SolidColorBrush x:Key="PanelBandBrush" Color="#242526" />
+      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#323233" />
+      <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#1E2C33" />
+      <!-- Selected and then pointed at: the tables and trees need a second selected step, the way VS Code 2026 has one,
+           or a selected row gives no feedback under the pointer at all. -->
+      <SolidColorBrush x:Key="SurfaceSelectedStrongBrush" Color="#24363F" />
       <!-- The one surface that goes the other way in dark: an input sits below the card it lives on. -->
-      <SolidColorBrush x:Key="SurfaceInputBrush" Color="#161D1F" />
-      <!-- One step deeper still, at the panel band's value: a field that has stopped accepting text sinks away from the
-           card instead of rising off it. -->
-      <SolidColorBrush x:Key="SurfaceInputDisabledBrush" Color="#121A1B" />
-      <!-- The reply card keeps the light theme's relationship: one step below the card it sits on, above the page. -->
-      <SolidColorBrush x:Key="AssistantCardBrush" Color="#181E20" />
+      <SolidColorBrush x:Key="SurfaceInputBrush" Color="#191A1B" />
+      <!-- Deeper still: a field that has stopped accepting text sinks away from the card instead of rising off it. -->
+      <SolidColorBrush x:Key="SurfaceInputDisabledBrush" Color="#15161A" />
+      <!-- The reply card keeps the light theme's relationship: the sidebar surface, beside the panel it sits on. -->
+      <SolidColorBrush x:Key="AssistantCardBrush" Color="#1B1C1E" />
 
-      <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F2F4F5" />
-      <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A9B2B8" />
-      <SolidColorBrush x:Key="TextMutedBrush" Color="#87939D" />
-      <SolidColorBrush x:Key="TextDisabledBrush" Color="#59656D" />
-      <!-- Dark text on a light brand fill, not white: the brand is light in this theme. -->
-      <SolidColorBrush x:Key="TextOnBrandBrush" Color="#072625" />
+      <SolidColorBrush x:Key="TextPrimaryBrush" Color="#E2E2E2" />
+      <SolidColorBrush x:Key="TextSecondaryBrush" Color="#BABBBE" />
+      <SolidColorBrush x:Key="TextMutedBrush" Color="#A6A8AB" />
+      <SolidColorBrush x:Key="TextDisabledBrush" Color="#6E6F73" />
+      <!-- Dark text on a light brand fill, not white: the readable brand tier is light in this theme. -->
+      <SolidColorBrush x:Key="TextOnBrandBrush" Color="#0A2540" />
 
-      <SolidColorBrush x:Key="StatusSuccessBrush" Color="#43C995" />
-      <SolidColorBrush x:Key="StatusWarningBrush" Color="#FFB454" />
-      <SolidColorBrush x:Key="StatusErrorBrush" Color="#FF6B78" />
-      <SolidColorBrush x:Key="StatusInfoBrush" Color="#69A9F5" />
-      <SolidColorBrush x:Key="AccentWarmBrush" Color="#FF8F33" />
+      <SolidColorBrush x:Key="StatusSuccessBrush" Color="#73C991" />
+      <SolidColorBrush x:Key="StatusWarningBrush" Color="#E5BA7D" />
+      <SolidColorBrush x:Key="StatusErrorBrush" Color="#F48771" />
+      <SolidColorBrush x:Key="StatusInfoBrush" Color="#5FB3D9" />
+      <SolidColorBrush x:Key="AccentWarmBrush" Color="#D9A65A" />
 
-      <SolidColorBrush x:Key="FocusRingBrush" Color="#3CD4CF" />
-      <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#4D26C6C1" />
+      <SolidColorBrush x:Key="FocusRingBrush" Color="#6FBCDF" />
+      <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#4D3994BC" />
       <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="SelectionBackgroundBrush" />
 
-      <SolidColorBrush x:Key="BorderBrush" Color="#3A4447" />
-      <SolidColorBrush x:Key="BorderStrongBrush" Color="#465256" />
-      <SolidColorBrush x:Key="BorderPressedBrush" Color="#5A6A6F" />
-      <SolidColorBrush x:Key="DividerSubtleBrush" Color="#2C3437" />
+      <SolidColorBrush x:Key="BorderBrush" Color="#2A2B2C" />
+      <SolidColorBrush x:Key="BorderStrongBrush" Color="#3D3E42" />
+      <SolidColorBrush x:Key="BorderPressedBrush" Color="#4A4B50" />
+      <SolidColorBrush x:Key="DividerSubtleBrush" Color="#26272A" />
 
-      <!-- The table's own states: pressed and selected rows are the Tiffany accent, not the brand mint - the requested blue
-           is what marks the row the pointer is acting on. Hover stays neutral (a row under the pointer is not a choice yet),
-           and the selected+pointerover / selected+pressed pair steps up together, as Fluent's three accent stops did. -->
-      <StaticResource x:Key="TableViewRowBackgroundPressed" ResourceKey="TiffanyTintBrush" />
-      <StaticResource x:Key="TableViewRowBackgroundSelected" ResourceKey="TiffanySelectionBrush" />
-      <StaticResource x:Key="TableViewRowBackgroundSelectedPointerOver" ResourceKey="TiffanySelectionStrongBrush" />
-      <StaticResource x:Key="TableViewRowBackgroundSelectedPressed" ResourceKey="TiffanySelectionStrongBrush" />
+      <!-- The table's own states: a pressed row is the brand tint and a selected one the selection surface - the brand is
+           what marks the row the pointer is acting on, and there is no second blue to mark it with. Hover stays neutral (a
+           row under the pointer is not a choice yet), and the selected+pointerover / selected+pressed pair steps up
+           together to the strong selection step, as Fluent's three accent stops did. -->
+      <StaticResource x:Key="TableViewRowBackgroundPressed" ResourceKey="BrandTintBrush" />
+      <StaticResource x:Key="TableViewRowBackgroundSelected" ResourceKey="SurfaceSelectedBrush" />
+      <StaticResource x:Key="TableViewRowBackgroundSelectedPointerOver" ResourceKey="SurfaceSelectedStrongBrush" />
+      <StaticResource x:Key="TableViewRowBackgroundSelectedPressed" ResourceKey="SurfaceSelectedStrongBrush" />
 
       <StaticResource x:Key="TextControlBorderBrush" ResourceKey="BorderBrush" />
       <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="BorderStrongBrush" />
@@ -551,34 +554,39 @@
       <StaticResource x:Key="ComboBoxPlaceholderForeground" ResourceKey="TextMutedBrush" />
       <StaticResource x:Key="ComboBoxDropDownGlyphForeground" ResourceKey="TextMutedBrush" />
       <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="BrandActionBrush" />
-      <!-- Same bottom edge as the light theme, in the theme's muted grey: against #161D1F a darker line would vanish. -->
-      <SolidColorBrush x:Key="FieldEdgeBrush" Color="#87939D" />
+      <!-- Same bottom edge as the light theme, in the theme's muted grey: against #191A1B a darker line would vanish. -->
+      <SolidColorBrush x:Key="FieldEdgeBrush" Color="#A6A8AB" />
       <StaticResource x:Key="SystemControlErrorTextForegroundBrush" ResourceKey="StatusErrorBrush" />
-      <SolidColorBrush x:Key="PanelTitleBarBrush" Color="#0D1213" />
-      <SolidColorBrush x:Key="CountBadgeBrush" Color="#2C3538" />
-      <SolidColorBrush x:Key="DockIndicatorIdleBrush" Color="#6BD8D5" />
-      <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#3A4447" />
-      <SolidColorBrush x:Key="IconButtonPressedBrush" Color="#465256" />
+      <!-- Chrome on dark is a step of its own: the panel body sits below the window, so the title bar steps above it
+           (1.17 against the panel) - the mirror of light, where chrome and window are one value. -->
+      <SolidColorBrush x:Key="PanelTitleBarBrush" Color="#212225" />
+      <SolidColorBrush x:Key="CountBadgeBrush" Color="#2C2D30" />
+      <SolidColorBrush x:Key="DockIndicatorIdleBrush" Color="#93CFE8" />
+      <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#323233" />
+      <SolidColorBrush x:Key="IconButtonPressedBrush" Color="#3D3E42" />
 
       <SolidColorBrush x:Key="BackdropScrimBrush" Color="#5A000000" />
 
       <StaticResource x:Key="EditorSelectionBrush" ResourceKey="SelectionBackgroundBrush" />
       <SolidColorBrush x:Key="EditorSearchResultBrush" Color="#59B58B00" />
 
-      <SolidColorBrush x:Key="DiffAddBrush" Color="#17332C" />
-      <SolidColorBrush x:Key="DiffRemoveBrush" Color="#3A2126" />
-      <SolidColorBrush x:Key="DiffHunkBrush" Color="#232C2E" />
-      <SolidColorBrush x:Key="ErrorBubbleBrush" Color="#3A2126" />
+      <SolidColorBrush x:Key="DiffAddBrush" Color="#1B2A1C" />
+      <SolidColorBrush x:Key="DiffRemoveBrush" Color="#33201F" />
+      <SolidColorBrush x:Key="DiffHunkBrush" Color="#232326" />
+      <SolidColorBrush x:Key="ErrorBubbleBrush" Color="#33201F" />
 
-      <!-- The editor palette in dark is VS Code Dark+, unchanged. -->
+      <!-- The editor palette in dark is VS Code 2026 Dark with keyword kept at its 2026-Dark+ value. It is deliberately
+           NOT the lighter #79B8F0 the 2026 Dark set uses: that one is the same hue as the number colour (208.2) and only
+           1.09 away from it, so `const` and `42` would paint as one blue at two lightnesses. At #569CD6 keyword sits 1.52
+           from the number and 1.25 from the information blue, which is as far as this set allows. -->
       <SolidColorBrush x:Key="SyntaxKeywordBrush" Color="#569CD6" />
-      <SolidColorBrush x:Key="SyntaxStringBrush" Color="#CE9178" />
-      <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#6A9955" />
-      <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#B5CEA8" />
-      <SolidColorBrush x:Key="SyntaxTypeBrush" Color="#4EC9B0" />
-      <SolidColorBrush x:Key="SyntaxFunctionBrush" Color="#DCDCAA" />
-      <SolidColorBrush x:Key="SyntaxVariableBrush" Color="#9CDCFE" />
-      <SolidColorBrush x:Key="SyntaxPreprocessorBrush" Color="#C586C0" />
+      <SolidColorBrush x:Key="SyntaxStringBrush" Color="#A5D6FF" />
+      <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#9BA6B2" />
+      <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#79C0FF" />
+      <SolidColorBrush x:Key="SyntaxTypeBrush" Color="#7EE787" />
+      <SolidColorBrush x:Key="SyntaxFunctionBrush" Color="#D2A8FF" />
+      <SolidColorBrush x:Key="SyntaxVariableBrush" Color="#FFA657" />
+      <SolidColorBrush x:Key="SyntaxPreprocessorBrush" Color="#FF7B72" />
 
       <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="CardBackgroundBrush" />
       <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="BorderBrush" />

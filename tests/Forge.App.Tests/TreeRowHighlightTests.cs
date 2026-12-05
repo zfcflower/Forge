@@ -41,4 +41,51 @@ public sealed class TreeRowHighlightTests
         window.Close();
         return Task.CompletedTask;
     });
+
+    /// <summary>
+    /// The changed-files row that is BOTH open and picked: `FilesToolView` puts `active-row` and `picked` on one Border, so
+    /// the row reads whichever of the two blocks <c>TreeStyles.axaml</c> declares last. That makes declaration order the
+    /// contract - put `picked` above `active-row` and the dock's commit scope silently turns into the open-file fill. The
+    /// strong step is what keeps a picked row distinguishable from a plain selection, so this pins the strong step, not just
+    /// "a colour".
+    /// </summary>
+    // forge-app-tokens/R1
+    [Fact]
+    public Task A_row_that_is_both_open_and_picked_paints_the_strong_step() => SharedUi.RunAsync(() =>
+    {
+        var styles = Assert.IsAssignableFrom<Styles>(
+            AvaloniaXamlLoader.Load(new Uri("avares://Forge.App/Resources/TreeStyles.axaml")));
+        var both = new Border { Classes = { "tree-row-content", "active-row", "picked" } };
+        var openOnly = new Border { Classes = { "tree-row-content", "active-row" } };
+        var window = new Window
+        {
+            Width = 320,
+            Height = 160,
+            RequestedThemeVariant = ThemeVariant.Light,
+            Content = new StackPanel { Children = { both, openOnly } },
+        };
+        window.Styles.Add(styles);
+        window.Show();
+        SharedUi.Settle(window);
+
+        // Look the tokens up through the window like every other colour test does: the theme dictionaries resolve through
+        // the Application, so reading them off this window's own Resources would find nothing.
+        Assert.Equal(ColorOf("SurfaceSelectedStrongBrush", window, ThemeVariant.Light), ColorOf((IBrush)both.Background!));
+
+        // And the open-only row is still the plain selection surface, so the two states remain two - which is the point:
+        // the same Border carrying both classes must not paint the open-file fill.
+        Assert.Equal(ColorOf("SurfaceSelectedBrush", window, ThemeVariant.Light), ColorOf((IBrush)openOnly.Background!));
+        Assert.NotEqual(ColorOf((IBrush)both.Background!), ColorOf((IBrush)openOnly.Background!));
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    private static Color ColorOf(string key, Visual anchor, ThemeVariant variant)
+    {
+        Assert.True(anchor.TryFindResource(key, variant, out var value), "missing resource: " + key + " (" + variant + ")");
+        return ColorOf(Assert.IsAssignableFrom<IBrush>(value));
+    }
+
+    private static Color ColorOf(IBrush brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
 }

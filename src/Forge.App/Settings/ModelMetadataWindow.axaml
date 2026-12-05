@@ -32,19 +32,26 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
       <Setter Property="BorderThickness" Value="0,0,1,0" />
     </Style>
-    <!-- The editable cells wear the pale Tiffany tint and the cell the arrow keys are on steps one shade deeper. Both are
+    <!-- The editable cells wear the pale brand tint and the cell the arrow keys are on steps one shade deeper. Both are
          styles rather than a Background in the templates: a local value outranks a style, and the highlight has to win. -->
     <Style Selector="Border.meta-line.editable">
-      <Setter Property="Background" Value="{DynamicResource TiffanyTintBrush}" />
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
     </Style>
-    <!-- A number the user set themselves wears the mint surface instead of the pale editable tint, so "mine" and
-         "inherited/empty" read apart at a glance - the strong step, because the pale BrandTint is nearly the same
-         lightness as the editable tint. The keyboard-highlight style below is declared later and still wins. -->
+    <!-- A number the user set themselves wears the stronger brand surface instead of the pale editable tint. That pair is
+         only 1.05 apart in light, so "mine vs inherited" is carried by the ink (`.inherited` below takes the secondary
+         colour) and by the tooltip - the fill says "editable" first and "mine" second. The keyboard-highlight style below is
+         declared later and still wins. -->
     <Style Selector="Border.meta-line.user">
       <Setter Property="Background" Value="{DynamicResource BrandTintStrongBrush}" />
     </Style>
+    <!-- The keyboard cursor. A fill alone cannot carry it: SurfaceSelectedBrush is 1.04 from the editable tint and 1.01
+         from a user-set cell, so the cursor would be invisible on both rows this table is made of. It gets a 1 px brand
+         line as well - the same shape `.invalid` uses - so it is the frame that says "Enter opens this cell" and the fill
+         is only a second, optional hint. -->
     <Style Selector="Border.meta-line.current">
-      <Setter Property="Background" Value="{DynamicResource TiffanySelectionBrush}" />
+      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
     </Style>
     <!-- A resting number cell that cannot be saved draws the frame its field would: red on all four sides, same 1 px. -->
     <Style Selector="Border.meta-line.invalid">

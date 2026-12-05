@@ -283,12 +283,12 @@
     <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
   </Style>
 
-  <!-- A child this app run watched live before it retired into the finished menu: the dot takes the shell's live tint
-       instead of its fate colour, so the row of a tab the user just closed reads as "that live tab, finished" - and a
-       store-replayed row beside it still reads as pure history. Declared after the fate styles: when both classes hit
+  <!-- A child this app run watched live before it retired into the finished menu: the dot takes the shell's readable brand
+       colour instead of its fate colour, so the row of a tab the user just closed reads as "that live tab, finished" - and
+       a store-replayed row beside it still reads as pure history. Declared after the fate styles: when both classes hit
        the same dot, the live tint wins. The fate's words stay reachable in the row's tooltip. -->
   <Style Selector="Ellipse.status-dot.agent-lived">
-    <Setter Property="Fill" Value="{DynamicResource TiffanyInkBrush}" />
+    <Setter Property="Fill" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
   <Style Selector="Ellipse.status-dot.agent-running">

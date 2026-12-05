@@ -202,7 +202,7 @@
       <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
     </Style>
     <Style Selector="^[IconTone=Running] /template/ controls|FluentIcon#PART_Icon">
-      <Setter Property="Foreground" Value="{DynamicResource TiffanyInkBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
     </Style>
   </ControlTheme>
 

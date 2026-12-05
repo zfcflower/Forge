@@ -682,6 +682,36 @@ public sealed class SpecContractTests
     }
 
     /// <summary>
+    /// forge-app-tokens R1: the retired second-blue family is gone, in every place a colour name can be written. A key left
+    /// behind in the token file is only one of the three: an alias's <c>ResourceKey</c> and a view's <c>{DynamicResource}</c>
+    /// name the same retired brush, and either resolves to <c>UnsetValue</c> in Avalonia - the area simply paints nothing
+    /// while the build and the key-set test above stay green (that one only compares the two themes against each other).
+    /// So this scans the whole of <c>src/Forge.App</c>, not just the dictionary.
+    /// </summary>
+    // forge-app-tokens/R1
+    [Fact]
+    public void The_retired_second_blue_is_named_nowhere()
+    {
+        var hits = new List<string>();
+        foreach (var (relative, full) in SourceFiles("src/Forge.App", ["*.axaml", "*.cs"]))
+        {
+            var lines = File.ReadAllLines(full);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (RetiredSecondBlue.IsMatch(lines[i]))
+                {
+                    hits.Add($"{relative}:{i + 1}: {lines[i].Trim()}");
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
+    /// <summary>The retired family's name, anywhere it could be written: a key, a <c>ResourceKey</c>, a resource reference, a string key.</summary>
+    private static readonly Regex RetiredSecondBlue = new(@"Tiffany", RegexOptions.CultureInvariant);
+
+    /// <summary>
     /// forge-app 「风格与配色 · 硬规矩」: colours are defined in <c>Tokens.axaml</c> only. Views and styles never spell a hex
     /// value (an inline shadow included), and C# never spells a colour - neither a hex string nor a constant
     /// <c>Color.FromArgb</c>/<c>FromRgb</c>/<c>FromUInt32</c>/<c>new Color</c> - outside the exceptions that rule names.
