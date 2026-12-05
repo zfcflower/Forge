@@ -58,6 +58,13 @@ public sealed record StepReviewRecord(ReviewVerdict Verdict, string? CommitId, D
 public sealed record StepReviewEntry(string StepId, StepReviewRecord Record, int Rounds);
 
 /// <summary>
+/// One review that is running and has not reported yet. <see cref="Tree"/> is the worktree fingerprint its package was built
+/// from; a verdict it brings later is bound to that content, so a gate that sees a different fingerprint knows the running
+/// review will not cover it.
+/// </summary>
+public sealed record StepReviewPending(string? Tree);
+
+/// <summary>
 /// Where a <see cref="StepReviewLedger"/> keeps its entries across host restarts. Implementations may throw; the ledger
 /// treats a failed load as "no entries" (the safe side: the step is reviewed again) and a failed write as lost.
 /// </summary>
@@ -74,17 +81,19 @@ public interface IStepReviewStore
 }
 
 /// <summary>
-/// The review verdicts of one host, keyed by session and step. <c>request_review</c> records one when a step review
-/// finishes, the gate reads it when that step is marked done, and a step that leaves done forgets its entry, so its fix has
-/// to be reviewed again. Memory is the authority while the host runs. With a <see cref="IStepReviewStore"/> every change is
+/// The review verdicts of one host, keyed by session and step. <c>request_review</c> starts a review in the background, marks it
+/// <see cref="MarkReviewPending"/> while it runs, records its verdict when it ends, the gate reads that verdict when the step is
+/// marked done, and a step that leaves done forgets its entry, so its fix has to be reviewed again. Memory is the authority
+/// while the host runs. With a <see cref="IStepReviewStore"/> every change is
 /// also written behind, in order, and <see cref="EnsureLoadedAsync"/> brings a session's stored entries in before they are
 /// read, so a restarted host keeps its verdicts; without one a restart knows none and every step is reviewed once more,
-/// which is the safe side. Thread-safe.
+/// which is the safe side. Reviews in flight are memory only - a run does not outlive the process that drives it. Thread-safe.
 /// </summary>
 public sealed class StepReviewLedger
 {
     private readonly ConcurrentDictionary<(string SessionId, string StepId), StepReviewRecord> records = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> rounds = new();
+    private readonly ConcurrentDictionary<(string SessionId, string StepId, string Token), StepReviewPending> pending = new();
     private readonly IStepReviewStore? store;
     private readonly Dictionary<string, Task> loads = new(StringComparer.Ordinal);
     private readonly HashSet<(string SessionId, string StepId)> touched = [];
@@ -249,6 +258,56 @@ public sealed class StepReviewLedger
     public int Rounds(string sessionId, string stepId) =>
         IsUsable(sessionId) && IsUsable(stepId) && rounds.TryGetValue((sessionId, stepId), out var count) ? count : 0;
 
+    /// <summary>
+    /// Notes that a review of that step is running, under the token its report will bring back. The gate reads this between the
+    /// spawn and the verdict so it can say "wait for the report" instead of "there is no verdict yet", which would make the
+    /// model start a second review of the same content. A blank session, step or token is ignored.
+    /// </summary>
+    public void MarkReviewPending(string sessionId, string stepId, string token, string? tree)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return;
+        }
+
+        pending[(sessionId, stepId, token)] = new StepReviewPending(string.IsNullOrWhiteSpace(tree) ? null : tree);
+    }
+
+    /// <summary>Drops one running review's mark, whether it reported, failed or was stopped; unknown tokens are not an error.</summary>
+    public void ClearReviewPending(string sessionId, string stepId, string token)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return;
+        }
+
+        pending.TryRemove((sessionId, stepId, token), out _);
+    }
+
+    /// <summary>
+    /// Whether any review of that step is still running, and what the first one was built from. More than one is possible when a
+    /// caller ignored the gate's wording and started a second review of the same step.
+    /// </summary>
+    public bool TryGetReviewPending(string sessionId, string stepId, out StepReviewPending running)
+    {
+        running = new StepReviewPending(null);
+        if (!IsUsable(sessionId) || !IsUsable(stepId))
+        {
+            return false;
+        }
+
+        foreach (var (key, value) in pending)
+        {
+            if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal) && string.Equals(key.StepId, stepId, StringComparison.Ordinal))
+            {
+                running = value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Drops the verdict of one step, so it needs another review before it can be done again.</summary>
     public void Forget(string sessionId, string stepId)
     {
@@ -261,6 +320,16 @@ public sealed class StepReviewLedger
         {
             records.TryRemove((sessionId, stepId), out _);
             rounds.TryRemove((sessionId, stepId), out _);
+            foreach (var key in pending.Keys)
+            {
+                // A running review of a step that was forgotten reports into nothing: its verdict is not that step's business
+                // any more, and the mark would otherwise refuse the step's next completion forever.
+                if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal) && string.Equals(key.StepId, stepId, StringComparison.Ordinal))
+                {
+                    pending.TryRemove(key, out _);
+                }
+            }
+
             PersistLocked(sessionId, stepId, null);
         }
     }
@@ -310,7 +379,9 @@ public sealed record StepGateDecision(bool Allowed, string? Reason = null, strin
 /// worktree that differs from it holds code committed outside the step's own commit, which is then gated like any other.</para>
 /// <para>Remaining limits. A step that was never put in progress has no baseline and is judged by git status and its own commit
 /// only. The ledger is stored (<see cref="IStepReviewStore"/>), so a restarted host keeps its verdicts. A file the build or the tests write into the
-/// worktree after the review (outside the ignore rules) changes the fingerprint and makes the verdict stale.</para>
+/// worktree after the review (outside the ignore rules) changes the fingerprint and makes the verdict stale. A review that is
+/// still running (<see cref="StepReviewLedger.MarkReviewPending"/>) refuses the step with "wait for its report" rather than
+/// with "there is no verdict", so the tool that starts reviews can return before the reviewer does.</para>
 /// </summary>
 public sealed class StepGate
 {
@@ -425,6 +496,21 @@ public sealed class StepGate
 
         var changeText = DescribeChange(change.State, step);
         await Ledger.EnsureLoadedAsync(step.SessionId, ct).ConfigureAwait(false);
+        if (Ledger.TryGetReviewPending(step.SessionId, step.Id, out var running))
+        {
+            // A review that is still running is not the same answer as "never reviewed": telling the model to call
+            // request_review now would start a second review of content the first one already covers.
+            var changedSince = running.Tree is { } started
+                && change.Tree is { } now
+                && !string.Equals(started, now, StringComparison.Ordinal);
+            return new StepGateDecision(
+                false,
+                $"Step #{step.Id} cannot be marked done yet: {changeText}, and its review is still running.",
+                changedSince
+                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then call request_review again with the same step_id against the current content."
+                    : "Wait for that review's session-reply message - it carries the verdict line - then act on what it reports and mark the step done again; do not start a second review of the same content.");
+        }
+
         var record = Ledger.Find(step.SessionId, step.Id);
         if (record is null)
         {

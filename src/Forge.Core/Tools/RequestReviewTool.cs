@@ -7,9 +7,11 @@ namespace Forge.Core.Tools;
 
 /// <summary>
 /// <c>request_review</c>: reads one change set through <see cref="IReviewChangeSetSource"/>, renders it as a review package
-/// and hands it to an independent, read-only <c>Reviewer</c> sub-agent, then brings the findings and a normalised verdict
-/// back into the session. It is read-only in nature: a read of git plus a read-only child agent, like <c>spawn_agent</c>.
-/// The verdict blocks nothing by itself; the caller still has to act on it.
+/// and hands it to an independent, read-only <c>Reviewer</c> sub-agent, which runs in the background like every other child a
+/// model starts. The call returns as soon as that reviewer is started; its findings and normalised verdict arrive later as a
+/// session-reply message, shaped by <see cref="SubAgentScheduler.StartBackgroundAsync"/>'s report hook. It is read-only in
+/// nature: a read of git plus a read-only child agent, like <c>spawn_agent</c>. The verdict blocks nothing by itself; the step
+/// completion gate and the caller still have to act on it.
 /// </summary>
 public sealed class RequestReviewTool : ITool
 {
@@ -22,13 +24,11 @@ public sealed class RequestReviewTool : ITool
         """{"type":"object","properties":{"step_id":{"type":"string","description":"Checklist step id from the todo tool; the review then covers exactly that step's own commit."},"intent":{"type":"string","description":"What the change is supposed to do; required when step_id is absent."},"base":{"type":"string","description":"Commit or ref to review against; default the repository's default branch. Cannot be combined with step_id."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the change set to these paths."},"focus":{"type":"string","description":"What the reviewer should concentrate on."}},"additionalProperties":false}""";
 
     private const string Description =
-        "Start an independent, read-only Reviewer sub-agent over one change set and get its deduplicated findings and a one-line verdict back. "
+        "Start an independent, read-only Reviewer sub-agent over one change set. It runs in the background: this call returns as soon as the review is started, and its findings, its verdict line and the next step arrive later as a session-reply message in this conversation. "
         + "With step_id the change set is exactly that checklist step's own commit; without it the change set is base (default: the repository's default branch) plus the uncommitted tree, and intent is then required. "
         + "paths narrows the change set and focus says what to concentrate on. "
-        + "A request changes verdict must be acted on: fix the findings, commit, and call request_review again at the new HEAD. "
-        + "The verdict of a step review (step_id) is what the step completion gate reads: only an approve verdict lets that step be marked done. "
-        + "This tool blocks nothing by itself, and an approving review does not replace the session's own git_diff read before pr_create. "
-        + "The reviewer is read-only and never edits files.";
+        + "The verdict of a step review (step_id) is what the step completion gate reads: that step cannot be marked done while the review runs or without an approve verdict covering the current content, and a request changes verdict must be acted on - fix the findings, commit, and call request_review again at the new HEAD. "
+        + "An approving review does not replace the session's own git_diff read before pr_create, and the reviewer is read-only: it never edits files.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly IReviewChangeSetSource changeSets;
@@ -190,20 +190,108 @@ public sealed class RequestReviewTool : ITool
         }
 
         var package = ReviewPackageText.Render(brief, changeSet, limits?.Invoke());
-        SubAgentOutcome outcome;
-        await using (scope.Permit.Detach(ct))
+
+        // The token ties this spawn to the mark the gate reads and to the report that drops it, so two reviews of one step can
+        // never clear each other's state. Only a step review has a gate to answer.
+        var token = step is not null && ledger is not null ? Guid.NewGuid().ToString("n") : null;
+        if (token is not null)
         {
-            outcome = await scheduler
-                .SpawnAsync(ReviewerKind, package.Text, resumeId: null, context, scope.Sink, scope.AgentId, ct)
+            ledger!.MarkReviewPending(context.SessionId, step!.Id, token, tree);
+        }
+
+        SubAgentScheduler.BackgroundSpawn started;
+        try
+        {
+            started = await scheduler
+                .StartBackgroundAsync(
+                    ReviewerKind,
+                    package.Text,
+                    resumeId: null,
+                    context,
+                    scope.Sink,
+                    scope.AgentId,
+                    shapeReport: outcome => ReviewReportAsync(context, step, changeSet, package, tree, token, outcome),
+                    ct: ct)
                 .ConfigureAwait(false);
         }
+        catch (Exception)
+        {
+            // Whatever ended the start, no reviewer is running: the mark must not outlive this call, or the gate would refuse
+            // the step forever waiting for a report that will never come.
+            ClearReviewPending(ledger, context, step, token);
+            throw;
+        }
+
+        if (started.Refusal is { } refusal)
+        {
+            ClearReviewPending(ledger, context, step, token);
+            // The scheduler's refusals (depth limit, unknown kind, a stopped child) name the mechanism, not this call.
+            await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review could not be started: " + refusal.Text)
+                .ConfigureAwait(false);
+            return new ToolResult("The review could not be started: " + refusal.Text, IsError: true);
+        }
+
+        return new ToolResult(StartedText(started, step, changeSet));
+    }
+
+    /// <summary>
+    /// What the caller reads while the reviewer runs: it is started, nothing has been judged yet, and a step review holds the
+    /// step's completion back until the report lands.
+    /// </summary>
+    private static string StartedText(SubAgentScheduler.BackgroundSpawn started, TodoItem? step, ReviewChangeSet changeSet)
+    {
+        var builder = new StringBuilder(320);
+        builder.Append("Review started: Reviewer '").Append(started.AgentId).Append("' (session ").Append(started.ChildSessionId)
+            .Append(") is reading ");
+        if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
+        {
+            builder.Append("the change set (HEAD is unknown)");
+        }
+        else
+        {
+            builder.Append(changeSet.Files.Count == 1 ? "1 file" : changeSet.Files.Count + " files")
+                .Append(" at ").Append(ReviewPackageText.ShortSha(changeSet.HeadCommit));
+            if (!string.IsNullOrWhiteSpace(changeSet.Base))
+            {
+                builder.Append(" against ").Append(ReviewPackageText.ShortSha(changeSet.Base));
+            }
+        }
+
+        builder.Append(". It runs in the background, so there is no verdict yet: its findings and the verdict line arrive later as a ")
+            .Append("session-reply message in this conversation, and you can keep working meanwhile (subagent_stop '")
+            .Append(started.AgentId).Append("' ends it).");
+        if (step is not null)
+        {
+            builder.Append("\nStep #").Append(step.Id)
+                .Append(" cannot be marked done before that report is here: the completion gate reads the verdict from it.");
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// What the parent session reads when the reviewer ends, and the one place a review leaves its traces: the pending mark is
+    /// dropped, the step ledger (what the gate reads) and the conclusion store are written - all before the report lands - so a
+    /// step can never be marked done on a verdict only the model has read. The text has the shape the tool result itself used to
+    /// have: the verdict line, what was reviewed and the next step, then the reviewer's own words.
+    /// </summary>
+    private async ValueTask<ShapedReport> ReviewReportAsync(
+        ToolContext context,
+        TodoItem? step,
+        ReviewChangeSet changeSet,
+        ReviewPackageBuild package,
+        string? tree,
+        string? token,
+        SubAgentOutcome outcome)
+    {
+        ClearReviewPending(ledger, context, step, token);
+        var label = LabelOf(step, changeSet);
 
         if (outcome.IsError)
         {
-            // The scheduler's refusals (depth limit, unknown kind, a stopped child) name the mechanism, not this call.
-            await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review could not be started: " + outcome.Text)
+            await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review ended without a verdict: " + outcome.Text)
                 .ConfigureAwait(false);
-            return new ToolResult("The review could not be started: " + outcome.Text, IsError: true);
+            return new ShapedReport(label, "The review could not be run to a verdict: " + outcome.Text);
         }
 
         if (outcome.Stopped)
@@ -211,21 +299,21 @@ public sealed class RequestReviewTool : ITool
             // A stopped reviewer's partial text can already hold a verdict line it wrote before it read everything (or one
             // quoted from its instructions); reading it would turn an unfinished review into an approval.
             await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
-            return new ToolResult(
+            return new ShapedReport(
+                label,
                 new StringBuilder(160 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars))
                     .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
                     .Append(ResultSeparator)
                     .Append(RequestReviewVerdict.Clamp(outcome.Text))
                     .Append(outcome.AgentId.Length > 0 ? "\n\n[agent_id: " + outcome.AgentId + "]" : string.Empty)
-                    .ToString(),
-                IsError: true);
+                    .ToString());
         }
 
         if (string.IsNullOrWhiteSpace(outcome.Text))
         {
             await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The reviewer returned no text; nothing was reviewed.")
                 .ConfigureAwait(false);
-            return new ToolResult("The reviewer returned no text; nothing was reviewed.", IsError: true);
+            return new ShapedReport(label, "The reviewer returned no text; nothing was reviewed.");
         }
 
         var verdict = RequestReviewVerdict.Parse(outcome.Text);
@@ -234,13 +322,14 @@ public sealed class RequestReviewTool : ITool
         // Only a finished step review feeds the completion gate, under the step it reviewed: the empty change set returned
         // above started no review, and a stopped one has no verdict, so neither may overwrite an earlier verdict with a
         // weaker one.
-        if (arguments.StepId is not null && ledger is not null)
+        if (step is not null && ledger is not null)
         {
             // Stored rounds are loaded first so the count keeps growing across a restart instead of starting over.
             // Not cancellable: the reviewer already finished, and a stopped turn must not make its verdict disappear.
             await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
-            ledger.Record(context.SessionId, arguments.StepId, verdict, changeSet.HeadCommit, tree);
+            ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, tree);
         }
+
         var builder = new StringBuilder(384 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars));
         builder.Append(RequestReviewVerdict.VerdictLine(verdict)).Append('\n');
         if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
@@ -262,7 +351,7 @@ public sealed class RequestReviewTool : ITool
             builder.Append("\nnote: the diff was cut and the reviewer was told how to read the rest with git_diff.");
         }
 
-        var round = arguments.StepId is not null && ledger is not null ? ledger.Rounds(context.SessionId, arguments.StepId) : 0;
+        var round = step is not null && ledger is not null ? ledger.Rounds(context.SessionId, step.Id) : 0;
         builder.Append("\n\n").Append(RequestReviewVerdict.NextStep(verdict, fixPolicy?.Invoke(), round))
             .Append(ResultSeparator)
             .Append(RequestReviewVerdict.Clamp(outcome.Text));
@@ -271,7 +360,24 @@ public sealed class RequestReviewTool : ITool
             builder.Append("\n\n[agent_id: ").Append(outcome.AgentId).Append(']');
         }
 
-        return new ToolResult(builder.ToString());
+        return new ShapedReport(label, builder.ToString());
+    }
+
+    /// <summary>The receipt's task label: which step, or which change set, this review is about.</summary>
+    private static string LabelOf(TodoItem? step, ReviewChangeSet changeSet) =>
+        step is not null
+            ? "Review step #" + step.Id + ": " + step.Title
+            : "Review " + (string.IsNullOrWhiteSpace(changeSet.Base)
+                ? "the branch and the uncommitted tree"
+                : "the branch against " + ReviewPackageText.ShortSha(changeSet.Base));
+
+    /// <summary>Drops a review's pending mark when it never started; one that runs clears its own mark in the report hook.</summary>
+    private static void ClearReviewPending(StepReviewLedger? ledger, ToolContext context, TodoItem? step, string? token)
+    {
+        if (token is not null && step is not null && ledger is not null)
+        {
+            ledger.ClearReviewPending(context.SessionId, step.Id, token);
+        }
     }
 
     /// <summary>The worktree fingerprint the step verdict is bound to; null when there is no probe or it cannot tell. Only cancellation throws.</summary>

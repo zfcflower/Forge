@@ -72,9 +72,12 @@ does not undo `done`: fix the cause and call `update status done` again.
 
 A step that changed code may go `done` only when both of these hold:
 
-1. `request_review {"step_id": "<id>"}` was called for that step and its verdict line read `verdict: approve`. That
-   review covers the step's own commit when it has one, and the branch plus the uncommitted tree when it does not -
-   which is the normal case, because `done` is what commits the step.
+1. `request_review {"step_id": "<id>"}` was called for that step and its verdict line read `verdict: approve`. The
+   review runs in the background: the call returns at once and its verdict arrives later as a session-reply message
+   in this conversation - wait for that report before marking the step done, because the gate refuses the step while
+   the review is still running and says so instead of asking for another review. The review covers the step's own
+   commit when it has one, and the branch plus the uncommitted tree when it does not - which is the normal case,
+   because `done` is what commits the step.
 2. Its `verification` is non-empty and is not `not verified`.
 
 A step that changed no code (the tree is clean and the step produced no commit of its own) passes without a

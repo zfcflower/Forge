@@ -11,7 +11,7 @@
 - 审批看**本次调用的边界**加设置页 `tools` 的全局档位（「工作区授权」默认 / 「全部授权」）：读一律免问（含工作区外）；网络收发都不限制；写与执行在工作区内免问——工作区的范围包括它的 git 远端、PR 平台与配置的 MCP 服务器，远程写入不弹卡——只有参数里点名了本机上工作区外的路径（绝对路径、`~`、`..` 逃逸）才弹一张卡，允许后工具才真的越过边界；插件、MCP 与网络类工具按同一规则（批准即授权），只剩插件审批与删除确认仍必问。档位每次求值现读，改完从下一次调用生效。一文件 C# 应用的运行（`dotnet run --file`）与其他程序一样按命令行判边界、读不出的不问，细则与后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。
 - 取消回合时，每个待决调用都补一条“已取消”结果，历史始终合法。
 - 不自限长度的工具（bash、web、git、MCP 等）的超长输出（>16,000 字符，设置页可调）转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数）。
-- 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`bash` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表）。**只有需要结论的内部路径**（评审工具 `request_review`、自动化）的子 run 才阻塞并链在那次调用上，停掉调用即取消它。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
+- 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`bash` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表），模型能调的 `request_review` 也一样。**模型回合里不再有等子 Agent 的阻塞路径**：还在用阻塞的 `SubAgentScheduler.SpawnAsync` 的只有自动化（`AgentHost.SpawnChildAsync`，它要的正是孩子的结论，且不发生在模型回合里）。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
 - 事件通道无界、不丢事件；UI 合并由 `FrameCoalescer` 完成（`DispatcherPriority.Background`，单次 flush 上限 2048 项）。
 
 ## 2.2 工具面
@@ -35,11 +35,11 @@
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡 + 选项/自由文本；支持多选 min/max |
 | | `skill` | 只读 | 按名返回 `SKILL.md` 全文（上限 64000 字符）；名字只在本会话发现的四个技能根里解析 |
-| Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resume_id` 互斥；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（有 App 标签的会话：父在跑就在工具批次边界送达，空闲就存进历史+转录打未读点，绝不自动起一轮；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因 |
+| Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resume_id` 互斥；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（有 App 标签的会话：父在跑就排到当前回合之后，空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因 |
 | | `subagent_steer` | 只读 | 在工具批次边界重定向子 Agent（已发调用跑完，未开始的补 `skipped`） |
 | | `subagent_followup` | 只读 | 子 Agent 本应结束时注入后续指令并继续 |
 | | `subagent_stop` | 只读 | 只取消该子 Agent，待决工具补 `Cancelled.`，父收到非错误结果 |
-| | `request_review` | 只读 | 派生 Reviewer 评审变更集，返回结论行 + 原文；结论落 `reviews.db`（见 2.7） |
+| | `request_review` | 只读 | 派生 Reviewer 评审变更集，**后台跑、立即返回**；结论行、`reviewed:` 行与 Reviewer 原文以回执消息回来；带 `step_id` 时报告到达前步骤门禁拒标 done；结论落 `reviews.db`（见 2.7） |
 | | `models` | 只读 | 列已连接提供商的模型与各自接受的思考档位（隐藏模型不列，`provider` 可收窄，单次上限 400 行） |
 | 检索 | `search_history` | 只读 | 全文检索历史消息（FTS5，缺失时回退表） |
 | | `read_context` | 只读 | 按轮区间取回**托管上下文的 entry 原文**（折叠块的 `retrieve:` 行即用法）；上限 50 轮/次 |
@@ -130,10 +130,13 @@
 
 ### `request_review`
 
+- **后台派生，与 `spawn_agent` 同一条路**：调用立即返回“评审已启动”+ Reviewer 的 `agent_id`/子会话；Reviewer 继续跑，结论与发现稍后以回执消息回到父会话（回执的报告段就是下面那串结论行、`reviewed:` 行、下一步与原文）。启动它的那次工具调用不再等到结论。
+- **带 `step_id` 时在启动前记一条“评审中”**：报告到达前步骤门禁拒绝标 done，说的是“它的评审还在跑，等回执”，而不是“还没有评审结论”（后者会让模型对同一份内容再发起一次评审）。启动失败或被停都会清掉这条标记。
 - 两种目标：带 `step_id` 评该步骤自己的提交（`commit^..commit`，根提交对空树）；不带 `step_id` 评 `base`（默认仓库默认分支的 merge-base）+ 未提交与未跟踪的树，`intent` 必填。两者同时给是错误；已知参数的 JSON 类型不对也是错误。
 - 评审包一次渲染：意图、步骤记录、分支/HEAD/基准/计数/提交清单/文件清单、diff、焦点、最后一句指针。上限默认 diff 48000 字符、提交清单 50 行、文件清单 200 行、每个文本字段 2000 字符，可在 `git` 分区调（1000–500000 / 5–500 / 20–2000 / 200–20000）；截断时提示按 `git_diff {"base": …}` 读其余，收窄过的变更集自述“只看这些路径”。
 - 结论只认 Reviewer 文本里最后一条 `verdict:` 行（大小写不敏感，容忍 `_`、Markdown 强调、列表/标题标记与行尾标点）；没有结论行就是 `Unstructured`，绝不从缺失推断通过。
-- 变更集为空时不启动 Reviewer，返回“没有可评审的内容”；评审被停止时返回错误且**不解析**结论行。
+- 变更集为空时不启动 Reviewer，返回“没有可评审的内容”；评审被停止或启动失败时回执写明没有结论，且**不解析**结论行。
+- 结论到达时写入台账；App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`（见 2.7）。
 - 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`step_id` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态五值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，`Stopped` 与 `Failed` 都不是通过。
 - 评审方式可配置（`git` 分区）：`reviewMode` = `subagent`（默认）/ `manual`；`reviewAfterStepCommit`（默认关）在步骤提交成功且模式为 subagent 时，把一条带 `step_id` 的 `request_review` 请求交给该会话（空闲起一回合、忙则进草稿，绝不背着用户起第二回合）。
 - 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会让 `pr_create` 的闸门通过，也不会被当成作者自评。
