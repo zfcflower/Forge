@@ -493,6 +493,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // The host's skill set may have been rebuilt: the / picker reads it on its next open, not from a stale cache.
         Composer.InvalidateSkills();
         OnPropertyChanged(nameof(PromptsStale));
+        // The strip's resource chip is the way to the window that holds the reload button, so it carries the same dot.
+        Instruments.NotePromptsStale(PromptsStale);
         PromptsStaleChanged?.Invoke();
         RunningResourcesChanged?.Invoke(this, EventArgs.Empty);
         if (PromptsStale)
@@ -728,6 +730,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // popup this lands in are all UI-owned collections.
         runtime.TitleNamed += OnTitleNamed;
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
+        // A host picked up after its files already changed (a tab reopened onto a runtime that outlived it) is stale before
+        // the first event: the strip's dot is seeded from the runtime, not only from changes that arrive later.
+        Instruments.NotePromptsStale(runtime.PromptsStale);
     }
 
     /// <summary>Withdraws everything <see cref="AttachRuntime"/> installed; a no-op on a runtime this view is not hooked to.</summary>

@@ -6649,6 +6649,9 @@ Try again once it is idle.</value>
   <data name="resources.button.failedTooltip" feature="resourceInspector" xml:space="preserve">
     <value>An MCP server failed to connect</value>
   </data>
+  <data name="resources.button.staleTooltip" feature="resourceInspector" xml:space="preserve">
+    <value>Resources: prompt files changed - open this to reload them (the prompt cache is lost once)</value>
+  </data>
   <data name="resources.agents.title" feature="resourceInspector" xml:space="preserve">
     <value>Automation agents</value>
   </data>
@@ -7076,10 +7079,7 @@ Try again once it is idle.</value>
     <value>Prompt files changed</value>
   </data>
   <data name="session.prompts.changedBody" feature="session" xml:space="preserve">
-    <value>Prompts used by "{0}" changed, but the session still runs on the old snapshot. The reload-prompts button in the title bar refreshes it, at the cost of losing this session's prompt cache once (the next turn is billed uncached); you can also open a new session by hand.</value>
-  </data>
-  <data name="session.prompts.reloadTip" feature="session" xml:space="preserve">
-    <value>Reload prompts (the prompt cache is lost once)</value>
+    <value>Prompts used by "{0}" changed, but the session still runs on the old snapshot. Open "Current session resources" in the composer's resource menu and use the reload button in the resource window, at the cost of losing this session's prompt cache once (the next turn is billed uncached); you can also open a new session by hand.</value>
   </data>
   <data name="session.prompts.reloadedTitle" feature="session" xml:space="preserve">
     <value>Prompts reloaded</value>

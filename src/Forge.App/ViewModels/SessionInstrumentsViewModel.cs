@@ -67,6 +67,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private readonly TurnLedgerPageReader? sessionLedger;
     private int runningResources;
     private bool mcpFailed;
+    private bool promptsStale;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
 
     private TokenUsage usage = TokenUsage.Empty;
@@ -862,7 +863,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         ? ResourceInspectorStrings.ButtonRunningTooltip(runningResources)
         : mcpFailed
             ? ResourceInspectorStrings.ResourcesButtonFailedTooltip
-            : ResourceInspectorStrings.ResourcesButtonTooltip;
+            : promptsStale
+                ? ResourceInspectorStrings.ResourcesButtonStaleTooltip
+                : ResourceInspectorStrings.ResourcesButtonTooltip;
 
     /// <summary>False only when no window wired the overlay (a standalone view); the button is then disabled.</summary>
     public bool CanOpenInspector => openInspector is not null;
@@ -876,14 +879,27 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>Automation agents of this session that are queued or running; the number beside the green dot.</summary>
     public int RunningResources => runningResources;
 
-    /// <summary>The green dot and its number: at least one automation agent runs.</summary>
+    /// <summary>The count is drawn at all: an automation agent is queued or running (it stays beside a red dot, because it is a reading rather than a dot).</summary>
     public bool HasRunningResources => runningResources > 0;
 
-    /// <summary>The dot is red instead of green: an MCP server failed to connect (a running agent's count stays beside it).</summary>
-    public bool HasResourceProblem => mcpFailed;
+    /// <summary>Red: an MCP server failed to connect. It wins over the other two, because it is the one that needs a fix.</summary>
+    public bool ShowsProblemDot => mcpFailed;
 
-    /// <summary>The button carries a dot at all: something runs, or a server failed.</summary>
-    public bool ShowResourceDot => runningResources > 0 || mcpFailed;
+    /// <summary>Green: an automation agent runs and nothing is broken.</summary>
+    public bool ShowsRunningDot => !mcpFailed && runningResources > 0;
+
+    /// <summary>
+    /// Amber: a template, <c>AGENTS.md</c> or a skill file changed after the snapshot the session still runs on - the reason
+    /// the resource window's reload button is worth opening. Stated only when neither of the other two dots is, so the chip
+    /// keeps one dot and one reading (the pressure order is red, green, amber).
+    /// </summary>
+    public bool ShowsStaleDot => promptsStale && !mcpFailed && runningResources == 0;
+
+    /// <summary>The bare state behind the dot: a menu row shows it without the chip's one-dot precedence.</summary>
+    public bool PromptsStale => promptsStale;
+
+    /// <summary>The button carries a dot at all: a server failed, something runs, or the prompt files changed.</summary>
+    public bool ShowResourceDot => ShowsProblemDot || ShowsRunningDot || ShowsStaleDot;
 
     /// <summary>
     /// Records how many automation agents run right now; the session pushes it whenever that set changes. Equal counts are
@@ -898,6 +914,18 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         }
 
         runningResources = next;
+        RaiseResourceButton();
+    }
+
+    /// <summary>Records whether the prompt snapshot went stale; the session pushes it whenever that flag moves.</summary>
+    public void NotePromptsStale(bool stale)
+    {
+        if (stale == promptsStale)
+        {
+            return;
+        }
+
+        promptsStale = stale;
         RaiseResourceButton();
     }
 
@@ -957,7 +985,10 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     {
         OnPropertyChanged(nameof(RunningResources));
         OnPropertyChanged(nameof(HasRunningResources));
-        OnPropertyChanged(nameof(HasResourceProblem));
+        OnPropertyChanged(nameof(ShowsProblemDot));
+        OnPropertyChanged(nameof(ShowsRunningDot));
+        OnPropertyChanged(nameof(ShowsStaleDot));
+        OnPropertyChanged(nameof(PromptsStale));
         OnPropertyChanged(nameof(ShowResourceDot));
         OnPropertyChanged(nameof(ResourcesTooltip));
     }

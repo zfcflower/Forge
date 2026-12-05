@@ -2,12 +2,15 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
+using Forge.App.Workbench.Controls;
 
 namespace Forge.App.Views;
 
@@ -74,7 +77,11 @@ public partial class SessionView : UserControl
         var flyout = new MenuFlyout { Placement = PlacementMode.TopEdgeAlignedLeft };
         var resources = new MenuItem
         {
-            Header = InstrumentsStrings.SessionStripResourcesCurrent,
+            // The row is the way to the window whose reload button applies the change: while the prompt files are out of
+            // date it carries the same amber dot as the chip, so the reason to open it is visible where it is opened from.
+            Header = instruments.PromptsStale
+                ? StaleMarkedHeader(InstrumentsStrings.SessionStripResourcesCurrent)
+                : InstrumentsStrings.SessionStripResourcesCurrent,
             Command = instruments.OpenInspectorCommand,
         };
         AutomationProperties.SetAutomationId(resources, "strip-resources-current");
@@ -89,6 +96,24 @@ public partial class SessionView : UserControl
         }
 
         return flyout;
+    }
+
+    /// <summary>The menu row's label with the "prompt files changed" dot after it, the same reading the chip's dot gives.</summary>
+    private static StackPanel StaleMarkedHeader(string label)
+    {
+        var dot = new Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(dot, "strip-resources-current-stale");
+        WorkbenchResources.Link(dot, Shape.FillProperty, "AccentWarmBrush");
+
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        header.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(dot);
+        return header;
     }
 
     /// <summary>

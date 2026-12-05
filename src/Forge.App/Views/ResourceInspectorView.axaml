@@ -378,10 +378,21 @@
                 </Border>
                 <Button Grid.Column="3"
                         Classes="ghost"
-                        Content="{Binding PromptsReloadText}"
                         Command="{Binding ReloadCommand}"
                         ToolTip.Tip="{Binding ReloadTooltip}"
-                        AutomationProperties.AutomationId="inspector-reload-prompts" />
+                        AutomationProperties.Name="{Binding PromptsReloadText}"
+                        AutomationProperties.AutomationId="inspector-reload-prompts">
+                  <!-- The dot repeats the chip's amber one: this is the button the chip's dot sends the user to. -->
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Ellipse Width="7"
+                             Height="7"
+                             VerticalAlignment="Center"
+                             Fill="{DynamicResource AccentWarmBrush}"
+                             IsVisible="{Binding PromptsAreStale}"
+                             AutomationProperties.AutomationId="inspector-reload-prompts-stale" />
+                    <TextBlock Text="{Binding PromptsReloadText}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
               </Grid>
               <TextBlock Classes="caption" IsVisible="{Binding !HasPrompts}" Text="{Binding PromptsEmpty}" />
               <Border Classes="res-table" IsVisible="{Binding HasPrompts}">
