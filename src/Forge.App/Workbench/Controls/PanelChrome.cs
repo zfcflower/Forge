@@ -103,7 +103,10 @@ internal sealed partial class PanelChrome : TemplatedControl
     [GeneratedStyledProperty]
     public partial object? Body { get; set; }
 
-    /// <summary>True for the panels of a sidebar region (Project or Inspector); their body uses the sidebar surface.</summary>
+    /// <summary>
+    /// True for the panels of a sidebar region (Project or Inspector). The body stays the card colour; what the flag still
+    /// says is how the column reads text - one line, cut to an ellipsis, whole text on hover (<c>Controls.axaml</c>).
+    /// </summary>
     [GeneratedStyledProperty]
     public partial bool Sidebar { get; set; }
 

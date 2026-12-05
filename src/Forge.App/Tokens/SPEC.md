@@ -61,9 +61,9 @@ parent: forge-app
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
 | `WindowBackgroundBrush` | `#FAFAFD` | `#191A1B` | 窗口画布、对话框底 |
-| `SidebarBackgroundBrush` | `#FAFAFD` | `#1B1C1E` | 两侧边栏 panel 正文(暗色比窗口亮半档) |
-| `CardBackgroundBrush` | `#FFFFFF` | `#121314` | 主区 panel 正文、浮层卡片、编辑区底色(**暗色比窗口深**) |
-| `AssistantCardBrush` | `#FAFAFD` | `#1B1C1E` | 转录区回复卡(`Border.assistant-card`):与两侧面板同值,回复卡与侧栏读作同一种表面 |
+| `SidebarBackgroundBrush` | `#FAFAFD` | `#1B1C1E` | 对话框的侧栏列、输入条上条与 chip 底、分组卡片与回复卡所借的柔和表面(暗色比窗口亮半档);工作台 panel 正文**不用**它(见下条) |
+| `CardBackgroundBrush` | `#FFFFFF` | `#121314` | **全部 panel 正文**(主区与两侧边栏同一色)、浮层卡片、编辑区底色(**暗色比窗口深**);激活标签取它作填色,所以它必须与 chrome 差一档 |
+| `AssistantCardBrush` | `#FAFAFD` | `#1B1C1E` | 转录区回复卡(`Border.assistant-card`):与 `SidebarBackgroundBrush` 同值,回复卡与分组卡片读作同一种表面 |
 | `CardMutedBrush` | `#F0F0F3` | `#202122` | panel 正文上可按的中性卡片(首页灰卡):与 `SurfaceSubtleBrush` 同值 |
 | `SurfaceSubtleBrush` | `#F0F0F3` | `#202122` | 静态内嵌:行内代码、代码块、表格头、分段控件外壳、徽标底 |
 | `PanelBandBrush` | `#ECECEC` | `#242526` | panel 内的横向带(文件面板的 git 区与范围分段行):亮色比 chrome 深、比 panel 正文深;暗色比 chrome 浅(1.04)、比 panel 正文浅(1.21) |
@@ -171,7 +171,7 @@ parent: forge-app
 - 行与按钮的悬停用 `SurfaceHoverBrush`,选中/激活用 `SurfaceSelectedBrush`,两者不共用。
 - 停靠条上只有抽屉里正在显示的那个 panel 的 3px 指示条用 `BrandActionBrush`,其余用 `DockIndicatorIdleBrush`(浅一档)。
 - 表格的四个 `TableViewRowBackground*` 键是别名:`Pressed` → `BrandTintBrush`、`Selected` → `SurfaceSelectedBrush`、`SelectedPointerOver` / `SelectedPressed` → `SurfaceSelectedStrongBrush`;`SurfaceSelectedStrongBrush` 就是"选中面被指向"的那一档,别处不复制它的值。
-- 会话输入带上条为 `SidebarBackgroundBrush`(与左侧面板同色,读作"输入框的标题带"),输入区为 `CardBackgroundBrush`(与转录区同底)、聚焦轮廓为 `FocusRingBrush`。
+- 会话输入带上条为 `SidebarBackgroundBrush`(与 chrome 同值,读作“输入框的标题带”),输入区为 `CardBackgroundBrush`(与转录区同底)、聚焦轮廓为 `FocusRingBrush`。
 - 发送按钮:常态 `BrandActionBrush`,悬停 `BrandHoverBrush`,禁用 `BrandSoftBrush` + `OnBrandSoftBrush`。
 - 自动化入口的闪电图标用 `AccentWarmBrush`(亮 4.99 / 暗 8.46,已达标)。
 - 可编辑单元格、表格行按下、tab 选中、用户气泡与来源徽标用 `BrandTintBrush`;用户自己设的值用二档 `BrandTintStrongBrush`。
@@ -212,7 +212,7 @@ parent: forge-app
 - **带行（`Border.band`）。** 面板正文里的一条横向 chrome：文件面板的范围行与 git 范围行、产物面板的范围行、问题面板的严重度带，以及改动视图的顶栏。28px 高、`PanelBandBrush` 底、底部 1px `BorderBrush`、左右内距 8px。**行里每一个可点盒子都是 24px 并垂直居中（上下各余 1.5px——带底部那 1px 分隔线占掉 1px 内容高），不靠行去拉满它**：标签 `Button.tab` 固定 24px 高、内距 `8,0`、圆角 `ButtonCornerRadius`，未选中透明，悬停/按下给同样的 1px `BorderBrush` 发丝边（`SurfaceHoverBrush` / `IconButtonHoverBrush` 底），选中是抬起的白药丸（`CardBackgroundBrush` 底 + 1px `BorderBrush` 边 + `ShadowSm` + `BrandActionBrush` 字）——指针下出现的轮廓就是点下去留下的那块；徽标 `Border.count-badge`（18px 胶囊，边框常驻 1px、静息透明）在选中标签里翻成 `BrandTintBrush` 底 + `BrandActionBrush` 数字 + `BrandTintBorderBrush` 描边（白底药丸压在白药丸上等于没有边）。带内的图标按钮挂 `Button.band-icon`（清掉 `Button.icon` 的 28px 下限，写 24×24），开关挂 `ToggleButton.band-toggle`（关 = 普通图标，开 = 与选中标签同一枚药丸——带里“选中”只有一种样子），picker 由 `Border.band Button.change-picker` 收到 24px。**为什么钉死 24**：同一个 `Button.tab` 曾被范围行的 `Grid` 拉满到整行高、被问题面板那条的 `VerticalAlignment=Center` 收成 24px，三条带于是是三种节奏；盒子定死后，行高怎么排都不会再漂。
 - **分组卡片（`Resources/GroupedCards.axaml`）。** 按来源或类型分组的列表只有这一种形状，由 `App.axaml` 全局挂载，页面直接用 class，不需要自己的 `StyleInclude`，**不得再写一套近似样式**；设置页的技能页是它的参考用法。四件套缺一不可：
   - 组标题 `TextBlock.group-title` 在卡片的**外面**、左上角，与卡片左边缘对齐；组标题不放进卡片。
- - 一组一张 `Border.group-card`：`GroupCardBrush` 底——它是 `SidebarBackgroundBrush` 的**别名**而不是复制的色值（用户 的决定：分组卡片用侧栏那层表面，正文最浅、侧栏与卡片同色，卡片靠 1px 描边而不是靠色阶分辨；两套主题都走这个别名，侧栏一旦变卡片跟着变，令牌在 `Tokens.axaml` 两套字典里都有）、1px `BorderBrush`、`RadiusLg` 圆角、`Padding=0`（内边距由行承担）、`ClipToBounds`（首末行不画出圆角）。
+ - 一组一张 `Border.group-card`：`GroupCardBrush` 底——它是 `SidebarBackgroundBrush` 的**别名**而不是复制的色值（用户 的决定：分组卡片借侧栏那层柔和表面，卡片靠 1px 描边而不是靠色阶分辨；两套主题都走这个别名，那个表面一旦变卡片跟着变，令牌在 `Tokens.axaml` 两套字典里都有）、1px `BorderBrush`、`RadiusLg` 圆角、`Padding=0`（内边距由行承担）、`ClipToBounds`（首末行不画出圆角）。
   - 卡内一行一个 `Border.group-row`，内距 `12,10`；相邻两行之间一根 `Border.group-divider`（`DividerSubtleBrush`、1px、左右各内缩 12），最后一行不画（元素留着，`IsVisible=false`，模板不必为末行分支）。
   - 行里放什么由页面决定；行级排版类只有这几个：`group-row-title`（`FontSizeMd`、SemiBold、正文色）、`group-row-description`（`FontSizeXs`、最多 3 行、`TextMutedBrush`）、`group-row-path`（`FontSizeXs`、省略号，完整路径放 tooltip；技能页把这串路径包进 `Button.path-link`，路径本身就是打开文件的链接）、`group-row-problem`（`StatusWarningBrush`、换行，冲突或缺失路径）、`group-badge`（+ `.accent`）、`group-row.off`（关闭态的行把标题与说明转次要色，不整卡半透明）。
   - 为什么是共享表而不是每页一份：同一套「标题在外、卡内分行」的排版一旦各写一份，就会出现三种内距、两种分隔线和对不齐的标题；新增分组列表先复用这四件，几何或颜色确实不够时才改这张表，并同步本节。
