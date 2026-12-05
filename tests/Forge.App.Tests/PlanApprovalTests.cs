@@ -50,6 +50,66 @@ public sealed class PlanApprovalGateTests : IDisposable
         return added.Content.Split('#')[1].Split(' ')[0];
     }
 
+    private const string NoSummaryLine =
+        "plan approval is required and there is no summary yet: no step can start - write the summary with plan_summary_set, "
+        + "then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).";
+
+    private const string PendingLine =
+        "plan approval is required and the plan is not approved: no step can start - tell the user the plan waits for "
+        + "approval in the plan panel and end your turn (do not use ask_user for it).";
+
+    private const string ApprovedLine = "plan approval is required and the plan is approved: steps may start.";
+
+    [Fact]
+    public async Task The_checklist_says_up_front_where_the_plan_stands_for_the_approval_gate()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = new TodoTool(store, planApprovalRequired: () => true);
+        var step = await AddStepAsync(tool, "first");
+
+        // Laid out with a group and no summary: the header answers before any step tries to start, which is the moment the
+        // plan is chosen. Without it the agent learns the same fact only from a refused update.
+        var listed = (await CallAsync(tool, """{"operation":"list"}""")).Content;
+        Assert.StartsWith(NoSummaryLine + "\n1 group, 1 item:\nGroup ", listed, StringComparison.Ordinal);
+        Assert.EndsWith("\"Plan\" 0/1\n  1. [pending] " + step + " first", listed, StringComparison.Ordinal);
+
+        // The refusal states the same fact about the same plan, so a header and a refusal cannot describe two plans.
+        var refused = await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""");
+        Assert.True(refused.IsError);
+        Assert.StartsWith("The plan has no summary yet, so there is nothing for the user to approve.", refused.Content, StringComparison.Ordinal);
+
+        await CallAsync(tool, """{"operation":"plan_summary_set","text":"v1"}""");
+        Assert.StartsWith(PendingLine + "\n1 group, 1 item:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
+
+        await ApproveAsync(store);
+        Assert.StartsWith(ApprovedLine + "\n1 group, 1 item:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
+        Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step}}","status":"in_progress"}""")).IsError);
+    }
+
+    [Fact]
+    public async Task An_empty_checklist_still_carries_the_approval_line()
+    {
+        var store = TempDirectories.Todos(dir);
+        var tool = new TodoTool(store, planApprovalRequired: () => true);
+
+        // The first call of a session: no step yet is exactly when the agent has to learn the plan needs approval.
+        Assert.Equal(NoSummaryLine + "\nThe checklist is empty.", (await CallAsync(tool, """{"operation":"list"}""")).Content);
+    }
+
+    [Fact]
+    public async Task The_checklist_carries_no_approval_line_where_the_gate_would_not_refuse()
+    {
+        var store = TempDirectories.Todos(dir);
+        var required = new TodoTool(store, planApprovalRequired: () => true);
+        await AddStepAsync(required, "first");
+        var off = new TodoTool(store, planApprovalRequired: () => false);
+        var none = new TodoTool(store);
+
+        Assert.StartsWith("1 group, 1 item:\n", (await CallAsync(off, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
+        Assert.StartsWith("1 group, 1 item:\n", (await CallAsync(none, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
+        Assert.StartsWith("1 group, 1 item:\n", (await CallAsync(required, """{"operation":"list"}""", depth: 1)).Content, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_plan_without_a_summary_cannot_start_a_step_and_the_refusal_says_to_write_one()
     {
