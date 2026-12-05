@@ -425,8 +425,8 @@ public sealed class FormControlGeometryTests
     {
         var request = new UserQuestionRequest("session", null, "main",
         [
-            new UserQuestion("first", "问题一", "要哪种做法？", [new UserQuestionOption("甲"), new UserQuestionOption("乙")]),
-            new UserQuestion("second", "问题二", "还要别的吗？", [new UserQuestionOption("丙")]),
+            new UserQuestion("first", "问题一", "要哪种做法？", "这题决定实现方式。", [new UserQuestionOption("甲"), new UserQuestionOption("乙")]),
+            new UserQuestion("second", "问题二", "还要别的吗？", "这题决定要不要顺手补上。", [new UserQuestionOption("丙")]),
         ]);
         var view = new QuestionPanelView { DataContext = new UserQuestionCardViewModel(request, "会话") };
         var window = Pane(view);

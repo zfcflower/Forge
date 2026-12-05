@@ -20,6 +20,10 @@
               <TextBlock Classes="caption" Text="{Binding Header}" />
             </Border>
             <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
+            <TextBlock Classes="caption"
+                       TextWrapping="Wrap"
+                       Text="{Binding About}"
+                       IsVisible="{Binding HasAbout}" />
             <ItemsControl ItemsSource="{Binding Options}" IsVisible="{Binding HasOptions}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:QuestionOptionItem">
@@ -38,6 +42,11 @@
                                    TextWrapping="Wrap"
                                    Text="{Binding Description}"
                                    IsVisible="{Binding HasDescription}" />
+                        <TextBlock Classes="caption"
+                                   TextWrapping="Wrap"
+                                   FontStyle="Italic"
+                                   Text="{Binding Note}"
+                                   IsVisible="{Binding HasNote}" />
                       </StackPanel>
                     </Grid>
                   </Border>

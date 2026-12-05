@@ -78,6 +78,7 @@ Ask through `ask_user` when the answer changes the route, never as a prose quest
 
 - `header`: "Route"
 - `question`: "Does this change what the product does for a user?"
+- `about`: one sentence on what the answer decides, e.g. "Picking 'yes' starts the behavior interview instead of a direct edit."
 - two or three `options`, the recommended one first, each with one line on what picking it implies ("Yes - start
   with brainstorming and confirm the behavior first" / "No - do it directly").
 

@@ -6263,6 +6263,12 @@
   <data name="questions.card.freeText" feature="questions" xml:space="preserve">
     <value>输入您自己的回答…</value>
   </data>
+  <data name="questions.card.about" feature="questions" xml:space="preserve">
+    <value>关于：{0}</value>
+  </data>
+  <data name="questions.card.note" feature="questions" xml:space="preserve">
+    <value>补充说明（可选）…</value>
+  </data>
   <data name="questions.tab.title" feature="questions" xml:space="preserve">
     <value>提问 · {0}</value>
   </data>

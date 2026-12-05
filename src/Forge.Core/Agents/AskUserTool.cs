@@ -17,17 +17,17 @@ public sealed class AskUserTool : ITool
     public const int MaxQuestions = 4;
     public const int MinOptions = 2;
     public const int MaxOptions = 6;
-    public const int MaxHeaderLength = 12;
+    public const int MaxHeaderLength = 24;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"description":"One to four questions asked together.","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional stable id, unique within the call; q1..qN are generated when absent."},"header":{"type":"string","maxLength":12,"description":"Very short label shown as a chip (at most 12 characters)."},"question":{"type":"string","description":"The full question, ending with a question mark."},"options":{"type":"array","minItems":2,"maxItems":6,"description":"The choices; put the one you recommend first.","items":{"type":"object","properties":{"label":{"type":"string","description":"Short choice text, unique within the question."},"description":{"type":"string","description":"What picking it means or implies."}},"required":["label"],"additionalProperties":false}},"multiSelect":{"type":"boolean","description":"Allow picking several options. Default false."},"allowFreeText":{"type":"boolean","description":"Offer an 'other' text box next to the options. Default true."},"minSelect":{"type":"integer","minimum":1,"description":"Only with multiSelect: the fewest picks required (free text counts as one pick). Default 1."},"maxSelect":{"type":"integer","minimum":1,"description":"Only with multiSelect: the most picks allowed (free text counts as one pick). Default: no limit."}},"required":["header","question","options"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"description":"One to four questions asked together.","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional stable id, unique within the call; q1..qN are generated when absent."},"header":{"type":"string","maxLength":24,"description":"Short label shown as the question's title, at most 24 characters."},"question":{"type":"string","description":"The full question, ending with a question mark."},"about":{"type":"string","description":"One plain sentence on what the question is about and why it is being asked: what the answer decides. Always shown under the question."},"options":{"type":"array","minItems":2,"maxItems":6,"description":"The choices; put the one you recommend first.","items":{"type":"object","properties":{"label":{"type":"string","description":"Short choice text, unique within the question."},"description":{"type":"string","description":"What picking it means or implies, in plain words. Concise and accurate; the card wraps it."}},"required":["label"],"additionalProperties":false}},"multiSelect":{"type":"boolean","description":"Allow picking several options. Default false."},"allowFreeText":{"type":"boolean","description":"Offer an 'other' text box next to the options. Default true."},"minSelect":{"type":"integer","minimum":1,"description":"Only with multiSelect: the fewest picks required (free text counts as one pick). Default 1."},"maxSelect":{"type":"integer","minimum":1,"description":"Only with multiSelect: the most picks allowed (free text counts as one pick). Default: no limit."}},"required":["header","question","about","options"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}""";
 
     private const string Description =
         "Ask the user one to four multiple-choice questions and wait for the answers. Use it only for a decision that is the user's and that you cannot settle from the code or the project: a preference between valid designs, a missing requirement, a choice with different costs for them. When a plan or proposal you are asked to write turns on such a choice, ask before writing it, not in a list at its end. "
         + "Do not use it to confirm obvious next steps, to ask permission for work you were already asked to do, or for anything you can decide or look up yourself; take a sensible default and say so. "
-        + "Batch related questions into one call. Give each question a header of at most 12 characters and two to six distinct options with a one-line description each, the one you recommend first. "
-        + "Set multiSelect when several options may apply (minSelect/maxSelect bound the picks and are an error on a single-select question). The user can also type free text unless allowFreeText is false. "
-        + "The result lists each question's chosen labels and free text. A question the user skipped reads (skipped). A question the user wants to discuss first reads (discussion requested) with their reason and note: explain in plain text, then ask again. If the user dismisses the questions, continue on your best judgment or ask in plain text.";
+        + "Batch related questions into one call. Each question carries a header of at most 24 characters, the question itself, and one plain sentence saying what the question is about and why you are asking it — what the answer will decide. Give it two to six distinct options, the one you recommend first, each described in plain words: say what picking it means or implies, concisely and accurately, and let it wrap rather than cutting the meaning. The card shows every text in full, so the only limit is clarity. "
+        + "Set multiSelect when several options may apply (minSelect/maxSelect bound the picks and are an error on a single-select question). The user can also type free text unless allowFreeText is false, and can add a note to any option they pick. "
+        + "The result lists each question's chosen labels, a note line per picked option the user added text to, and free text. A question the user skipped reads (skipped). A question the user wants to discuss first reads (discussion requested) with their reason and note: explain in plain text, then ask again. If the user dismisses the questions, continue on your best judgment or ask in plain text.";
 
     private readonly IUserQuestionHandler handler;
 
@@ -161,6 +161,12 @@ public sealed class AskUserTool : ITool
             return at + "requires a non-empty 'question'.";
         }
 
+        var about = JsonArguments.OptionalString(item, "about")?.Trim();
+        if (string.IsNullOrEmpty(about))
+        {
+            return at + "requires a non-empty 'about'.";
+        }
+
         if (!item.TryGetProperty("options", out var optionsElement) || optionsElement.ValueKind != JsonValueKind.Array)
         {
             return at + "requires an 'options' array.";
@@ -232,7 +238,7 @@ public sealed class AskUserTool : ITool
             return at + $"'minSelect' ({min}) must not exceed 'maxSelect' ({max}).";
         }
 
-        question = new UserQuestion(id, header, prompt, options, multiSelect, allowFreeText, minSelect, maxSelect);
+        question = new UserQuestion(id, header, prompt, about, options, multiSelect, allowFreeText, minSelect, maxSelect);
         return null;
     }
 
@@ -333,13 +339,28 @@ public sealed class AskUserTool : ITool
                     builder.Append("; ");
                 }
 
-                builder.Append("other: ").Append(answer.FreeText.Trim());
+                builder.Append("other: ").Append(SingleLine(answer.FreeText));
                 wrote = true;
             }
 
             if (!wrote)
             {
                 builder.Append("(no answer)");
+            }
+
+            // A note rides on its own line, prefixed with the label it belongs to, so a note never reads as another pick and
+            // the transcript card can put it back under that option. The text is folded to one line for the same reason.
+            if (answer is not null && answer.Notes is { } notes)
+            {
+                foreach (var note in notes)
+                {
+                    if (string.IsNullOrWhiteSpace(note.Text))
+                    {
+                        continue;
+                    }
+
+                    builder.Append("\n  note ").Append(note.Label).Append(": ").Append(SingleLine(note.Text));
+                }
             }
         }
 

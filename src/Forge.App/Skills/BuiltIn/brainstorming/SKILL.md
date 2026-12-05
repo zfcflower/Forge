@@ -62,8 +62,9 @@ live and who calls it", or `Plan` for a second opinion on the design. You still 
 
 `ask_user` takes one to four questions per call; use rounds and batch related questions instead of a chain.
 
-- Each question: a `header` of at most 12 characters, the full `question` ending with "?", and two to six
-  `options` with a one-line `description` each. Put the option you recommend first.
+- Each question: a short `header`, the full `question` ending with "?", one plain sentence in `about` on what the
+  question is about and why it is being asked, and two to six `options` with a concise `description` each. Put
+  the option you recommend first; the card wraps every text, so say what it means instead of cutting it short.
 - Set `multiSelect` when several options can apply, and bound it with `minSelect` / `maxSelect` when the count
   matters.
 - Product round first. Only after those answers, the design round. Do not mix "what should it do" with "which

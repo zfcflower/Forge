@@ -23,6 +23,12 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
 
     public bool HasDescription => Description.Length > 0;
 
+    /// <summary>What the user adds to this pick. It is sent only while the option is picked, and kept while it is not.</summary>
+    public string Note { get; set; } = string.Empty;
+
+    /// <summary>The note box belongs to a picked option: a note rides on the pick it explains.</summary>
+    public bool ShowsNote => isSelected;
+
     /// <summary>False when (multi-select) the max is reached and this option is not picked.</summary>
     public bool IsEnabled => !owner.MultiSelect || isSelected || !owner.IsAtMax;
 
@@ -44,8 +50,12 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
                 return;
             }
 
-            if (SetAndNotify(ref isSelected, value, nameof(IsEnabled)))
+            // Two flags ride on the pick, so both are raised here: SetAndNotify carries only one derived name, and IsSelected
+            // itself still has to be announced - otherwise the card keeps showing a pick the answer no longer holds.
+            if (Set(ref isSelected, value))
             {
+                OnPropertyChanged(nameof(IsEnabled));
+                OnPropertyChanged(nameof(ShowsNote));
                 owner.OnOptionChanged(this);
             }
         }
@@ -118,6 +128,7 @@ internal sealed class QuestionItemViewModel : NotifyingObject
         Id = question.Id;
         Header = question.Header;
         Prompt = question.Prompt;
+        About = question.About;
         MultiSelect = question.MultiSelect;
         AllowFreeText = question.AllowFreeText;
         var capacity = question.Options.Count + (question.AllowFreeText ? 1 : 0);
@@ -148,6 +159,12 @@ internal sealed class QuestionItemViewModel : NotifyingObject
     public string Header { get; }
 
     public string Prompt { get; }
+
+    /// <summary>One plain sentence from the agent: what this question is about and why it is being asked.</summary>
+    public string About { get; }
+
+    /// <summary>The about line as the card shows it, with the localized label in front.</summary>
+    public string AboutText => QuestionsStrings.QuestionsCardAbout(About);
 
     public bool MultiSelect { get; }
 
@@ -270,6 +287,7 @@ internal sealed class QuestionItemViewModel : NotifyingObject
     {
         OnPropertyChanged(nameof(BoundsHint));
         OnPropertyChanged(nameof(ChipText));
+        OnPropertyChanged(nameof(AboutText));
         foreach (var reason in Reasons)
         {
             reason.RefreshLanguage();
@@ -471,7 +489,19 @@ internal sealed class QuestionItemViewModel : NotifyingObject
 
         var selected = Options.Where(option => option.IsSelected).Select(option => option.Label).ToArray();
         var text = otherSelected && HasFreeText ? freeText.Trim() : null;
-        return new UserQuestionAnswer(Id, selected, text);
+        List<UserQuestionOptionNote>? notes = null;
+        foreach (var option in Options)
+        {
+            var note = option.IsSelected ? option.Note.Trim() : string.Empty;
+            if (note.Length == 0)
+            {
+                continue;
+            }
+
+            (notes ??= []).Add(new UserQuestionOptionNote(option.Label, note));
+        }
+
+        return new UserQuestionAnswer(Id, selected, text, Notes: notes);
     }
 }
 
