@@ -577,14 +577,19 @@
   <!-- 1. A line of text typed straight into a row: the TODO queue's new-item box, where the row itself is the box, carries the
        hover and takes the click. (The palette query and the pickers' search fields are NOT this - they are ordinary fields,
        framed and all, with a magnifier in InnerLeftContent.) One class instead of a hand-written "transparent, no border, no
-       edge, and say it again on hover and on focus". -->
+       edge, and say it again on hover and on focus".
+       <para>`VerticalContentAlignment` is Center here because the box's own height is the row's band: the presenter and the
+       placeholder both bind to it, and left at their default the one line of text sits at the TOP of a 24 px band while the
+       icon buttons beside it centre their glyphs - the field and the icons then read as two rows that are 2 px apart. `MinHeight`
+       is the band the icon buttons beside it take (24), so the field spans it whole instead of being centred inside it.</para> -->
   <Style Selector="TextBox.row-input">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
     <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
 
   <!-- 2. The session's message box: a body-size multi-line field that sits borderless on the composer card, grows to 180
