@@ -3358,12 +3358,6 @@ Try again once it is idle.</value>
   <data name="review.noSession" feature="inspector" xml:space="preserve">
     <value>No open session</value>
   </data>
-  <data name="review.summary.one" feature="inspector" xml:space="preserve">
-    <value>{0} comment</value>
-  </data>
-  <data name="review.summary.other" feature="inspector" xml:space="preserve">
-    <value>{0} comments</value>
-  </data>
   <data name="review.line" feature="inspector" xml:space="preserve">
     <value>L{0}</value>
   </data>
@@ -3460,6 +3454,109 @@ Try again once it is idle.</value>
   </data>
   <data name="review.panel.answer.tip" feature="inspector" xml:space="preserve">
     <value>You answered the question: the comment returns to the open queue (the answer itself goes to the agent in the composer)</value>
+  </data>
+  <data name="review.panel.selectAll" feature="inspector" xml:space="preserve">
+    <value>Select all</value>
+    <comment>The box of one review section: it ticks that section only, never the other two.</comment>
+  </data>
+  <data name="review.panel.sendSelected" feature="inspector" xml:space="preserve">
+    <value>Send {0} selected</value>
+  </data>
+  <data name="review.panel.deleteSelected" feature="inspector" xml:space="preserve">
+    <value>Delete {0} selected</value>
+  </data>
+  <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
+    <value>Send all</value>
+    <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
+    <value>Archive {0} selected</value>
+  </data>
+  <data name="review.panel.send" feature="inspector" xml:space="preserve">
+    <value>Send</value>
+    <comment>A draft row's own action: it sends the message of the draft's file.</comment>
+  </data>
+  <data name="review.panel.send.tip" feature="inspector" xml:space="preserve">
+    <value>Sends the message of this draft's file (the drafts of one file go out together)</value>
+  </data>
+  <data name="review.panel.edit" feature="inspector" xml:space="preserve">
+    <value>Edit</value>
+    <comment>Opens the file the comment is about in the changes view; the panel has no inline editor.</comment>
+  </data>
+  <data name="review.panel.edit.tip" feature="inspector" xml:space="preserve">
+    <value>Opens this comment's file in the changes view</value>
+  </data>
+  <data name="review.panel.delete" feature="inspector" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="review.panel.reviewLevel" feature="inspector" xml:space="preserve">
+    <value>The review as a whole</value>
+    <comment>Stands in for the file path of a comment that is about the review and not about a line.</comment>
+  </data>
+  <data name="review.panel.empty" feature="inspector" xml:space="preserve">
+    <value>This session has no review comments yet</value>
+  </data>
+  <data name="review.panel.blockingCount.one" feature="inspector" xml:space="preserve">
+    <value>{0} blocking</value>
+    <comment>A file head's badge: how many blocking comments that file still holds.</comment>
+  </data>
+  <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
+    <value>{0} blocking</value>
+    <comment>A file head's badge: how many blocking comments that file still holds.</comment>
+  </data>
+  <data name="review.panel.sentFiles.one" feature="inspector" xml:space="preserve">
+    <value>{0} file sent</value>
+  </data>
+  <data name="review.panel.sentFiles.other" feature="inspector" xml:space="preserve">
+    <value>{0} files sent</value>
+  </data>
+  <data name="review.panel.unsentFiles.one" feature="inspector" xml:space="preserve">
+    <value>{0} file not sent</value>
+  </data>
+  <data name="review.panel.unsentFiles.other" feature="inspector" xml:space="preserve">
+    <value>{0} files not sent</value>
+  </data>
+  <data name="review.panel.sendFailed" feature="inspector" xml:space="preserve">
+    <value>{0} · {1}: {2}</value>
+    <comment>The status line after a send that had failures: what went out, how much did not, and why.</comment>
+  </data>
+  <data name="review.panel.sendFailure" feature="inspector" xml:space="preserve">
+    <value>{0} ({1})</value>
+    <comment>One failing file and its reason in the status line.</comment>
+  </data>
+  <data name="review.panel.sendFailures" feature="inspector" xml:space="preserve">
+    <value>{0}; {1}</value>
+    <comment>Joins two failing files of one send.</comment>
+  </data>
+  <data name="review.panel.deletedCount.one" feature="inspector" xml:space="preserve">
+    <value>Deleted {0} draft</value>
+  </data>
+  <data name="review.panel.deletedCount.other" feature="inspector" xml:space="preserve">
+    <value>Deleted {0} drafts</value>
+  </data>
+  <data name="review.panel.archivedCount.one" feature="inspector" xml:space="preserve">
+    <value>Archived {0} comment</value>
+  </data>
+  <data name="review.panel.archivedCount.other" feature="inspector" xml:space="preserve">
+    <value>Archived {0} comments</value>
+  </data>
+  <data name="review.panel.reason.sessionGone" feature="inspector" xml:space="preserve">
+    <value>the owning session takes no message right now</value>
+  </data>
+  <data name="review.panel.reason.withdrawn" feature="inspector" xml:space="preserve">
+    <value>the message was queued and then withdrawn; the drafts are back</value>
+  </data>
+  <data name="review.panel.reason.notMarked" feature="inspector" xml:space="preserve">
+    <value>the message went out, but the drafts could not be marked as sent - do not send them again</value>
+  </data>
+  <data name="review.panel.reason.restoreFailed" feature="inspector" xml:space="preserve">
+    <value>the message was withdrawn, and the drafts could not be put back as unsent</value>
+  </data>
+  <data name="review.panel.reason.noDrafts" feature="inspector" xml:space="preserve">
+    <value>the file has no drafts left</value>
+  </data>
+  <data name="review.panel.reason.noFile" feature="inspector" xml:space="preserve">
+    <value>a review-level comment has no file, so it cannot go out file by file</value>
   </data>
   <data name="spec.noProject" feature="inspector" xml:space="preserve">
     <value>No project open</value>

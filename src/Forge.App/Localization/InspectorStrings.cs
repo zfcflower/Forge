@@ -92,6 +92,16 @@ internal static partial class InspectorStrings
         return text;
     }
 
+    /// <summary>
+    /// The status line of a send: "已发送 2 个文件" / "2 files sent" when every file went out, and otherwise that plus what did not
+    /// and why - "已发送 2 个文件 · 1 个文件未发出：a.cs（已撤回）". The failures arrive already joined into one text, because the
+    /// sender reports a list and the separator between its entries is the language's.
+    /// </summary>
+    public static LocText ReviewPanelSendResult(int sentFiles, int failedFiles, LocText failures) =>
+        failedFiles == 0
+            ? ReviewPanelSentFilesText(sentFiles)
+            : ReviewPanelSendFailedText(ReviewPanelSentFilesText(sentFiles), ReviewPanelUnsentFilesText(failedFiles), failures);
+
     /// <summary>"3 处引用" / "3 references".</summary>
     public static LocText EditorLspReferences(int count) =>
         FilesEditorLspReferencesCountText(count);

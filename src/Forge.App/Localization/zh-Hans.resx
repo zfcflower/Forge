@@ -3388,9 +3388,6 @@
     <value>没有打开的会话</value>
   </data>
 
-  <data name="review.summary.other" feature="inspector" xml:space="preserve">
-    <value>{0} 条意见</value>
-  </data>
   <data name="review.line" feature="inspector" xml:space="preserve">
     <value>L{0}</value>
   </data>
@@ -3487,6 +3484,93 @@
   </data>
   <data name="review.panel.answer.tip" feature="inspector" xml:space="preserve">
     <value>已经在会话里回答过；交回给 agent 按你的回答重新判断</value>
+  </data>
+  <data name="review.panel.selectAll" feature="inspector" xml:space="preserve">
+    <value>全选</value>
+    <comment>The box of one review section: it ticks that section only, never the other two.</comment>
+  </data>
+  <data name="review.panel.sendSelected" feature="inspector" xml:space="preserve">
+    <value>发送所选 {0}</value>
+  </data>
+  <data name="review.panel.deleteSelected" feature="inspector" xml:space="preserve">
+    <value>删除所选 {0}</value>
+  </data>
+  <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
+    <value>发送全部</value>
+    <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
+    <value>归档所选 {0}</value>
+  </data>
+  <data name="review.panel.send" feature="inspector" xml:space="preserve">
+    <value>发送</value>
+    <comment>A draft row's own action: it sends the message of the draft's file.</comment>
+  </data>
+  <data name="review.panel.send.tip" feature="inspector" xml:space="preserve">
+    <value>发送这条草稿所在文件的消息（同一文件的草稿合成一条）</value>
+  </data>
+  <data name="review.panel.edit" feature="inspector" xml:space="preserve">
+    <value>编辑</value>
+    <comment>Opens the file the comment is about in the changes view; the panel has no inline editor.</comment>
+  </data>
+  <data name="review.panel.edit.tip" feature="inspector" xml:space="preserve">
+    <value>在改动视图里打开这条意见所在的文件</value>
+  </data>
+  <data name="review.panel.delete" feature="inspector" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="review.panel.reviewLevel" feature="inspector" xml:space="preserve">
+    <value>评审整体</value>
+    <comment>Stands in for the file path of a comment that is about the review and not about a line.</comment>
+  </data>
+  <data name="review.panel.empty" feature="inspector" xml:space="preserve">
+    <value>这个会话还没有评审意见</value>
+  </data>
+  <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
+    <value>{0} 条阻塞</value>
+    <comment>A file head's badge: how many blocking comments that file still holds.</comment>
+  </data>
+  <data name="review.panel.sentFiles.other" feature="inspector" xml:space="preserve">
+    <value>{0} 个文件已发送</value>
+  </data>
+  <data name="review.panel.unsentFiles.other" feature="inspector" xml:space="preserve">
+    <value>{0} 个文件未发出</value>
+  </data>
+  <data name="review.panel.sendFailed" feature="inspector" xml:space="preserve">
+    <value>{0} · {1}：{2}</value>
+    <comment>The status line after a send that had failures: what went out, how much did not, and why.</comment>
+  </data>
+  <data name="review.panel.sendFailure" feature="inspector" xml:space="preserve">
+    <value>{0}（{1}）</value>
+    <comment>One failing file and its reason in the status line.</comment>
+  </data>
+  <data name="review.panel.sendFailures" feature="inspector" xml:space="preserve">
+    <value>{0}；{1}</value>
+    <comment>Joins two failing files of one send.</comment>
+  </data>
+  <data name="review.panel.deletedCount.other" feature="inspector" xml:space="preserve">
+    <value>已删除 {0} 条草稿</value>
+  </data>
+  <data name="review.panel.archivedCount.other" feature="inspector" xml:space="preserve">
+    <value>已归档 {0} 条意见</value>
+  </data>
+  <data name="review.panel.reason.sessionGone" feature="inspector" xml:space="preserve">
+    <value>所属会话现在收不到消息</value>
+  </data>
+  <data name="review.panel.reason.withdrawn" feature="inspector" xml:space="preserve">
+    <value>消息已排队，但被撤回了；草稿已恢复</value>
+  </data>
+  <data name="review.panel.reason.notMarked" feature="inspector" xml:space="preserve">
+    <value>消息已交给会话，但草稿没能标记为已发送，别重复发送</value>
+  </data>
+  <data name="review.panel.reason.restoreFailed" feature="inspector" xml:space="preserve">
+    <value>消息被撤回了，草稿也没能恢复成未发送</value>
+  </data>
+  <data name="review.panel.reason.noDrafts" feature="inspector" xml:space="preserve">
+    <value>这个文件已经没有草稿了</value>
+  </data>
+  <data name="review.panel.reason.noFile" feature="inspector" xml:space="preserve">
+    <value>评审整体没有文件，不能按文件发送</value>
   </data>
   <data name="spec.noProject" feature="inspector" xml:space="preserve">
     <value>没有打开的项目</value>

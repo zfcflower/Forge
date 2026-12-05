@@ -338,7 +338,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             clipboard: fileClipboard);
         Services.EditorFileOpener.Handler = path => OpenFile(path, newTab: false);
         Todos = new TodoListViewModel(composition.Todos, composition.TodoStepCommitter, this);
-        Reviews = new ReviewPanelViewModel(reviews, path => ShowChangesAsync(path));
+        Reviews = new ReviewPanelViewModel(reviews, path => ShowChangesAsync(path), () => CreateReviewServices());
         Specs = new SpecTreeViewModel(root => new SpecGraph(root), path => OpenFile(path, newTab: false));
         Artifacts = new ArtifactsPanelViewModel(
             // The named set is what the agent's own replies point at: one read of this session's messages, nothing cached.
@@ -3389,7 +3389,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>File previews and the changes view share one review store, delivery path and panel refresh.</summary>
+    /// <summary>The review panel, the file previews and the changes view share one review store, delivery path and panel refresh.</summary>
     private Review.ReviewServices CreateReviewServices() =>
         reviewServices ??= new(
             reviews,
