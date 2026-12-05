@@ -279,7 +279,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
 
             // A row whose numbers nobody set keeps the pale editable tint, and the read-only columns keep the row's own
             // background (no cell fill at all).
-            Assert.Same(Resource(win, "TiffanyTintBrush"), Line(Cell(table, model.Rows[1], "context")).Background);
+            Assert.Same(Resource(win, "BrandTintBrush"), Line(Cell(table, model.Rows[1], "context")).Background);
             Assert.Null(Line(Cell(table, model.Rows[0], "model")).Background);
 
             return Task.CompletedTask;
@@ -623,7 +623,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
             Assert.Equal("200000", Display(cell).Text);
             Assert.Contains("inherited", line.Classes);
             Assert.Same(Resource(win, "TextSecondaryBrush"), Display(cell).Foreground);
-            Assert.Same(Resource(win, "TiffanyTintBrush"), line.Background);
+            Assert.Same(Resource(win, "BrandTintBrush"), line.Background);
             Assert.Equal(ProviderStrings.ProvidersMetaSourceServerText().Resolve(), row.ContextWindowTooltip);
 
             // A number of the user's own takes over the cell: full ink, the mint surface, and the section the save writes.
@@ -713,7 +713,7 @@ public sealed class ModelMetadataWindowTests : IDisposable
             Assert.True(inherited.ContextWindowInherited);
             Assert.Equal("150000", Display(inheritedCell).Text);
             Assert.Equal(ProviderStrings.ProvidersMetaSourceGlobalText().Resolve(), inherited.ContextWindowTooltip);
-            Assert.Same(Resource(win, "TiffanyTintBrush"), Line(inheritedCell).Background);
+            Assert.Same(Resource(win, "BrandTintBrush"), Line(inheritedCell).Background);
 
             // A window the user named for one model is not touched by the global one - and it wears the mint surface.
             var own = model.Rows.Single(row => row.Model == "model-a");

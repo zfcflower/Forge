@@ -17,7 +17,7 @@ parent: forge-app
 
 ## 风格与配色
 
-这一节的表是 Forge 全部颜色的**唯一权威**,`Resources/Tokens.axaml` 是它的实装:表里一行与文件里一行不一致就是缺陷,不是微调。品牌主色是 Tiffany Blue,中性色承担主要面积,品牌色只用于识别与交互。
+这一节的表是 Forge 全部颜色的**唯一权威**,`Resources/Tokens.axaml` 是它的实装:表里一行与文件里一行不一致就是缺陷,不是微调。品牌主色是 Forge Blue `#0069CC`,中性色承担主要面积,品牌色只用于识别与交互。
 
 ### 硬规矩
 
@@ -32,39 +32,48 @@ parent: forge-app
 
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
-| `BrandPrimaryBrush` | `#0ABAB5` | `#26C6C1` | 品牌识别基准色;终端选区与搜索命中的半透明底 |
-| `BrandInteractiveBrush` | `#078A86` | `#26C6C1` | 非文本交互:边框、指示线、量规描边(3:1 够用) |
-| `BrandActionBrush` | `#067A76` | `#26C6C1` | 可点文本与图标、实心按钮底、运行中状态、时间轴活动节点、量规常态 |
-| `BrandHoverBrush` | `#066E6A` | `#3CD4CF` | 品牌实心元素的悬停档 |
-| `BrandPressedBrush` | `#055E5A` | `#1E9E9B` | 品牌实心按钮的按下档(比悬停再深一档) |
-| `BrandSoftBrush` | `#81D8D0` | `#81D8D0` | 品牌实心元素的禁用底 |
-| `BrandTintBrush` | `#E8F8F7` | `#0D3F3E` | 品牌浅底:用户气泡、来源徽标、拖放浮层底 |
-| `BrandTintHoverBrush` | `#D7F2EF` | `#17413F` | `Button.tinted` 的悬停/按下底(原借用选区底色;选区改半透明后独立) |
-| `BrandTintBorderBrush` | `#A9DCD7` | `#1F5F5B` | 品牌浅底卡片的描边(首页薄荷卡):比浅底深一档,不用中性灰线 |
-| `BrandDisplayBrush` | `#056461` | `#26C6C1` | 展示字号的品牌字(首页字标 44px):比 `BrandActionBrush` 深一档,大字号下与 logo 同重 |
-| `TiffanyTintBrush` | `#BFE7F6F8` | `#B3103036` | 蒂芙尼浅底:表格里**可编辑单元格**的底、表格行按下;四分之三不透明,好让选中行透出来 |
-| `TiffanySelectionBrush` | `#CFECF1` | `#14424A` | 表格行选中 |
-| `TiffanySelectionStrongBrush` | `#BFE5EC` | `#1A5158` | 表格行选中+悬停、选中+按下 |
-| `TiffanyInkBrush` | `#1B9EAA` | `#1B9EAA` | 旁注色:轮次标记、运行中子 Agent 的标签图标、本会话活过的历史行圆点(两主题同值) |
+| `BrandPrimaryBrush` | `#0069CC` | `#3994BC` | 品牌识别基准色;终端选区与搜索命中的半透明底 |
+| `BrandInteractiveBrush` | `#0069CC` | `#3994BC` | 非文本交互:边框、指示线、量规描边(3:1 够用) |
+| `BrandActionBrush` | `#0063C1` | `#6FBCDF` | **可读**品牌色:可点文本与图标、品牌实心底、运行中状态、时间轴活动节点、量规常态 |
+| `BrandHoverBrush` | `#00549E` | `#8ACBE8` | 品牌实心元素与可读元素的悬停档 |
+| `BrandPressedBrush` | `#003A75` | `#57AAD0` | 品牌实心按钮的按下档(比悬停再深一档) |
+| `BrandFillBrush` | `#0069CC` | `#297AA0` | `Button.primary` 的底(承载白字) |
+| `BrandFillHoverBrush` | `#0063C1` | `#2B7DA3` | 主按钮的悬停底 |
+| `BrandFillPressedBrush` | `#00549E` | `#21678A` | 主按钮的按下底 |
+| `BrandFillEdgeBrush` | `#002448` | `#16445C` | 主按钮的 1px 深边(对底 2.89 / 2.18) |
+| `TextOnBrandFillBrush` | `#FFFFFF` | `#FFFFFF` | 主按钮上的字(5.39 / 4.79) |
+| `BrandSoftBrush` | `#A8CBF0` | `#1E3A4C` | 品牌实心元素的禁用底 |
+| `OnBrandSoftBrush` | `#0A2540` | `#9FC0D6` | 禁用品牌底上的字(9.22 / 6.22) |
+| `BrandTintBrush` | `#EDF4FB` | `#16262E` | 品牌浅底:用户气泡、来源徽标、tab 选中、**可编辑单元格**、表格行按下、拖放浮层底 |
+| `BrandTintStrongBrush` | `#E3EFFA` | `#1B3340` | 浅底二档:用户自己设的那个值用的更强浅底(与一档亮色只差 1.05,见下) |
+| `BrandTintHoverBrush` | `#E6F1FA` | `#1A2F3B` | `Button.tinted` 的悬停/按下底 |
+| `BrandTintBorderBrush` | `#BBD7F2` | `#25414E` | 品牌浅底卡片的描边:比浅底深一档,不用中性灰线 |
+| `BrandDisplayBrush` | `#00549E` | `#6FBCDF` | 展示字号的品牌字(首页字标 44px):比 `BrandActionBrush` 深一档,大字号下与 logo 同重(暗色两档同值) |
 
-**蒂芙尼蓝是第二种蓝。** `TiffanyInkBrush` 是用户指定的旁注色(轮次标记),不并入品牌薄荷色阶——薄荷说「这是我们的」,蒂芙尼蓝说「这一格能改 / 这一行正在被操作」。三档见上表;Fluent 的 `TableViewRowBackgroundPressed` / `…Selected` / `…SelectedPointerOver` / `…SelectedPressed` 四个键在 `Tokens.axaml` 里**别名**到这三档(不抄色值),悬停仍留中性灰——指针扫过还没做选择。可编辑单元格的浅底取四分之三不透明,否则实色会把选中行的蓝整片盖掉,而用户点的正是那些格子。
+**品牌蓝同时承担识别与交互,不再有第二种蓝。** `BrandPrimaryBrush` 是识别基准,`BrandInteractiveBrush` 接非文本交互(3:1 够用),`BrandActionBrush` 是可读档;浅色的 `Button.tinted` 与表格状态一律落到 `BrandTint*` / `SurfaceSelected*` 两族浅底上,"这一格能改 / 这一行正在被操作"由浅底的深浅表达,不由第二种色相。Fluent 的 `TableViewRowBackgroundPressed` / `…Selected` / `…SelectedPointerOver` / `…SelectedPressed` 四个键在 `Tokens.axaml` 里**别名**到 `BrandTintBrush` / `SurfaceSelectedBrush` / `SurfaceSelectedStrongBrush`(不抄色值),悬停仍留中性灰——指针扫过还没做选择。
 
-**为什么亮色下分三档。** 同一个 `#0ABAB5` 在 `#FFFFFF` 上只有 2.41:1,做装饰可以,做可读文本与可辨认控件都不合格:`BrandActionBrush` 是唯一两个方向都合格的档位(白底 5.18:1、承载白字 5.18:1,窗口底 `#FAFAFA` 上 4.97:1),所有"要读得清"的品牌像素归它;`BrandInteractiveBrush`(白底 4.03:1)只接非文本交互;`BrandPrimaryBrush` 退到纯识别,只在需要"品牌色本身"且不承载文字处用(终端选区与搜索命中按 24%–30% alpha 调成底色,见"已定义、无消费者"一节)。暗色主题三档同为 `#26C6C1`,区分自然消失。
+**浅底四档的间距不是一个色阶,不要按色阶去"修"它。** `BrandTintBrush` / `BrandTintStrongBrush` / `SurfaceSelectedBrush` / `SurfaceSelectedStrongBrush` 两两只差 1.01–1.12(暗色 1.05–1.24),这四档是**四个不同的语义**,不是一条四级的明度梯:可编辑格、用户自己的值、选中行、选中+指向,靠位置、字色(`TextSecondaryBrush` 与 `TextPrimaryBrush` 差 2.59)与 1px 线一起读出来。把它们拉开成明显色阶会破坏浅底"安静"的观感,也不在本表的取舍范围内。
+
+**可读档比识别色深一档,这是全表唯一一处。** 纯品牌蓝 `#0069CC` 落在品牌浅底(`BrandTintBrush` 4.86)、二档(`BrandTintStrongBrush` 4.62)、浅底悬停(4.71)、选中(4.67)与行悬停底(4.53)都**刚过** 4.5:1,而真正低于它的是选中+指向(`SurfaceSelectedStrongBrush` 4.33)、计数徽标(`CountBadgeBrush` 4.45)、图标按钮悬停(`IconButtonHoverBrush` 4.21)、新增底(`DiffAddBrush` 4.44)与删除底(`DiffRemoveBrush` 4.41)。所以可读档 `BrandActionBrush` 取更深的 `#0063C1`,在上述浅底上 4.96–5.33:1。**不要改回与 `BrandPrimaryBrush` 同值。** 暗色识别档是 `#3994BC`(白字只有 3.42,不能承字),可读档是 `#6FBCDF`(面板底 8.80、品牌浅底 7.35)。
 
 ### 表面色
 
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
-| `WindowBackgroundBrush` | `#FAFAFA` | `#121617` | 窗口画布、对话框底 |
-| `SidebarBackgroundBrush` | `#FBFCFD` | `#181E20` | 两侧边栏 panel 正文(亮色再浅一档,与白底靠边框和 chrome 带分层) |
-| `CardBackgroundBrush` | `#FFFFFF` | `#1C2224` | 主区 panel 正文、浮层卡片、编辑区底色 |
-| `SurfaceSubtleBrush` | `#FCFDFD` | `#242C2E` | 静态内嵌:行内代码、代码块、表格头、分段控件外壳、徽标底 |
-| `PanelBandBrush` | `#F3F7F8` | `#121A1B` | panel 内的横向带(文件面板的 git 区与范围分段行):比 chrome 浅、比 panel 正文深 |
-| `SurfaceHoverBrush` | `#EDF3F4` | `#293235` | 行/按钮悬停底 |
-| `SurfaceSelectedBrush` | `#E8F8F7` | `#193332` | 选中行、激活标签、开关打开态 |
-| `SurfaceInputBrush` | `#FFFFFF` | `#161D1F` | 表单输入控件底(TextBox、ComboBox、NumericUpDown 的 Fluent 别名) |
-| `AssistantCardBrush` | `#FBFCFD` | `#181E20` | 转录区回复卡(`Border.assistant-card`):与两侧面板(设置页导航栏那层)同值,回复卡与侧栏读作同一种表面 |
-| `CardMutedBrush` | `#FCFDFD` | `#242C2E` | panel 正文上可按的中性卡片(首页灰卡):与 `SurfaceSubtleBrush` 同值(亮色浅档全局统一为 `#FCFDFD`) |
+| `WindowBackgroundBrush` | `#FAFAFD` | `#191A1B` | 窗口画布、对话框底 |
+| `SidebarBackgroundBrush` | `#FAFAFD` | `#1B1C1E` | 两侧边栏 panel 正文(暗色比窗口亮半档) |
+| `CardBackgroundBrush` | `#FFFFFF` | `#121314` | 主区 panel 正文、浮层卡片、编辑区底色(**暗色比窗口深**) |
+| `AssistantCardBrush` | `#FAFAFD` | `#1B1C1E` | 转录区回复卡(`Border.assistant-card`):与两侧面板同值,回复卡与侧栏读作同一种表面 |
+| `CardMutedBrush` | `#F0F0F3` | `#202122` | panel 正文上可按的中性卡片(首页灰卡):与 `SurfaceSubtleBrush` 同值 |
+| `SurfaceSubtleBrush` | `#F0F0F3` | `#202122` | 静态内嵌:行内代码、代码块、表格头、分段控件外壳、徽标底 |
+| `PanelBandBrush` | `#ECECEC` | `#242526` | panel 内的横向带(文件面板的 git 区与范围分段行):亮色比 chrome 深、比 panel 正文深;暗色比 chrome 浅(1.04)、比 panel 正文浅(1.21) |
+| `SurfaceHoverBrush` | `#EBEBEB` | `#323233` | 行/按钮悬停底 |
+| `SurfaceSelectedBrush` | `#E5F0FA` | `#1E2C33` | 选中行、激活标签、开关打开态 |
+| `SurfaceSelectedStrongBrush` | `#D9E8FA` | `#24363F` | 选中+悬停 / 选中+按下:选中面被指向时的那一档;也是改动树里 Ctrl/Shift 挑选行(`Border.tree-row-content.picked`)的底 |
+| `SurfaceInputBrush` | `#FFFFFF` | `#191A1B` | 表单输入控件底(TextBox、ComboBox、NumericUpDown 的 Fluent 别名) |
+| `SurfaceInputDisabledBrush` | `#F0F0F3` | `#15161A` | 禁用输入底 |
+
+**暗色是凹进层次**:`CardBackgroundBrush`(`#121314`)比 `WindowBackgroundBrush`(`#191A1B`)深,边栏 `#1B1C1E` 比窗口略亮——与亮色"卡片比背景亮"的方向相反,所以"卡片亮、背景暗"的假设(投影、1px 线取舍)在暗色下都要重新看一遍。亮色的 chrome(`PanelTitleBarBrush`)与窗口同值 `#FAFAFD`,只靠 1px 线分层:那是刻意的,不要为亮暗对称给亮色硬造 chrome 档。
 
 会话输入框的输入区不用 `SurfaceInputBrush`,而用转录区同一底色 `CardBackgroundBrush`(两主题都与转录区一致),只靠 1px 描边与圆角成形。**不允许**把静态内嵌的凹槽(code block、日志井、输出井、缩略图框)改成 `SurfaceInputBrush`——亮色下 `#FFFFFF` 压在 `#FFFFFF` 上会让凹槽彻底消失,那些位置一律用 `SurfaceSubtleBrush`。
 
@@ -72,34 +81,34 @@ parent: forge-app
 
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
-| `TextPrimaryBrush` | `#1D2129` | `#F2F4F5` | 正文、标题 |
-| `TextSecondaryBrush` | `#4E5969` | `#A9B2B8` | 标签、未激活标签、次要读数 |
-| `TextMutedBrush` | `#66717D` | `#87939D` | 提示、行号、仍然要读的辅助信息 |
-| `TextDisabledBrush` | `#9AA3AC` | `#59656D` | 不可交互内容 |
-| `TextOnBrandBrush` | `#FFFFFF` | `#072625` | 品牌底上的文字 |
+| `TextPrimaryBrush` | `#202020` | `#E2E2E2` | 正文、标题 |
+| `TextSecondaryBrush` | `#606060` | `#BABBBE` | 标签、未激活标签、次要读数 |
+| `TextMutedBrush` | `#63646B` | `#A6A8AB` | 提示、行号、仍然要读的辅助信息 |
+| `TextDisabledBrush` | `#BBBBBB` | `#6E6F73` | 不可交互内容 |
+| `TextOnBrandBrush` | `#FFFFFF` | `#0A2540` | 品牌底上的文字 |
 
-`TextMutedBrush` 与 `TextDisabledBrush` 不是一档的两个明度:前者仍须满足 AA(`#66717D` 在 `#FFFFFF` 上 4.97:1),后者按 WCAG 豁免。`TextDisabledBrush` 只用在**没有自带 `Opacity` 的禁用样式**上,叠在已经半透明的容器里会变成两层衰减。
+`TextMutedBrush` 与 `TextDisabledBrush` 不是一档的两个明度:前者仍须满足 AA(`#63646B` 在 `#FFFFFF` 上 5.89:1、悬停底 4.94:1、带底 4.99:1),后者按 WCAG 豁免。`TextMutedBrush` **不是** VS Code 原值 `#8E8E90`——那在白底只有 3.27:1、压在悬停底上 2.74:1,不要调回去。`TextDisabledBrush` 只用在**没有自带 `Opacity` 的禁用样式**上,叠在已经半透明的容器里会变成两层衰减。
 
 ### 状态色
 
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
-| `StatusSuccessBrush` | `#16845B` | `#43C995` | 完成、通过、新增 |
-| `StatusWarningBrush` | `#A85B00` | `#FFB454` | 警告、需要留意 |
-| `StatusErrorBrush` | `#C43D4D` | `#FF6B78` | 失败、危险操作、删除 |
-| `StatusInfoBrush` | `#2769B0` | `#69A9F5` | 提示、information 级诊断 |
-| `AccentWarmBrush` | `#E97818` | `#FF8F33` | 暖色强调:自动化入口的闪电图标(装饰位,含义由旁边的文字承担) |
+| `StatusSuccessBrush` | `#2A7028` | `#73C991` | 完成、通过、新增 |
+| `StatusWarningBrush` | `#895503` | `#E5BA7D` | 警告、需要留意、已停止 |
+| `StatusErrorBrush` | `#AD0707` | `#F48771` | 失败、危险操作、删除 |
+| `StatusInfoBrush` | `#0F5FA8` | `#5FB3D9` | 提示、information 级诊断 |
+| `AccentWarmBrush` | `#9E6208` | `#D9A65A` | 暖色强调:自动化入口的闪电图标 |
 
-四种状态色彼此独立,不借品牌色表达状态。"已停止"这类中性偏负面的状态用 `StatusWarningBrush`(白底 5.07:1),不用 `AccentWarmBrush`——`#E97818` 在 `#FFFFFF` 上只有 2.93:1,做状态点是把唯一信号压到 3:1 以下。暖色只出现在含义由文字承担的装饰位。
+四种状态色彼此独立,不借品牌色表达状态。"已停止"这类中性偏负面的状态用 `StatusWarningBrush`(白底 6.24:1),不用 `AccentWarmBrush`。亮色的成功(`#2A7028`,新增底 5.01)与暖强调(`#9E6208`,白底 4.99)都修到达标,所以暖强调**不再需要装饰位豁免**:它作为图标也满足 AA。`StatusInfoBrush` 取与品牌同色系的 `#0F5FA8`,不引第二套蓝。
 
 ### 交互色
 
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
-| `FocusRingBrush` | `#078A86` | `#3CD4CF` | `:focus-visible` 的环、聚焦中的输入卡轮廓 |
-| `SelectionBackgroundBrush` | `#3D0ABAB5` | `#4D26C6C1` | 文本选区:品牌主色 24% / 30% alpha 的浅色透明底,选中文字保持自身颜色 |
+| `FocusRingBrush` | `#0069CC` | `#6FBCDF` | `:focus-visible` 的环、聚焦中的输入卡轮廓 |
+| `SelectionBackgroundBrush` | `#3D0069CC` | `#4D3994BC` | 文本选区:品牌主色 24% / 30% alpha 的浅色透明底,选中文字保持自身颜色 |
 
-**选区标准:一层浅色透明的品牌底色,文字不变色。** `SelectionBackgroundBrush` 是品牌主色(`BrandPrimaryBrush`)24%(亮)/ 30%(暗)alpha 的半透明底;**不设选区前景色**(没有 `SelectionForegroundBrush`),选中文字保留块自身的 `Foreground`,正文色、语法色、占位色照原样透出。三处同源:`SelectableTextBlock` 的卡片选区直接用这个 brush;`TextBox` 的选区在 `Tokens.axaml` 里把 Fluent 的 `TextControlSelectionHighlightColor` 指向同一个 brush,所以 composer 输入区、搜索框与对话框输入框一致(`Controls.axaml` 仍不写 `TextBox` 类型选择器,它连模板子控件一起命中);代码编辑器的 `EditorSelectionBrush` 是它的别名,并与库默认的深底白字前景解耦。不透明选区底色(任何主题)一律不用,它会盖住选中内容本身的颜色。
+**选区标准:一层浅色透明的品牌底色,文字不变色。** `SelectionBackgroundBrush` 是品牌主色(`BrandPrimaryBrush`,亮 `#0069CC` / 暗 `#3994BC`)24%(亮)/ 30%(暗)alpha 的半透明底;**不设选区前景色**(没有 `SelectionForegroundBrush`),选中文字保留块自身的 `Foreground`,正文色、语法色、占位色照原样透出。三处同源:`SelectableTextBlock` 的卡片选区直接用这个 brush;`TextBox` 的选区在 `Tokens.axaml` 里把 Fluent 的 `TextControlSelectionHighlightColor` 指向同一个 brush,所以 composer 输入区、搜索框与对话框输入框一致(`Controls.axaml` 仍不写 `TextBox` 类型选择器,它连模板子控件一起命中);代码编辑器的 `EditorSelectionBrush` 是它的别名,并与库默认的深底白字前景解耦。不透明选区底色(任何主题)一律不用,它会盖住选中内容本身的颜色。
 
 **选区只有一个持有者。** `SelectableCard` 用一个静态字段记住当前持有选区的那张卡(点在别处、另一张卡接管时清空);卡片离开可视树时必须当场放弃持有并丢掉它收集的块引用与标出过的块。静态字段跨标签页持有会把已关闭会话的卡片、块控件与整条转录一直根住,直到用户碰巧按下另一张卡(`SelectableCard.OnDetachedFromVisualTree`)。守卫:`RetentionTests.A_card_that_leaves_the_window_lets_go_of_its_selection`。
 
@@ -116,7 +125,7 @@ parent: forge-app
 
 内置控件(TextBox、ComboBox、CheckBox、RadioButton、NumericUpDown、弹出层)读 Fluent 自己的颜色键,所以在两个主题字典里同时映射 `SystemAccentColor`、`SystemAccentColorLight1-3`、`SystemAccentColorDark1-3`、`SystemBase*`、`SystemChrome*`、`SystemAlt*`、`RegionColor`、`SystemListLowColor`。
 
-`SystemAccentColor` **必须是当前主题下能承载白字的那一档**:Fluent 用它在选中的复选框里填底、勾画成 `#FFFFFF`。亮色取 `BrandActionBrush`(`#067A76`,白字 5.18:1);暗色取暗一档 `#1E9E9A`(白字 3.27:1)——暗色品牌 `#26C6C1` 上的白勾只有 2.11:1,不能当基准色。
+`SystemAccentColor` **必须是当前主题下能承载白字的那一档**:Fluent 用它在选中的复选框里填底、勾画成 `#FFFFFF`。亮色取 `BrandFillBrush`(`#0069CC`,白字 5.39:1);暗色取 `#297AA0`(白字 4.79:1)——暗色品牌可读档 `#6FBCDF` 上的白勾只有 2.11:1,识别档 `#3994BC` 只有 3.42:1,都不能当基准色。
 
 ### 扩展 token
 
@@ -124,45 +133,48 @@ parent: forge-app
 
 | Token | Light | Dark | 派生依据 |
 |---|---|---|---|
-| `BorderBrush` | `#CFD7DA` | `#3A4447` | 1px 分隔线,比最暗表面再深两档 |
-| `BorderStrongBrush` | `#C3CDD0` | `#465256` | 控件轮廓、列标尺,再深一档 |
-| `DividerSubtleBrush` | `#E3E8EA` | `#2C3437` | 同一表面内两部分之间的细线(首页字标下的分隔线);面板/区域之间仍用 `BorderBrush` |
-| `PanelTitleBarBrush` | `#E9EFF0` | `#0D1213` | chrome 唯一底色,比最暗表面深一档 |
-| `DockIndicatorIdleBrush` | `#51A29F` | `#6BD8D5` | 停靠条 3px 指示条的常态——不是抽屉里正在显示的那个 panel;取各主题的 `SystemAccentColorLight2`,比选中用的 `BrandActionBrush` 浅两档 |
-| `CountBadgeBrush` | `#E4EBEC` | `#2C3538` | 计数徽标底,介于表面与分隔线之间 |
-| `IconButtonHoverBrush` | `#CFD7DA` | `#3A4447` | 与 `BorderBrush` 同值 |
-| `IconButtonPressedBrush` | `#C3CDD0` | `#465256` | 与 `BorderStrongBrush` 同值 |
+| `BorderBrush` | `#E4E5E6` | `#2A2B2C` | 1px 分隔线 |
+| `BorderStrongBrush` | `#D8D8D8` | `#3D3E42` | 控件轮廓、列标尺,再深一档 |
+| `BorderPressedBrush` | `#C4C5C7` | `#4A4B50` | 描边按钮按下的边框(底色已是悬停灰,线要再深一档) |
+| `DividerSubtleBrush` | `#EEEEF1` | `#26272A` | 同一表面内两部分之间的细线(首页字标下的分隔线);面板/区域之间仍用 `BorderBrush` |
+| `FieldEdgeBrush` | `#606060` | `#A6A8AB` | 输入框静息态的底边:字段在一条墨线上收口,顶与侧仍是 `BorderBrush` |
+| `PanelTitleBarBrush` | `#FAFAFD` | `#212225` | chrome 唯一底色;亮色与窗口同值(只靠 1px 线分层),暗色比面板亮一档 |
+| `DockIndicatorIdleBrush` | `#4A8FD8` | `#93CFE8` | 停靠条 3px 指示条的常态——不是抽屉里正在显示的那个 panel;比选中用的 `BrandActionBrush` 浅一档,别处没有第二个蓝 |
+| `CountBadgeBrush` | `#E9E9EC` | `#2C2D30` | 计数徽标底,介于表面与分隔线之间 |
+| `IconButtonHoverBrush` | `#E3E3E5` | `#323233` | 图标按钮悬停底 |
+| `IconButtonPressedBrush` | `#D6D6D6` | `#3D3E42` | 图标按钮按下底;暗色与 `BorderStrongBrush` 同值,亮色比它浅一档(1.02) |
 | `BackdropScrimBrush` | `#5A000000` | `#5A000000` | 浮层遮罩 |
-| `OnBrandSoftBrush` | `#072625` | `#072625` | `BrandSoftBrush` 两主题同值,前景也必须主题无关,9.65:1 |
 | `EditorSelectionBrush` | 同 `SelectionBackgroundBrush` | 同左 | 编辑器也走同一选区标准(别名,不再另存 hex) |
 | `EditorSearchResultBrush` | `#59F5C542` | `#59B58B00` | 半透明黄 |
-| `DiffAddBrush` | `#E7F4EF` | `#17332C` | `StatusSuccessBrush` 的浅底 |
-| `DiffRemoveBrush` | `#FBE9EC` | `#3A2126` | `StatusErrorBrush` 的浅底 |
-| `DiffHunkBrush` | `#F2F6F7` | `#232C2E` | 中性收口 |
-| `ErrorBubbleBrush` | `#FBE9EC` | `#3A2126` | 与 `DiffRemoveBrush` 同值:失败语义同档 |
-| `SyntaxKeywordBrush` | `#0000FF` | `#569CD6` | 语法调色板是经过打磨的第三方产物,不从品牌阶派生 |
-| `SyntaxStringBrush` | `#A31515` | `#CE9178` | 同上 |
-| `SyntaxCommentBrush` | `#008000` | `#6A9955` | 同上 |
-| `SyntaxNumberBrush` | `#098658` | `#B5CEA8` | 同上 |
-| `SyntaxTypeBrush` | `#267F99` | `#4EC9B0` | 同上 |
-| `SyntaxFunctionBrush` | `#795E26` | `#DCDCAA` | 同上 |
-| `SyntaxVariableBrush` | `#001080` | `#9CDCFE` | 同上 |
-| `SyntaxPreprocessorBrush` | `#AF00DB` | `#C586C0` | 同上 |
+| `DiffAddBrush` | `#E6EBDB` | `#1B2A1C` | `StatusSuccessBrush` 的浅底 |
+| `DiffRemoveBrush` | `#F6E4E6` | `#33201F` | `StatusErrorBrush` 的浅底 |
+| `DiffHunkBrush` | `#F2F2F4` | `#232326` | 中性收口 |
+| `ErrorBubbleBrush` | `#F6E4E6` | `#33201F` | 与 `DiffRemoveBrush` 同值:失败语义同档 |
+| `SyntaxKeywordBrush` | `#0B4EA2` | `#569CD6` | 语法调色板是经过打磨的第三方产物,不从品牌阶派生;暗色**不用** 2026 Dark 的 `#79B8F0`——它与数字色同色相(208.2)且只差 1.09,`const` 与 `42` 会读成一蓝两深 |
+| `SyntaxStringBrush` | `#0A3069` | `#A5D6FF` | 同上 |
+| `SyntaxCommentBrush` | `#5C6570` | `#9BA6B2` | 同上 |
+| `SyntaxNumberBrush` | `#0B6B6B` | `#79C0FF` | 同上;亮色取青色(hue 180),与 keyword 的蓝(213)差 33°、与 type 的绿(135)差 45° |
+| `SyntaxTypeBrush` | `#0F5A22` | `#7EE787` | 同上 |
+| `SyntaxFunctionBrush` | `#6A3BC0` | `#D2A8FF` | 同上 |
+| `SyntaxVariableBrush` | `#7A3A00` | `#FFA657` | 同上 |
+| `SyntaxPreprocessorBrush` | `#B01A26` | `#FF7B72` | 同上 |
 
 阴影同样是令牌,写在 `Tokens.axaml` 且不分主题:`ShadowSm`(行内小件)、`ShadowMd`(浮层卡片)、`ShadowCard`(panel 内的卡片)、`ShadowPopover`(panel 内弹出的浮层)。视图一律 `{StaticResource Shadow*}` 引用,不写内联 `BoxShadow` 值。
 
 ### 每个 token 都有消费者
 
-每个 brush 都有引用点,没有"定义了但没人用"的令牌:`BrandPrimaryBrush` 出现在终端选区与搜索命中的半透明底(按主题取,亮 `#0ABAB5` / 暗 `#26C6C1`),`AccentWarmBrush` 出现在自动化入口的闪电图标(装饰位)。新增 token 时必须同时给出消费者,否则不进这张表。
+每个 brush 都有引用点,没有"定义了但没人用"的令牌:`BrandPrimaryBrush` 出现在终端选区与搜索命中的半透明底(按主题取,亮 `#0069CC` / 暗 `#3994BC`),`SurfaceSelectedStrongBrush` 出现在表格的 `…SelectedPointerOver` / `…SelectedPressed` 两个别名与改动树的 `.picked` 行上,`AccentWarmBrush` 出现在自动化入口的闪电图标。新增 token 时必须同时给出消费者,否则不进这张表。
 
 ### 消费点
 
 - `:focus-visible` 一律用 `FocusRingBrush`(工作台图标按钮、标签页、会话输入卡)。
 - 行与按钮的悬停用 `SurfaceHoverBrush`,选中/激活用 `SurfaceSelectedBrush`,两者不共用。
-- 停靠条上只有抽屉里正在显示的那个 panel 的 3px 指示条用 `BrandActionBrush`,其余用 `DockIndicatorIdleBrush`(比它浅两档)。
+- 停靠条上只有抽屉里正在显示的那个 panel 的 3px 指示条用 `BrandActionBrush`,其余用 `DockIndicatorIdleBrush`(浅一档)。
+- 表格的四个 `TableViewRowBackground*` 键是别名:`Pressed` → `BrandTintBrush`、`Selected` → `SurfaceSelectedBrush`、`SelectedPointerOver` / `SelectedPressed` → `SurfaceSelectedStrongBrush`;`SurfaceSelectedStrongBrush` 就是"选中面被指向"的那一档,别处不复制它的值。
 - 会话输入带上条为 `SidebarBackgroundBrush`(与左侧面板同色,读作"输入框的标题带"),输入区为 `CardBackgroundBrush`(与转录区同底)、聚焦轮廓为 `FocusRingBrush`。
 - 发送按钮:常态 `BrandActionBrush`,悬停 `BrandHoverBrush`,禁用 `BrandSoftBrush` + `OnBrandSoftBrush`。
-- 自动化入口的闪电图标用 `AccentWarmBrush`;它的含义由紧邻的文字承担,所以不按状态点要求 3:1。
+- 自动化入口的闪电图标用 `AccentWarmBrush`(亮 4.99 / 暗 8.46,已达标)。
+- 可编辑单元格、表格行按下、tab 选中、用户气泡与来源徽标用 `BrandTintBrush`;用户自己设的值用二档 `BrandTintStrongBrush`。
 
 ### 控件形态
 
@@ -182,7 +194,7 @@ parent: forge-app
 | 无边框、无底色 | `ForgeFlatButton` / `flat` | 透明 | 无 | `TextSecondaryBrush` | `SurfaceHoverBrush` | `IconButtonHoverBrush` |
 | 有边框、有底色(浅色) | `ForgeOutlinedButton` / `ghost`(大) · `outline`(小) | `CardBackgroundBrush` | 1px `BorderBrush`,**四态都不消失** | `TextPrimaryBrush` | `SurfaceHoverBrush`,边框不变 | `IconButtonHoverBrush`,`BorderPressedBrush` |
 | 有边框、有底色(主题色) | `ForgeTintedButton` / `tinted` | `BrandTintBrush` | 1px `BrandInteractiveBrush` | `BrandActionBrush` | `BrandTintHoverBrush`,边框不变 | `BrandTintHoverBrush`,边框与字 `BrandActionBrush` |
-| 有边框、有底色(主题色) | `ForgePrimaryButton` / `primary` | `BrandFillBrush` | 1px `BrandFillEdgeBrush`(同色更深一档,浅 `#04413E` / 深 `#053E3B`) | `TextOnBrandFillBrush`(四态不变) | `BrandFillHoverBrush` | `BrandFillPressedBrush` |
+| 有边框、有底色(主题色) | `ForgePrimaryButton` / `primary` | `BrandFillBrush` | 1px `BrandFillEdgeBrush`(同色更深一档,浅 `#002448` / 深 `#16445C`) | `TextOnBrandFillBrush`(四态不变) | `BrandFillHoverBrush` | `BrandFillPressedBrush` |
 | 危险 | `ForgeDangerButton` / 视图类 | `ErrorBubbleBrush` | 1px `StatusErrorBrush` | `StatusErrorBrush` | 实心 `StatusErrorBrush` + `TextOnBrandBrush` | 同悬停 |
 | 开关 | `ForgeToggleButton` / `ToggleButton.outline` | 关 = 描边小档;开 = `BrandTintBrush` 底 + `BrandInteractiveBrush` 边 | 同左 | 关 = `TextPrimaryBrush`;开 = `BrandActionBrush` | 关 = 描边档的灰;开 = `BrandTintHoverBrush` | 关 = `BorderPressedBrush`;开 = 边 `BrandActionBrush` |
 
@@ -195,7 +207,7 @@ parent: forge-app
 - **禁用**:任何档位都是 `Opacity 0.45` + 箭头光标,底色与边框不变——不发明“禁用灰”这一档。四档在自己的 `ControlTheme` 里写 `^:disabled`(只写 45% 与光标);部件是我们的,所以平时不必再抄一遍底色。仍戴 Fluent 模板的 `link` / `tab` 与行类按钮保留 `Button.<档>:disabled /template/ ContentPresenter#PART_ContentPresenter` 的回写,否则淡出的是 Fluent 的灰框。
 - **档位字色也管按钮内的标签**:按钮内容是纯字符串时,`ContentPresenter` 会造一个 `TextBlock`,而全局 `TextBlock` 样式照样把它的字色写成 `TextPrimaryBrush`——所以**凡字色不等于正文色的档,都要给子元素声明字色**:`Button.primary TextBlock` → `TextOnBrandFillBrush`、`Button.tinted TextBlock` → `BrandActionBrush`、`Button.flat TextBlock` → `TextSecondaryBrush`(三条都在 `Resources/Buttons.axaml`),`Button.link TextBlock` → `BrandActionBrush`(`Resources/Controls.axaml`)。另外三档的字色就是正文色,不必写。图标不用另写:`PathIcon`/`FluentIcon` 的 `Foreground` 本来就从按钮继承(前提是上一段那三个态的字色写齐了)。
 - **焦点**:一律由 Fluent 的 focus adorner 画在按钮外侧,四档都不自己描边、不改边框色。
-- **品牌实心按钮的三档色阶**:`BrandFillBrush` → `BrandFillHoverBrush` → `BrandFillPressedBrush`。实心底座不能借灰底表达悬停,所以品牌色阶是唯一需要第三档按下色的地方;浅色档借的是 `SurfaceHoverBrush`/`IconButtonHoverBrush` 两档灰。这一对填充/字色(`BrandFill*` + `TextOnBrandFillBrush`)只给 `Button.primary`,与 `BrandAction*/TextOnBrandBrush` 分开的理由是两种主题无法共用一条规则:浅色主题两者同值(深青底 + 白字),深色主题的动作色是亮青 `#26C6C1`,白字压上去只有 2.1:1,原先用近黑的 `#072625`——读起来就是黑字(本次报告)。所以深色主题把这一档的底压深到 `#0B7C78`(白字 5.0:1、对卡片底 3.2:1),图标/勾选方块/计数圆牌/composer 发送箭头那些“亮底配深色小图形”的地方继续用 `BrandActionBrush`/`TextOnBrandBrush`。
+- **品牌实心按钮的三档色阶**:`BrandFillBrush` → `BrandFillHoverBrush` → `BrandFillPressedBrush`。实心底座不能借灰底表达悬停,所以品牌色阶是唯一需要第三档按下色的地方;浅色档借的是 `SurfaceHoverBrush`/`IconButtonHoverBrush` 两档灰。这一对填充/字色(`BrandFill*` + `TextOnBrandFillBrush`)只给 `Button.primary`,与 `BrandAction*/TextOnBrandBrush` 分开的理由是两种主题无法共用一条规则:浅色主题两者的底同值(`#0069CC` 底 + 白字 5.39:1),深色主题的动作色是亮蓝 `#6FBCDF`,白字压上去只有 2.11:1(先前用近黑字,读起来就是黑字),所以深色把这一档的底压到 `#297AA0`(白字 4.79:1、对面板底 3.88:1)。图标/勾选方块/计数圆牌/composer 发送箭头那些"亮底配深色小图形"的地方继续用 `BrandActionBrush`/`TextOnBrandBrush`。
 - **图标按钮**(`Button.icon`):28px 方框(与小档同高,同一行里与文字按钮齐平)、圆角 `RadiusSm`(4,方框小,不用按钮的 5)、无边框无底色、图标 14px(标题栏与工具条),悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`,禁用同样 45%。带文字的按钮不能借图标按钮的几何。40px 高的自绘窗口标题行例外:那里的图标按钮盒是 30×26(标题行比面板高,盒也跟着宽一档;窗口控制键同盒,只有图形降到 13/12),由 `Button.title-box` 一个类给出——它把 `MinWidth`/`MinHeight` 清 0 再写 `30×26`,因为 `Button.icon` 的 `MinHeight`(28)压过显式 `Height`,`Height="26"` 写多少都会被抬回 28(那排按钮一度就是这样量出的 28);`MainWindow` 与 `SettingsWindow`两处标题行只挂这个类,不再各写一遍宽高。
 - **带行（`Border.band`）。** 面板正文里的一条横向 chrome：文件面板的范围行与 git 范围行、产物面板的范围行、问题面板的严重度带，以及改动视图的顶栏。28px 高、`PanelBandBrush` 底、底部 1px `BorderBrush`、左右内距 8px。**行里每一个可点盒子都是 24px 并垂直居中（上下各余 1.5px——带底部那 1px 分隔线占掉 1px 内容高），不靠行去拉满它**：标签 `Button.tab` 固定 24px 高、内距 `8,0`、圆角 `ButtonCornerRadius`，未选中透明，悬停/按下给同样的 1px `BorderBrush` 发丝边（`SurfaceHoverBrush` / `IconButtonHoverBrush` 底），选中是抬起的白药丸（`CardBackgroundBrush` 底 + 1px `BorderBrush` 边 + `ShadowSm` + `BrandActionBrush` 字）——指针下出现的轮廓就是点下去留下的那块；徽标 `Border.count-badge`（18px 胶囊，边框常驻 1px、静息透明）在选中标签里翻成 `BrandTintBrush` 底 + `BrandActionBrush` 数字 + `BrandTintBorderBrush` 描边（白底药丸压在白药丸上等于没有边）。带内的图标按钮挂 `Button.band-icon`（清掉 `Button.icon` 的 28px 下限，写 24×24），开关挂 `ToggleButton.band-toggle`（关 = 普通图标，开 = 与选中标签同一枚药丸——带里“选中”只有一种样子），picker 由 `Border.band Button.change-picker` 收到 24px。**为什么钉死 24**：同一个 `Button.tab` 曾被范围行的 `Grid` 拉满到整行高、被问题面板那条的 `VerticalAlignment=Center` 收成 24px，三条带于是是三种节奏；盒子定死后，行高怎么排都不会再漂。
 - **分组卡片（`Resources/GroupedCards.axaml`）。** 按来源或类型分组的列表只有这一种形状，由 `App.axaml` 全局挂载，页面直接用 class，不需要自己的 `StyleInclude`，**不得再写一套近似样式**；设置页的技能页是它的参考用法。四件套缺一不可：

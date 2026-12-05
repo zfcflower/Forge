@@ -48,10 +48,14 @@
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
-  <!-- A row picked with Ctrl/Shift+click as the scope of the dock's commit, stash and discard: the selection background,
-       one step stronger than the open file's, so a picked file that is also the open one still reads as picked. -->
+  <!-- A row picked with Ctrl/Shift+click as the scope of the dock's commit, stash and discard: the strong selection step. The
+       two classes land on ONE Border (FilesToolView), so declaration order decides: this block comes after `active-row`, and
+       a file that is both open and picked therefore paints the strong step. Note what that step is worth - picked vs open is
+       1.08 in one hue family - so it keeps a picked row apart from a plainly selected one; it does not encode two states
+       readably on one row, and the dock's scope count is what says how many are picked. Guard:
+       TreeRowHighlightTests.A_row_that_is_both_open_and_picked_paints_the_strong_step. -->
   <Style Selector="Border.tree-row-content.picked">
-    <Setter Property="Background" Value="{DynamicResource TiffanySelectionBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceSelectedStrongBrush}" />
   </Style>
 
   <!-- A project or workspace row heads a subtree, it is not something you are "on": clicking it expands, and the row you

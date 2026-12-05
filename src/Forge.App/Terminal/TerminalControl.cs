@@ -44,10 +44,10 @@ internal sealed partial class TerminalControl : Control
     private static readonly bool IsMacOs = OperatingSystem.IsMacOS();
 
     // Used only until UpdateTheme reads the real tokens off the tree; the values are the light ones.
-    private static readonly Color LightForeground = Color.Parse("#1D2129");
-    private static readonly Color LightBackground = Color.Parse("#FAFAFA");
+    private static readonly Color LightForeground = Color.Parse("#202020");
+    private static readonly Color LightBackground = Color.Parse("#FAFAFD");
     /// <summary>BrandPrimaryBrush as the light theme defines it: the initial value of <see cref="selectionTint"/>.</summary>
-    private static readonly Color LightSelectionTint = Color.Parse("#0ABAB5");
+    private static readonly Color LightSelectionTint = Color.Parse("#0069CC");
 
     /// <summary>The search highlights reuse the brand tint — the current match is a solid wash, the others faint.</summary>
     private const byte MatchTintAlpha = 55;

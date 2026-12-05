@@ -19,7 +19,7 @@ internal readonly record struct MermaidPalette(
     string Line)
 {
     /// <summary>Used when a resource is missing or is not a solid colour; matches the light theme tokens.</summary>
-    internal static MermaidPalette Fallback { get; } = new("#FAFAFA", "#1D2129", "#067A76", "#66717D", "#FCFDFD", "#D8DEE1", "#66717D");
+    internal static MermaidPalette Fallback { get; } = new("#FAFAFD", "#202020", "#0063C1", "#63646B", "#F0F0F3", "#E4E5E6", "#63646B");
 
     /// <summary>
     /// Reads the theme tokens from <paramref name="scope"/> for its current variant. Called when a render starts (and again on

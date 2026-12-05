@@ -69,8 +69,8 @@ public sealed class SubAgentHistoryListTests
         // The newest row is the lived one that ended last, and its dot wears the shell's live tint - even though the
         // same dot also carries the completed-fate class, the live tint is the one the styles let win.
         Assert.Equal("Worker-3 · Draft the fix.", RowText(rows[0]).Text);
-        Assert.Same(Brush(window, "TiffanyInkBrush"), RowDot(rows[0]).Fill);
-        Assert.Same(Brush(window, "TiffanyInkBrush"), RowDot(rows[1]).Fill);
+        Assert.Same(Brush(window, "BrandActionBrush"), RowDot(rows[0]).Fill);
+        Assert.Same(Brush(window, "BrandActionBrush"), RowDot(rows[1]).Fill);
 
         // A replayed row keeps the colour of its recorded fate: completed, green - history, not a live tab that closed.
         Assert.Equal("Recon · Check CI cache.", RowText(rows[2]).Text);

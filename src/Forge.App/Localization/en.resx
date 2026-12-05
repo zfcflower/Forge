@@ -6169,7 +6169,7 @@ Try again once it is idle.</value>
     <value>Models · {0}</value>
   </data>
   <data name="providers.meta.intro" feature="provider" xml:space="preserve">
-    <value>Context window is in tokens and prices are US dollars per million tokens. A mint cell is a number you set; a pale blue cell is inherited from the catalog snapshot or the provider's report (hover for the source). Click any cell to edit - type to override, clear to inherit; Enter or a click elsewhere puts it back.</value>
+    <value>Context window is in tokens and prices are US dollars per million tokens. A deeper brand-tinted cell is a number you set; a paler one is inherited from the catalog snapshot or the provider's report (hover for the source). Click any cell to edit - type to override, clear to inherit; Enter or a click elsewhere puts it back.</value>
   </data>
   <data name="providers.meta.model" feature="provider" xml:space="preserve">
     <value>Model</value>

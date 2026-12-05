@@ -56,7 +56,7 @@ public sealed class SubAgentTabIconTests
         agent.MarkRunning(DateTimeOffset.UtcNow);
         SharedUi.Settle(window);
         Assert.Equal(TabIconTone.Running, header.IconTone);
-        Assert.Same(Resource(window, "TiffanyInkBrush"), icon.Foreground);
+        Assert.Same(Resource(window, "BrandActionBrush"), icon.Foreground);
 
         // A replayed/history tab: muted again - the tab strip says "history" with a colour instead of a prefix glyph.
         agent.Finish(SubAgentStatus.Completed, TimeSpan.FromSeconds(3), null, DateTimeOffset.UtcNow);

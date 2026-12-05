@@ -68,7 +68,7 @@
     <Style Selector="StackPanel.dim">
       <Setter Property="Opacity" Value="0.5" />
     </Style>
-    <!-- The discussion request: a quiet white card; the reason chips are a light neutral until picked, then Tiffany-deep. -->
+    <!-- The discussion request: a quiet white card; the reason chips are a light neutral until picked, then brand ink. -->
     <Style Selector="Border.discuss">
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />

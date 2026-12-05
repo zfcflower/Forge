@@ -6198,7 +6198,7 @@
     <value>模型 · {0}</value>
   </data>
   <data name="providers.meta.intro" feature="provider" xml:space="preserve">
-    <value>上下文窗口按 token 计，单价按每百万 token 的美元计。薄荷底 = 你设置的值，浅蓝底 = 自动生效的继承值，悬停可看来源；点击格子即可编辑，输入即成覆盖、清空即回到继承，回车或点别处收起。</value>
+    <value>上下文窗口按 token 计，单价按每百万 token 的美元计。深品牌底 = 你设置的值，浅品牌底 = 自动生效的继承值，悬停可看来源；点击格子即可编辑，输入即成覆盖、清空即回到继承，回车或点别处收起。</value>
   </data>
   <data name="providers.meta.model" feature="provider" xml:space="preserve">
     <value>模型</value>

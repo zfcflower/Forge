@@ -214,7 +214,7 @@ public sealed class ProblemsPanelTests
         // The pick paints the row, and it is the pick's own background (the list's selection stays blank).
         var picked = window.GetVisualDescendants().OfType<Border>()
             .Single(border => border.Classes.Contains("tree-row-content") && border.Classes.Contains("picked"));
-        Assert.Equal(Color(Resource(window, "TiffanySelectionBrush")), Color(picked.Background));
+        Assert.Equal(Color(Resource(window, "SurfaceSelectedStrongBrush")), Color(picked.Background));
         window.Close();
         model.Dispose();
     });
