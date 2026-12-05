@@ -89,6 +89,48 @@ public sealed class ReviewDispatcher
         return dispatch;
     }
 
+    /// <summary>
+    /// One message from exactly these drafts, in the order <see cref="BuildFileAsync"/> would use. The panel's multi-select sends
+    /// what the user ticked: building a file's whole draft set would quote (and deliver) drafts nobody chose, and then either
+    /// mark them sent without a decision or leave them as drafts that get delivered twice.
+    /// </summary>
+    public async Task<ReviewDispatch?> BuildSelectedAsync(
+        IReadOnlyList<long> ids,
+        IReadOnlyList<FileDiff>? diff = null,
+        int contextLines = 2,
+        Func<ReviewComment, string?>? liveQuote = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        if (ids.Count == 0)
+        {
+            return null;
+        }
+
+        var comments = new List<ReviewComment>(ids.Count);
+        foreach (var id in ids)
+        {
+            if (await store.GetAsync(id, ct).ConfigureAwait(false) is { } comment)
+            {
+                comments.Add(comment);
+            }
+        }
+
+        if (comments.Count == 0)
+        {
+            return null;
+        }
+
+        var ordered = comments
+            .OrderBy(static comment => comment.FilePath, StringComparer.Ordinal)
+            .ThenBy(static comment => comment.NewLineStart)
+            .ThenBy(static comment => comment.Id)
+            .ToArray();
+        var selected = ordered.Select(static comment => comment.Id).ToArray();
+        var heading = $"Review comments ({ordered.Length.ToString(CultureInfo.InvariantCulture)})";
+        return new ReviewDispatch(Render(ordered, diff, contextLines, numbered: true, heading, liveQuote), selected);
+    }
+
     private async Task<ReviewDispatch?> BuildManyAsync(
         string workspacePath,
         string sessionId,
