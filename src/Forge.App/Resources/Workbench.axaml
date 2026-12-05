@@ -172,7 +172,10 @@
     </Style>
     <Style Selector="^:selected">
       <Setter Property="ZIndex" Value="1" />
-      <Setter Property="Background" Value="{Binding $parent[controls:PanelChrome].Background}" />
+      <!-- The fill is the surface the strip sits on, handed down by whatever host owns it: a panel's body (which sets the
+           strip's Background in its own template) or a floating window's body. Looking up a PanelChrome ancestor instead
+           left the floating window's preview tab unfilled - it has no panel above it. -->
+      <Setter Property="Background" Value="{Binding $parent[controls:PanelTabStrip].Background}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     </Style>
     <!-- The frame the render draws follows BorderBrush, so focus only has to recolour it; an inactive tab has no fill but
@@ -246,9 +249,10 @@
 
   <!-- A panel: 28 px title bar over the body. Background is the body colour; the active tab borrows it so it merges
        with the body. The title bar's bottom line is drawn under the tab strip, so the active tab covers it. Every panel,
-       in every region, wears the same chrome colour — and one body colour: a side panel used to paint the sidebar surface,
-       which in the light theme equals the chrome, so its active tab had no plate to lie on and read as a bare 1 px line.
-       The tab's silhouette therefore depends on every region's body differing from the chrome by a step (Ui SPEC, 「配色」). -->
+       in every region, wears the same chrome colour. A body colour is therefore two decisions: a plain panel keeps the
+       sidebar surface where it sits in a side column (the rail look), while a tab group is always the card colour - its
+       active tab is filled with this colour and only reads where it differs from the chrome by a step, and in the light theme
+       the sidebar surface IS the chrome (Ui SPEC, 「配色」). -->
   <ControlTheme x:Key="{x:Type controls:PanelChrome}" TargetType="controls:PanelChrome">
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     <Setter Property="Template">
@@ -280,6 +284,7 @@
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
                                         IsVisible="{TemplateBinding ShowTabStrip}"
+                                        Background="{TemplateBinding Background}"
                                         Group="{TemplateBinding TabGroup}"
                                         Layout="{TemplateBinding Layout}" />
                 <StackPanel Grid.Column="1"
@@ -357,6 +362,14 @@
         </Border>
       </ControlTemplate>
     </Setter>
+    <Style Selector="^:sidebar">
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+    </Style>
+    <!-- A tab group never keeps the rail: the active tab's fill is this colour, and a fill that equals the chrome shows
+         no plate at all (they are the same value in the light theme). -->
+    <Style Selector="^:sidebar[ShowTabStrip=True]">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    </Style>
     <Style Selector="^:minimized /template/ ContentControl#PART_Content">
       <Setter Property="IsVisible" Value="False" />
     </Style>

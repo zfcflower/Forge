@@ -61,8 +61,8 @@ parent: forge-app
 | Token | Light | Dark | 用在哪 |
 |---|---|---|---|
 | `WindowBackgroundBrush` | `#FAFAFD` | `#191A1B` | 窗口画布、对话框底 |
-| `SidebarBackgroundBrush` | `#FAFAFD` | `#1B1C1E` | 对话框的侧栏列、输入条上条与 chip 底、分组卡片与回复卡所借的柔和表面(暗色比窗口亮半档);工作台 panel 正文**不用**它(见下条) |
-| `CardBackgroundBrush` | `#FFFFFF` | `#121314` | **全部 panel 正文**(主区与两侧边栏同一色)、浮层卡片、编辑区底色(**暗色比窗口深**);激活标签取它作填色,所以它必须与 chrome 差一档 |
+| `SidebarBackgroundBrush` | `#FAFAFD` | `#1B1C1E` | 对话框的侧栏列、**边栏里不带页签条的普通 panel 正文**(项目 / 常用会话)、输入条上条与 chip 底、分组卡片与回复卡所借的柔和表面(暗色比窗口亮半档);带页签条的 panel 正文不用它(见下条) |
+| `CardBackgroundBrush` | `#FFFFFF` | `#121314` | **带页签条的 panel 正文**(主区、预览与检视区的页签组同一色;边栏里的普通 panel 用 `SidebarBackgroundBrush`)、浮层卡片、编辑区底色(**暗色比窗口深**);激活标签取它作填色,所以它必须与 chrome 差一档 |
 | `AssistantCardBrush` | `#FAFAFD` | `#1B1C1E` | 转录区回复卡(`Border.assistant-card`):与 `SidebarBackgroundBrush` 同值,回复卡与分组卡片读作同一种表面 |
 | `CardMutedBrush` | `#F0F0F3` | `#202122` | panel 正文上可按的中性卡片(首页灰卡):与 `SurfaceSubtleBrush` 同值 |
 | `SurfaceSubtleBrush` | `#F0F0F3` | `#202122` | 静态内嵌:行内代码、代码块、表格头、分段控件外壳、徽标底 |
