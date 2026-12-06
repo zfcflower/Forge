@@ -57,7 +57,6 @@ internal static partial class InstrumentsStrings
     {
         Forge.Abstractions.ToolGroups.Files => SettingsToolsGroupFiles,
         Forge.Abstractions.ToolGroups.Git => SettingsToolsGroupGit,
-        Forge.Abstractions.ToolGroups.PullRequests => SettingsToolsGroupPr,
         Forge.Abstractions.ToolGroups.Web => SettingsToolsGroupWeb,
         Forge.Abstractions.ToolGroups.Session => SettingsToolsGroupSession,
         Forge.Abstractions.ToolGroups.Agents => SettingsToolsGroupAgents,

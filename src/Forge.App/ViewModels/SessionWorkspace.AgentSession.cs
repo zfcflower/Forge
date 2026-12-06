@@ -905,4 +905,18 @@ internal static class AgentSessionKinds
     /// </summary>
     public const string ChildDriverUser = "user";
 
+    /// <summary>
+    /// What <c>sessions.child_driver</c> holds for the review chat of one file (forge-core
+    /// <c>StorageSchema.ChildDriverReviewFile</c>). It is a driver of its own rather than <see cref="ChildDriverUser"/> because
+    /// archiving a root promotes its user-driven children, and a comment thread about one file must never become the session the
+    /// whole workspace runs on. Everything else about such a session - its tab, its turns, its place in the tree - is a user
+    /// session's.
+    /// </summary>
+    public const string ChildDriverReviewFile = "review-file";
+
+    /// <summary>Whether a stored child driver names a session the user drives (a user session, or a file's review chat).</summary>
+    public static bool IsUserDriven(string? childDriver) =>
+        string.Equals(childDriver, ChildDriverUser, StringComparison.Ordinal)
+        || string.Equals(childDriver, ChildDriverReviewFile, StringComparison.Ordinal);
+
 }

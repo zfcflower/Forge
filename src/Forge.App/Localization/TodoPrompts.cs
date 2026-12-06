@@ -11,7 +11,6 @@ internal static class TodoPrompts
     /// so the agent's <c>todo</c> call finds it, and says how the item is taken on: a loose item has to be promoted first.
     /// </summary>
     public static string WorkItemPrompt(string title, string id) =>
-        $"The user added a todo item: \"{title}\" (todo id {id}).\n"
-        + "Work on it now: read the checklist with the todo tool, take the item on (promote it first when it is a loose item "
-        + "and lay out its steps), do the work, and mark each step done with its summary and verification.";
+        $"The user queued a todo item: \"{title}\" (id `{id}`).\n"
+        + "Run `todo` `list`, promote this item if loose and add its steps, complete the work, and mark each step `done` with its summary and verification.";
 }

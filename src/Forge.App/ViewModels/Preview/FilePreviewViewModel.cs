@@ -1,6 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using Forge.App.Localization;
+using Forge.App.Logging;
+using Forge.App.Review;
+using Forge.Workspace;
+using ZLogger;
 
 namespace Forge.App.ViewModels.Preview;
 
@@ -22,6 +26,39 @@ internal abstract class FilePreviewViewModel : ObservableObject
     }
 
     public string Path { get; }
+
+    /// <summary>
+    /// The review half of this preview: a comment on a part of the file that has no lines. It is wired by the owning document
+    /// once the store and the session are known and the file's byte hash is taken; until then <see cref="PreviewRegionReview.CanComment"/>
+    /// is false and no selection surface is offered.
+    /// </summary>
+    public PreviewRegionReview RegionReview { get; private set; } = null!;
+
+    /// <summary>Sets up <see cref="RegionReview"/> for the region kind this preview draws; called once, by the document.</summary>
+    protected void UseRegionReview(ReviewRegionKind kind, string? contentHash, ReviewServices? services, ReviewOwner? owner)
+    {
+        RegionReview = new PreviewRegionReview(Path, kind);
+        RegionReview.Configure(services, owner, contentHash);
+        OnPropertyChanged(nameof(RegionReview));
+        OnPropertyChanged(nameof(CanCommentOnRegion));
+    }
+
+    /// <summary>Whether this preview offers region comments at all, which is what its view draws the surface from.</summary>
+    public bool CanCommentOnRegion => RegionReview is { CanComment: true };
+
+    /// <summary>
+    /// Points the region surface at the review store and the session that owns the comments, and re-reads the file's hash: a
+    /// comment written after an on-disk edit must be anchored to the bytes that are there now, not to the ones the preview was
+    /// built from - the second would be born outdated.
+    /// </summary>
+    internal void ConfigureRegionReview(ReviewServices? services, ReviewOwner? owner)
+    {
+        if (RegionReview is { } region)
+        {
+            region.Configure(services, owner, ContentHashOf(Path) ?? region.ContentHash);
+            OnPropertyChanged(nameof(CanCommentOnRegion));
+        }
+    }
 
     /// <summary>The file name, shown on the card; never translated.</summary>
     public string Name { get; }
@@ -65,6 +102,32 @@ internal abstract class FilePreviewViewModel : ObservableObject
     /// <summary>Disposes what the preview holds; called once per <see cref="Release"/>, so an implementation must tolerate a repeat.</summary>
     protected virtual void ReleaseCore()
     {
+    }
+
+    /// <summary>
+    /// The hash of a file's bytes, which is what a region comment is anchored to: a rectangle of a picture, a block of a table and
+    /// a cell of a notebook cannot be found again in changed bytes the way a line of text can, so the file's own hash is the
+    /// anchor and a change makes the comment outdated instead of guessing. Null when the file cannot be read; commenting is then
+    /// off, because a comment nothing can ever match is worse than no comment.
+    /// </summary>
+    internal static string? ContentHashOf(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                64 * 1024,
+                FileOptions.SequentialScan);
+            return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            AppLogs.File.ZLogWarning($"could not hash '{path}' for region comments: {exception.Message}");
+            return null;
+        }
     }
 
     /// <summary>The file's size for captions and cards, grouped with the byte unit.</summary>

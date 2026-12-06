@@ -36,16 +36,16 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 
 **计划批准(`Forge.Abstractions` 的 `PlanApproval`,存储在 `SqliteTodoStore`)。** 批准是 `plan_summaries` 行上的三列 `approved_text_hash`/`approved_steps_fp`/`approved_at`(全空 = 未批准):批准时摘要文本的 SHA-256,与计划组内步骤集合的 SHA-256 指纹——指纹取每个计划组步骤的 (group_id, id, title) 按序号排序后哈希,**不含**状态、note、summary、verification、提交字段,**不含**顺序与散项(拖拽不会让批准失效,散项 promote 成组前不属于计划)。**有效性每次现算**:当前摘要哈希与当前步骤指纹都等于记录才算 `Approved`,没有摘要是 `NoSummary`,其余是 `Pending`,没有写路径需要记得去作废它。`ITodoStore.SetPlanApprovalAsync(session, expectedTextHash, expectedStepsFp)` 在同一个 `BEGIN IMMEDIATE` 事务里重算当前哈希与指纹,不等就返回 false 且不写,所以被批准的只能是用户看到的那一版;它与 `ClearPlanApprovalAsync` 都不碰 `updated_at`、不记修订、成功后触发 `Changed`。复制与交接会话不带批准(步骤 id 重生,指纹天然不符)。`approved_at` 登记进 `TimestampColumns`(可空)。三列直接进 `plan_summaries` 的建表脚本、不写 ALTER、版本号不动:没有这三列的旧开发库读摘要会报缺列,删 `forge.db` 重建。两个新方法在 `ITodoStore` 上的默认实现抛 `NotSupportedException`。
 
-**批准闸门(`todo` 与 `pr_create`)。** 偏好 `planApprovalRequired`(默认关,经 `AgentHostOptions.PlanApprovalRequired` 与 `PrTools` 的同一个 `Func<bool>` 每次尝试时读)开启时:
-- 闸门是**提醒,不是墙**:目标状态是 `in_progress` 或 `done`、原状态不是 `in_progress` 的更新(含 `pending`/`paused` 起步和重开 `done`),计划未获批准时**第一次**返回拒绝文案、写入不发生;**同一步骤再调一次就放行**。豁免 `done`→`done` 的提交重试与**已在进行中**的步骤做完。闸门按更新**之后**的计划求值。
-- "已提醒过"是**内存状态**,按 (会话 id, 步骤 id) 记在 `TodoTool` 里,不落库、不加列、不改 schema;宿主重建(重启、热重载)后清空,该步骤会再被提醒一次。计划修订**不重置**它:已提醒过的步骤不再被打断。
-- **散项不受闸门管辖**:不属于任何组的条目可以直接起步与完成,不提醒、不拒绝。
-- `ToolContext.AgentDepth > 0`(用户驱动的子会话)不受闸门;模型派生的子 Agent 本就没有 `todo`。已知限制:该会话改同一工作树,这些改动会被根会话下一次步骤提交带走。
-- `pr_create` 保持**硬拒**:第五道闸门在批准无效时一律拒绝,**即使会话从没写过步骤**,也不因重复调用放行——对外交付前的人工确认不软化。
-- 偏好开着时 `todo` 的 `list` 表头先写一行批准状态(`PlanApproval.Status`,三态都写,清单为空也写;偏好关着或会话是 `AgentDepth > 0` 的子会话则不写),判的是与正文同一份条目。
-- 拒绝文案(`PlanApproval.Refusal`,两处共用)分两种:无摘要 → 先用 `add` 的 `text` 写摘要、把每个步骤加进它的组、再告诉用户计划在等批准并结束本回合;有摘要但批准无效 → 同样告诉用户并结束本回合。两支都**不得用 `ask_user` 求批准**。状态文案与拒绝文案同一处给出。
-- 关闭时行为与无闸门一致(工具描述文字除外:它是静态常量)。
-- 已知限制:不经 `todo`、直接改代码的 Agent 只会在 `pr_create` 被挡。独立性只在**记录层面**成立——评审结论、轮次、提交按步分键;推进层面同一时刻仍只有一个 `in_progress`。评审达到轮次上限时提示 Agent 用 `ask_user` 问用户,不新增人工放行。
+**批准闸门(`todo` 工具)。** 偏好 `planApprovalRequired`(默认关,经 `AgentHostOptions.PlanApprovalRequired` 的 `Func<bool>` 每次尝试时读)开启时:
+- 闸门是**提醒,不是墙**。目标状态是 `in_progress` 或 `done`、原状态不是 `in_progress` 的更新(含 `pending`/`paused` 起步和重开 `done`),计划未获批准时**第一次**返回拒绝文案、写入不发生;**同一步骤再调一次就放行**,写入照常发生。豁免 `done`→`done` 的提交重试与**已在进行中**的步骤做完(它是在批准下起步的)。闸门按更新**之后**的计划求值:同一次调用里改标题再起步,拿到的是新标题下的指纹,旧批准不作数。
+- "已提醒过"是**内存状态**,按 (会话 id, 步骤 id) 记在 `TodoTool` 里,不落库、不加列、不改 schema;宿主重建(重启、热重载)后清空,该步骤的第一次尝试会再被提醒一次。计划修订(摘要或步骤集合变化、批准再次失效)**不重置**它:已提醒过的步骤不再被打断,没提醒过的步骤各自仍拿到它的一次提醒。
+- **散项不受闸门管辖**:不属于任何组的条目可以直接起步与完成,不提醒、不拒绝。批准约束的只是计划里的步骤。
+- `ToolContext.AgentDepth > 0`(用户驱动的子会话)不受闸门;模型派生的子 Agent 本就没有 `todo`。已知限制:该会话改的是同一工作树,这些改动会被根会话下一次步骤提交带走,不经批准。
+- 批准闸门保持**硬拒**:批准无效时一律拒绝,**即使会话从没写过步骤**,也不因重复调用放行——对外交付前的人工确认不软化。
+- 状态文案(`PlanApproval.Status`)与拒绝文案同一处给出,`todo` 的 `list` 表头在闸门开着时先写一行——闸门在步骤起步时才表态,而 agent 是在 `list` 时选计划的,先看到这一行才写得成摘要。偏好开着就写(三态都写,清单为空也写),偏好关着或会话是用户驱动的子会话(`AgentDepth > 0`,闸门本就不判它)则不写;判的是与正文同一份条目,表头与正文不会各说一套。表头说的是计划的**当前状态**,与软闸门"这一步已经提醒过、再试会放行"不矛盾:它写给还没起步的步骤看。
+- 拒绝文案(`PlanApproval.Refusal`,两处共用)分两种:无摘要 → 先用 `add` 的 `text` 写摘要、把每个步骤加进它的组、再告诉用户计划在等批准并结束本回合;有摘要但批准无效 → 同样告诉用户并结束本回合。两支都**不得用 `ask_user` 求批准**(用户的批准消息会排在一个没回答的提问后面),表头里同一状态的文案也带这条禁令。
+- 关闭时与批准功能出现前行为一致(工具描述文字除外:它是静态常量)。
+- 已知限制:不经 `todo`、直接改代码的 Agent 不会被门禁挡住,过程中不受控。独立性只在**记录层面**成立——评审结论、轮次、提交按步分键,一步被拒不污染他步;推进层面同一时刻仍只有一个 `in_progress`,`ask_user` 仍会占住整个回合。评审达到轮次上限的现状不变(提示 Agent 用 `ask_user` 问用户,问答即记录),不新增人工放行。
 
 **forge.db 时间戳由库自己把关。** 时间戳列只存 `ToString("O")` 形状的文本(带 offset、固定 7 位小数),读取严格——一行坏值就让整个 `forge.db` 读不出来。3 号步骤先就地规范化:凡文本自带 `Z` 或 `±hh:mm`、能解析出唯一时刻的,改写为规范形状(时刻与 offset 不变);无 offset 或无法解析的值原样保留,由严格读取指名报错——迁移不猜时间。之后给 8 张表 10 个时间戳列各建 `BEFORE INSERT`/`BEFORE UPDATE` 触发器(`NEW.col IS NOT NULL AND NOT (NEW.col GLOB <规范形状>)` 时 `RAISE(ABORT)`),任何写者都写不进非规范文本,可空列(`turn_checkpoints.ended_at`)仍允许 NULL。守卫只建在**步骤执行时已存在**的表上(3 号步骤在 `todo_groups` 之前跑),4 号步骤建出新表后按同一份清单把全量守卫重装一遍(`DROP TRIGGER IF EXISTS` + `CREATE`,幂等);现在是 15 张表 24 个列(`turn_metrics.started_at`/`ended_at` 随 V1 建表,新库在 3 号步骤装上守卫)。新增时间戳列必须登记进 `StorageSchema.TimestampColumns`,否则既不会被规范化也没有守卫。`artifacts` 由 `FileArtifactStore` 在阶梯外自建,其 `at` 列的守卫与规范化由 owner 在初始化时经 `StorageSchema.EnsureOwnedTimestampsAsync` 装(同一份登记、同一套规范化,不新增版本步)。审批库 `approvals.db` 仍按其 SPEC 只接受规范文本。
 

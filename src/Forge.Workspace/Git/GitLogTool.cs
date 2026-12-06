@@ -11,11 +11,10 @@ namespace Forge.Workspace;
 internal sealed class GitLogTool(GitCli git) : GitToolBase(
     git,
     GitTools.LogName,
-    "List commits newest first, one line each (short sha and subject). Read the last 20 subjects before writing a " +
-    "commit subject, and follow the repository's own style: Conventional Commits if that is what it uses, prose " +
-    "otherwise. With patch each commit is followed by its diff, and paths limits both to those files: before resolving " +
-    "a conflict read what each side did to the file, e.g. revision \"HEAD..origin/main\" and \"origin/main..HEAD\" with " +
-    "paths [\"<file>\"] and patch true.",
+    "List commits newest first (short sha and subject). Read the last 20 subjects before writing a commit subject and match " +
+    "repository style (Conventional Commits or prose). With `patch: true`, includes each commit's diff (`paths` filters both); " +
+    "before resolving conflicts, inspect both sides via `revision` \"<branch>..origin/<base>\" and \"origin/<base>..<branch>\" " +
+    "with `paths: [\"<file>\"]` and `patch: true`.",
     """
     {"type":"object","properties":{"revision":{"type":"string","description":"Revision or range to log, e.g. HEAD or main..HEAD; default HEAD."},"paths":{"type":"array","items":{"type":"string"},"description":"Only commits that touch these paths; with patch, only their diffs."},"patch":{"type":"boolean","description":"Show each commit's diff after its line; default false."},"limit":{"type":"integer","description":"Commits to list; default 20, at most 200."}},"additionalProperties":false}
     """,

@@ -12,31 +12,23 @@ namespace Forge.App.Git;
 /// <c>gitPullStrategy</c> = <c>"ff-only"</c> (default) | <c>"rebase"</c> | <c>"merge"</c>, unknown tokens fall back to the
 /// default; <c>gitNetworkTimeoutSeconds</c> = integer clamped to [10, 600], default 120; <c>gitStepCommits</c> = boolean,
 /// default <c>true</c> (a TODO item marked done commits that step; missing means the default);
-/// <c>gitChecksPollSeconds</c> = integer clamped to [10, 300], default 30 (wait mode: time between two polls);
-/// <c>gitChecksMaxWaitMinutes</c> = integer clamped to [1, 180], default 30 (wait mode: longest wait);
-/// <c>gitChecksNoChecksConfirmations</c> = integer clamped to [1, 10], default 3 (wait mode: polls in a row that must find
-/// no checks before it concludes there is no CI); <c>gitChecksFailureLogTailLines</c> = integer clamped to [20, 2000],
-/// default 200 (lines of a failed check's log handed to the agent);
 /// <c>gitReviewDiffMaxChars</c> = integer clamped to [1000, 500000], default 48000, <c>gitReviewMaxCommits</c> = [5, 500],
 /// default 50, <c>gitReviewMaxFiles</c> = [20, 2000], default 200 and <c>gitReviewFieldMaxChars</c> = [200, 20000],
 /// default 2000 (how much of a change set the review package for <c>request_review</c> carries, read for each review);
 /// <c>reviewMode</c> = <c>"subagent"</c> (default) | <c>"manual"</c>, the review mode of wave W17b (who reviews a step), and
 /// <c>reviewAfterStepCommit</c> = boolean, default <c>false</c> (whether a committed step asks its session's agent for a
 /// review automatically, read at each commit);
-/// <c>gitGhPath</c> = string, default empty meaning <c>gh</c> from PATH, trimmed (the GitHub adapter's own configuration,
-/// edited as the neutral "command line tool path" row of the hosting platform block).
-/// The end of a wait is one notification through <see cref="INotifications"/>; whether notifications are wanted at all is
-/// the <c>notifications</c> switch of the notification section, not a git preference.</para>
-/// <para>The "hosting platform" rows (App SPEC "托管平台绑定与设置") show, for the active session's project, whether the platform's
-/// command line tool is found and who is signed in, and offer the adapter's install page and its sign-in command, run in
-/// the built-in terminal. The rows and their wording are Forge's and the same on every platform; only the adapter's
-/// detail line names the platform. Nothing here signs out or switches accounts: the tool's login belongs to the machine.</para>
+/// <c>gitGhPath</c> = string, default empty meaning <c>gh</c> from PATH, trimmed (the command line tool the GitHub surface
+/// runs, edited as the "command line tool path" row of the hosting platform block).
+/// <para>The "hosting platform" rows show, for the active session's project, whether the command line tool is found and
+/// logged in, and offer its install page and its sign-in command, run in the built-in terminal. Nothing here signs out or
+/// switches accounts: the tool's login belongs to the machine.</para>
 /// </summary>
 internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposable
 {
     private readonly AppPreferences preferences;
 
-    private IPrPlatform? platform;
+    private ConfiguredGh? gh;
     private Func<string?>? workingDirectory;
     private Func<IReadOnlyList<string>, Action, bool>? runInTerminal;
     private CancellationTokenSource? platformCheck;
@@ -83,25 +75,23 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// Connects the hosting platform rows: the platform to ask, the active session's working directory (null without one)
-    /// and a way to run a program with its arguments in a new terminal of that session, calling back once it ended (false
-    /// when none could be opened). Called once by the main window, which owns the sessions and the terminals; without it the
-    /// rows say there is nothing to check.
+    /// Connects the hosting platform rows: the <c>gh</c> surface to ask, the active session's working directory (null without
+    /// one) and a way to run a program with its arguments in a new terminal of that session, calling back once it ended
+    /// (false when none could be opened). Called once by the main window, which owns the sessions and the terminals; without
+    /// it the rows say there is nothing to check.
     /// </summary>
     public void AttachPlatform(
-        IPrPlatform pullRequests,
-        string toolName,
+        ConfiguredGh gh,
         Func<string?> activeWorkingDirectory,
         Func<IReadOnlyList<string>, Action, bool> runProgramInTerminal)
     {
-        ArgumentNullException.ThrowIfNull(pullRequests);
-        ArgumentNullException.ThrowIfNull(toolName);
+        ArgumentNullException.ThrowIfNull(gh);
         ArgumentNullException.ThrowIfNull(activeWorkingDirectory);
         ArgumentNullException.ThrowIfNull(runProgramInTerminal);
-        platform = pullRequests;
+        this.gh = gh;
         workingDirectory = activeWorkingDirectory;
         runInTerminal = runProgramInTerminal;
-        PlatformToolPlaceholder = toolName;
+        PlatformToolPlaceholder = gh.ToolName;
         OnPropertyChanged(nameof(PlatformToolPlaceholder));
     }
 
@@ -109,10 +99,10 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
     public string PlatformStatusText => platformView.Status;
 
     /// <summary>
-    /// The adapter's own explanation (what to install, how to sign in); empty when there is nothing to fix. A signed-in
-    /// platform says so in the status line, and its tool's full report adds nothing the user has to act on.
+    /// The tool's own explanation (what to install, how to sign in); empty when there is nothing to fix. A signed-in tool
+    /// says so in the status line, and its full report adds nothing the user has to act on.
     /// </summary>
-    public string PlatformDetail => platformView.Availability is { IsReady: false } availability
+    public string PlatformDetail => platformView.Availability is { State: not GhAvailability.Ready } availability
         ? availability.Detail.Trim()
         : string.Empty;
 
@@ -120,11 +110,14 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
 
     public bool CanCheckPlatform => !platformView.Checking;
 
-    /// <summary>Offered when the adapter named a sign-in command and a terminal can run it.</summary>
-    public bool CanSignIn => !platformView.Checking && platformView.Availability?.LoginCommand is { Count: > 0 } && runInTerminal is not null;
+    /// <summary>Offered once the tool is known to be installed and a terminal can run its sign-in command.</summary>
+    public bool CanSignIn =>
+        !platformView.Checking
+        && platformView.Availability is { State: GhAvailability.NotAuthenticated }
+        && runInTerminal is not null;
 
-    /// <summary>Offered when the adapter named an install page.</summary>
-    public bool HasSetupUrl => platformView.Availability?.SetupUrl is { Length: > 0 };
+    /// <summary>Offered while the tool is missing: its install page is the next step.</summary>
+    public bool HasSetupUrl => platformView.Availability is { State: GhAvailability.NotInstalled };
 
     public RelayCommand CheckPlatformCommand => checkPlatformCommand ??= new RelayCommand(() => _ = CheckPlatformAsync());
 
@@ -145,32 +138,25 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
         platformCheck = source;
         var token = source.Token;
 
-        if (platform is null || workingDirectory?.Invoke() is not { Length: > 0 } directory)
+        if (gh is null || workingDirectory?.Invoke() is not { Length: > 0 } directory)
         {
             ShowPlatform(new PlatformView(GitStrings.GitSettingsPlatformNoProject, null, false));
             return;
         }
 
-        var remote = RepositoryRemotes.PrimaryRemoteUrl(directory);
-        if (!PrPlatformBinding.IsBound(remote))
+        if (GitRemoteAddress.Host(RepositoryRemotes.PrimaryRemoteUrl(directory)) is null)
         {
-            ShowPlatform(new PlatformView(
-                GitRemoteAddress.Host(remote) is null ? GitStrings.GitSettingsPlatformNoRemote : GitStrings.GitShipPlatformUnsupported,
-                null,
-                false));
+            ShowPlatform(new PlatformView(GitStrings.GitSettingsPlatformNoRemote, null, false));
             return;
         }
 
         ShowPlatform(new PlatformView(GitStrings.GitSettingsPlatformChecking, null, true));
-        var asked = platform;
+        var asked = gh;
         PlatformView result;
         try
         {
             var availability = await Task.Run(() => asked.GetAvailabilityAsync(directory, token), token).ConfigureAwait(true);
-            var account = availability.IsReady
-                ? await Task.Run(() => asked.GetCurrentUserAsync(directory, token), token).ConfigureAwait(true)
-                : null;
-            result = new PlatformView(StatusOf(availability, account), availability, false);
+            result = new PlatformView(StatusOf(availability), availability, false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -189,47 +175,51 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// Runs the sign-in program of the adapter in a new terminal of the active session; the user finishes it there, and the
-    /// rows check again once it ends.
+    /// Runs the tool's own sign-in command in a new terminal of the active session; the user finishes it there, and the rows
+    /// check again once it ends.
     /// </summary>
     public void SignIn()
     {
-        if (platformView.Availability?.LoginCommand is not { Count: > 0 } program || runInTerminal is null)
+        if (runInTerminal is null || gh is null || platformView.Availability is not { State: GhAvailability.NotAuthenticated })
         {
             return;
         }
 
-        var started = runInTerminal(program, () => _ = CheckPlatformAsync());
+        // The same command the tool's own documentation gives, run from the path the settings configure; the host is the
+        // tool's to resolve when it is left out.
+        var started = runInTerminal([gh.Cli.ExecutablePath, "auth", "login", "--web"], () => _ = CheckPlatformAsync());
         ShowPlatform(platformView with
         {
             Status = started ? GitStrings.GitSettingsPlatformSigningIn : GitStrings.GitSettingsPlatformNoTerminal,
         });
     }
 
-    /// <summary>Opens the adapter's install page in the browser.</summary>
+    /// <summary>Opens the tool's install page in the browser.</summary>
     public void OpenSetupPage()
     {
-        if (platformView.Availability?.SetupUrl is not { Length: > 0 } url)
+        if (platformView.Availability is not { State: GhAvailability.NotInstalled })
         {
             return;
         }
 
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = url, UseShellExecute = true });
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo { FileName = GhSetupUrl, UseShellExecute = true });
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            ShowPlatform(platformView with { Status = GitStrings.GitSettingsPlatformNoBrowser(url) });
+            ShowPlatform(platformView with { Status = GitStrings.GitSettingsPlatformNoBrowser(GhSetupUrl) });
         }
     }
 
-    private static string StatusOf(PrPlatformAvailability availability, string? account) => availability.State switch
+    /// <summary>Where the command line tool is installed from; the setup link of a missing tool.</summary>
+    private const string GhSetupUrl = "https://cli.github.com/";
+
+    private static string StatusOf(GhAvailabilityResult availability) => availability.State switch
     {
-        PrPlatformState.Ready => account is { Length: > 0 }
-            ? GitStrings.GitSettingsPlatformSignedInAs(account)
-            : GitStrings.GitSettingsPlatformSignedIn,
-        PrPlatformState.NotInstalled => GitStrings.GitSettingsPlatformNotInstalled,
+        GhAvailability.Ready => GitStrings.GitSettingsPlatformSignedIn,
+        GhAvailability.NotInstalled => GitStrings.GitSettingsPlatformNotInstalled,
         _ => availability.Failure is GitRemoteFailureKind.Network or GitRemoteFailureKind.TimedOut
             ? GitStrings.GitSettingsPlatformUnverified
             : GitStrings.GitSettingsPlatformNotSignedIn,
@@ -247,7 +237,7 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>What the hosting platform rows show; replaced whole, so the lines never mix two checks.</summary>
-    private sealed record PlatformView(string Status, PrPlatformAvailability? Availability, bool Checking)
+    private sealed record PlatformView(string Status, GhAvailabilityResult? Availability, bool Checking)
     {
         public static PlatformView NotChecked { get; } = new(string.Empty, null, false);
     }
@@ -289,50 +279,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
         set
         {
             preferences.GitStepCommits = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Seconds between two polls of a pull request's checks in wait mode (10 to 300).</summary>
-    public int ChecksPollSeconds
-    {
-        get => preferences.GitChecksPollSeconds;
-        set
-        {
-            preferences.GitChecksPollSeconds = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Longest wait mode keeps polling, in minutes (1 to 180).</summary>
-    public int ChecksMaxWaitMinutes
-    {
-        get => preferences.GitChecksMaxWaitMinutes;
-        set
-        {
-            preferences.GitChecksMaxWaitMinutes = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Polls in a row that must find no checks before wait mode concludes there is no CI (1 to 10).</summary>
-    public int ChecksNoChecksConfirmations
-    {
-        get => preferences.GitChecksNoChecksConfirmations;
-        set
-        {
-            preferences.GitChecksNoChecksConfirmations = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Lines of a failed check's log handed to the agent (20 to 2000).</summary>
-    public int ChecksFailureLogTailLines
-    {
-        get => preferences.GitChecksFailureLogTailLines;
-        set
-        {
-            preferences.GitChecksFailureLogTailLines = value;
             OnPropertyChanged();
         }
     }

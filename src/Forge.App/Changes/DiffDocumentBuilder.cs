@@ -154,7 +154,18 @@ internal sealed class DiffRowMap
     /// Maps document lines to the new-side range they cover. Fails when the span touches more than one file or hunk, or
     /// holds no new-side line (only removed lines, spacers or placeholders).
     /// </summary>
-    public bool TryMapRange(int startLine, int endLine, out DiffRange range)
+    public bool TryMapRange(int startLine, int endLine, out DiffRange range) =>
+        TryMapRange(startLine, endLine, baseSide: false, out range);
+
+    /// <summary>
+    /// The same mapping over the old side: the context and removed rows, whose old-side numbers are what a comment on the base
+    /// commit names. It is one rule with <see cref="TryMapRange"/>, told apart only by which number a row carries, because a
+    /// selection means the same thing on either side - the lines of one hunk of one file.
+    /// </summary>
+    public bool TryMapBaseRange(int startLine, int endLine, out DiffRange range) =>
+        TryMapRange(startLine, endLine, baseSide: true, out range);
+
+    private bool TryMapRange(int startLine, int endLine, bool baseSide, out DiffRange range)
     {
         range = default;
         if (startLine < 1 || endLine < startLine || endLine > rows.Length)
@@ -173,7 +184,11 @@ internal sealed class DiffRowMap
                 return false;
             }
 
-            if (row.Kind is not (DiffRowKind.Context or DiffRowKind.Added) || row.NewLine <= 0)
+            // The two sides differ in which rows carry a position: the new side counts context and added lines, the old side
+            // counts context and removed ones.
+            var kind = baseSide ? DiffRowKind.Removed : DiffRowKind.Added;
+            var number = baseSide ? row.OldLine : row.NewLine;
+            if (row.Kind is not DiffRowKind.Context && row.Kind != kind || number <= 0)
             {
                 continue;
             }
@@ -184,11 +199,12 @@ internal sealed class DiffRowMap
             }
             else if (hunk != row.Hunk)
             {
+                // One comment never spans two hunks: the lines between them are not the same change.
                 return false;
             }
 
-            min = Math.Min(min, row.NewLine);
-            max = Math.Max(max, row.NewLine);
+            min = Math.Min(min, number);
+            max = Math.Max(max, number);
         }
 
         if (max == 0)

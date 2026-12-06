@@ -26,7 +26,7 @@ public sealed partial class ReviewStore : IDisposable
     public const string AgentResolver = "agent";
 
     private const string Columns =
-        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at";
+        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json";
 
     /// <summary>
     /// The columns later waves added to <c>review_comments</c>, each as a complete <c>ADD COLUMN</c> clause. The definitions
@@ -48,6 +48,7 @@ public sealed partial class ReviewStore : IDisposable
         ("kind", "kind INTEGER NOT NULL DEFAULT 0"),
         ("side", "side INTEGER NOT NULL DEFAULT 0"),
         ("archived_at", "archived_at TEXT NULL"),
+        ("region_json", "region_json TEXT NULL"),
     ];
 
     private const string SchemaSql = """
@@ -75,7 +76,8 @@ public sealed partial class ReviewStore : IDisposable
             resolved_by TEXT NULL,
             kind INTEGER NOT NULL DEFAULT 0,
             side INTEGER NOT NULL DEFAULT 0,
-            archived_at TEXT NULL
+            archived_at TEXT NULL,
+            region_json TEXT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_comments_scope ON review_comments (workspace_path, session_id, status);
         CREATE INDEX IF NOT EXISTS ix_review_comments_file ON review_comments (workspace_path, session_id, file_path);
@@ -110,6 +112,24 @@ public sealed partial class ReviewStore : IDisposable
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_conclusions_session ON review_conclusions (session_id, created_at);
+        CREATE TABLE IF NOT EXISTS review_file_sessions (
+            workspace_path TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            child_session_id TEXT NOT NULL,
+            at TEXT NOT NULL,
+            PRIMARY KEY (workspace_path, session_id, file_path)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS review_guides (
+            workspace_path TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            step_id TEXT NOT NULL,
+            summary TEXT NULL,
+            reading_order_json TEXT NOT NULL,
+            head_commit TEXT NULL,
+            at TEXT NOT NULL,
+            PRIMARY KEY (workspace_path, session_id, step_id)
+        ) WITHOUT ROWID;
         """;
 
     private readonly string dataDirectory;
@@ -179,9 +199,22 @@ public sealed partial class ReviewStore : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(comment.SessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(comment.Body);
         var isReview = comment.Kind == ReviewCommentKind.Review;
+        var isRegion = comment.Region is not null;
         var start = comment.NewLineStart;
         var end = comment.NewLineEnd ?? comment.NewLineStart;
-        if (!isReview)
+        if (isRegion)
+        {
+            // A region names its file and nothing else: a part of a picture or a table has no line numbers, and a diff anchor is a
+            // position among lines, so the two cannot both be true of one comment.
+            ArgumentException.ThrowIfNullOrWhiteSpace(comment.FilePath);
+            if (comment.Anchor is not null)
+            {
+                throw new ArgumentException(
+                    "A region comment is positioned by its region, so it cannot also carry a line anchor.",
+                    nameof(comment));
+            }
+        }
+        else if (!isReview)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(comment.FilePath);
             ArgumentOutOfRangeException.ThrowIfLessThan(start, 1);
@@ -204,8 +237,13 @@ public sealed partial class ReviewStore : IDisposable
         // A review-level comment has no file and no lines; storing the two as if it had them would put a row in the file
         // groups of the panel that no file owns.
         var filePath = isReview ? string.Empty : comment.FilePath;
-        start = isReview ? 0 : start;
-        end = isReview ? 0 : end;
+        start = isReview || isRegion ? 0 : start;
+        end = isReview || isRegion ? 0 : end;
+
+        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level blocking comment any more
+        // (the step gate asks per step and there is no pull-request gate). Storing one as blocking would put a row in front of a
+        // person that holds nothing back, so the write itself drops it to note.
+        var severity = string.IsNullOrWhiteSpace(comment.StepId) ? ReviewSeverity.Note : comment.Severity;
 
         var now = DateTimeOffset.UtcNow;
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
@@ -214,9 +252,9 @@ public sealed partial class ReviewStore : IDisposable
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
                  created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by,
-                 kind, side)
+                 kind, side, region_json)
             VALUES ($workspace, $session, $file, $start, $end, $body, $status, 0, $now, $now, NULL, $base, $anchor,
-                    $author, $severity, $step, $state, NULL, $kind, $side)
+                    $author, $severity, $step, $state, NULL, $kind, $side, $region)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$workspace", comment.WorkspacePath);
@@ -230,11 +268,16 @@ public sealed partial class ReviewStore : IDisposable
         command.Parameters.AddWithValue("$base", (object?)comment.BaseCommit ?? DBNull.Value);
         command.Parameters.AddWithValue("$anchor", comment.Anchor is null ? DBNull.Value : JsonSerializer.Serialize(comment.Anchor, WorkspaceJsonContext.Default.DiffAnchor));
         command.Parameters.AddWithValue("$author", AuthorText(comment.Author));
-        command.Parameters.AddWithValue("$severity", (int)comment.Severity);
+        command.Parameters.AddWithValue("$severity", (int)severity);
         command.Parameters.AddWithValue("$step", (object?)comment.StepId ?? DBNull.Value);
         command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
         command.Parameters.AddWithValue("$kind", (int)comment.Kind);
         command.Parameters.AddWithValue("$side", (int)comment.Side);
+        command.Parameters.AddWithValue(
+            "$region",
+            comment.Region is null
+                ? DBNull.Value
+                : JsonSerializer.Serialize(comment.Region, WorkspaceJsonContext.Default.ReviewRegionAnchor));
 
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
         var added = (await GetAsync(id, ct).ConfigureAwait(false))!;
@@ -833,21 +876,29 @@ public sealed partial class ReviewStore : IDisposable
     }
 
     /// <summary>
-    /// Sets the severity of one comment: the user's decision that a finding matters less (or more) than reported. A comment
-    /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
-    /// when the comment does not exist.
-    /// </summary>
-    /// <summary>
     /// Re-binds one comment to a step. A draft written while step A was in progress keeps A as its step even after A is done,
     /// so raising it to blocking later would hold back a step nobody is working on; the panel re-stamps it with the step that is
     /// in progress now, and a comment with no step blocks nothing.
     /// </summary>
+    /// <remarks>
+    /// Clearing the step also drops the severity to <see cref="ReviewSeverity.Note"/>: the row and its severity are then about
+    /// the branch, and nothing consumes a branch-level blocking comment. Both move in one statement, so no reader ever sees a
+    /// step-less row that still claims to block.
+    /// </remarks>
     public async Task<bool> SetStepAsync(long id, string? stepId, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE review_comments SET step_id = $step, updated_at = $now WHERE id = $id RETURNING workspace_path, session_id";
+        command.CommandText = """
+            UPDATE review_comments
+            SET step_id = $step,
+                severity = CASE WHEN $step IS NULL THEN $note ELSE severity END,
+                updated_at = $now
+            WHERE id = $id
+            RETURNING workspace_path, session_id
+            """;
         command.Parameters.AddWithValue("$step", string.IsNullOrWhiteSpace(stepId) ? DBNull.Value : stepId);
+        command.Parameters.AddWithValue("$note", (int)ReviewSeverity.Note);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
         var scopes = new List<CommentScope>(1);
@@ -863,12 +914,28 @@ public sealed partial class ReviewStore : IDisposable
         return scopes.Count > 0;
     }
 
+    /// <summary>
+    /// Sets the severity of one comment: the user's decision that a finding matters less (or more) than reported. A comment
+    /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
+    /// when the comment does not exist.
+    /// </summary>
+    /// <remarks>
+    /// A branch-level comment (one with no step) is stored as <see cref="ReviewSeverity.Note" /> whatever is asked for: nothing
+    /// consumes it as blocking, so writing a heavier value would only make the panel claim it holds something back.
+    /// </remarks>
     public async Task<bool> SetSeverityAsync(long id, ReviewSeverity severity, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE review_comments SET severity = $severity, updated_at = $now WHERE id = $id";
+        // The clamp lives in the statement, not above it: the row's own step decides, and reading it first would leave a window
+        // in which SetStepAsync cleared the step between the read and the write.
+        command.CommandText = """
+            UPDATE review_comments
+            SET severity = CASE WHEN step_id IS NULL OR step_id = '' THEN $note ELSE $severity END, updated_at = $now
+            WHERE id = $id
+            """;
+        command.Parameters.AddWithValue("$note", (int)ReviewSeverity.Note);
         command.Parameters.AddWithValue("$severity", (int)severity);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
@@ -1183,7 +1250,8 @@ public sealed partial class ReviewStore : IDisposable
         reader.IsDBNull(20) ? null : reader.GetString(20),
         (ReviewCommentKind)reader.GetInt32(21),
         (ReviewCommentSide)reader.GetInt32(22),
-        reader.IsDBNull(23) ? null : ParseTimestamp(reader.GetString(23)));
+        reader.IsDBNull(23) ? null : ParseTimestamp(reader.GetString(23)),
+        reader.IsDBNull(24) ? null : JsonSerializer.Deserialize(reader.GetString(24), WorkspaceJsonContext.Default.ReviewRegionAnchor));
 
     private static string AuthorText(ReviewAuthor author) => author == ReviewAuthor.Reviewer ? "reviewer" : "user";
 
@@ -1312,6 +1380,15 @@ public sealed partial class ReviewStore : IDisposable
         await using var index = connection.CreateCommand();
         index.CommandText = "CREATE INDEX IF NOT EXISTS ix_review_comments_step ON review_comments (session_id, step_id);";
         await index.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        // A branch-level comment is always a note (nothing reads it as blocking any more), so a row written before that rule kept
+        // a heavy severity would claim to hold something back while gating nothing. The clamp runs after the ALTERs, because
+        // step_id and severity are both added columns on an old database, and it is idempotent: a row it already lowered matches
+        // nothing on the next open.
+        await using var clamp = connection.CreateCommand();
+        clamp.CommandText =
+            "UPDATE review_comments SET severity = 0 WHERE (step_id IS NULL OR step_id = '') AND severity <> 0;";
+        await clamp.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 }
 

@@ -87,9 +87,9 @@ public static class RequestReviewVerdict
 
             if (verdict == ReviewVerdict.RequestChanges)
             {
-                return "Fix all the blocking and major findings of this review together in one pass (not one finding per review), commit the fix, then call request_review again at the new HEAD"
+                return "Fix all blocking and major findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve, then call request_review again"
                     + (round > 0 ? $" (round {round} of {Math.Max(1, fix.MaxRounds)} used)" : string.Empty)
-                    + ". Do not report the step as done while a blocking finding stands.";
+                    + ". Do not report the step as done while any blocking or major finding stands.";
             }
         }
 
@@ -101,7 +101,7 @@ public static class RequestReviewVerdict
         ReviewVerdict.Approve =>
             "Nothing blocking was found. State in the step's verification (or in your reply) what was reviewed and that the review approved.",
         ReviewVerdict.RequestChanges =>
-            "Fix the blocking and major findings, commit the fix, then call request_review again at the new HEAD. Do not report the step as done while a blocking finding stands.",
+            "Fix the blocking and major findings in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve, then call request_review again. Do not report the step as done while any blocking or major finding stands.",
         _ =>
             "The reviewer did not end with a verdict line, so this is not an approval: read the findings, act on them, and ask for another review.",
     };

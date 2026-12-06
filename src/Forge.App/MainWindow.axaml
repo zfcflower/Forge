@@ -173,8 +173,6 @@
     <!-- Approval queue: the non-modal panel in the bottom-right corner. It resolves the shell's approval services from
     its own constructor, so the root view model does not have to carry it. -->
     <!-- Window overlays: each draws the template of its view model (App.axaml) and is empty while the property is null. -->
-    <ContentControl Content="{Binding Checks}" />
-    <ContentControl Content="{Binding Comments}" />
     <ContentControl Content="{Binding Plan}" />
     <ContentControl Content="{Binding Inspector}" />
     <ContentControl Content="{Binding Onboarding}" />

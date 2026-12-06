@@ -1,102 +1,56 @@
 ---
 name: choosing-a-workflow
 description: >-
-  Use when a new piece of work arrives and it is not yet decided how it will be run: this routes it to exactly one
-  workflow skill (brainstorming for any product behavior change, hardening-tests for work on the tests themselves,
-  shipping-a-pr for delivering or tending a pull request) or to no workflow when nothing changes. Do not use it to carry the work out, to re-route work that is
-  already inside a workflow, or for a question, a read-only look or an edit that changes no behavior.
+  Use once when a new task arrives to route it to exactly one workflow (`brainstorming` for any product behavior change,
+  `hardening-tests` for test-hardening work, `shipping-a-pr` for creating or tending a pull request) or to no workflow
+  when nothing user-visible changes. Never use to execute work, re-route active workflow work, or handle pure questions.
 ---
 
 # Choosing a workflow
 
-This skill makes one decision and hands the work off. It reads no code, edits no file and writes no plan entry:
-the workflow it names runs the rest.
+Make one routing decision per new task and hand off immediately. Read no code, edit no files, and create no plan entries before routing.
 
-## The decision
+## Routing table
 
-Decide once per piece of new work, by what the work changes rather than by how the request is worded.
+Judge by **what changes**, not by how the user phrased the request ("refactor", "bug", "small" are labels, not routes):
 
-| The work | Route |
+| What the task changes | Route |
 |---|---|
-| Product behavior: a feature, a behavior change, a bug, an output or UI difference, however small | `brainstorming` |
-| The tests themselves: hardening a critical module's tests, pinning behavior through an important refactor, or hardening test quality in an audit, one-off or on a schedule | `hardening-tests` |
-| Handing finished work to review as a pull request, or tending a pull request that already exists (CI, review comments, a base that moved) | `shipping-a-pr` |
-| Only a proposal for a product change: a plan, a design or the options, for the user to decide before anything is built | `brainstorming`, stopping once the design is accepted |
-| Nothing user-visible changes: a question, an explanation, a read-only investigation, a typo, a prose-only doc edit, a rename that keeps every behavior | no route |
+| Any product behavior change: feature, bug fix, default, validation, output, or user-visible string/UI change — however small | `brainstorming` |
+| Proposal only for a product change (plan, design, or options for the user to decide before building) | `brainstorming` (stop once design is accepted) |
+| The test suite itself: hardening a critical module's tests, pinning behavior for an important refactor (plus behavior-preserving edits), or a one-off/scheduled test audit | `hardening-tests` |
+| Creating or tending a pull request (CI failures, review comments, syncing with base, PR description) | `shipping-a-pr` |
+| Nothing user-visible changes: question, explanation, read-only lookup, running tests once, typo, prose-only doc edit, or pure rename keeping all observable behavior | no route |
 
-How to read that table:
-
-- A proposal is not a read-only investigation even though it builds nothing: its open choices are the user's, so
-  they are asked before the proposal is written, not listed at its end. An investigation reports what is; a proposal
-  decides what will be.
-- "Small" is not a route. A one-line condition, a default, a user-facing string, a validation rule and a log line
-  the user reads are all product behavior.
-- A design or an acceptance criterion the request already states does not move the work out of `brainstorming`;
-  inside that workflow the stated parts are already approved.
-- A rename, move or reformat is no route only while every observable behavior stays the same. If it also changes a
-  message, a default, an ordering or a public shape, it is a behavior change.
-- Verifying an important refactor is `hardening-tests`: running its tests against a contract and probing its
-  boundaries. Running the suite once to see whether it is green, or locating a fault someone reported, is no route:
-  nothing is being pinned down.
-- One test someone suspects is hollow is a look, not a workflow. The sweep over a module's tests that follows is
-  `hardening-tests`.
-- A pull request's review, its tests included, is `shipping-a-pr` while the work is about that pull request.
-- Pinning an important refactor's behavior is `hardening-tests`: the behavior-preserving edits those tests must survive
-  are in scope with it. A change a user or a caller can observe is a behavior change, so it belongs to `brainstorming`.
-- A defect someone already reports is a bug fix, so it goes to `brainstorming`; the failing reproduction test is that
-  workflow's evidence, not a separate trip through this one.
-- A recurring audit ("every Monday", "monthly") takes the same route as the one-off audit: `hardening-tests`.
-- The router decides for the work as a whole, not for each step of it.
+Boundary clarifications:
+- A proposal decides *what will be* (open choices belong to the user before writing it), unlike an investigation which reports *what is*.
+- Requirements or acceptance criteria already stated in the request stay inside `brainstorming`; they simply skip re-asking those parts.
+- A reported bug goes to `brainstorming` (the failing repro test is its evidence), not `hardening-tests`. Checking one suspected hollow test is a direct look; sweeping a module's tests is `hardening-tests`.
+- Route the task as a whole, never step by step.
 
 ## How to route
 
-1. Load the workflow by name with the `skill` tool: `skill {"name": "brainstorming"}`,
-   `skill {"name": "hardening-tests"}` or `skill {"name": "shipping-a-pr"}`.
-2. Say in one line which workflow you follow and why, for example: "This changes what the tool returns, so I start
-   with brainstorming." No plan, no file edit and no interview before that line.
-3. Follow the loaded skill. It starts with its own first step; come back here only when it hands off.
+1. Load the workflow skill: `skill {"name": "brainstorming"}`, `skill {"name": "hardening-tests"}`, or `skill {"name": "shipping-a-pr"}`.
+2. State the chosen route and reason in one line (e.g., "This changes tool output, so I will start with brainstorming.").
+3. Follow the loaded skill from step 1.
 
-## No route: do it now
+## No route
 
-Do the work directly: read the file, answer the question, fix the typo, report what you saw. No task spec, no plan
-entry, no review round. If the work turns out to change behavior while you are doing it, stop, say so, and route
-it through `brainstorming`.
+Handle directly — no task spec, plan entry, or review round. If you discover mid-work that observable behavior must change, stop, state why, and route to `brainstorming`.
 
-## What must not be re-routed
+## Do not re-route
 
-- Work already under a workflow stays under it. Do not re-route a step, a dropped requirement or a review finding
-  to another workflow: a fix inside an implementation is still that implementation. The one hand-off that is not a
-  second decision is the defect `hardening-tests` confirms: that skill ends and `brainstorming` owns the fix.
-- `brainstorming` hands its finished work to `shipping-a-pr` itself, at the point that skill says. That hand-off
-  belongs to the active route; it is not a second decision.
-- When the user asks for the pull request of work you are already implementing, finish that implementation and take
-  the `shipping-a-pr` route for the delivery only. Do not restart the interview.
+- Active workflow work stays in its workflow: fixes, dropped requirements, and review findings during implementation stay in `brainstorming`.
+- Valid hand-offs belong to the active skill, not a second routing call: `hardening-tests` hands confirmed product defects to `brainstorming`; `brainstorming` hands finished work to `shipping-a-pr`.
+- If the user asks to open a PR for work already being implemented, finish the implementation and take `shipping-a-pr` for delivery only (never restart brainstorming).
 
-## Ambiguous: ask one question
+## Ambiguity
 
-Ask through `ask_user` when the answer changes the route, never as a prose question and never as a chain:
-
-- `header`: "Route"
-- `question`: "Does this change what the product does for a user?"
-- `about`: one sentence on what the answer decides, e.g. "Picking 'yes' starts the behavior interview instead of a direct edit."
-- two or three `options`, the recommended one first, each with one line on what picking it implies ("Yes - start
-  with brainstorming and confirm the behavior first" / "No - do it directly").
-
-Anything you can settle by reading the code, the specs or the request is not ambiguity: look it up and route.
+Resolve anything answerable from code, specs, or the request first. Ask only if the answer changes the route — one `ask_user` call (`header`: `"Route"`, `question`: `"Does this change what the product does for a user?"`, concise `about`, 2–3 options with recommended first).
 
 ## Red flags
 
-Each of these is a wrong route, not a shortcut:
-
-- Editing product behavior - a condition, a user-facing string, a default, a validation - without `brainstorming`.
-  "It is one line" and "the requirement is already clear" are the usual reasons and both are wrong: the work still
-  gets a task spec, and a question only where a user decision is open.
-- Skipping the task spec because you already understand the design. Understanding buys fewer questions, not no
-  record.
-- Putting `brainstorming` on work that changes no behavior: the interview would ask the user about a change nobody
-  is making. Answer the question or fix the typo instead.
-- Re-routing work mid-flight, or running `brainstorming` and `shipping-a-pr` at the same time.
-- Writing the plan, the task spec or a source edit before the route is chosen.
-- Routing by the word the user used. "Refactor", "bug" and "feature" are labels; judge the change.
-- Sending a behavior change to `hardening-tests` because it happens to touch tests, or a test audit to
-  `brainstorming` because it will edit files. Who owns the change decides the route, not which files move.
+- Editing observable behavior without `brainstorming` ("it's one line" or "the requirement is clear" buys fewer questions, not skipping the task spec).
+- Running `brainstorming` on work that changes no behavior.
+- Writing a plan, task spec, or code edit before choosing the route.
+- Running `brainstorming` and `shipping-a-pr` concurrently, or routing by which files move instead of who owns the change.

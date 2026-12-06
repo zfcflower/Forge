@@ -54,13 +54,6 @@ internal interface IDialogService
         Task.FromResult<Git.PullRequestDraft?>(null);
 
     /// <summary>
-    /// Asks which merge strategy to use and whether the head branch goes away on the platform; null means the user cancelled
-    /// and nothing is merged. A host that cannot show it answers null, so the menu row stays disabled.
-    /// </summary>
-    Task<Git.PullRequestMergeChoice?> ComposePullRequestMergeAsync(Git.PullRequestMergeRequest request, CancellationToken ct) =>
-        Task.FromResult<Git.PullRequestMergeChoice?>(null);
-
-    /// <summary>
     /// An information message with a single OK button. The host builds it itself: a notice is not a question, so it must not
     /// borrow the confirm dialog and end up with two buttons carrying the same label.
     /// </summary>
@@ -314,12 +307,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.GitPanelSettings,
             path => OpenFile(path, newTab: false),
             composition.Notifications,
-            composition.PullRequests,
+            composition.Gh.PullRequests,
+            composition.Gh.GitLab,
             ComposePullRequestAsync,
-            ComposePullRequestMergeAsync,
             ConfirmGitRowActionAsync,
             DescribePullRequestAsync,
-            OpenChecksForPullRequest,
             (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
             SuggestCommitMessageAsync,
             composition.CommitScopes);
@@ -347,7 +339,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             new StepReviewSeam(
                 composition.Todos,
                 (sessionId, stepId, ct) => StartStepReviewAsync(sessionId, stepId, ct),
-                (sessionId, stepId, ct) => ApproveStepReviewAsync(sessionId, stepId, ct)));
+                (sessionId, stepId, ct) => ApproveStepReviewAsync(sessionId, stepId, ct)),
+            // The panel's own per-file "done" writes the mark the changes view writes, so it asks that document for the
+            // fingerprint instead of deriving one the view would never match.
+            new FileReviewSeam(Changes.FingerprintOf)
+            {
+                ContentHashOf = (workspace, path) => ViewModels.Preview.FilePreviewViewModel.ContentHashOf(
+                    System.IO.Path.Combine(workspace, path)),
+            });
         Specs = new SpecTreeViewModel(root => new SpecGraph(root), path => OpenFile(path, newTab: false));
         Artifacts = new ArtifactsPanelViewModel(
             // The named set is what the agent's own replies point at: one read of this session's messages, nothing cached.
@@ -375,7 +374,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.Preferences,
             composition.Host?.Client,
             () => RevealBottomGroup(activeSession));
-        composition.GitSettings.AttachPlatform(composition.PullRequests, composition.Gh.ToolName, () => activeSession?.WorkDir, RunInNewTerminal);
+        composition.GitSettings.AttachPlatform(composition.Gh, () => activeSession?.WorkDir, RunInNewTerminal);
         if (ApprovalServices.Current is { } questionServices)
         {
             questionPanels = new QuestionWorkbench(Workbench, questionServices.Queue, () => RevealBottomGroup(activeSession));
@@ -530,7 +529,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                     }
                 }
 
-                CloseChecks();
                 SetTreesActiveSession(activeSession?.SessionId);
                 OnPropertyChanged(nameof(HasActiveSession));
                 OnPropertyChanged(nameof(ActiveSessionTitle));
@@ -3217,7 +3215,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// The description the 打开 PR dialog starts with: exactly what the agent's pr_create defaults to (the plan summary plus
+    /// The description the 打开 PR dialog starts with: the plan summary plus
     /// the generated plan), rendered from this session's plan. Nothing is sent until the dialog is confirmed.
     /// </summary>
     private async Task<string?> DescribePullRequestAsync()
@@ -3243,10 +3241,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return null;
         }
     }
-
-    /// <summary>The dock's merge dialog, same split: the view owns the window, the row gets the answer.</summary>
-    private Task<Git.PullRequestMergeChoice?> ComposePullRequestMergeAsync(Git.PullRequestMergeRequest request) =>
-        dialogs is null ? Task.FromResult<Git.PullRequestMergeChoice?>(null) : dialogs.ComposePullRequestMergeAsync(request, CancellationToken.None);
 
     /// <summary>
     /// The row's own confirmations (a merge commit, deleting the remote branch) go through the same shell dialog as every other
@@ -3407,7 +3401,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // The step a comment written over a file belongs to: the in-progress row of the session that owns the comment,
             // read from the plan store when the draft is created (null when nothing is in progress). It is the owner's plan,
             // not the active tab's, because the problem list opens files from other sessions.
-            CurrentStepAsync);
+            CurrentStepAsync)
+        {
+            // One review chat per file: the comments about a file are one conversation, and its mapping outlives this window.
+            FileSession = (ownerSessionId, filePath, ct) => ReviewFileSessionAsync(ownerSessionId, filePath, ct),
+        };
 
     /// <summary>
     /// The step a review comment belongs to: the session's own in-progress checklist row, read from the plan store rather than
@@ -3982,7 +3980,6 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
 
         clock.Stop();
         layoutSaveTimer.Stop();
-        CloseChecks();
 
         // Terminals are ended before the final layout capture, so no terminal tab can end up in a snapshot, and before the
         // composition root tears the extension host down.

@@ -231,6 +231,13 @@ public sealed class ReviewDispatcher
 
     private static string LineRange(ReviewComment comment)
     {
+        // A region comment names the part of the file it is about instead of a line range: an image has no lines, a table has cells
+        // and a notebook has cells, so the position is geometry the agent can open the file and look at.
+        if (comment.Region is { } region)
+        {
+            return $"`{comment.FilePath}` ({region.Describe()})";
+        }
+
         // A comment about the review as a whole hangs on no file and no line (it is stored with an empty path and lines 0), and
         // printing "`:0`" for it would name a position that does not exist.
         if (comment.FilePath.Length == 0 || comment.NewLineStart < 1)

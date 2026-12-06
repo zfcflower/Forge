@@ -2,6 +2,7 @@ using Avalonia.Media.Imaging;
 using Forge.App.Localization;
 using Forge.App.Logging;
 using ZLogger;
+using Forge.Workspace;
 
 namespace Forge.App.ViewModels.Preview;
 
@@ -16,6 +17,7 @@ internal sealed class NotebookFilePreviewViewModel : FilePreviewViewModel
         : base(path, name, byteSize)
     {
         Cells = cells;
+        UseRegionReview(ReviewRegionKind.Notebook, ContentHashOf(path), services: null, owner: null);
     }
 
     public IReadOnlyList<NotebookCellViewModel> Cells { get; }
@@ -74,7 +76,7 @@ internal sealed class NotebookFilePreviewViewModel : FilePreviewViewModel
             var cells = new NotebookCellViewModel[parsed.Cells.Count];
             for (var i = 0; i < cells.Length; i++)
             {
-                cells[i] = NotebookCellViewModel.Create(parsed.Cells[i], decoder);
+                cells[i] = NotebookCellViewModel.Create(i, parsed.Cells[i], decoder);
             }
 
             return new NotebookFilePreviewViewModel(path, name, byteSize, cells);
@@ -91,12 +93,16 @@ internal sealed class NotebookFilePreviewViewModel : FilePreviewViewModel
 /// <summary>One notebook cell: its kind, source and outputs; the source is never truncated.</summary>
 internal sealed class NotebookCellViewModel : ObservableObject
 {
-    private NotebookCellViewModel(NotebookCellKind kind, string source, IReadOnlyList<NotebookOutputViewModel> outputs)
+    private NotebookCellViewModel(int index, NotebookCellKind kind, string source, IReadOnlyList<NotebookOutputViewModel> outputs)
     {
+        Index = index;
         Kind = kind;
         Source = source;
         Outputs = outputs;
     }
+
+    /// <summary>The cell's zero-based position in the notebook, which is the coordinate a region comment stores.</summary>
+    public int Index { get; }
 
     public NotebookCellKind Kind { get; }
 
@@ -132,7 +138,7 @@ internal sealed class NotebookCellViewModel : ObservableObject
         }
     }
 
-    internal static NotebookCellViewModel Create(NotebookCellData data, Func<byte[], Bitmap?>? decoder)
+    internal static NotebookCellViewModel Create(int index, NotebookCellData data, Func<byte[], Bitmap?>? decoder)
     {
         var outputs = new NotebookOutputViewModel[data.Outputs.Count];
         for (var i = 0; i < outputs.Length; i++)
@@ -140,7 +146,7 @@ internal sealed class NotebookCellViewModel : ObservableObject
             outputs[i] = NotebookOutputViewModel.Create(data.Outputs[i], decoder);
         }
 
-        return new NotebookCellViewModel(data.Kind, data.Source, outputs);
+        return new NotebookCellViewModel(index, data.Kind, data.Source, outputs);
     }
 }
 

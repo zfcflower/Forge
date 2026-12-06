@@ -52,7 +52,7 @@ public sealed class BashPolicyTests : IDisposable
 
     private static readonly string[] WorkerTools = ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash"];
 
-    private static readonly string[] RootTools = [.. WorkerTools, "git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", "pr_view", "web_fetch"];
+    private static readonly string[] RootTools = [.. WorkerTools, "git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", "web_fetch"];
 
     private ToolContext Context(string[] tools, string? agentId = null) =>
         new("session", workspace) { Tools = new FakeRegistry(tools), AgentId = agentId, AgentName = agentId };
@@ -108,6 +108,10 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("git -C src status")]
     [InlineData("gh pr view 12")]
     [InlineData("gh api repos/o/r/pulls/1")]
+    [InlineData("glab mr view 12")]
+    [InlineData("glab api projects/1/merge_requests")]
+    [InlineData("glab -R o/r mr list")]
+    [InlineData("gh issue list --label pr")]
     [InlineData("git fetch origin")]
     [InlineData("git branch --contains abc123")]
     [InlineData("git branch -vv")]
@@ -127,6 +131,15 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("gh pr merge 12")]
     [InlineData("gh api repos/o/r/pulls/1/merge -X PUT")]
     [InlineData("gh api repos/o/r/issues -f title=x")]
+    [InlineData("gh -R o/r pr merge 12")]
+    [InlineData("glab mr merge 12")]
+    [InlineData("glab api projects/1/merge_requests/2/merge -X POST")]
+    [InlineData("glab api projects/1/merge_requests/2/merge -XPOST")]
+    [InlineData("glab api projects/1/merge_requests/2/merge --method=POST")]
+    [InlineData("glab api projects/1/issues -f title=x")]
+    [InlineData("glab -R o/r api -XPOST projects/1/merge_requests/2/merge")]
+    [InlineData("glab -R o/r mr create --title x")]
+    [InlineData("glab -p mr merge 12")]
     [InlineData("git grep --open-files-in-pager=rm x")]
     [InlineData("git -c diff.external=rm diff")]
     [InlineData("git fetch . HEAD~5:refs/heads/release")]
@@ -281,7 +294,7 @@ public sealed class BashPolicyTests : IDisposable
     }
 
     [Fact]
-    public async Task Changing_prs_and_ci_through_gh_needs_a_pr_tool_but_reading_them_does_not()
+    public async Task Reading_prs_and_ci_through_gh_is_open_but_changing_them_is_refused()
     {
         var (view, viewRunner) = await RunAsync("gh pr view 12", WorkerTools);
         var (runs, runsRunner) = await RunAsync("gh run list", WorkerTools);
@@ -300,8 +313,10 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Empty(workflowRunner.Requests);
         Assert.True(merge.IsError);
         Assert.Empty(mergeRunner.Requests);
-        Assert.False(mergeWithTools.IsError, mergeWithTools.Content);
-        Assert.Single(mergeWithToolsRunner.Requests);
+
+        // A root session holds the git write tools, and not even that opens `gh pr merge`: merging is a person's action.
+        Assert.True(mergeWithTools.IsError);
+        Assert.Empty(mergeWithToolsRunner.Requests);
     }
 
     [Fact]

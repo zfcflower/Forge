@@ -41,12 +41,11 @@ internal readonly record struct ComposerToken(ComposerTokenKind Kind, int Start,
 internal sealed record SlashEntry(string Name, string Description, bool IsSkill, string Path = "", SkillScope Scope = SkillScope.None, bool IsWorkflow = false, IReadOnlyList<string>? AllowedTools = null)
 {
     /// <summary>
-    /// Whether <see cref="AllowedTools"/> names a tool the asking session cannot have: a git write (<c>git_sync</c>,
-    /// <c>git_branch</c>) when <paramref name="hasGitWrite"/> is false, or any <c>pr_*</c> tool when
-    /// <paramref name="hasPrTools"/> is false. Only those two families are judged - that is what a sub-session is denied - so a
-    /// skill that declares nothing, or anything else, never needs them.
+    /// Whether <see cref="AllowedTools"/> names a git write (<c>git_sync</c>, <c>git_branch</c>) the asking session cannot
+    /// have (<paramref name="hasGitWrite"/> is false). That is the one family a sub-session is denied, so a skill that
+    /// declares nothing, or anything else, never needs it.
     /// </summary>
-    public bool RequiresUnavailable(bool hasGitWrite, bool hasPrTools)
+    public bool RequiresUnavailable(bool hasGitWrite)
     {
         if (AllowedTools is not { Count: > 0 } tools)
         {
@@ -56,11 +55,6 @@ internal sealed record SlashEntry(string Name, string Description, bool IsSkill,
         foreach (var tool in tools)
         {
             if (!hasGitWrite && IsGitWrite(tool))
-            {
-                return true;
-            }
-
-            if (!hasPrTools && tool.StartsWith("pr_", StringComparison.Ordinal))
             {
                 return true;
             }
