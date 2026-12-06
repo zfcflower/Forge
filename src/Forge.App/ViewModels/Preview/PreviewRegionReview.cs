@@ -37,7 +37,7 @@ internal sealed class PreviewRegionReview : ObservableObject
     /// uses. An absolute path would form a group of its own in the panel, never match the changes view's fingerprint and never
     /// join the file's own review chat.
     /// </summary>
-    public string Path => path;
+    public string Path => relative.Length > 0 ? relative : path;
 
     /// <summary>What the drag means on this preview; the surface the view draws is chosen from it.</summary>
     public ReviewRegionKind Kind => kind;

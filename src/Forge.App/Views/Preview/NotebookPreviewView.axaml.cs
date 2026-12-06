@@ -25,6 +25,5 @@ public partial class NotebookPreviewView : UserControl
         }
 
         model.RegionReview.SelectNotebookCell(cell.Index);
-        RegionComposer.DataContext = model.RegionReview;
     }
 }

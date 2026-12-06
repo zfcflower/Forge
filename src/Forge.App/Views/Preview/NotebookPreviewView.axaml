@@ -7,14 +7,6 @@
              x:DataType="preview:NotebookFilePreviewViewModel">
   <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <TextBlock Classes="caption" Margin="12,6" Text="{Binding Caption}" />
-    <vp:RegionCommentView x:Name="RegionComposer"
-                          Grid.Row="1"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Top"
-                          Margin="0,8,20,0"
-                          MaxWidth="360"
-                          IsVisible="{Binding RegionReview.IsComposing}"
-                          AutomationProperties.AutomationId="notebook-region-composer" />
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <ItemsControl Margin="12,0" ItemsSource="{Binding Cells}">
         <ItemsControl.ItemsPanel>
@@ -80,6 +72,16 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
     </ScrollViewer>
+    <!-- After the cells, so the card is drawn and hit-tested above them; its own DataContext is the region surface. -->
+    <vp:RegionCommentView x:Name="RegionComposer"
+                          Grid.Row="1"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Top"
+                          Margin="0,8,20,0"
+                          MaxWidth="360"
+                          DataContext="{Binding RegionReview}"
+                          IsVisible="{Binding IsComposing}"
+                          AutomationProperties.AutomationId="notebook-region-composer" />
     <TextBlock Grid.Row="2" Classes="caption" Margin="12,6" TextWrapping="Wrap"
                Foreground="{DynamicResource StatusErrorBrush}"
                IsVisible="{Binding HasNotice}" Text="{Binding Notice}"
