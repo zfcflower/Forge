@@ -58,7 +58,7 @@ parent: forge-architecture
 - **文件操作留在进程内。** 读、写、改、列、找、搜全部是原生实现,不搭 `cat`/`sed`/`find` 进程;只有真的需要外部程序时才创建子进程,`grep` 的 ripgrep 后端只是可选的加速,不是前提。
 - **常量 schema。** 每个工具的 `InputSchemaJson` 是 `const string`,参数由 `JsonDocument` 读取(无反射、无源生成以外的序列化);两次请求字节相同,提示词缓存不被无意义地打散。参数错误一律转成 `IsError` 结果,只有取消向外抛。
 - **可选字符串的空白等于省略。** 可选参数按“空白 = 没给”读,取各自 schema 里写的默认值:`path`(`grep`/`ls`/`find`,经 `ToolJson.OptionalPath`)、`workdir`、`glob`、`pattern`、`git_diff` 的 `base`、`models` 的 `provider`。依据:模型常把未使用的可选字符串填成 `""` 而不是省略它,而把空串当输入错误会让三个只读遍历工具在那类模型手里 100% 失败,报错还只是 `WorkspacePath.Resolve` 那句 .NET 参数守卫的原话(点名内部形参、不给下一步)。`WorkspacePath.Resolve` 自己的空白守卫保持不动——它挡的是调用方漏传,不是工具输入。
-- **审批看副作用与边界。** `read`/`ls`/`find`/`grep` 是 `ReadOnly`(策略的只读规则直接放行),`write`/`edit`/`copy`/`move`/`delete` 是 `Write`,`bash` 声明 `Execute`、按调用判定(`IToolSideEffectResolver`):只读行是 `ReadOnly`,见下「`bash` 的只读行」。**四个只读工具没有工作区边界**(走 `ResolveReadable`,见「路径」),所以它们不实现 `IToolCallScope`。**文件五件与 `bash` 这六个写/执行工具实现 `IToolCallScope`**:`CallScope` 只看参数的字面拼写(绝对路径落在工作区外、`~`、`..` 逃逸、带 glob 的取第一个通配符前的目录、`bash` 另看 `workdir` 与命令里非开关的词),答 `OutsideWorkspace` 时策略出卡;它**不碰盘**,工作区内链接指向域外由执行时的包含性检查拒绝(错误,不是卡)。治理只能越过边界的执行:只有 `ToolContext.OutOfWorkspaceAllowed`(被允许的域外调用)才把 `allowOutside` 传给 `WorkspacePath.Resolve`/`FileOps.ResolveTarget`/`ResolveEntry`/`PathPatterns.Expand`/`BashTool` 的 `workdir`。**这一步的代价实测**(`tools/Forge.Bench` 的 `approval.scope.*`,i9-14900HX/Win11、Release、n=20):边界判定本身 `approval.scope.write.1KiB` p50 0.001 ms / 352 B、`write.1MiB` 0.109 ms / 352 B(`JsonDocument` 的缓冲池复用,托管分配与 payload 无关)、`approval.scope.bash` 0.002 ms / 1,168 B;1 MiB 写本身(原子写 + fsync)是 3.2–3.8 ms,因此新增部分约 3%,1 KiB 写可忽略。只读调用不计算边界,所以没有 read 行。** 起**`read`/`ls`/`find`/`grep` 进 `run_code` 的脚本注册表,**起**写/执行类(`write`/`edit`/`copy`/`move`/`delete`/`bash`)同样进入(全面 Code Mode,放置见 forge-app SPEC);脚本内层调用的审批与直连同一份策略,整文件 `write` 的“先读再覆盖”检查用每 run 一份的读取账本(见 forge-host-client)。用户在 `tools` 分区关掉其中某个工具后,脚本面也同步去掉它(`Tools.List` 不列、调用按未知名拒绝)。 运行一文件 C# 应用的边界见下「运行一文件 C# 应用按命令行判边界」。
+- **审批看副作用与边界。** `read`/`ls`/`find`/`grep` 是 `ReadOnly`(策略的只读规则直接放行),`write`/`edit`/`copy`/`move`/`delete` 是 `Write`,`bash` 声明 `Execute`、按调用判定(`IToolSideEffectResolver`):只读行是 `ReadOnly`,见下「`bash` 的只读行」。**四个只读工具没有工作区边界**(走 `ResolveReadable`,见「路径」),所以它们不实现 `IToolCallScope`。**文件五件与 `bash` 这六个写/执行工具实现 `IToolCallScope`**:`CallScope` 只看参数的字面拼写(绝对路径落在工作区外、`~`、`..` 逃逸、带 glob 的取第一个通配符前的目录、`bash` 另看 `workdir` 与命令里非开关的词),答 `OutsideWorkspace` 时策略出卡;它**不碰盘**,工作区内链接指向域外由执行时的包含性检查拒绝(错误,不是卡)。治理只能越过边界的执行:只有 `ToolContext.OutOfWorkspaceAllowed`(被允许的域外调用)才把 `allowOutside` 传给 `WorkspacePath.Resolve`/`FileOps.ResolveTarget`/`ResolveEntry`/`PathPatterns.Expand`/`BashTool` 的 `workdir`。**这一步的代价实测**(`tools/Forge.Bench` 的 `approval.scope.*`,i9-14900HX/Win11、Release、n=20):边界判定本身 `approval.scope.write.1KiB` p50 0.001 ms / 352 B、`write.1MiB` 0.109 ms / 352 B(`JsonDocument` 的缓冲池复用,托管分配与 payload 无关)、`approval.scope.bash` 0.002 ms / 1,168 B;1 MiB 写本身(原子写 + fsync)是 3.2–3.8 ms,因此新增部分约 3%,1 KiB 写可忽略。只读调用不计算边界,所以没有 read 行。**这十个工具都进 `run_code` 的脚本注册表**(写/执行类同样进入;全面 Code Mode 的放置见 forge-app SPEC);脚本内层调用的审批与直连同一份策略,整文件 `write` 的“先读再覆盖”检查用每 run 一份的读取账本(见 forge-host-client)。用户在 `tools` 分区关掉其中某个工具后,脚本面也同步去掉它(`Tools.List` 不列、调用按未知名拒绝)。 运行一文件 C# 应用的边界见下「运行一文件 C# 应用按命令行判边界」。
 
 ### 读与写
 
@@ -164,22 +164,16 @@ parent: forge-architecture
 
 `SingleInstanceLock.TryAcquire(dataRoot)` 在数据根(按需创建)独占打开 `forge.instance.lock`,成功返回持有到进程结束的 `IDisposable`,已被占用返回 `null`;进程崩溃由 OS 释放句柄,不是“存在即锁”的标记文件。锁文件只放数据根,不放用户工作区。
 
-## 实现约定
+### 发布、读取与锁的精确判定
 
-上面“关键决策”已定;以下是实现时不得不自行确定、契约里没写死的细节,以本文件为准。
-
-- **临时文件**：与目标同目录，名字 `<文件名>.<guid:N>.tmp`，`FileMode.CreateNew` + `FileShare.None`；写完 `Flush(flushToDisk: true)` 再改名，目标目录不存在则创建。
-- **发布已写好的临时文件**：`ReplaceFile(tempPath, destinationPath, options, token)`/`ReplaceFileAsync` 接受调用方写好并 `Flush(flushToDisk: true)` 的临时文件，其余契约（预算解析、重试策略、失败或取消时删 `tempPath`、目标目录按需创建）与 `WriteAllBytes` 一致；非正预算在动任何文件前抛 `ArgumentOutOfRangeException`。编辑器的流式保存因此不必自己 `File.Move`。
-- **只读探测的顺序**：发布前、预算计时之前，目标存在且不是目录时依次检查 `File.GetAttributes` 带 `ReadOnly`、（Unix）`File.GetUnixFileMode` 的 `UserWrite|GroupWrite|OtherWrite` 全为 0、（Unix）`new FileStream(dest, Open, Write, FileShare.ReadWrite|Delete)` 立刻 dispose 被拒（与 `File.OpenWrite` 会拒绝的集合一致）；命中即抛带路径的 `UnauthorizedAccessException`，临时文件由既有 `catch` 删除，第（3）条抛其他 `IOException` 不算只读。
-- **权限保留**：目标存在且非只读时先 `File.SetUnixFileMode(temporary, File.GetUnixFileMode(destination))` 再改名；读写失败（`IOException`/`UnauthorizedAccessException`/`NotSupportedException`）忽略，Windows 跳过。
-- **首次发布走不覆盖的改名**：目标此刻不存在时用 `File.Move(tmp, path, overwrite: false)`；因目标被他人创建而失败（`IOException`，HResult 低 16 位 183 / 80 / 17 且目标现在存在）时回退到覆盖重试循环，不依赖 `File.Exists` 的原子性。
-- **重试等待**：前 10 毫秒 `Thread.Yield()`，之后 `Sleep(1)`（可取消时 `WaitHandle.WaitOne(1)`，取消在下一轮开头抛出）；预算从改名开始计时，不含写临时文件与 `fsync`；`Write`/`WriteAsync` 之后、`Flush(flushToDisk: true)` 之前再检查一次令牌。异步路径的 `fsync` 与改名仍是同步的（BCL 无异步 fsync），等待用 `Task.Delay(1, token)`。
-- **读取的缺失复查**：`FileNotFoundException`/`DirectoryNotFoundException` 最多复查 16 次（10 毫秒自旋窗口，实测一次缺失读取约 0.15 毫秒），仍缺失返回 `null`；替换竞争类失败（Windows 的访问被拒绝/共享冲突且文件仍在、不是目录、不带 `ReadOnly`）按同一预算重试，耗尽重抛原异常；存在的空文件返回空数组。
-- **锁竞争的平台判定**：Windows 认 `IOException`（HResult 低 16 位 32、33）与 `UnauthorizedAccessException`；Unix 认 `EWOULDBLOCK`（Linux 11、macOS/BSD 35）。其他 `IOException`/权限错误不重试；锁路径是目录或带 `ReadOnly` 的文件同样不重试，开锁失败的原始 `UnauthorizedAccessException` 立即上抛。退避从 5 毫秒起翻倍到 100 毫秒封顶，每次在 `[d/2, d]` 内抖动，单次等待不超过剩余预算。
-- **锁文件**：`OpenOrCreate` + `ReadWrite` + `FileShare.None`，目录不存在则创建；OS 在进程死亡时释放；本类型永不删除锁文件，也不做“过期锁”清理。
-- **`AtomicJsonStore` 的路径与内容**：`Path` 是 `Path.GetFullPath` 之后的值，锁文件为 `Path + ".lock"`；文件缺失或长度为 0 ⇒ `new T()`，非空内容反序列化抛 `JsonException` 或得到 `null` ⇒ `InvalidDataException`（消息含路径）。`Update` 在锁内 `Read` → `mutate` → `SerializeToUtf8Bytes` → `AtomicFile.WriteAllBytes`，`mutate` 返回 `null` 视为错误（`InvalidOperationException`）不写盘；`Stamp` 用 `FileInfo`，文件缺失或路径是目录返回 `null`。
-- **构建与分析器**：`IsAotCompatible` 打开，AOT/裁剪分析器零告警；序列化只走调用方提供的 `JsonTypeInfo<T>`。
-
+- **临时文件**:与目标同目录,名字 `<文件名>.<guid:N>.tmp`,`FileMode.CreateNew` + `FileShare.None`;目标目录不存在则创建。`ReplaceFile(tempPath, destinationPath, options, token)`/`ReplaceFileAsync` 接受调用方已写好并 `Flush(flushToDisk: true)` 的临时文件,其余契约与 `WriteAllBytes` 一致;非正预算在动任何文件前抛 `ArgumentOutOfRangeException`。
+- **只读探测的顺序**:发布前、预算计时之前,目标存在且不是目录时依次检查 `File.GetAttributes` 带 `ReadOnly`、(Unix)`File.GetUnixFileMode` 的写位全为 0、(Unix)以写方式打开目标被拒;命中即抛带路径的 `UnauthorizedAccessException`,临时文件由既有 `catch` 删除。
+- **首次发布走不覆盖的改名**:目标此刻不存在时用 `File.Move(tmp, path, overwrite: false)`;因目标被他人创建而失败(`IOException`,HResult 低 16 位 183 / 80 / 17 且目标现在存在)时回退到覆盖重试循环,不依赖 `File.Exists` 的原子性。
+- **重试等待**:前 10 毫秒 `Thread.Yield()`,之后 `Sleep(1)`(可取消时 `WaitHandle.WaitOne(1)`);预算从改名开始计时,不含写临时文件与 `fsync`;`Write`/`WriteAsync` 之后、`Flush(flushToDisk: true)` 之前再检查一次令牌。异步路径的 `fsync` 与改名仍是同步的,等待用 `Task.Delay(1, token)`。
+- **读取的缺失复查**:`FileNotFoundException`/`DirectoryNotFoundException` 最多复查 16 次(10 毫秒自旋窗口),仍缺失返回 `null`;替换竞争类失败按同一预算重试,耗尽重抛原异常;存在的空文件返回空数组。
+- **锁竞争的平台判定**:Windows 认 `IOException`(HResult 低 16 位 32、33)与 `UnauthorizedAccessException`;Unix 认 `EWOULDBLOCK`(Linux 11、macOS/BSD 35)。其他错误不重试;锁路径是目录或带 `ReadOnly` 的文件同样不重试。退避从 5 毫秒起翻倍到 100 毫秒封顶,每次在 `[d/2, d]` 内抖动,单次等待不超过剩余预算。锁文件用 `OpenOrCreate` + `ReadWrite` + `FileShare.None`,OS 在进程死亡时释放;本类型永不删除锁文件,也不做"过期锁"清理。
+- **`AtomicJsonStore` 的路径与内容**:`Path` 是 `Path.GetFullPath` 之后的值,锁文件为 `Path + ".lock"`;文件缺失或长度为 0 ⇒ `new T()`,非空内容反序列化失败或得到 `null` ⇒ `InvalidDataException`(消息含路径)。`Update` 在锁内 `Read` → `mutate` → `SerializeToUtf8Bytes` → `AtomicFile.WriteAllBytes`,`mutate` 返回 `null` 视为错误(`InvalidOperationException`)不写盘;`Stamp` 用 `FileInfo`,文件缺失或路径是目录返回 `null`。
+- **构建与分析器**:`IsAotCompatible` 打开,AOT/裁剪分析器零告警;序列化只走调用方提供的 `JsonTypeInfo<T>`。
 ### 工具实现的常量
 
 上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 256 KiB / 2000 行(上限 1 MiB / 20000 行);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`bash` 每流 512 KiB(硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 1000 条命中(硬上限 10000)、单文件 8 MiB、并发 `min(核数, 8)`;`find` 1000 条(硬上限 10000);`ls` 10000 条;遍历深度上限 64。
@@ -188,30 +182,14 @@ parent: forge-architecture
 
 ## 验证
 
-- Windows 10/11(`D:/FORGE/work37/harness`,throwaway 控制台):4 读者 + 1 写者、100 KB 负载、200 次改写 ×5 轮(1000 次改写)零读者错误/零半文件/零写失败,写延迟 p50 4.0–4.9 毫秒、p95 7.1–8.0 毫秒;异步路径 100 次改写同样全零。
-- 并发读者压测(在 2 核 CPU 限制下复现过写失败):读者在两次读取之间让出 1 毫秒。零间隙地连续重开同一路径会让 Windows 的“改名覆盖”在整个预算内都拿不到目标——那是“已知局限”里的场景,不是本测试要固定的契约;让出后仍能验证真正的不变量:改写进行中读者永远读不到缺失、半文件或混合内容。
-- 句柄长期持有:预算 300 毫秒 ⇒ 315 毫秒后抛出原始 `UnauthorizedAccessException`(HResult 0x0005),目标字节不变,无 `.tmp` 残留;目标为目录 ⇒ 2 毫秒内失败不重试。
-- 取消(100 毫秒后触发,读者全程持有目标):只计重试循环(`ReplaceFile`/`ReplaceFileAsync`,临时文件事先写好并落盘)时,从触发取消到 `OperationCanceledException` 的净延迟 ≤ 41 毫秒(20 次;Windows 11,2 核 affinity + 4 个并发 `Flush(true)` 写线程 + 2 个自旋线程)。同一条件下整条 `WriteAllBytes` 的取消延迟还包含不可取消的临时文件创建/写入/`fsync`,因此测试只对重试循环设毫秒级上限(5 秒,单次调用被杀毒软件卡住时不误报),对整条路径只断言“在预算之内抛出、且不是预算耗尽”。
-- 确定性失败(Windows 11,`dotnet test` 实测):目标为 `ReadOnly` 文件 ⇒ 6 毫秒(异步 98 毫秒)抛原 `UnauthorizedAccessException`,改造前 5007 毫秒;锁路径为目录 ⇒ 约 1 毫秒抛原 `UnauthorizedAccessException`,改造前 2012 毫秒后抛 `TimeoutException`;锁路径为 `ReadOnly` 文件 ⇒ 约 1 毫秒,改造前 2005 毫秒;目标为目录 ⇒ 约 6 毫秒抛 `IOException`(0xB7),原本就立即。
-- 只读目标不再被覆盖(两个平台同一断言):`File.SetAttributes(ReadOnly)`(Unix 另设模式 0444)后 `WriteAllBytes`/`WriteAllBytesAsync`/`ReplaceFile`/`ReplaceFileAsync` 都抛 `UnauthorizedAccessException`,耗时 < 预算的一半,目标字节、属性、Unix 模式不变,无 `*.tmp` 残留;`SpecGraph.UpdateFrontmatterAsync` 对只读 spec 文件同样失败且文件字节不变。成功替换后目标 Unix 模式(含 `0640` 这类非默认模式)保持不变。
-- 多进程状态文件:同进程 8 个 store 实例 ×100 次 `Update` + 1 个 `dotnet` 子进程 ×100 次 ⇒ 计数 900/900;持有锁的进程被 kill 后锁在约 4 毫秒内可用。
-- 更新序列的等待上限按本机实测成本标定,不写死 30 秒:先在同一目录用同一 store 串行跑 6 次 `Update` 取中位数作为单次持久更新成本,上限 = `clamp(次数 × 成本 × 8 + 子进程启动余量, 30 秒, 2 分钟)`。依据:更新被跨进程锁串行,每次更新 = 一次锁开/关 + 一次读 + 一次临时文件创建/写入/`fsync` + 一次改名,总时长就是次数乘单次成本;托管 Windows runner 上 800 次实测 32.8 秒(同一次运行里 900 次那条只用 17.0 秒),固定 30 秒必然偶发超时。
-- 退避不构成锁护送:本机 2 核 affinity 下 8 线程 ×100 次 `Update` 为 3.70–5.27 秒;把退避换成“每 1 毫秒轮询同一把锁”的等效实现为 3.57–4.48 秒,不睡眠的自旋版本反而更慢(5.63–5.88 秒)。时间由串行的持久写成本决定,不是握手延迟。
-- Linux(Ubuntu 24.04 / WSL2,ext4)同一套 harness 全绿:`rename(2)` 语义下持有句柄的读者不阻塞写入,`EWOULDBLOCK` = 11 的锁竞争判定与超时有效。macOS 未实测(按 BSD 的 `EWOULDBLOCK` = 35 列入竞争判定)。
+以下为当前平台实测结论;未跑的组合按"未验证"读,不得据此声称已支持。
+
+- Windows 10/11 上原子写与跨进程状态文件全部验收:4 读者 + 1 写者、100 KB 负载、1000 次改写零读者错误/零半文件/零写失败;持有锁的进程被 kill 后锁在约 4 毫秒内可用;只读目标在 Windows 与 WSL2 上都不被覆盖(`WriteAllBytes`/`ReplaceFile` 及两者的异步变体同一断言,目标字节、属性、Unix 模式不变,无 `.tmp` 残留)。
+- 取消的响应上限只对重试循环成立(触发到 `OperationCanceledException` 净延迟 ≤ 41 毫秒);整条 `WriteAllBytes` 还含不可取消的临时文件创建/写入/`fsync`,因此只断言"在预算之内抛出,且不是预算耗尽"。
+- 多进程状态文件:同进程 8 个 store ×100 次 `Update` + 1 个 `dotnet` 子进程 ×100 次 ⇒ 计数 900/900。
+- Linux(Ubuntu 24.04 / WSL2,ext4)同一套 harness 全绿;macOS 未实测(按 BSD 的 `EWOULDBLOCK` = 35 列入竞争判定)。
+- 待跑:Linux/macOS 由 CI 的三 OS 测试矩阵冒烟(`.github/workflows/ci.yml` 已接线,首跑通过前仍算未验证);`ShellResolver` 的 `/bin/bash`→`/bin/sh`、进程组杀树与 rg parity 只在本机 Windows 验过。
 - Windows `PublishAot=true` + `TrimmerSingleWarn=false` + `TreatWarningsAsErrors=true` 发布零告警,原生二进制可正常读写与加锁。
-
-### 文件、进程与搜索(本机 win-x64,Release)
-
-- `read` 只读 100 行的分配:1 KiB → 16392 B、1 MiB → 16400 B、100 MiB → 14072 B,不随文件大小增长(整读 100 MiB 对照 756 ms、≥100 MiB 分配)。
-- `ProcessRunner` 输出 10 MiB、上限 512 KiB:退出码 0、`StdoutBytes` = 10485760、截断为真、分配 402 KB、WorkingSet +4.6 MB;100 MiB 输出 WorkingSet 增量 2.1 MB,内存与输出大小无关。
-- 超时 2 s 杀树:子进程与其 `ping` 孙进程均消失;取消(100 ms)后 176 ms 抛 `OperationCanceledException` 且无残留。
-- 信号命名只有 POSIX 有:win-x64 上超时杀树后 `Signal` 为空而 `EndReason` 仍为 `TimedOut`;`SIGKILL` 那条断言写进了 `ProcessRunnerTests`,只能在 CI 的 ubuntu 作业上确认,不得先当成已验证。
-- 等待只等进程本身不等管道 EOF:孙进程继承重定向 stdout 并持续持有管道时,`Process.WaitForExitAsync` 与 `SafeHandle.WaitForExitAsync` 都在 25–41 ms 返回,改成句柄等待因此不改变“孙进程霸占管道”场景的分类。
-- 相对裸 `Process.Start` + `BaseStream` 排空的额外开销:`dotnet --info` 20 次 p50 差值 2.3–10.1 ms(0.9–3.7 %);`cmd /c echo` 落在噪声带内(-2.6…+0.8 ms)。
-- 托管 grep 与 rg(`15.2.0`)在 fixture 仓库上 11 组查询的 `path:line` 集合逐条相等;`build/`、`drop.log`、`.git`、二进制、`work/*` + `!work/keep.txt` 两侧都被同样处理。
-- 10 万文件(100×1000)的目录:`find`(limit 10000)19 ms / 分配 3.6 MiB;全树无命中遍历 136 ms / 峰值工作集 70 MiB。
-- 待跑:Linux/macOS 由 CI 的三 OS 测试矩阵冒烟(`.github/workflows/ci.yml` 已接线,首跑通过前仍算未验证);(ShellResolver 的 `/bin/bash`→`/bin/sh`、进程组杀树、rg parity 均只在本机 Windows 验过)。
-
 ### 基准(`tools/Forge.Bench`,win-x64 32 逻辑核,Release,两次全量 18/18 验收通过)
 
 基线与目标场景在同一循环内交替测量、取配对中位差,所以比值稳定而绝对值噪声可达 1.5–2×。
@@ -231,8 +209,6 @@ parent: forge-architecture
 | `ProcessRunner` 长命令 | p50 216.3 ms,直接 219.7 ms(配对差 −1.7 ms / −0.8%) |
 | 100 MiB 子进程输出 | 69.8 ms(1.40 GB/s)、分配 1.39 MB、工作集增量 < 6 MiB |
 | 并发 | 4×1 MiB 并行读 0.786 ms(聚合 4.97 GB/s);1/2/4/8 并发进程 p50 22.6/22.5/32.4/45.4 ms,0 失败 |
-
-结论:大文件读吞吐远高于 BCL 基线(1012–1545%)、`ProcessRunner` 相对直接 Process 的额外开销 −0.8…−0.9 %、100 MiB 输出内存与输出大小无关,四项验收全部达成。
 
 ## 未决
 
