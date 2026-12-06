@@ -22,7 +22,7 @@ depends-on: [forge-ipc]
 
 ## 边界
 
-- 只依赖 Abstractions、Ipc、Ipc.Protocol、Plugin.Sdk;AOT 兼容(MessagePack 源生成格式化器,无反射序列化)。线上负载即 `Forge.Ipc.Protocol` 与 SDK 的类型,本模块不另定义线上 DTO;工具参数文本只转换一次为 UTF-8 字节(`ToolArguments`,`Utf8JsonReader` 校验,不建 DOM)。不引用 Roslyn、ExtensionHost。
+- 只依赖 Abstractions、Ipc、Ipc.Protocol、Plugin.Sdk;AOT 兼容(MessagePack 源生成格式化器,无反射序列化)。线上负载即 `Forge.Ipc.Protocol` 与 SDK 的类型,本模块不另定义线上 DTO;工具参数文本只转换一次为 UTF-8 字节(`ToolArguments`,`Utf8JsonReader` 校验,不建 DOM)。
 - 提供 `ITool` 代理(`ExtensionHostTool`)、命令代理(`ExtensionHostCommand`);参数在本地校验,无效参数不发 IPC。
 - 不读审批数据库,也不携带 SQLite 依赖:插件状态与待审批信息一律经 `plugins.status` 查询。
 - 无论 Host 由本进程启动还是外部已在运行,绑定/上下文规则完全一致:谁启动 Host 不影响信任判断。
@@ -59,7 +59,7 @@ depends-on: [forge-ipc]
 - **Running 与关闭回调同一把锁。** 连上之后提交 `Running` 必须在关闭回调用的同一把状态锁(`statusGate`)内,并在锁内复核三件事:该连接的世代仍是当前世代、对端尚未关闭、状态仍是 `Starting`。连接若在“连上→Running”这段窗口里关闭, 关闭回调写下的 `Failed` 不会被覆盖:客户端保持/变为 `Failed` 并带上关闭原因,本次 `StartAsync` 抛 `IpcConnectionClosedException` 并拆掉这条已死连接,同一实例随后可从 `Failed` 重启。一次启动最多报告一次 `Failed`——谁先把状态移出 `Starting` 谁报。
 - **先等自退,超时才杀。** `StopAsync` 发 `host.stop` 并等应答;应答到手后给 Host `ProcessExitTimeout` 自行跑完关停 (停 Worker 进程树)并以退出码 0 结束,只有超过该期限才杀进程树。没有应答(超时或连接已断)时立即清理,不再等。自启进程的退出码因此可观测:`ExtensionHostClient.HostExitCode` 在本客户端**自己启动**的 Host 离开后给出该码 (0 = 自行退出,被杀的 POSIX 进程为 128+信号),正在跑、或本客户端只是连到外部 Host(`HostExecutablePath` 为空) 时为 `null`;每次 `StartAsync` 先重置为 `null`,拆除时若确实处置了自启进程则写入它的退出码(崩溃后仍保留,直到下次启动)。它与 `HostProcessId` 一样只在具体类上,不在 `IExtensionHostClient`。注意 `Process.GetProcessById` 拿到的 `Process` 在 Unix 上读 `ExitCode` 会抛 `InvalidOperationException`(不是本对象启动的),需要退出码的调用方必须用本属性。
 
-- **崩溃不留孤儿。** 自启 Host 用 `ProcessStartInfo.KillOnParentExit` 启动(仅 Windows/Linux,由 `OperatingSystem.IsWindows() || IsLinux()` 守卫;macOS 无等价机制):Forge 崩溃、被任务管理器结束或 `kill -9` 时由 OS 回收该进程,Windows 上 Host 自己的 `KILL_ON_JOB_CLOSE` Job 随即带走它的 Worker 与终端树。主程序的 `AppDomain.ProcessExit` 钩子只负责优雅退出的收尾,不再兼任崩溃兜底。Linux 的 `PR_SET_PDEATHSIG` 只通知直接子进程,Host 被强杀时其 Worker 仍按 `forge-architecture`“不是硬边界”逃逸。必须活过主程序的进程(更新应用器,见 `forge-app`)不得开启。
+- **崩溃不留孤儿。** 自启 Host 用 `ProcessStartInfo.KillOnParentExit` 启动,规则见 `forge-architecture`「主程序拉起的子进程按父进程寿命回收」;主程序的 `AppDomain.ProcessExit` 钩子只负责优雅退出的收尾。
 
 ### 贡献、命令与提示词代理
 
