@@ -8,12 +8,13 @@
   <UserControl.Resources>
     <!-- One row of any section. What a row offers is decided by the row's own facts: a draft is sent, opened and deleted (its
          message is the file's, the comment is never edited here), a sent comment carries the one decision its state waits for,
-         and a closed one has no decision left - only the section's archive batch, which is the tick at its left. -->
+         and a closed one has no decision left - only the section's archive batch, which is the tick at its left. The actions sit
+         behind one ellipsis at the row's right, on the path's own line, so a row never grows a strip of words; ReviewRowMenu
+         decides what that ellipsis holds when it opens. -->
     <DataTemplate x:Key="ReviewRowTemplate" x:DataType="vm:ReviewEntryViewModel">
       <Border Classes="review-row">
-        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*" ColumnSpacing="6">
-          <CheckBox Grid.RowSpan="2"
-                    Grid.Column="0"
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+          <CheckBox Grid.Column="0"
                     Margin="0,2,0,0"
                     VerticalAlignment="Top"
                     IsVisible="{Binding IsSelectable}"
@@ -30,83 +31,19 @@
             <TextBlock Classes="caption" Text="{Binding Reply}" IsVisible="{Binding HasReply}" TextWrapping="Wrap" />
             <TextBlock Classes="caption" Text="{Binding Status}" />
           </StackPanel>
-          <!-- The row's actions: the draft's three message actions on the left of the strip, the sent comment's single
-               decision on the right of it. Each one writes through the store and the store's change event refreshes the rows,
-               so nothing here touches a row directly. -->
-          <StackPanel Grid.Row="1"
-                      Grid.Column="1"
-                      Orientation="Horizontal"
-                      Spacing="10"
-                      Margin="0,2,0,0"
-                      IsVisible="{Binding HasAnyActions}">
-            <Button Classes="link"
-                    Command="{Binding SendCommand}"
-                    IsVisible="{Binding IsDraft}"
-                    Content="{Binding [review.panel.send], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.send.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-send"
-                    AutomationProperties.Name="{Binding [review.panel.send.tip], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding OpenCommand}"
-                    IsVisible="{Binding ShowEdit}"
-                    Content="{Binding [review.panel.edit], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.edit.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-edit"
-                    AutomationProperties.Name="{Binding [review.panel.edit.tip], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding DeleteCommand}"
-                    IsVisible="{Binding IsDraft}"
-                    Content="{Binding [review.panel.delete], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-delete"
-                    AutomationProperties.Name="{Binding [review.panel.delete], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding ResolveCommand}"
-                    IsVisible="{Binding CanResolve}"
-                    Content="{Binding [review.panel.resolve], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-resolve"
-                    AutomationProperties.Name="{Binding [review.panel.resolve], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding DismissCommand}"
-                    IsVisible="{Binding CanDismiss}"
-                    Content="{Binding [review.panel.dismiss], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-dismiss"
-                    AutomationProperties.Name="{Binding [review.panel.dismiss], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding DowngradeCommand}"
-                    IsVisible="{Binding CanDowngrade}"
-                    Content="{Binding [review.panel.downgrade], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.downgrade.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-downgrade"
-                    AutomationProperties.Name="{Binding [review.panel.downgrade.tip], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding BlockCommand}"
-                    IsVisible="{Binding CanBlock}"
-                    Content="{Binding [review.panel.block], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.block.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-block"
-                    AutomationProperties.Name="{Binding [review.panel.block.tip], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding AcceptPushBackCommand}"
-                    IsVisible="{Binding CanAdjudicate}"
-                    Content="{Binding [review.panel.acceptPushBack], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.acceptPushBack.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-accept-push-back"
-                    AutomationProperties.Name="{Binding [review.panel.acceptPushBack.tip], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding UpholdCommand}"
-                    IsVisible="{Binding CanAdjudicate}"
-                    Content="{Binding [review.panel.uphold], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.uphold.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-uphold"
-                    AutomationProperties.Name="{Binding [review.panel.uphold.tip], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="link"
-                    Command="{Binding AnswerCommand}"
-                    IsVisible="{Binding CanAnswer}"
-                    Content="{Binding [review.panel.answer], Source={x:Static loc:Loc.Instance}}"
-                    ToolTip.Tip="{Binding [review.panel.answer.tip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="review-comment-answer"
-                    AutomationProperties.Name="{Binding [review.panel.answer.tip], Source={x:Static loc:Loc.Instance}}" />
-          </StackPanel>
+          <!-- The row's actions, behind one ellipsis: the draft's three message actions, or the sent comment's single
+               decision. Each one writes through the store and the store's change event refreshes the rows, so nothing here
+               touches a row directly. -->
+          <Button Grid.Column="2"
+                  Classes="ghost icon"
+                  VerticalAlignment="Top"
+                  IsVisible="{Binding HasAnyActions}"
+                  Click="OnRowMenuClick"
+                  ToolTip.Tip="{Binding [review.more], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="review-row-menu"
+                  AutomationProperties.Name="{Binding [review.more], Source={x:Static loc:Loc.Instance}}">
+            <wc:FluentIcon Data="{StaticResource IconEllipsisSolid}" Width="14" Height="14" />
+          </Button>
         </Grid>
       </Border>
     </DataTemplate>
@@ -186,26 +123,26 @@
     <!-- The panel's one action that reaches a reviewer rather than the agent: every step of this session's plan that has a
          change set, reviewed one at a time. Nothing here starts a turn, so the button is quiet and its answer arrives in the
          status line below. -->
-    <Button Classes="link"
-            HorizontalAlignment="Left"
-            Margin="0,0,0,4"
-            IsVisible="{Binding ShowReviewAll}"
-            Command="{Binding ReviewAllCommand}"
-            Content="{Binding [review.panel.reviewAll], Source={x:Static loc:Loc.Instance}}"
-            ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
-            AutomationProperties.AutomationId="review-all-steps"
-            AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
-    <!-- "Finish round": a person's own approval (the same coverage a reviewer's approve leaves) plus archiving the comments
-         that are already closed. Refused while a blocking comment is open - the gate would refuse the step anyway. -->
-    <Button Classes="link"
-            HorizontalAlignment="Left"
-            Margin="0,0,0,4"
-            IsVisible="{Binding ShowCompleteRound}"
-            Command="{Binding CompleteRoundCommand}"
-            Content="{Binding [review.panel.completeRound], Source={x:Static loc:Loc.Instance}}"
-            ToolTip.Tip="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}"
-            AutomationProperties.AutomationId="review-complete-round"
-            AutomationProperties.Name="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}" />
+    <!-- Both buttons in one wrapping row: they can be on screen at the same time (each only needs the review seam), and two
+         children sharing one grid cell used to draw their labels on top of each other. -->
+    <WrapPanel Orientation="Horizontal" ItemSpacing="12" Margin="0,0,0,4">
+      <Button Classes="link"
+              IsVisible="{Binding ShowReviewAll}"
+              Command="{Binding ReviewAllCommand}"
+              Content="{Binding [review.panel.reviewAll], Source={x:Static loc:Loc.Instance}}"
+              ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="review-all-steps"
+              AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
+      <!-- "Finish round": a person's own approval (the same coverage a reviewer's approve leaves) plus archiving the comments
+           that are already closed. Refused while a blocking comment is open - the gate would refuse the step anyway. -->
+      <Button Classes="link"
+              IsVisible="{Binding ShowCompleteRound}"
+              Command="{Binding CompleteRoundCommand}"
+              Content="{Binding [review.panel.completeRound], Source={x:Static loc:Loc.Instance}}"
+              ToolTip.Tip="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="review-complete-round"
+              AutomationProperties.Name="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}" />
+    </WrapPanel>
 
     <!-- The status line: what the last batch did ("已发送 2 个文件 · 1 个文件未发出：…"), the store's failure, or why there is
          nothing to show. The three section heads carry the counts, so an idle panel leaves this row empty. -->
@@ -280,34 +217,31 @@
                              AutomationProperties.AutomationId="review-drafts-count" />
                 </Border>
               </StackPanel>
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <Button Classes="tinted"
-                        Command="{Binding SendSelectedCommand}"
-                        Content="{Binding SendSelectedLabel}"
-                        AutomationProperties.AutomationId="review-send-selected"
-                        AutomationProperties.Name="{Binding SendSelectedLabel}" />
-                <Button Classes="link"
-                        VerticalAlignment="Center"
-                        Command="{Binding DeleteSelectedCommand}"
-                        Content="{Binding DeleteSelectedLabel}"
-                        AutomationProperties.AutomationId="review-delete-selected"
-                        AutomationProperties.Name="{Binding DeleteSelectedLabel}" />
-                <!-- The whole section in one go, behind the ellipsis: it is the same batch as the ticks' one, only over every
-                     draft - the section's own overflow rather than a second primary button. -->
-                <Button Classes="ghost icon"
-                        ToolTip.Tip="{Binding [review.panel.sendAll], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.AutomationId="review-send-all-menu"
-                        AutomationProperties.Name="{Binding [review.panel.sendAll], Source={x:Static loc:Loc.Instance}}">
-                  <wc:FluentIcon Data="{StaticResource IconEllipsisSolid}" Width="14" Height="14" />
-                  <Button.Flyout>
-                    <MenuFlyout Placement="BottomEdgeAlignedRight">
-                      <MenuItem Header="{Binding [review.panel.sendAll], Source={x:Static loc:Loc.Instance}}"
-                                Command="{Binding SendAllCommand}"
-                                AutomationProperties.AutomationId="review-send-all" />
-                    </MenuFlyout>
-                  </Button.Flyout>
-                </Button>
-              </StackPanel>
+              <!-- The section's batches, behind one ellipsis: sending the ticked drafts, deleting them and sending the whole
+                   section are three answers to the same question, so they share one menu instead of a strip of words. A command
+                   that cannot run (nothing ticked, no session) leaves its item disabled. -->
+              <Button Grid.Column="2"
+                      Classes="ghost icon"
+                      VerticalAlignment="Center"
+                      ToolTip.Tip="{Binding [review.more], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="review-drafts-menu"
+                      AutomationProperties.Name="{Binding [review.more], Source={x:Static loc:Loc.Instance}}">
+                <wc:FluentIcon Data="{StaticResource IconEllipsisSolid}" Width="14" Height="14" />
+                <Button.Flyout>
+                  <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <MenuItem Header="{Binding SendSelectedLabel}"
+                              Command="{Binding SendSelectedCommand}"
+                              AutomationProperties.AutomationId="review-send-selected" />
+                    <MenuItem Header="{Binding DeleteSelectedLabel}"
+                              Command="{Binding DeleteSelectedCommand}"
+                              AutomationProperties.AutomationId="review-delete-selected" />
+                    <Separator />
+                    <MenuItem Header="{Binding [review.panel.sendAll], Source={x:Static loc:Loc.Instance}}"
+                              Command="{Binding SendAllCommand}"
+                              AutomationProperties.AutomationId="review-send-all" />
+                  </MenuFlyout>
+                </Button.Flyout>
+              </Button>
             </Grid>
           </Border>
           <ItemsControl ItemsSource="{Binding Drafts}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
