@@ -44,7 +44,7 @@ internal sealed partial class MainWindowViewModel
         }
 
         var mapped = await ReadFileSessionAsync(workspace, owner, filePath, ct).ConfigureAwait(true);
-        if (mapped is { } existing)
+        if (mapped is { } existing && await OpenChatAsync(existing, filePath, ct).ConfigureAwait(true))
         {
             return existing;
         }
@@ -123,19 +123,7 @@ internal sealed partial class MainWindowViewModel
             return null;
         }
 
-        var definition = new AgentDefinition(
-            ReviewChatKind,
-            "Answers review comments about one file.",
-            """
-            You answer the review comments about one file of this workspace. You are given the comments a person or a reviewer
-            left on it, with what each one asks for.
-
-            Judge every comment before you change anything: act on the ones that are right, say why when one is wrong, and ask
-            when you cannot tell. Change only what the comments are about - the rest of the workspace is not your business, and
-            you do not commit, ship or finish checklist steps.
-            """,
-            ReviewChatModel(),
-            ReviewChatTools);
+        var definition = ReviewChatDefinition(ReviewChatModel());
 
         string? created;
         try
@@ -158,16 +146,11 @@ internal sealed partial class MainWindowViewModel
             return null;
         }
 
-        // The chat is a session like any other and needs its tab: the message goes through the window's own sessions, and a
-        // session no tab holds cannot take one. Opening it also shows the user the conversation their comments live in.
-        try
+        if (!await OpenChatAsync(created, filePath, ct).ConfigureAwait(true))
         {
-            await OpenAgentSessionByIdAsync(created, activate: false, ct).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
-        {
-            // Not fatal: the send falls back to the owner session, so the comments still reach somebody.
-            AppLogs.Review.ZLogWarning($"review chat '{created}' of '{filePath}' could not be opened as a tab: {exception.Message}");
+            // The chat exists but the window cannot hold it (the root is no longer active, the window is closing). The comments
+            // fall back to the owner session, so this is a warning and not a failed send.
+            AppLogs.Review.ZLogWarning($"review chat '{created}' of '{filePath}' could not be opened; comments go to the owner session");
         }
 
         try
@@ -184,6 +167,47 @@ internal sealed partial class MainWindowViewModel
 
         return created;
     }
+
+    /// <summary>
+    /// Opens a file's review chat as a live tab, which is what makes it able to take a message: the send goes through the
+    /// window's own sessions, and a session no tab holds cannot receive one. False when the window cannot hold it (the chat's
+    /// root is no longer active, its tab is read-only, the window is closing) - the caller then treats the chat as lost and
+    /// opens a new one, so a stored mapping never outlives the conversation it points at.
+    /// </summary>
+    private async Task<bool> OpenChatAsync(string chatSessionId, string filePath, CancellationToken ct)
+    {
+        try
+        {
+            await OpenAgentSessionByIdAsync(chatSessionId, activate: false, ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
+        {
+            AppLogs.Review.ZLogWarning($"review chat '{chatSessionId}' of '{filePath}' could not be opened: {exception.Message}");
+            return false;
+        }
+
+        return sessions.TryGetValue(chatSessionId, out var tab) && !tab.IsReadOnlyView;
+    }
+
+    /// <summary>
+    /// The kind a file's review chat runs as. It is not in the agent catalogue, because it is not a kind the user picks: the
+    /// window names it when it opens the chat, and <see cref="MainWindowViewModel.ResolveAgentKind"/> names it again when the
+    /// chat's tab is reopened. Without that second half a reopened chat would run the default kind - a Worker, with `run_code`,
+    /// the web tools and the write tools a review chat deliberately does not hold.
+    /// </summary>
+    internal static AgentDefinition ReviewChatDefinition(ModelSettings model) => new(
+        ReviewChatKind,
+        "Answers review comments about one file.",
+        """
+        You answer the review comments about one file of this workspace. You are given the comments a person or a reviewer
+        left on it, with what each one asks for.
+
+        Judge every comment before you change anything: act on the ones that are right, say why when one is wrong, and ask
+        when you cannot tell. Change only what the comments are about - the rest of the workspace is not your business, and
+        you do not commit, ship or finish checklist steps.
+        """,
+        model,
+        ReviewChatTools);
 
     /// <summary>The model a review chat runs on: the same one the tab on screen runs, so it costs what the workspace costs.</summary>
     private ModelSettings ReviewChatModel()

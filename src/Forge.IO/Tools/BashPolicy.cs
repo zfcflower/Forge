@@ -468,14 +468,15 @@ internal static class BashPolicy
 
         if (words[0].Equals("api", StringComparison.OrdinalIgnoreCase))
         {
-            // A GET through the raw API is a read; anything that sends a body or picks a method is not.
-            var writes = arguments.Any(static argument =>
-                argument is "-f" or "-F" or "--field" or "--raw-field" or "--input" or "-X" or "--method"
+            // A GET through the raw API is a read; a body or a method that is not a read is not. The method is read the way the
+            // `gh` rule reads it, because pflag accepts the attached short form (`-XPOST`) as well.
+            var sendsBody = arguments.Any(static argument =>
+                argument is "-f" or "-F" or "--field" or "--raw-field" or "--input"
                 || argument.StartsWith("--field=", StringComparison.Ordinal)
-                || argument.StartsWith("--raw-field=", StringComparison.Ordinal)
-                || argument.StartsWith("--method=", StringComparison.Ordinal));
-            return writes
-                ? "bash does not run 'glab api' with a body or a method: that changes something on the hosting platform, and bash is not the way around Forge's own actions."
+                || argument.StartsWith("--raw-field=", StringComparison.Ordinal));
+            var read = Method(arguments, "-X", "--method") is null or "GET" or "HEAD";
+            return sendsBody || !read
+                ? "bash does not run 'glab api' to change anything: that reaches the same endpoints as the merge-request commands, and bash is not the way around Forge's own actions. A GET is open."
                 : null;
         }
 
