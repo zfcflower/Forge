@@ -3638,6 +3638,9 @@
   <data name="review.panel.delete" feature="inspector" xml:space="preserve">
     <value>删除</value>
   </data>
+  <data name="review.panel.region" feature="inspector" xml:space="preserve">
+    <value>区域</value>
+  </data>
   <data name="review.panel.reviewLevel" feature="inspector" xml:space="preserve">
     <value>评审整体</value>
     <comment>Stands in for the file path of a comment that is about the review and not about a line.</comment>
@@ -5554,6 +5557,48 @@
   </data>
   <data name="prComments.action.failed" feature="prComments" xml:space="preserve">
     <value>操作失败:{0}</value>
+  </data>
+  <data name="files.preview.region.title" feature="preview" xml:space="preserve">
+    <value>评论区域</value>
+  </data>
+  <data name="files.preview.region.placeholder" feature="preview" xml:space="preserve">
+    <value>这部分有什么问题…</value>
+  </data>
+  <data name="files.preview.region.save" feature="preview" xml:space="preserve">
+    <value>存为草稿</value>
+  </data>
+  <data name="files.preview.region.send" feature="preview" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="files.preview.region.cancel" feature="preview" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="files.preview.region.hint" feature="preview" xml:space="preserve">
+    <value>先在文件上拖选你要说的那一块，再写它有什么问题。</value>
+  </data>
+  <data name="files.preview.region.saved" feature="preview" xml:space="preserve">
+    <value>这条意见已是评审面板里的一条草稿。</value>
+  </data>
+  <data name="files.preview.region.sent" feature="preview" xml:space="preserve">
+    <value>已发送到 {0} 的评审会话。</value>
+  </data>
+  <data name="files.preview.region.noSession" feature="preview" xml:space="preserve">
+    <value>这个文件没有所属会话，意见没有地方可放。</value>
+  </data>
+  <data name="files.preview.region.nothingSelected" feature="preview" xml:space="preserve">
+    <value>先选中这条意见说的那一块。</value>
+  </data>
+  <data name="files.preview.region.bodyNeeded" feature="preview" xml:space="preserve">
+    <value>意见里得写点东西。</value>
+  </data>
+  <data name="files.preview.region.sendFailed" feature="preview" xml:space="preserve">
+    <value>没能发送，它仍是评审面板里的一条草稿。</value>
+  </data>
+  <data name="files.preview.region.sendProblem" feature="preview" xml:space="preserve">
+    <value>{0} 的意见没能发送（{1}），它仍是评审面板里的一条草稿。</value>
+  </data>
+  <data name="files.preview.region.outdated" feature="preview" xml:space="preserve">
+    <value>已过期</value>
   </data>
   <data name="files.preview.settings.sectionTitle" feature="preview" xml:space="preserve">
     <value>文件预览</value>

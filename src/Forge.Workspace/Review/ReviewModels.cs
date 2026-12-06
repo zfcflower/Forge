@@ -112,7 +112,8 @@ public sealed record ReviewComment(
     string? ResolvedBy = null,
     ReviewCommentKind Kind = ReviewCommentKind.Line,
     ReviewCommentSide Side = ReviewCommentSide.Worktree,
-    DateTimeOffset? ArchivedAt = null)
+    DateTimeOffset? ArchivedAt = null,
+    ReviewRegionAnchor? Region = null)
 {
     /// <summary>
     /// Open means still to be dealt with: not resolved and not dismissed (a dismissed comment was rejected by the user and
@@ -130,6 +131,13 @@ public sealed record ReviewComment(
 
     /// <summary>True when this comment is about the review and not about a line: no file, no lines, no anchor.</summary>
     public bool IsReviewLevel => Kind == ReviewCommentKind.Review;
+
+    /// <summary>
+    /// True when this comment is about a part of a file that has no lines: a rectangle of an image, a block of a table, a cell of
+    /// a notebook. It is stored with the file and no line numbers (its lines are 0), and its position is its <see cref="Region"/> —
+    /// there is nothing to re-anchor, so changed bytes make it outdated instead.
+    /// </summary>
+    public bool IsRegion => Region is not null;
 
     /// <summary>
     /// True when the comment is about the branch rather than a checklist step: a review of what changed, not of one step's
@@ -163,6 +171,12 @@ public sealed record NewReviewComment
 
     /// <summary>Last line of the commented block; defaults to <see cref="NewLineStart"/>.</summary>
     public int? NewLineEnd { get; init; }
+
+    /// <summary>
+    /// A part of a file that has no lines: an image's rectangle, a table's block, a notebook's cell. A region comment names the
+    /// file and no line numbers, and cannot also carry a <see cref="Anchor"/> - a diff anchor is a position among lines.
+    /// </summary>
+    public ReviewRegionAnchor? Region { get; init; }
 
     public required string Body { get; init; }
 

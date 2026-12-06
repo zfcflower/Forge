@@ -2929,14 +2929,17 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     public bool IsBaseSide => comment.Side == ReviewCommentSide.Base;
 
     /// <summary>
-    /// Where the comment sits: "L12" or "L12–14" on the new side, "旧侧 · L88" on the old one, and the word for the review
-    /// itself on a review-level comment - its stored lines are 0, which is not a position and would read as one.
+    /// Where the comment sits: "L12" or "L12–14" on the new side, "旧侧 · L88" on the old one, the region it was drawn on for a
+    /// comment about a part of a rich file ("区域 · 图片区域 12%-40%…"), and the word for the review itself on a review-level
+    /// comment - its stored lines are 0, which is not a position and would read as one.
     /// </summary>
     public string Line => IsReviewLevel
         ? InspectorStrings.ReviewPanelReviewLevel
-        : IsBaseSide
-            ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, InspectorStrings.ReviewLine(lineStart, lineEnd))
-            : InspectorStrings.ReviewLine(lineStart, lineEnd);
+        : comment.Region is { } region
+            ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelRegion, region.Describe())
+            : IsBaseSide
+                ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, InspectorStrings.ReviewLine(lineStart, lineEnd))
+                : InspectorStrings.ReviewLine(lineStart, lineEnd);
 
     /// <summary>
     /// A review-level comment has no position of its own (its file slot already says "评审整体"), and a base-side one says which

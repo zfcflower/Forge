@@ -24,8 +24,9 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
     "session that wrote it: another session in the same worktree – the root session and its agent sessions share one – " +
     "keeps its own comments, which are neither listed here nor answerable from this session. " +
     "Open comments only by default; all=true includes resolved and dismissed ones. Judge every comment first (apply, " +
-    "push_back or clarify), then change code, then close each one with review_comment_resolve. Local comments and pull " +
-    "request threads share one flow: read pr_workflow (phase review-comments) first. Read-only.",
+    "push_back or clarify), then change code, then close each one with review_comment_resolve. A comment can also point at " +
+    "a region of a file that has no lines - an image rectangle, a table block, a notebook cell - which is printed instead " +
+    "of a line range. Read-only.",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Also list resolved and dismissed comments; default false (open comments only)."}},"additionalProperties":false}
     """,
@@ -154,8 +155,13 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
         _ => "note",
     };
 
-    private static string Lines(ReviewComment comment) =>
-        comment.NewLineEnd == comment.NewLineStart
+    /// <summary>
+    /// Where the comment points: a line range, the region of a rich file, or the review as a whole. A region comment stores no
+    /// line numbers, so printing "0" for it would name a line that does not exist.
+    /// </summary>
+    private static string Lines(ReviewComment comment) => comment.IsRegion
+        ? comment.Region!.Describe()
+        : comment.NewLineEnd == comment.NewLineStart
             ? comment.NewLineStart.ToString(CultureInfo.InvariantCulture)
             : string.Create(CultureInfo.InvariantCulture, $"{comment.NewLineStart}-{comment.NewLineEnd}");
 }

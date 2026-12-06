@@ -26,7 +26,7 @@ public sealed partial class ReviewStore : IDisposable
     public const string AgentResolver = "agent";
 
     private const string Columns =
-        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at";
+        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json";
 
     /// <summary>
     /// The columns later waves added to <c>review_comments</c>, each as a complete <c>ADD COLUMN</c> clause. The definitions
@@ -48,6 +48,7 @@ public sealed partial class ReviewStore : IDisposable
         ("kind", "kind INTEGER NOT NULL DEFAULT 0"),
         ("side", "side INTEGER NOT NULL DEFAULT 0"),
         ("archived_at", "archived_at TEXT NULL"),
+        ("region_json", "region_json TEXT NULL"),
     ];
 
     private const string SchemaSql = """
@@ -75,7 +76,8 @@ public sealed partial class ReviewStore : IDisposable
             resolved_by TEXT NULL,
             kind INTEGER NOT NULL DEFAULT 0,
             side INTEGER NOT NULL DEFAULT 0,
-            archived_at TEXT NULL
+            archived_at TEXT NULL,
+            region_json TEXT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_comments_scope ON review_comments (workspace_path, session_id, status);
         CREATE INDEX IF NOT EXISTS ix_review_comments_file ON review_comments (workspace_path, session_id, file_path);
@@ -189,9 +191,22 @@ public sealed partial class ReviewStore : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(comment.SessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(comment.Body);
         var isReview = comment.Kind == ReviewCommentKind.Review;
+        var isRegion = comment.Region is not null;
         var start = comment.NewLineStart;
         var end = comment.NewLineEnd ?? comment.NewLineStart;
-        if (!isReview)
+        if (isRegion)
+        {
+            // A region names its file and nothing else: a part of a picture or a table has no line numbers, and a diff anchor is a
+            // position among lines, so the two cannot both be true of one comment.
+            ArgumentException.ThrowIfNullOrWhiteSpace(comment.FilePath);
+            if (comment.Anchor is not null)
+            {
+                throw new ArgumentException(
+                    "A region comment is positioned by its region, so it cannot also carry a line anchor.",
+                    nameof(comment));
+            }
+        }
+        else if (!isReview)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(comment.FilePath);
             ArgumentOutOfRangeException.ThrowIfLessThan(start, 1);
@@ -214,8 +229,8 @@ public sealed partial class ReviewStore : IDisposable
         // A review-level comment has no file and no lines; storing the two as if it had them would put a row in the file
         // groups of the panel that no file owns.
         var filePath = isReview ? string.Empty : comment.FilePath;
-        start = isReview ? 0 : start;
-        end = isReview ? 0 : end;
+        start = isReview || isRegion ? 0 : start;
+        end = isReview || isRegion ? 0 : end;
 
         // A comment that is not bound to a step is about the branch, and no gate reads a branch-level blocking comment any more
         // (the step gate asks per step and there is no pull-request gate). Storing one as blocking would put a row in front of a
@@ -229,9 +244,9 @@ public sealed partial class ReviewStore : IDisposable
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
                  created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by,
-                 kind, side)
+                 kind, side, region_json)
             VALUES ($workspace, $session, $file, $start, $end, $body, $status, 0, $now, $now, NULL, $base, $anchor,
-                    $author, $severity, $step, $state, NULL, $kind, $side)
+                    $author, $severity, $step, $state, NULL, $kind, $side, $region)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$workspace", comment.WorkspacePath);
@@ -250,6 +265,11 @@ public sealed partial class ReviewStore : IDisposable
         command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
         command.Parameters.AddWithValue("$kind", (int)comment.Kind);
         command.Parameters.AddWithValue("$side", (int)comment.Side);
+        command.Parameters.AddWithValue(
+            "$region",
+            comment.Region is null
+                ? DBNull.Value
+                : JsonSerializer.Serialize(comment.Region, WorkspaceJsonContext.Default.ReviewRegionAnchor));
 
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
         var added = (await GetAsync(id, ct).ConfigureAwait(false))!;
@@ -1222,7 +1242,8 @@ public sealed partial class ReviewStore : IDisposable
         reader.IsDBNull(20) ? null : reader.GetString(20),
         (ReviewCommentKind)reader.GetInt32(21),
         (ReviewCommentSide)reader.GetInt32(22),
-        reader.IsDBNull(23) ? null : ParseTimestamp(reader.GetString(23)));
+        reader.IsDBNull(23) ? null : ParseTimestamp(reader.GetString(23)),
+        reader.IsDBNull(24) ? null : JsonSerializer.Deserialize(reader.GetString(24), WorkspaceJsonContext.Default.ReviewRegionAnchor));
 
     private static string AuthorText(ReviewAuthor author) => author == ReviewAuthor.Reviewer ? "reviewer" : "user";
 

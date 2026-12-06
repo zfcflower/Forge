@@ -43,6 +43,12 @@ public partial class TablePreviewView : UserControl
     /// <summary>True while <see cref="ApplyWidths"/> writes widths, so its own writes are not taken for the user's.</summary>
     private bool applyingWidths;
 
+    /// <summary>Where the block currently being dragged out started; null when no drag is in progress.</summary>
+    private (int Row, int Column)? blockStart;
+
+    /// <summary>The block the drag currently covers, inclusive on both ends.</summary>
+    private (int FirstRow, int LastRow, int FirstColumn, int LastColumn)? block;
+
     public TablePreviewView()
     {
         InitializeComponent();
@@ -287,4 +293,71 @@ public partial class TablePreviewView : UserControl
 
         return new string(letters[..length]);
     }
+
+    // ---------------------------------------------------------------- region comments
+
+    /// <summary>
+    /// A press on a cell starts a block, moving over cells extends it and the release hands it to the preview as a region. A
+    /// table has no lines to comment on, so a block of cells is the unit - and the header row (index -1) is not a data row, so a
+    /// press there selects nothing rather than storing a row the parsed table does not have.
+    /// </summary>
+    private void OnCellPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    {
+        if (DataContext is not TableFilePreviewViewModel model
+            || !model.CanCommentOnRegion
+            || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (CellAt(sender) is not { Row: >= 0 } cell)
+        {
+            return;
+        }
+
+        blockStart = (cell.Row, cell.Column);
+        block = (cell.Row, cell.Row, cell.Column, cell.Column);
+        e.Pointer.Capture(Table);
+        // The pointer's move over the grid is tracked on the control the capture belongs to, so every cell the drag crosses
+        // arrives here as one event rather than one per cell.
+        Table.PointerMoved -= OnGridPointerMoved;
+        Table.PointerMoved += OnGridPointerMoved;
+        Table.PointerReleased -= OnGridPointerReleased;
+        Table.PointerReleased += OnGridPointerReleased;
+        e.Handled = true;
+    }
+
+    private void OnGridPointerMoved(object? sender, Avalonia.Input.PointerEventArgs e)
+    {
+        if (blockStart is not { } start || CellUnder(e) is not { } cell)
+        {
+            return;
+        }
+
+        block = (Math.Min(start.Row, cell.Row), Math.Max(start.Row, cell.Row), Math.Min(start.Column, cell.Column), Math.Max(start.Column, cell.Column));
+    }
+
+    private void OnGridPointerReleased(object? sender, Avalonia.Input.PointerReleasedEventArgs e)
+    {
+        Table.PointerMoved -= OnGridPointerMoved;
+        Table.PointerReleased -= OnGridPointerReleased;
+        blockStart = null;
+        if (block is not { } selected || DataContext is not TableFilePreviewViewModel model)
+        {
+            return;
+        }
+
+        block = null;
+        model.RegionReview.SelectTableBlock(selected.FirstRow, selected.LastRow, selected.FirstColumn, selected.LastColumn);
+        RegionComposer.DataContext = model.RegionReview;
+        RegionComposer.IsVisible = model.RegionReview.IsComposing;
+    }
+
+    /// <summary>The cell view model behind a press, from the template's own data context.</summary>
+    private static TablePreviewCellViewModel? CellAt(object? source) =>
+        source is Control { DataContext: TablePreviewCellViewModel cell } ? cell : null;
+
+    /// <summary>The cell under a pointer event, found by walking to the control the event reached.</summary>
+    private TablePreviewCellViewModel? CellUnder(Avalonia.Input.PointerEventArgs e) =>
+        e.Source is Control control && control.DataContext is TablePreviewCellViewModel cell ? cell : null;
 }
