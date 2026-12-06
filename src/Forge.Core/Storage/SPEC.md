@@ -19,7 +19,7 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 
 ### 存储与迁移
 
-**存储。** SQLite 存会话、消息、摘要与全文索引(FTS5),Artifact 内容存文件。会话消息/摘要写入走单写线程批量提交;工作台各 store 另用每 store 连接 + 信号量串行(见「工作台存储」)。`summaries` 只读:视图 = 覆盖 `to_seq` 最宽的会话摘要 + 未被它覆盖的旧阶段摘要 + 原文尾部(`SummaryLayers.Build`,同 `to_seq` 取较新 `at`);旧阶段(layer 1)行照旧可读、无需迁移(新会话不再写摘要,见 forge-core-loop「旧会话」)。
+**存储。** SQLite 存会话、消息、摘要与全文索引(FTS5),Artifact 内容存文件。会话消息/摘要写入走单写线程批量提交;**取消只在每个操作执行前检查**,提交用 `CancellationToken.None`,所以写入落盘之后到达的取消不会让调用方误判为失败(已提交的写以成功返回);工作台各 store 另用每 store 连接 + 信号量串行(见「工作台存储」)。`summaries` 只读:视图 = 覆盖 `to_seq` 最宽的会话摘要 + 未被它覆盖的旧阶段摘要 + 原文尾部(`SummaryLayers.Build`,同 `to_seq` 取较新 `at`);旧阶段(layer 1)行照旧可读、无需迁移(新会话不再写摘要,见 forge-core-loop「旧会话」)。
 
 **forge.db 版本阶梯。** v5 的归档与通知写入在同一个事务里(通知写入缺列就整步回滚,去掉障碍后同一步可重跑并爬到 v9);每步在一个 `BEGIN IMMEDIATE` 事务内执行并同事务写入版本号,事务内重读版本防止多进程重复迁移,读到更高版本立即 `InvalidDataException`。
   - `PRAGMA user_version` 是唯一权威(0 = 无标记旧库,1 = 工作台表,2 = `todos` 加 `commit_subject`/`summary`/`verification`/`commit_id`/`commit_error` 五列 + 新表 `plan_summaries(session_id PK, text, updated_at)`;3 = 规范化历史时间戳并为每个时间戳列装写守卫;4 = `todo_groups(id PK, session_id, title, order_index, updated_at)` 与 `todos.group_id`/`todos.origin` 两列,旧行 `group_id` 保持 NULL 即待排区、`origin` 默认 `agent`,无需回写;11 = `plan_summary_revisions(id 自增 PK, session_id, text, replaced_at)` + `ix_plan_summary_revisions_session(session_id, id DESC)`,无回填,写守卫覆盖 `replaced_at`;12 = `sessions.title_source TEXT`,无回填——NULL 就是“仍是创建默认标题”,见「会话标题来源」;13 = `turn_metrics.effort TEXT NULL`,每轮跑的推理档(小写 `off`…`max`,与 `settings.json`/`composer.json` 同一套名字),旧行 NULL 即未知;5–10、15 见「会话生命周期与工作区占用」与 forge-core-sessions「自动化」,14、16–19 见下条)。
