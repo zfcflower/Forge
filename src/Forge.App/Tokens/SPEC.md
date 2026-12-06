@@ -27,6 +27,7 @@ parent: forge-app
 - 上述规矩只有三处例外,都是"资源还取不到""第三方调色板"或"不是颜色"的场合,不得再扩大:①`Terminal/TerminalPalette.cs` 的 16 色 ANSI 表与 `Services/MermaidPalette.cs` 的 fallback 是第三方调色板的拷贝,Mermaid 那份必须与它读的 token 同值;②`Terminal/TerminalControl.cs` 的 `Color.Parse` 是视图挂树前的初值,挂树后由 `UpdateTheme` 换成 token(包括 `BrandPrimaryBrush` 驱动的选区底色);③`Services/MermaidSvgColors.cs` 的全透明 `#00000000`:Svg.Skia 的填充没有 `none`,"无色"只能写成这个值。
 - 本节的键集一致、十六进制与常量颜色(`Color.FromArgb`/`FromRgb`/`FromUInt32`/`new Color` 全常量实参,含内联阴影)由 `SpecContractTests` 扫描。
 - 悬停、选中、聚焦、禁用各有独立 token,不靠同一个颜色加透明度凑档。
+- 对比度:普通文本 ≥ 4.5:1(WCAG AA),大号文字与重要非文本交互 ≥ 3:1。
 
 ### 品牌色
 
@@ -112,15 +113,6 @@ parent: forge-app
 
 **选区只有一个持有者。** `SelectableCard` 用一个静态字段记住当前持有选区的那张卡(点在别处、另一张卡接管时清空);卡片离开可视树时必须当场放弃持有并丢掉它收集的块引用与标出过的块。静态字段跨标签页持有会把已关闭会话的卡片、块控件与整条转录一直根住,直到用户碰巧按下另一张卡(`SelectableCard.OnDetachedFromVisualTree`)。守卫:`RetentionTests.A_card_that_leaves_the_window_lets_go_of_its_selection`。
 
-### 使用原则
-
-1. 不把高饱和品牌色大面积铺开(主色、面积与用途见本节开头)。
-2. 品牌色、交互色、操作色、状态色职责分离;状态用独立语义色(`Success`、`Warning`、`Error`、`Info`)。
-3. Light / Dark 保持相同语义 token,允许不同 hex。
-4. Hover、Selected、Focus、Disabled 各有独立颜色(见「硬规矩」)。
-5. Muted 用于仍需阅读的辅助信息,Disabled 用于不可交互内容。
-6. 普通文本对比度满足 WCAG AA(至少 4.5:1),大号文字至少 3:1,重要非文本交互元素尽量满足 3:1。
-
 ### Fluent 系统色
 
 内置控件(TextBox、ComboBox、CheckBox、RadioButton、NumericUpDown、弹出层)读 Fluent 自己的颜色键,所以在两个主题字典里同时映射 `SystemAccentColor`、`SystemAccentColorLight1-3`、`SystemAccentColorDark1-3`、`SystemBase*`、`SystemChrome*`、`SystemAlt*`、`RegionColor`、`SystemListLowColor`。
@@ -161,20 +153,11 @@ parent: forge-app
 
 阴影同样是令牌,写在 `Tokens.axaml` 且不分主题:`ShadowSm`(行内小件)、`ShadowMd`(浮层卡片)、`ShadowCard`(panel 内的卡片)、`ShadowPopover`(panel 内弹出的浮层)。视图一律 `{StaticResource Shadow*}` 引用,不写内联 `BoxShadow` 值。
 
-### 每个 token 都有消费者
-
-每个 brush 都有引用点,没有"定义了但没人用"的令牌:`BrandPrimaryBrush` 出现在终端选区与搜索命中的半透明底(按主题取,亮 `#0069CC` / 暗 `#3994BC`),`SurfaceSelectedStrongBrush` 出现在表格的 `…SelectedPointerOver` / `…SelectedPressed` 两个别名与改动树的 `.picked` 行上,`AccentWarmBrush` 出现在自动化入口的闪电图标。新增 token 时必须同时给出消费者,否则不进这张表。
-
 ### 消费点
 
-- `:focus-visible` 一律用 `FocusRingBrush`(工作台图标按钮、标签页、会话输入卡)。
-- 行与按钮的悬停用 `SurfaceHoverBrush`,选中/激活用 `SurfaceSelectedBrush`,两者不共用。
+- `:focus-visible` 一律用 `FocusRingBrush`;行与按钮的悬停用 `SurfaceHoverBrush`,选中/激活用 `SurfaceSelectedBrush`,两者不共用。
 - 停靠条上只有抽屉里正在显示的那个 panel 的 3px 指示条用 `BrandActionBrush`,其余用 `DockIndicatorIdleBrush`(浅一档)。
-- 表格的四个 `TableViewRowBackground*` 键是别名:`Pressed` → `BrandTintBrush`、`Selected` → `SurfaceSelectedBrush`、`SelectedPointerOver` / `SelectedPressed` → `SurfaceSelectedStrongBrush`;`SurfaceSelectedStrongBrush` 就是"选中面被指向"的那一档,别处不复制它的值。
-- 会话输入带上条为 `SidebarBackgroundBrush`(与 chrome 同值,读作“输入框的标题带”),输入区为 `CardBackgroundBrush`(与转录区同底)、聚焦轮廓为 `FocusRingBrush`。
 - 发送按钮:常态 `BrandActionBrush`,悬停 `BrandHoverBrush`,禁用 `BrandSoftBrush` + `OnBrandSoftBrush`。
-- 自动化入口的闪电图标用 `AccentWarmBrush`(亮 4.99 / 暗 8.46,已达标)。
-- 可编辑单元格、表格行按下、tab 选中、用户气泡与来源徽标用 `BrandTintBrush`;用户自己设的值用二档 `BrandTintStrongBrush`。
 
 ### 控件形态
 
@@ -203,23 +186,23 @@ parent: forge-app
 - **选档顺序**:只读、展开/折叠、重置这类不改变状态的安静动作 → `flat`;普通动作用 `ghost`/`outline`(白底灰边,界面里的默认按钮;行内的普通动作按位置取小档 `outline`);品牌强调但不是这一屏的主操作 → `tinted`;一屏只有一个 `primary`,它是这一屏的主操作(决定、发送、保存)。破坏性动作不进 `primary`,用 `flat` 配 `StatusErrorBrush` 字或专用入口。
 - **单主按钮**:同一个视图层级(一屏、一个对话框、一张卡片)里最多一个 `primary`;有两个时其中一个必须降档。
 - **同一行不混档**:并排在同一行(一个横向容器,或一个 `Grid` 的同一行)的动作按钮取同一档几何——行里同时出现 32px 与 28px,读起来就是按钮一大一小。页级动作(保存、主操作)所在的行取中档;卡片内、行内、弹层行里的动作取小档。一行里既要页级 `primary`/`ghost` 又要有破坏性的安静动作(只有小档的 `flat`)时,**没有第五档可降**:把那一簇安静动作另起一行,不要把两档几何折进同一行。`icon`/`link`/`tab`/`breadcrumb` 有自己的几何,不参与这条。守卫:`SpecContractTests.A_row_of_buttons_is_one_geometry`。
-- **为什么按钮有自己的模板**。Fluent 的 `:pointerover`/`:pressed`/`:disabled` 规则挂在它自己的内容层部件名上,会把那个部件的底色、边框**和字色**一起刷成 Fluent 那一套;按 class 补的样式只要漏写一态,那一态就露出 Fluent 的值(品牌档悬停时白字变近黑,旁边的 `FluentIcon` 从部件继承也跟着变黑——图标与文字一半白一半黑报的两张截图就是这么来的)。所以 `Buttons.axaml` 的模板把内容层命名为 `PART_Face`:名字不同,Fluent 那些规则**按构造命不中**,四档的每一态只在各自的 `ControlTheme` 里写一次(`^:pointerover` / `^:pressed` / `^:disabled` 配 `/template/ ContentPresenter#PART_Face`)。守卫:`ButtonTierInkTests.The_button_template_uses_its_own_part_name`、`A_button_state_that_paints_the_face_also_names_its_ink`、`A_disabled_button_names_its_own_fill_and_ink`。行类按钮(`tree-row-hit`、`plan-action`、`instrument-chip`…)不走主题(菜单行已不是按钮,见「弹层一个样」),所以那三条守卫继续对它们生效:悬停/按下改了底色或边框就必须写 `Foreground`,每个 `:disabled` 都必须有对应的 presenter 规则。
+- **为什么按钮有自己的模板**。Fluent 的 `:pointerover`/`:pressed`/`:disabled` 规则挂在它自己的内容层部件名上,会把那个部件的底色、边框**和字色**一起刷成 Fluent 那一套;按 class 补的样式只要漏写一态,那一态就露出 Fluent 的值。所以 `Buttons.axaml` 的模板把内容层命名为 `PART_Face`:名字不同,Fluent 那些规则**按构造命不中**,四档的每一态只在各自的 `ControlTheme` 里写一次(`^:pointerover` / `^:pressed` / `^:disabled` 配 `/template/ ContentPresenter#PART_Face`)。守卫:`ButtonTierInkTests.The_button_template_uses_its_own_part_name`、`A_button_state_that_paints_the_face_also_names_its_ink`、`A_disabled_button_names_its_own_fill_and_ink`。行类按钮(`tree-row-hit`、`plan-action`、`instrument-chip`…)不走主题(菜单行已不是按钮,见「弹层一个样」),所以那三条守卫继续对它们生效:悬停/按下改了底色或边框就必须写 `Foreground`,每个 `:disabled` 都必须有对应的 presenter 规则。
 - **禁用**:任何档位都是 `Opacity 0.45` + 箭头光标,底色与边框不变——不发明“禁用灰”这一档。四档在自己的 `ControlTheme` 里写 `^:disabled`(只写 45% 与光标);部件是我们的,所以平时不必再抄一遍底色。仍戴 Fluent 模板的 `link` / `tab` 与行类按钮保留 `Button.<档>:disabled /template/ ContentPresenter#PART_ContentPresenter` 的回写,否则淡出的是 Fluent 的灰框。
 - **档位字色也管按钮内的标签**:按钮内容是纯字符串时,`ContentPresenter` 会造一个 `TextBlock`,而全局 `TextBlock` 样式照样把它的字色写成 `TextPrimaryBrush`——所以**凡字色不等于正文色的档,都要给子元素声明字色**:`Button.primary TextBlock` → `TextOnBrandFillBrush`、`Button.tinted TextBlock` → `BrandActionBrush`、`Button.flat TextBlock` → `TextSecondaryBrush`(三条都在 `Resources/Buttons.axaml`),`Button.link TextBlock` → `BrandActionBrush`(`Resources/Controls.axaml`)。另外三档的字色就是正文色,不必写。图标不用另写:`PathIcon`/`FluentIcon` 的 `Foreground` 本来就从按钮继承(前提是上一段那三个态的字色写齐了)。
 - **焦点**:一律由 Fluent 的 focus adorner 画在按钮外侧,四档都不自己描边、不改边框色。
 - **品牌实心按钮的三档色阶**:`BrandFillBrush` → `BrandFillHoverBrush` → `BrandFillPressedBrush`。实心底座不能借灰底表达悬停,所以品牌色阶是唯一需要第三档按下色的地方;浅色档借的是 `SurfaceHoverBrush`/`IconButtonHoverBrush` 两档灰。这一对填充/字色(`BrandFill*` + `TextOnBrandFillBrush`)只给 `Button.primary`,与 `BrandAction*/TextOnBrandBrush` 分开的理由是两种主题无法共用一条规则:浅色主题两者的底同值(`#0069CC` 底 + 白字 5.39:1),深色主题的动作色是亮蓝 `#6FBCDF`,白字压上去只有 2.11:1(先前用近黑字,读起来就是黑字),所以深色把这一档的底压到 `#297AA0`(白字 4.79:1、对面板底 3.88:1)。图标/勾选方块/计数圆牌/composer 发送箭头那些"亮底配深色小图形"的地方继续用 `BrandActionBrush`/`TextOnBrandBrush`。
-- **图标按钮**(`Button.icon`):28px 方框(与小档同高,同一行里与文字按钮齐平)、圆角 `RadiusSm`(4,方框小,不用按钮的 5)、无边框无底色、图标 14px(标题栏与工具条),悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`,禁用同样 45%。带文字的按钮不能借图标按钮的几何。40px 高的自绘窗口标题行例外:那里的图标按钮盒是 30×26(标题行比面板高,盒也跟着宽一档;窗口控制键同盒,只有图形降到 13/12),由 `Button.title-box` 一个类给出——它把 `MinWidth`/`MinHeight` 清 0 再写 `30×26`,因为 `Button.icon` 的 `MinHeight`(28)压过显式 `Height`,`Height="26"` 写多少都会被抬回 28(那排按钮一度就是这样量出的 28);`MainWindow` 与 `SettingsWindow`两处标题行只挂这个类,不再各写一遍宽高。
-- **带行（`Border.band`）。** 面板正文里的一条横向 chrome：文件面板的范围行与 git 范围行、产物面板的范围行、问题面板的严重度带，以及改动视图的顶栏。28px 高、`PanelBandBrush` 底、底部 1px `BorderBrush`、左右内距 8px。**行里每一个可点盒子都是 24px 并垂直居中（上下各余 1.5px——带底部那 1px 分隔线占掉 1px 内容高），不靠行去拉满它**：标签 `Button.tab` 固定 24px 高、内距 `8,0`、圆角 `ButtonCornerRadius`，未选中透明，悬停/按下给同样的 1px `BorderBrush` 发丝边（`SurfaceHoverBrush` / `IconButtonHoverBrush` 底），选中是抬起的白药丸（`CardBackgroundBrush` 底 + 1px `BorderBrush` 边 + `ShadowSm` + `BrandActionBrush` 字）——指针下出现的轮廓就是点下去留下的那块；徽标 `Border.count-badge`（18px 胶囊，边框常驻 1px、静息透明）在选中标签里翻成 `BrandTintBrush` 底 + `BrandActionBrush` 数字 + `BrandTintBorderBrush` 描边（白底药丸压在白药丸上等于没有边）。带内的图标按钮挂 `Button.band-icon`（清掉 `Button.icon` 的 28px 下限，写 24×24），开关挂 `ToggleButton.band-toggle`（关 = 普通图标，开 = 与选中标签同一枚药丸——带里“选中”只有一种样子），picker 由 `Border.band Button.change-picker` 收到 24px。**为什么钉死 24**：同一个 `Button.tab` 曾被范围行的 `Grid` 拉满到整行高、被问题面板那条的 `VerticalAlignment=Center` 收成 24px，三条带于是是三种节奏；盒子定死后，行高怎么排都不会再漂。
+- **图标按钮**(`Button.icon`):28px 方框(与小档同高,同一行里与文字按钮齐平)、圆角 `RadiusSm`(4,方框小,不用按钮的 5)、无边框无底色、图标 14px(标题栏与工具条),悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`,禁用同样 45%。带文字的按钮不能借图标按钮的几何。40px 高的自绘窗口标题行例外:那里的图标按钮盒是 30×26,由 `Button.title-box` 一个类给出——它把 `MinWidth`/`MinHeight` 清 0 再写 30×26(否则 `Button.icon` 的 28px `MinHeight` 会压过显式 `Height`);`MainWindow` 与 `SettingsWindow` 两处标题行只挂这个类,不再各写一遍宽高。
+- **带行（`Border.band`）。** 面板正文里的一条横向 chrome：文件面板的范围行与 git 范围行、产物面板的范围行、问题面板的严重度带，以及改动视图的顶栏。28px 高、`PanelBandBrush` 底、底部 1px `BorderBrush`、左右内距 8px。**行里每一个可点盒子都是 24px 并垂直居中（上下各余 1.5px——带底部那 1px 分隔线占掉 1px 内容高），不靠行去拉满它**：标签 `Button.tab` 固定 24px 高、内距 `8,0`、圆角 `ButtonCornerRadius`，未选中透明，悬停/按下给同样的 1px `BorderBrush` 发丝边（`SurfaceHoverBrush` / `IconButtonHoverBrush` 底），选中是抬起的白药丸（`CardBackgroundBrush` 底 + 1px `BorderBrush` 边 + `ShadowSm` + `BrandActionBrush` 字）——指针下出现的轮廓就是点下去留下的那块；徽标 `Border.count-badge`（18px 胶囊，边框常驻 1px、静息透明）在选中标签里翻成 `BrandTintBrush` 底 + `BrandActionBrush` 数字 + `BrandTintBorderBrush` 描边（白底药丸压在白药丸上等于没有边）。带内的图标按钮挂 `Button.band-icon`（清掉 `Button.icon` 的 28px 下限，写 24×24），开关挂 `ToggleButton.band-toggle`（关 = 普通图标，开 = 与选中标签同一枚药丸——带里“选中”只有一种样子），picker 由 `Border.band Button.change-picker` 收到 24px。**为什么钉死 24**:盒子定死后,行高怎么排都不会再漂。
 - **分组卡片（`Resources/GroupedCards.axaml`）。** 按来源或类型分组的列表只有这一种形状，由 `App.axaml` 全局挂载，页面直接用 class，不需要自己的 `StyleInclude`，**不得再写一套近似样式**；设置页的技能页是它的参考用法。四件套缺一不可：
   - 组标题 `TextBlock.group-title` 在卡片的**外面**、左上角，与卡片左边缘对齐；组标题不放进卡片。
  - 一组一张 `Border.group-card`：`GroupCardBrush` 底——它是 `SidebarBackgroundBrush` 的**别名**而不是复制的色值（用户 的决定：分组卡片借侧栏那层柔和表面，卡片靠 1px 描边而不是靠色阶分辨；两套主题都走这个别名，那个表面一旦变卡片跟着变，令牌在 `Tokens.axaml` 两套字典里都有）、1px `BorderBrush`、`RadiusLg` 圆角、`Padding=0`（内边距由行承担）、`ClipToBounds`（首末行不画出圆角）。
   - 卡内一行一个 `Border.group-row`，内距 `12,10`；相邻两行之间一根 `Border.group-divider`（`DividerSubtleBrush`、1px、左右各内缩 12），最后一行不画（元素留着，`IsVisible=false`，模板不必为末行分支）。
   - 行里放什么由页面决定；行级排版类只有这几个：`group-row-title`（`FontSizeMd`、SemiBold、正文色）、`group-row-description`（`FontSizeXs`、最多 3 行、`TextMutedBrush`）、`group-row-path`（`FontSizeXs`、省略号，完整路径放 tooltip；技能页把这串路径包进 `Button.path-link`，路径本身就是打开文件的链接）、`group-row-problem`（`StatusWarningBrush`、换行，冲突或缺失路径）、`group-badge`（+ `.accent`）、`group-row.off`（关闭态的行把标题与说明转次要色，不整卡半透明）。
-  - 为什么是共享表而不是每页一份：同一套「标题在外、卡内分行」的排版一旦各写一份，就会出现三种内距、两种分隔线和对不齐的标题；新增分组列表先复用这四件，几何或颜色确实不够时才改这张表，并同步本节。
+  - 新增分组列表先复用这四件,几何或颜色确实不够时才改这张表,并同步本节。
 - **一行里的图标按钮是一个簇。** 并排在同一行(标题行、工具行、面板标题)的图标按钮**同宽、同高**,相邻两个之间**只有一个间距:2px**——不允许在同一簇里混两种盒宽或两种间距,否则同一行会读成两种节奏(原主窗口标题行的 18 / 12 / 2 与 30 / 34 混排就是这么来的)。簇与别的东西(文字、分段开关、勾选框、另一个簇)之间由那个元素自己的 `Margin` 给 8px(`Space2`),不靠改簇内间距腾位置;簇内可以有一条**分隔竖线**把两组按钮分开:宽 1 px、`BorderBrush`(与区域分隔线同色)、竖直居中、高 = 相邻图形 + 2 px(上下各高出 1 px),左右同样只吃这 2 px;它不是按钮,不占盒宽、不响应指针;窗口与面板左右两侧的边距(`12`/`8`/`4`)不属簇内间距,照常保留。适用处:两个自绘窗口标题行(主窗口六枚 30×26 加一条分隔竖线、设置窗口三枚 30×26)、面板标题的工具簇(`PanelIconButton` 20 盒,14px 图形 + 2px 内距)、浮出窗口标题、计划面板标题,以及内容区的工具行(改动工具栏的前/后/换行三枚、diff 文件头的撤销/在编辑器打开/更多三枚)。**同一簇只有一种墨色**:图标按钮的墨色来自 `ForgeIconButton`(正文色),簇里的某一枚不得自写 `Foreground`——主窗口标题行曾把搜索/重载/计划三枚写成 `TextMutedBrush`、终端与设置跟着按钮继承,一行里就出现了两种灰。守卫:`TitleBarIconSpacingTests.The_title_row_is_one_cluster_with_one_box_and_one_gap`(它同时比对工具图标的墨色)。
-- **开关也穿一档**。`ToggleButton` 匹配 `Button` 的选择器,所以开关不另立一档:穿 `outline` 得到小档的底与边,「开」的样子是这套界面里已经有的「这就是选中」表面(`BrandTintBrush` 底 + `BrandActionBrush` 边 + 正文色字,与问题卡的选中卡片同一对颜色),快照自动用 `BrandTintHoverBrush`。每个状态都要在 `Resources/Buttons.axaml` 的 `ForgeToggleButton` 里写齐(`^:unchecked` / `^:checked` × 常态/悬停/按下)——关态的 presenter 底色必须自己写,否则露出 Fluent 的 `#33000000`;**`BorderThickness=1` 写在主题根上**(各状态只换底与边色):`TemplatedControl` 的默认框宽是 `0`,`ForgeToggleButton` 又顶掉了 Fluent 那份 theme,不写它就把边框色写齐了也画不出一根边(技能页的集合 chip 就是这么一直没有描边的)。**开关只能挂 `outline`**:`ToggleButton` 也匹配 `Button.*` 选择器,挂 `ghost`/`icon` 会拿到 Button 主题、丢掉 `:checked`,开关看起来永远一样。守卫:`ButtonTierInkTests.A_toggle_never_wears_a_button_only_tier`。界面上不留没挂档位的 Button/ToggleButton,守卫:`ButtonTierInkTests.Every_button_in_a_view_carries_a_class`。
+- **开关也穿一档**。`ToggleButton` 匹配 `Button` 的选择器,所以开关不另立一档:穿 `outline` 得到小档的底与边,「开」的样子是这套界面里已经有的「这就是选中」表面(`BrandTintBrush` 底 + `BrandActionBrush` 边 + 正文色字,与问题卡的选中卡片同一对颜色),快照自动用 `BrandTintHoverBrush`。每个状态都要在 `Resources/Buttons.axaml` 的 `ForgeToggleButton` 里写齐(`^:unchecked` / `^:checked` × 常态/悬停/按下)——关态的 presenter 底色必须自己写,否则露出 Fluent 的 `#33000000`;**`BorderThickness=1` 写在主题根上**(各状态只换底与边色):`TemplatedControl` 的默认框宽是 `0`,`ForgeToggleButton` 又顶掉了 Fluent 那份 theme,不写它就把边框色写齐了也画不出一根边。**开关只能挂 `outline`**:`ToggleButton` 也匹配 `Button.*` 选择器,挂 `ghost`/`icon` 会拿到 Button 主题、丢掉 `:checked`,开关看起来永远一样。守卫:`ButtonTierInkTests.A_toggle_never_wears_a_button_only_tier`。界面上不留没挂档位的 Button/ToggleButton,守卫:`ButtonTierInkTests.Every_button_in_a_view_carries_a_class`。
 - **不属这四档**:标签(`Button.tab`)、文本链接(`Button.link`)、面包屑(`Button.breadcrumb`)、chip 档(composer 的模型选择)、图标按钮(`ForgeIconButton`)、画布上的评审钉子(`Button.reviewIcon` 26×26、`Button.reviewMarker` 9×9,尺寸由代码行高决定)与行类/菜单类按钮各有自己的几何与状态,不得冒充四档按钮,也不因为长得像按钮就套 32px。**画布上的那两枚还要显式清零 `MinWidth`/`MinHeight`**(Fluent 的 Button 自带最小高,只写 `Width`/`Height` 会被它顶掉——钉子的 26 因此长期没有生效),这是与 `Button.title-box` 同一条陷阱。composer 的 chip 与工具条里的图标按钮另共用一档自己的浅色无边框底色(见「输入区」)。
-- **实装位置**:四档与开关在 `Resources/Buttons.axaml`(模板 + 四配色 + 两个高度 + 危险态 + class 别名),`Resources/Controls.axaml` 只留不走主题的 `link` / `tab`;颜色只引 `Tokens.axaml` 的语义令牌,视图里不写十六进制。配色与几何是两个独立的轴,**几何按位置取、配色按角色取**:面板、对话框、设置页里的动作是中档,卡片内、列表行内、弹层行与标题栏里的动作是小档。实装里**配色与高度是两个轴**:`ForgeFlatButton` / `ForgeOutlinedButton` / `ForgeTintedButton` / `ForgePrimaryButton` 只写颜色与四态,`Forge*Large` / `Forge*Small` 两个尺寸叶子只写 `MinHeight` + `Padding` + `FontSize`;class 别名把今天用到的五个组合钉住(`ghost` = outlined 大、`outline` = outlined 小)。视图不再写 `Padding` / `FontSize` / `Height`。守卫:`ButtonTierInkTests.Every_button_in_a_view_carries_a_class`(XAML 里每个 Button/ToggleButton 都必须挂档)、`FormControlGeometryTests.A_button_has_two_geometries_and_four_palettes`。
+- **实装位置**:四档与开关在 `Resources/Buttons.axaml`(模板 + 四配色 + 两个高度 + 危险态 + class 别名),`Resources/Controls.axaml` 只留不走主题的 `link` / `tab`;颜色只引 `Tokens.axaml` 的语义令牌,视图里不写十六进制。实装里**配色与几何是两个轴**:`ForgeFlatButton` / `ForgeOutlinedButton` / `ForgeTintedButton` / `ForgePrimaryButton` 只写颜色与四态,`Forge*Large` / `Forge*Small` 两个尺寸叶子只写 `MinHeight` + `Padding` + `FontSize`;class 别名把今天用到的五个组合钉住(`ghost` = outlined 大、`outline` = outlined 小)。视图不再写 `Padding` / `FontSize` / `Height`。守卫:`ButtonTierInkTests.Every_button_in_a_view_carries_a_class`(XAML 里每个 Button/ToggleButton 都必须挂档)、`FormControlGeometryTests.A_button_has_two_geometries_and_four_palettes`。
 - **代码手搭的弹窗也走这四档**:确认、单行输入、选项、列表选择、通知、工作区交接与分叉、安装确认、二次启动提示这些在代码里拼的窗口统一经 `Views/DialogFrame` 建窗——窗口内容是一个 `WindowShell`(见「独立窗口与浮层」),按钮取 `DialogFrame.Cancel`(`ghost`)与 `DialogFrame.Action`(`primary`),页脚行取 `DialogFrame.Row`(`footer-actions`);一个弹窗只有一个 `primary`,其余动词与取消同为 `ghost`。界面上不留没挂档位的 Fluent 默认按钮。
 - **样式表的顺序就是优先级**:Avalonia 不做选择器权重比较,同属性由**后声明**的规则覆盖,所以一个类的默认几何块必须写在所有修饰规则之后(照这个规矩,`Button.icon` 的圆角写在共用的基础几何块之后才生效)。
 **输入控件是一个体系,不是四个控件。** 一个字段 = **四个元素**(`frame` 底色 + 顶/侧 `1px` + 圆角 3;`content` 内距 + 文字/占位 + `InnerLeftContent`/`InnerRightContent` 钩子;`trailing` 下拉折角或数字步进;`edge` 独立的底边填色带)× **四个形态** × **六个状态**。一个 `Border` 只有一根 `BorderBrush`,逐边异色必须靠第二个元素——这是 `FieldStyles.axaml` 三份 `ControlTheme` 存在的全部理由,也是这套外观不可简化成"改 Fluent 的键"的原因。

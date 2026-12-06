@@ -34,9 +34,8 @@ MCP(Model Context Protocol)客户端与服务器管理。自写 JSON-RPC 与传�
 - **服务端请求的等待队列有固定上限(64)。** 服务器发起的请求(`sampling`、`roots/list` 等)在客户端按序应答;客户端来不及应答时继续推送的请求被直接丢弃并计数,不排队——MCP 没有要求客户端无限缓冲服务端请求,而无界队列等于把主程序堆的增长速率交给服务器决定。丢弃只发生在过载时,正常负载下队列远低于上限。
 - **传输健壮性。** stdio 按字节分帧,stdout 非 JSON 行记入有界诊断环且读取继续,stderr 严格有界;两者各由独立任务读取,记录到诊断日志的先后不保证。子进程退出时 `Closed` 携带的异常必须带退出码:Unix 上子进程退出先关管道、父进程稍后才被 SIGCHLD 收割,所以 stdout 读到 EOF 后先给退出 500 ms 观察窗口,进程确实没了就交给退出监控(报 `exited with code N`),仍活着才报 `closed its standard output`——否则 Linux 上退出码会稳定丢失。可流式 HTTP 按 SSE 流分别维护 Last-Event-ID,每个 POST SSE 响应流独立取消/释放,旧代际消息不完成新请求;会话 DELETE 带原始会话号并有独立关闭期限。
 - **stdio 服务器进程随主程序回收。** 服务器用 `ProcessStartInfo.KillOnParentExit` 启动(仅 Windows/Linux,由 `OperatingSystem.IsWindows() || IsLinux()` 守卫):Forge 崩溃、被任务管理器结束或 `kill -9` 时不留孤儿。macOS 无等价机制,保持现状。
-- **工具命名稳定。** 暴露名由 (serverName, toolName) 的稳定哈希消歧,不依赖列表返回顺序;同一名字在管理器生命周期内不重新绑定到别的工具。
 - **服务器管理。** 懒启动,状态 Stopped/Starting/Ready/Failed;连接或初始化失败即停止并回收传输;调用方取消不标记失败、不安排重连;崩溃后退避重连。
-- **配置原文与展开态分离。** 运行时用展开后的 `McpServerConfig`(`env`/`headers` 里 `${VAR}` 已取值),可编辑态是 `McpServerEntry`(逐字原文 + `RawNodeJson`);两者不可互相替代——写文件只能用原文态(否则用户文件里出现明文密钥),运行只能用展开态(否则变量名被当字面值传给子进程)。`McpServerConfig.Source` 记录定义该条目的文件,供界面显示与定位。
+- **写回必须用原文态。** 写展开态会把明文密钥写进用户文件,运行原文态则把变量名当字面值传给子进程。`McpServerConfig.Source` 记录定义该条目的文件,供界面显示与定位。
 - **运行期改配置。** `ApplyConfigAsync` 按名字差量应用:删掉的先停进程再释放传输;条目变了的**连传输一起回收**再带新条目重启——传输构造时捕获了 `command`/`args`/`env`/`cwd`(HTTP 是 `url`/`headers`),复用它会用旧命令行重启,旧进程继续跑文件里已不存在的配置;新增的注册为启用但懒启动。启用状态以文件里的 `disabled` 为准(手改删掉它即重启生效),不看运行期的旧开关。单台服务器重启失败只落在它自己的状态上,不中断整次应用——一次坏编辑不该让其它服务器下线。
 - **选项活读。** `McpServerManager` 接受 `Func<McpServerManagerOptions>`:请求超时在每次建客户端时读、重连延迟在每次退避时读,所以设置页改完的值对下一次连接生效,不需要重建管理器(重建会杀掉所有已连接服务器及其工具)。
 - **工具面的体积。** `tools/list` 里 `inputSchema` 超过 `MaxToolSchemaChars`(默认 64 K 字符,0 关闭)的工具不提供给模型,并在该服务器的 `LastError` 写明跳过了几个、第一个是谁;描述超过 `MaxToolDescriptionChars`(默认 4 K)截断加省略号、不拆代理对。每次请求都带着全部已提供的 schema,一台病态服务器不能独自占满上下文;这两项与 `MaxResultChars` 一样是库默认值,不是用户偏好。**`MaxResultChars`(默认 4 M 字符)是内存护栏,不是上下文的边界**:超过 32,000 字符的普通结果由 Agent 循环转存成可读回的 artifact,所以它的头截断必须远高于那个阈值,让循环成为唯一一个“砍下来还能取回”的裁剪者;护栏真的触发时结果写明“这些字符从未收到、取不回”,不冒充成可恢复。
