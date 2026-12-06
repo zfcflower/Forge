@@ -11,15 +11,10 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer one local review comment, whether the user wrote it or a reviewer recorded it. verdict is apply (you changed the " +
-    "code: the comment is resolved), push_back (you disagree: note is required and must give the reasons; the comment stays " +
-    "open as disputed until the user decides whether the push back stands) or clarify (you cannot judge it yet: note is " +
-    "required and is your question to the reviewer; the comment stays open as awaiting an answer). Only comments of this " +
-    "session that were actually sent to the reviewer can be answered: a comment written in another session of the same " +
-    "worktree is answered like an unknown id, and a draft (never sent) has nobody to answer and is refused. A comment the " +
-    "user dismissed takes no answer, and a resolved one can be applied again (nothing to do) but not pushed back or " +
-    "questioned. The verdict and note are stored with the comment and shown to the reviewer in the review panel; a later " +
-    "answer replaces an earlier one. Judge before you change code: the verdict is what the reviewer reads.",
+    "Answer one sent local review comment of this session (a user comment or a reviewer finding). " +
+    "`apply` resolves it after you fix the code; `push_back` requires `note`, marks it `disputed` and keeps it open - it cannot be answered again while the user decides, is dismissed if they accept the push back and reopens for a new answer if they reject it; `clarify` requires `note`, marks it awaiting an answer, and it can be answered again later. " +
+    "Refuses drafts (never sent), other sessions' comments, and `disputed` comments; on an already resolved or dismissed comment `apply` is a no-op while `push_back`/`clarify` is refused. " +
+    "The verdict and note are stored with the comment and shown in the review panel; a later answer replaces an earlier one.",
     """
     {"type":"object","properties":{"id":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["id","verdict"],"additionalProperties":false}
     """,
