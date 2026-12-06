@@ -53,6 +53,9 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     private void InitializeSessionMessages()
     {
         composition.SessionMessagingEndpoint = this;
+        // A committed fix is re-reviewed by the session's own host. The runtime that holds the reviewer lives in this window, so
+        // the commit (which knows only a session id) asks here; a session whose tab is closed answers false and its commit stands.
+        composition.StepReviewStarter = StartAutoRereviewAsync;
         // A receipt's "open the full report" entry: the card is a leaf and knows nothing of preview tabs or artifact stores.
         ArtifactOpener.Handler = OpenArtifact;
     }

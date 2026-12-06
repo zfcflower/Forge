@@ -342,12 +342,34 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.False(new AppPreferences().ReviewAutoFix);
     }
 
-    private static AgentCatalog Catalog() => new([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]);
+    // forge-core-sessions — a fix that is committed is re-reviewed automatically, but only once per verdict and never for a
+    // step whose last review approved.
+    [Fact]
+    public async Task A_committed_fix_is_re_reviewed_once_per_verdict_and_never_after_an_approve()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ledger = new StepReviewLedger();
+
+        // No verdict at all: nothing to re-review, and nothing claimed.
+        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
+
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "aaaaaaa", "T1");
+        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
+        // The same verdict is not worth a second review, however many commits it takes.
+        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
+
+        // A new verdict is a new fix request, so it earns its own.
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "bbbbbbb", "T2");
+        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
+
+        ledger.Record(Session, Step, ReviewVerdict.Approve, "ccccccc", "T3");
+        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
+    }
 
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
     {
         var scheduler = new SubAgentScheduler(
-            Catalog(),
+            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             null,

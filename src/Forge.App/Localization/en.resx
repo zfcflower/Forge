@@ -70,6 +70,12 @@
   <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
     <value>On: the agent cannot start a step of a plan group (or finish one it never started), reopen a finished one, or open a pull request, until you approve the plan summary and its steps in the plan panel; changing either one withdraws the approval. Off (default): nothing waits for approval. Read on every attempt, so it applies at once.</value>
   </data>
+  <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
+    <value>Re-review a fix after it is committed</value>
+  </data>
+  <data name="agents.review.autoRereviewHint" feature="agentSettings" xml:space="preserve">
+    <value>On (default): when a step is committed after acting on a review that asked for changes, one review of what changed since starts by itself — no turn, nothing asked of the agent — so the fix is judged instead of waiting to be noticed. Off: a fixed step stays un-reviewed until someone reviews it. At most one automatic re-review per verdict; an approved step is never re-reviewed.</value>
+  </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>Fix review findings automatically</value>
   </data>
@@ -3499,6 +3505,18 @@ Try again once it is idle.</value>
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>Send all</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.panel.finishDone" feature="inspector" xml:space="preserve">
+    <value>{0}: done.</value>
+  </data>
+  <data name="review.panel.finishBlocked" feature="inspector" xml:space="preserve">
+    <value>{0} still has {1} open blocking comment(s): resolve or dismiss them before finishing the file.</value>
+  </data>
+  <data name="review.panel.finishNoFile" feature="inspector" xml:space="preserve">
+    <value>{0} is not in the change set any more, so there is nothing to mark done.</value>
+  </data>
+  <data name="review.panel.finish" feature="inspector" xml:space="preserve">
+    <value>Done</value>
   </data>
   <data name="review.guide.title" feature="inspector" xml:space="preserve">
     <value>Review guide</value>

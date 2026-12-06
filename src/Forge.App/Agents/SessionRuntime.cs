@@ -902,6 +902,41 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// same entry the automations use. A runtime that is gone answers <see cref="ReviewStartResult.Refused(string)"/> rather
     /// than throwing into a button's click handler.</para>
     /// </summary>
+    /// <summary>
+    /// The host's own re-review of a step whose fix was just committed (<c>reviewAutoRereview</c>): the same runner a person's
+    /// press starts, no turn, and the host decides whether a review is owed. False when this session cannot review at all or
+    /// nothing needed one.
+    /// </summary>
+    public async Task<bool> StartAutoRereviewAsync(string stepId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(stepId) || string.IsNullOrWhiteSpace(Session.WorkspacePath))
+        {
+            return false;
+        }
+
+        Interlocked.Increment(ref outsideChildren);
+        try
+        {
+            AgentHost host;
+            try
+            {
+                host = await ResolveHostAsync(ct).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+
+            return await host
+                .StartAutoRereviewAsync(SessionId, Session.WorkspacePath, stepId, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref outsideChildren);
+        }
+    }
+
     public async Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(stepId))

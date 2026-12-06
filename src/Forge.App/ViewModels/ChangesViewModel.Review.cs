@@ -132,6 +132,24 @@ internal sealed partial class ChangesViewModel
     public double CompletedPercent => files.Count == 0 ? 0 : 100.0 * CompletedCount / files.Count;
 
     /// <summary>
+    /// The diff fingerprint this document holds for a path, or null when the change set does not list it. This is the value the
+    /// per-file "done" mark is stored against, so anything else asking for it (the review panel's own "done") gets the one the
+    /// changes view will match when it reads its marks back.
+    /// </summary>
+    internal string? FingerprintOf(string path)
+    {
+        foreach (var file in files)
+        {
+            if (string.Equals(file.Path, path, StringComparison.Ordinal))
+            {
+                return file.Fingerprint;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// What the last review of this session's branch said about the change itself: one paragraph on what it does and the order
     /// that makes it readable. Guidance, never a finding, so it never gates anything - it is what somebody reopening the diff
     /// needs before reading it.

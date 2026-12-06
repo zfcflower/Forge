@@ -347,7 +347,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             new StepReviewSeam(
                 composition.Todos,
                 (sessionId, stepId, ct) => StartStepReviewAsync(sessionId, stepId, ct),
-                (sessionId, stepId, ct) => ApproveStepReviewAsync(sessionId, stepId, ct)));
+                (sessionId, stepId, ct) => ApproveStepReviewAsync(sessionId, stepId, ct)),
+            // The panel's own per-file "done" writes the mark the changes view writes, so it asks that document for the
+            // fingerprint instead of deriving one the view would never match.
+            new FileReviewSeam(Changes.FingerprintOf));
         Specs = new SpecTreeViewModel(root => new SpecGraph(root), path => OpenFile(path, newTab: false));
         Artifacts = new ArtifactsPanelViewModel(
             // The named set is what the agent's own replies point at: one read of this session's messages, nothing cached.
