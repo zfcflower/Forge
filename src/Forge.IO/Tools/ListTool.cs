@@ -33,9 +33,8 @@ public sealed class ListTool : ToolBase, IBoundedOutputTool
     public ListTool(Func<ToolOptions> options)
         : base(
             "ls",
-            "List a directory: one line per entry, `d <path>/` for directories and `f <path>` for files, sorted by path. "
-            + "Does not apply .gitignore, and never enters .git. Paths are workspace-relative, and absolute for a directory "
-            + "outside the workspace (reading there needs no approval). Past the configured entry cap it reports the total count.",
+            "List a directory, sorted by path: `d <path>/` for directories, `f <path>` for files, `l <path>` for links. "
+            + "Ignores .gitignore, never enters .git. Returns workspace-relative paths (absolute outside the workspace; reading needs no approval) and reports total count past the entry cap.",
             Schema,
             ToolSideEffect.ReadOnly)
     {

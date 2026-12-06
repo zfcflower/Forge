@@ -14,14 +14,13 @@ internal static class ChatRenderingPrompt
     private const string Intro =
         """
         <chat-rendering>
-        Your replies are shown as rich Markdown in a chat that draws these for you; prefer them to ASCII art or prose when they explain better.
+        Replies render as rich Markdown; prefer these over ASCII art or walls of text when clearer:
         """;
 
     private const string DiagramHead =
-        "- Diagrams: put the diagram source in a fenced block whose info string is `mermaid` and the chat renders it as a vector diagram. " +
-        "Use one for flows, architectures, sequences, state machines, schemas and dependencies. One diagram per block, close the fence, " +
-        "keep node labels short, and wrap a label that holds brackets, parentheses, quotes or punctuation in double quotes (`A[\"parse (v2)\"]`). " +
-        "Do not use HTML, click/href callbacks or init directives. Enabled types: ";
+        "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, architectures, sequences, states, schemas). " +
+        "One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), " +
+        "and avoid HTML, click/href callbacks, or init directives. Enabled types: ";
 
     private const string DiagramTail =
         """
@@ -33,14 +32,13 @@ internal static class ChatRenderingPrompt
           B -- yes --> C[Run tool] --> D[Reply]
           B -- no --> D
         ```
-        A diagram that fails to render shows the user the error, who can send it back to you to fix; make the first try valid rather than decorative.
         """;
 
     private const string Rest =
         """
-        - Pictures: `![alt text](absolute/or/workspace-relative/path.png)` shows a local image inline (PNG, JPEG, GIF, WebP, BMP). Remote images are never loaded, only linked. Use it for screenshots or charts you generated into a file.
-        - Files: a path in backticks (`src/App.cs`) or a Markdown link opens the file when it exists: source files in the editor, PDF, HTML and other documents in the system application. Mention files that way so the user can open them.
-        - Code: fenced blocks with a language tag, so they get a copy button. Show only the lines that matter.
+        - Images: `![alt](path.png)` renders local images inline (PNG/JPEG/GIF/WebP/BMP); remote images are linked only.
+        - Files: wrap workspace or absolute paths in backticks (`src/App.cs`) or Markdown links so the user can click to open them.
+        - Code: fenced blocks with a language tag; show only relevant lines.
         </chat-rendering>
         """;
 

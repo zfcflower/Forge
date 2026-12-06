@@ -47,7 +47,7 @@ public sealed class WebFetchTool : ITool
         """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http or https URL."},"maxChars":{"type":"integer","minimum":1,"description":"Truncate the returned text to this many characters."}},"required":["url"],"additionalProperties":false}""";
 
     private const string Description =
-        "Fetch a web page over http or https and return its readable text (HTML is converted to Markdown-style text; JSON and plain text are returned as-is). Binary content is refused, as are loopback and private-network addresses. Use it to read documentation or a URL the user gave.";
+        "Fetch an http(s) URL and return readable text (HTML converted to Markdown-like text; JSON and plain text as-is). Refuses binary content, and refuses loopback/private-network addresses by default (unless enabled in Web tools settings).";
 
     private readonly HttpClient http;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> resolve;

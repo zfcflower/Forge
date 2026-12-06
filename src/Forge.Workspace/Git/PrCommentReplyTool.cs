@@ -9,16 +9,9 @@ namespace Forge.Workspace;
 internal sealed class PrCommentReplyTool(PrCommentEnvironment environment) : GitToolBase(
     environment.Git,
     PrCommentTools.ReplyName,
-    "Reply to one review thread of this branch's pull request. Judge the comment first and say which verdict you reached: " +
-    "apply (you changed the code: commit must be the sha of a commit that is on the pull request's head – the platform's " +
-    "head commit is read with the pull request and the commit must be it or be contained in it, otherwise the reply is " +
-    "refused), push_back (you " +
-    "disagree or it is out of scope: give the reasons in body) or clarify (you cannot judge yet: ask in body; a " +
-    "clarify never allows resolving). The reply starts with a visible marker line such as '**Verdict: apply** (abc1234)' " +
-    "which the tool writes itself; do not add one to body. The thread is re-read right before posting; a thread that " +
-    "is already resolved is left alone, and a reply whose post timed out is looked up on the thread before it is " +
-    "written again, so a retry never posts a duplicate. Read pr_workflow (phase review-comments) first. This posts a " +
-    "public comment.",
+    "Post a public reply with a verdict to one PR review thread (read `pr_workflow` phase 'review-comments' first). " +
+    "Verdicts: `apply` (requires `commit` sha already contained in the PR's head), `push_back` (reasons in `body`), or `clarify` (question in `body`; cannot be resolved). " +
+    "The tool prepends the visible verdict marker automatically (do not add it to `body`), skips already-resolved threads, and deduplicates timeout retries.",
     """
     {"type":"object","properties":{"thread_id":{"type":"string","description":"Thread id from pr_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"body":{"type":"string","description":"The reply text, without the marker line."},"commit":{"type":"string","description":"Required for apply, forbidden otherwise: sha (7 to 40 hex digits) of the pushed commit that addresses the comment."}},"required":["thread_id","verdict","body"],"additionalProperties":false}
     """,
@@ -58,7 +51,7 @@ internal sealed class PrCommentReplyTool(PrCommentEnvironment environment) : Git
         {
             return new ToolResult(
                 "Verdict apply needs 'commit': the sha of the pushed commit that addresses the comment. Make the change, " +
-                "commit it, push it with git_sync push, then reply citing it.",
+                "commit it (finishing a todo step commits it), push it with pr_sync (or git_sync push), then reply citing it.",
                 IsError: true);
         }
 

@@ -14,16 +14,10 @@ internal sealed class PrSyncTool(GitCli git, IPrPlatform platform, GitToolSettin
     git,
     platform,
     PrTools.SyncName,
-    "Bring the current branch up to date with the base of its pull request and push it. Read pr_workflow with phase " +
-    "'syncing' first. The branch must already have a pull request: this tool never publishes a branch nobody asked to " +
-    "review (use pr_create for that). It fetches origin, then merges origin/<base> when the branch already has merge " +
-    "commits in origin/<base>..HEAD, otherwise rebases onto it (base: the open pull request's base). A " +
-    "rebase is pushed with --force-with-lease using a lease read fresh from the remote, a merge with a plain push; the " +
-    "push names the audited HEAD itself, so a commit that lands while the checks run is refused (gate-to-push race) and " +
-    "the call has to be repeated; the push is refused if the remote branch holds commits this checkout never had. On " +
-    "conflicts it stops and lists the conflicted files: read both sides of each with git log -p before editing (never " +
-    "take one side wholesale), stage the resolutions, run git_sync continue, then call pr_sync again to push. HEAD " +
-    "changes, so re-run the tests and read git_diff again afterwards.",
+    "Update an existing pull request's branch from its base and push the audited HEAD (read `pr_workflow` phase 'syncing' first). " +
+    "Refuses if the branch has no open PR (use `pr_create` to open one, or `git_sync` to rebase/merge beforehand). " +
+    "Fetches `origin`, merges `origin/<base>` if `origin/<base>..HEAD` has merge commits or else rebases onto it, then pushes (rebase: `--force-with-lease` with fresh lease; merge: plain push; refuses unknown remote commits or concurrent local commits). " +
+    "On conflicts, stops and lists files: inspect both sides with `git_log` (`patch: true`, `paths: [<file>]`), resolve, stage, run `git_sync continue`, then call `pr_sync` again. Re-run tests and `git_diff` when HEAD changes.",
     """
     {"type":"object","properties":{},"additionalProperties":false}
     """,
@@ -244,9 +238,7 @@ internal sealed class PrSyncTool(GitCli git, IPrPlatform platform, GitToolSettin
         return PrLifecycleFailure.Error(
             GitRemoteFailureKind.Conflict,
             text.ToString(),
-            "Read both sides of each file before editing it: what the base changed with `git log -p " + branch + ".." + baseRef +
-            " -- <file>`, what this branch changed with `git log -p " + baseRef + ".." + branch + " -- <file>`. Combine what both " +
-            "intended; never take one side wholesale. Then stage the files, run git_sync continue (a rebase can stop again at the " +
-            "next commit; repeat), and call pr_sync again to push. git_sync abort backs out.");
+            "Read both sides of each file with git_log (patch: true, paths: [<file>]) before editing: base changes with revision \"" + branch + ".." + baseRef +
+            "\", branch changes with revision \"" + baseRef + ".." + branch + "\". Combine both intents; never take one side wholesale. Then stage resolved files, run git_sync continue (repeat if rebase stops again), and call pr_sync again to push. git_sync abort backs out.");
     }
 }

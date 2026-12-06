@@ -26,15 +26,7 @@ public sealed class SpawnAgentTool : ITool
         """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent."},"resume_id":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."},"model":{"type":"string","description":"Model id for this spawn only, exactly as the models tool lists it. Omit to run on the agent's saved default; cannot be combined with resume_id."},"provider":{"type":"string","description":"Connected provider id or display name, to disambiguate a model more than one provider lists."},"thinking":{"type":"string","description":"Reasoning step for this spawn only (off, minimal, low, medium, high, xhigh, max); clamped down to one the model accepts."}},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
-        "\n\nModel override: pass 'model' with the exact id from the models tool to run this one spawn on a different model, "
-        + "'provider' to name the connected provider when several list that model, and 'thinking' to pick a reasoning step "
-        + "(it is clamped down to one the model accepts). The override applies to this spawn only and never changes the "
-        + "agent's saved default, which the user changes in Settings. It cannot be combined with resume_id: a resumed "
-        + "sub-agent keeps the model it started with."
-        + "\n\nThe sub-agent runs in the background: this call returns as soon as it is started (there is no report yet), you "
-        + "keep working in the same turn, and its report arrives later as a session-reply message you read like any other user "
-        + "message. Until then you can redirect it with subagent_steer, queue more with subagent_followup or end it with "
-        + "subagent_stop.";
+        "\n\nModel override (this spawn only; never changes saved defaults): pass 'model' (exact id from `models`), optional 'provider' to disambiguate, and optional 'thinking' (clamped to model-supported steps). Cannot be combined with `resume_id`.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly AgentDefinition[] kinds;
@@ -222,12 +214,10 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to a sub-agent; it runs in the background and reports back. ")
-            .Append("Parallel spawns run concurrently; nested depth is limited. An idle sub-agent of the same kind that ")
-            .Append("recently worked on the same files or topic is continued automatically, so its earlier context ")
-            .Append("carries over; a task about something else starts a fresh agent. Use resume_id to continue one ")
-            .Append("specific finished sub-agent of the same kind. A spawn never waits for its report; that arrives as a ")
-            .Append("message.\n\nKinds:\n");
+        builder.Append("Delegate one self-contained task to a background sub-agent. Returns immediately on start (no report yet); ")
+            .Append("its report arrives later as a session-reply message while you keep working. While running, manage it with ")
+            .Append("`subagent_steer`, `subagent_followup`, or `subagent_stop`. Parallel spawns run concurrently (depth is limited). ")
+            .Append("Idle same-kind sub-agents on the same files/topic continue automatically; pass `resume_id` to continue a specific finished one.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

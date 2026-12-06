@@ -38,9 +38,9 @@ internal static class OrchestrationDirective
         choice.Mode switch
         {
             OrchestrationMode.Direct =>
-                Open + "For this message only, skip workflow routing: do not load choosing-a-workflow or any workflow skill, and handle the request directly." + Close + "\n\n" + text,
+                Open + "For this message only: skip choosing-a-workflow and all workflow skills; handle the request directly." + Close + "\n\n" + text,
             OrchestrationMode.Workflow when choice.Skill.Length > 0 =>
-                Open + "For this message only, the user chose the \"" + choice.Skill + "\" workflow: skip choosing-a-workflow, load the \"" + choice.Skill + "\" skill with the skill tool and follow it for this work." + Close + "\n\n" + text,
+                Open + "For this message only: skip choosing-a-workflow, load the \"" + choice.Skill + "\" skill with the skill tool, and follow it." + Close + "\n\n" + text,
             _ => text,
         };
 

@@ -6,14 +6,9 @@ namespace Forge.Workspace;
 /// <summary>Reports the checks and merge state of a pull request, once or after waiting for them to settle.</summary>
 internal sealed class PrChecksTool(IPrPlatform platform, PrChecksPoller poller, Func<PrChecksPollerOptions> options) : PrCheckToolBase(
     PrCheckTools.ChecksName,
-    "Report the CI checks and merge readiness of a pull request (default: the pull request of the current branch), " +
-    "read just now. By default one snapshot: every check with its bucket and link (failed ones also with the log_ref for " +
-    "pr_ci_log), plus draft flag, review decision and merge readiness. An empty check list is reported as " +
-    "'not determined yet', never as 'no CI'. With wait true it polls until the checks settle (interval and longest wait " +
-    "are user settings; cancelled with the turn) and returns the verdict: ready, checks failed (returned as soon as one " +
-    "fails), behind, conflicting, blocked, draft, no CI (only after several consecutive empty reads), merged or closed, or " +
-    "timed out. Waiting never syncs, fixes or merges anything; it only reports. Read " +
-    "pr_workflow with phase \"checks\" for what to do with each result.",
+    "Report CI checks and merge readiness for a pull request (default: current branch; read `pr_workflow` phase 'checks'). " +
+    "Default (`wait: false`): single snapshot of checks (with bucket, link, and `log_ref` for `pr_ci_log` on failures), draft flag, review decision, and merge readiness (empty list = not determined yet, not no CI). " +
+    "`wait: true`: polls until settled (cancellable with turn; reports only, never syncs/fixes/merges).",
     """
     {"type":"object","properties":{"pr":{"type":"integer","minimum":1,"description":"Pull request number; default the pull request of the current branch."},"wait":{"type":"boolean","description":"Poll until the checks settle instead of reading once; default false."}},"additionalProperties":false}
     """,

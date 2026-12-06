@@ -8,12 +8,8 @@ internal sealed class PrEditTool(GitCli git, IPrPlatform platform) : PrLifecycle
     git,
     platform,
     PrTools.EditName,
-    "Change the title and/or description of the pull request of the current branch. Prefer section: replace only the " +
-    "'## heading' section and leave the rest of the body alone; body replaces the whole description (give body or " +
-    "section, not both). The current title and body are read first and read again right before writing: a section edit " +
-    "is applied onto the newest body if it changed meanwhile, a full replacement is refused when it did (both versions " +
-    "are shown). After the write the pull request is read back and compared; a mismatch is an error, so do not assume " +
-    "an edit worked unless the result says it was verified. Read pr_workflow with phase 'body' first.",
+    "Edit the title and/or description of the current branch's pull request (read `pr_workflow` phase 'body' first). " +
+    "Pass `body` or `section` (not both); prefer `section` to replace one `## heading` section safely across concurrent edits (full `body` replacement refuses if the body changed meanwhile). Verifies the write by reading back; treat a mismatch error as unverified.",
     """
     {"type":"object","properties":{"title":{"type":"string","description":"New title (one line)."},"body":{"type":"string","description":"New full description. Replaces everything; prefer section."},"section":{"type":"object","properties":{"heading":{"type":"string","description":"Heading of the level-2 section, e.g. Testing."},"content":{"type":"string","description":"New content of that section, without the heading line."}},"required":["heading","content"],"additionalProperties":false,"description":"Replace one '## heading' section; it is appended when the body has none."}},"additionalProperties":false}
     """,

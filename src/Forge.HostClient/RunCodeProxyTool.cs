@@ -331,84 +331,50 @@ internal static class RunCodeDescription
     {
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(2048);
-        text.Append("Runs one C# script in a separate process and returns its value once.\n\n");
-        text.Append("Every tool you hold but are not offered as a direct tool (edit, write, bash, grep, MCP tools, ...) is called ")
-            .Append("here, one line each: `await Edit(path, oldText, newText)`. Put related calls in one script - several edits, ")
-            .Append("an edit then the build - and chain calls whose **next step depends on the result of the previous one**. A ")
-            .Append("tool you are offered directly stays a direct call.\n\n");
-        text.Append("Worth chaining:\n");
-        text.Append("  - fan-out: search first, then read only the files the search returned - the set is computed from that ")
-            .Append("result, not known when you write the script\n");
-        text.Append("  - conditional steps: read one implementation, then decide which of its callers to look up\n");
-        text.Append("  - shaping: filter, group, dedupe or compare twenty results and return the few lines that carry the ")
-            .Append("answer, each with its path and line number\n");
-        text.Append("  - bulk that should not reach the conversation at all: the script reads everything, you receive what it ")
-            .Append("returns\n");
-        text.Append("The script cannot touch files, processes or connections itself; it works through tool calls. To compute over ")
-            .Append("file contents (counts, statistics, comparisons), Read the files here and compute in C#, not in a shell program. ")
-            .Append("Heavier work (rewriting hundreds of files, converting data, a semantic refactoring) is a one-file C# app: ")
-            .Append("Write .forge/context/_work/scripts/<name>.cs whose first lines are `#:property PublishAot=false` and ")
-            .Append("`#:property TreatWarningsAsErrors=false`, then `return await Sh(\"dotnet run --file <path>\")`, printing only ")
-            .Append("the answer (skill csharp-file-apps); the files it changes come back as [changed].\n\n");
+        text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
+        text.Append("Use for tools you hold that are not offered directly (`await Edit(...)`, `await Sh(...)`, MCP tools) and for ")
+            .Append("dependent multi-step chains (search → read hits → edit → build, cross-file aggregations) so only the compact answer ")
+            .Append("(with `path:line`) enters context. Keep directly offered independent tools as direct calls.\n");
+        text.Append("Scripts have no direct file/process/network APIs; every effect runs through inner tool calls (each approval-checked). ")
+            .Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
+            .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Sh(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
         // The rules a built-in tool's own description carries: a tool reached only through scripts is never shown with that
         // description, so what the model must know to call it right is said here (measured: tools/Forge.Eval).
-        text.Append("Built-in rules (their own descriptions are not shown when you reach them only here):\n");
-        text.Append("  - Read: offset is a 1-based line number, never negative; pattern keeps only matching lines.\n");
-        text.Append("  - Grep: literal unless regex: true; output is capped (totalChars at most 32000, limit lines) - filesOnly ")
-            .Append("for paths only.\n");
-        text.Append("  - Edit: oldText must match exactly once (whitespace and line ends included) unless replaceAll.\n");
-        text.Append("  - Write: overwriting an existing file needs a read of it first, here or earlier; prefer Edit.\n");
-        text.Append("  - ls/find/grep: ls lists one directory, find matches paths by name or glob, grep matches file ")
-            .Append("contents. Not knowing the exact path is find's job, not grep's; find stops at its entry and depth ")
-            .Append("caps, ls at its depth cap, so narrow the search with pattern or path, or pass find's limit/depth ")
-            .Append("when the walk must go further.\n");
-        text.Append("  - Copy/Move/Delete are the tools that copy, move and delete paths when your Tools.List() names ")
-            .Append("them; do not run cp, mv or rm in Sh instead.\n");
-        text.Append("  - Sh: prefer Read/Grep/Find/Ls/Edit/Write/WebFetch for what they do (bounded output, calls the harness records); ")
-            .Append("the shell equivalents still run. Reading commands joined only by | (no redirection or ~; a glob is fine except on find) ask nothing; ")
-            .Append("other commands ask only for a path outside the workspace (the network never asks); non-trivial ")
-            .Append("commands run one at a time per workspace.\n");
-        text.Append("  - Each one-line call follows its tool's schema: same order, camelCase names (the schema's ")
-            .Append("max_chars is maxChars). Array arguments are the exception - read's paths and the several ")
-            .Append("sources of Copy/Move/Delete go through Tools.Call.\n");
-        text.Append("  - Tools.Describe takes the tool's name (grep), not the call's (Grep), and returns a string (no await).\n\n");
+        text.Append("Built-in rules (their direct descriptions are hidden when reached only here):\n");
+        text.Append("  - Read: 1-based positive `offset`; `pattern` keeps literal matching lines; lines render as `N→text`.\n");
+        text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ 32000, `limit` lines); `filesOnly: true` returns paths only.\n");
+        text.Append("  - Edit: `oldText` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
+        text.Append("  - Write: overwriting an existing file requires reading it first; prefer `Edit`.\n");
+        text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (capped by depth/limit), `Grep` searches file contents.\n");
+        text.Append("  - Copy/Move/Delete: use these instead of `cp`/`mv`/`rm` in `Sh` when listed in `Tools.List()`.\n");
+        text.Append("  - Sh: prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-trivial commands serialize per workspace.\n");
+        text.Append("  - One-line helpers mirror tool schemas in parameter order using camelCase (`max_chars` → `maxChars`). Pass array arguments (`read.paths`, multi-source `copy`/`move`/`delete`) via `Tools.Call`.\n");
+        text.Append("  - `Tools.Describe(\"grep\")` takes the snake_case tool name and is synchronous (no `await`).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {
             text.Append("  ").Append(form.PadRight(SurfaceWidth)).Append(meaning).Append('\n');
         }
 
-        text.Append("  The last expression, or a top-level `return`, is serialized as the result; `await` and `var` work at top level.\n");
-        text.Append("  Awaiting calls one by one serializes them; use Task.WhenAll(...) to overlap independent calls.\n\n");
-        text.Append("Language: C# 15 on .NET 11 - async/await, LINQ, collections, Task.WhenAll, System.Text.Json, System.Text.RegularExpressions, string/Math/DateTime/Guid/CultureInfo.\n");
-        text.Append("Refused at compile time (the error names the line and column): file and network access, processes, reflection, Environment/AppContext, AppDomain, assembly loading, Console, explicit threads, P/Invoke, unsafe code, #r and #load.\n");
-        text.Append("Limits: default timeout ")
+        text.Append("  Last expression or top-level `return` is the result; top-level `await`/`var` work; use `Task.WhenAll(...)` for parallel calls.\n\n");
+        text.Append("Runtime: C# 15 on .NET 11 (LINQ, collections, `Task.WhenAll`, `System.Text.Json`, `System.Text.RegularExpressions`, pure `Path.*`). ")
+            .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, threads, P/Invoke, `unsafe`, `#r`/`#load`.\n");
+        text.Append("Limits: timeout default ")
             .Append(Seconds(options.DefaultTimeout))
-            .Append(" s, maximum ")
+            .Append(" s / max ")
             .Append(Seconds(options.MaxTimeout))
-            .Append(" s (send timeout_seconds); at most ")
+            .Append(" s (`timeout_seconds`); max ")
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
-            .Append(" inner calls in flight; inner results are cut at ")
+            .Append(" concurrent inner calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars; a long result - Log output included - is kept whole as an artifact up to ")
+            .Append(" chars; long script outputs (including `Log`) spill whole to an artifact up to ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars, and you see its head and tail (read_artifact for the rest), so one script can gather everything ")
-            .Append("the next step needs.\n");
-        text.Append("Each script runs in its own process with an exclusive slot: a run that exceeds its budget is terminated ")
-            .Append("with that process, and the main program never runs script code itself. The script needs no approval of its ")
-            .Append("own: it cannot touch files, the network or other processes, so every effect it has goes through the tools it ")
-            .Append("calls, and each of those is approval-checked on its own, exactly like a direct call. That is process ")
-            .Append("separation, not an OS sandbox - the tools you call keep their own access. A compile or runtime error loses ")
-            .Append("the whole script, so keep it short and split it when in doubt; when the script made any call, the result ends with a ")
-            .Append("[calls] ledger naming each tool call and how it ended (up to 50 lines, the rest counted), so you can see ")
-            .Append("what already landed before a failure. A failed or denied call throws ToolCallException; catch it to go on. run_code cannot be ")
-            .Append("invoked from inside another extension invocation - a script or a plugin callback - and a plugin may not be ")
-            .Append("called back into while it is already on the call chain.\n\n");
-
-        text.Append("Callable tools: this description does not list them, because the set changes between requests. Call Tools.List() for the names available in this run, and Tools.Describe(\"name\") for one tool's description and argument schema.\n");
-        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: the harness's own tools (")
+            .Append(" chars (head+tail inline, `read_artifact` for rest).\n");
+        text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed/denied inner calls throw `ToolCallException` (catch to continue). ")
+            .Append("Runs that call tools end with a `[calls]` ledger (up to 50 lines) showing what landed. Cannot nest inside another script/plugin callback.\n\n");
+        text.Append("Callable tools: call `Tools.List()` / `Tools.Describe(\"name\")` (only tools your agent holds AND on the script surface). Never callable: ")
             .Append(string.Join(", ", NeverCallable))
-            .Append("); the spec tools (call those directly); git_diff and the git write tools; every pull-request tool; the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
+            .Append("; spec tools (`spec_*`); `git_diff` and git write tools; PR/review-comment tools; extension authoring tools.\n");
         return text.ToString();
     }
 

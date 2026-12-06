@@ -564,7 +564,7 @@ public sealed class StepGate
             return new StepGateDecision(
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its last review is not an approval ({DescribeVerdict(record.Verdict)}).",
-                "Fix what that review reported, commit the fix, then call request_review with the same step_id at the new HEAD; only an approve verdict lets the step be done.");
+                "Fix what that review reported in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings with review_comment_resolve, then call request_review with the same step_id again; only an approve verdict lets the step be done.");
         }
 
         if (record.Tree is null || change.Tree is null || !string.Equals(record.Tree, change.Tree, StringComparison.Ordinal))

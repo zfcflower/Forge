@@ -9,11 +9,8 @@ namespace Forge.Workspace;
 internal sealed class PrCommentsTool(PrCommentEnvironment environment) : GitToolBase(
     environment.Git,
     PrCommentTools.ListName,
-    "Read the review threads of this branch's pull request: thread id, resolved/outdated, path:line, every comment " +
-    "oldest first, and the verdict you already replied with. Unresolved threads only by default; all=true lists resolved " +
-    "ones too. include_diff=true appends the full pull request diff, which you should read completely before judging a " +
-    "single comment. Read pr_workflow (phase review-comments) first: judge every thread (apply, push_back or clarify) " +
-    "before you change code, then answer with pr_comment_reply and close with pr_comment_resolve. Read-only.",
+    "List review threads of this branch's pull request (unresolved only by default; `all: true` includes resolved; `include_diff: true` appends the PR diff). " +
+    "Read `pr_workflow` phase 'review-comments' first: judge every thread before editing code, reply via `pr_comment_reply`, then close via `pr_comment_resolve`.",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Also list resolved threads; default false (unresolved only)."},"include_diff":{"type":"boolean","description":"Append the full unified diff of the pull request; default false."}},"additionalProperties":false}
     """,

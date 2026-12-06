@@ -15,9 +15,9 @@ public static class BuiltInCommands
         "review",
         "Review this branch's changes (or the given paths) and report material findings.",
         """
-        Review this branch's changes - what it adds over the default branch, uncommitted work included, or only the paths named here: $ARGUMENTS
+        Review this branch's changes over the default branch (including uncommitted edits), or only the specified scope: $ARGUMENTS
 
-        Read the diff and the code around it, and check it against the repository's specs. Report correctness bugs, broken contracts, missed call sites, unhandled failure or cancellation, and missing tests. Most severe first, each with file, line and the concrete fix. Do not edit any source file.
+        Read the diff, surrounding code, and owning specs. Report correctness bugs, broken contracts, missed call sites, unhandled failure/cancellation, and missing tests — ordered most severe first, each with `path:line` and a concrete fix. Do not edit files.
         """,
         [],
         ArgumentHint: "[paths or focus]");
@@ -30,7 +30,7 @@ public static class BuiltInCommands
         """
         Explain how this works in this repository: $ARGUMENTS
 
-        Read the relevant code first. Cover the entry points, the data flow and the important invariants, citing files and lines. Do not change any source file.
+        Read the relevant code first. Cover entry points, data flow, and key invariants, citing `path:line`. Do not edit files.
         """,
         [],
         ArgumentHint: "<file, symbol or feature>");
@@ -43,9 +43,7 @@ public static class BuiltInCommands
         """
         Write tests for: $ARGUMENTS
 
-        If a workflow applies to this work, follow it; otherwise:
-
-        Follow the test conventions already in the repository. Cover the main path, the edge cases, and the failure and cancellation paths that matter. Run the new tests and report what they showed.
+        Follow the applicable workflow if one applies; otherwise follow repository test conventions, cover main paths, edge cases, and failure/cancellation paths, run the tests, and report exact results.
         """,
         [],
         ArgumentHint: "<file, symbol or behaviour>");
@@ -58,9 +56,7 @@ public static class BuiltInCommands
         """
         Diagnose and fix: $ARGUMENTS
 
-        If a workflow applies to this work, follow it; otherwise:
-
-        Reproduce or locate the problem first, find the root cause rather than the symptom, make the smallest fix, and verify it.
+        Follow the applicable workflow if one applies; otherwise reproduce or locate the failure first, fix the root cause minimally, and verify it.
         """,
         [],
         ArgumentHint: "<error, failing test or symptom>");

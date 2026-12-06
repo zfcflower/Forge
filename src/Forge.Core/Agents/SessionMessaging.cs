@@ -1214,19 +1214,8 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
     public const string Name = SessionReplies.ToolName;
 
     private const string Description =
-        "Deliver a message to another session of this tree: from the root session to one of the agent sessions the user opened under it, "
-        + "or from such a session back to its root. The target is named the way the tree and the @ picker show it. Delivery is async: this "
-        + "returns as soon as the message is queued and never carries the answer. The target runs one turn with the message as its next user "
-        + "message and then writes a receipt back to you (status, the files it changed and its full report), which you see at your next tool "
-        + "batch or that lands in the transcript while you are idle. Call it once per message: a second call with the same "
-        + "target and the same words in the same turn is answered from the first one and is not delivered again. "
-        + "When the user's own message names a session with @ - that token is how the picker writes a pick - deliver to it before "
-        + "you answer: call this tool with that session's name as target and a task you wrote yourself, saying what that session "
-        + "should do as you understand the request. The user's words are the requirement, not the message to send: do not copy "
-        + "them through. Keep whatever the user asked you to do (review, check, report back) for yourself. The answer "
-        + "carries the dispatch number and the receipt that follows opens with the same number. Then say one short line with that "
-        + "number and status and stop: the target session answers, not you. You may also call this tool on your own initiative "
-        + "for any active session of this tree - no pick is needed first, and nothing expires.";
+        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions), naming `target` as shown in the tree or `@` picker. Returns a dispatch number immediately (never the answer); the target runs one turn and returns a receipt (status, changed files, report) later. Identical target+message calls in one turn are deduplicated. Cannot be called during a turn that is answering a receipt. "
+        + "When the user `@`-mentions a session, call this tool before replying: write a clear task in `message` from your understanding (do not copy the user's raw prompt verbatim, and keep work meant for you yourself), then reply with one short line stating the dispatch number/status and stop. You may also message any active session in this tree on your own initiative.";
 
     private readonly SessionMessenger messenger;
 
