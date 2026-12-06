@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:preview="using:Forge.App.ViewModels.Preview"
+             xmlns:vp="using:Forge.App.Views.Preview"
              x:Class="Forge.App.Views.Preview.TablePreviewView"
              x:DataType="preview:TableFilePreviewViewModel">
   <UserControl.Styles>
@@ -40,7 +41,10 @@
     <!-- One shared cell template: a fixed-height monospace line over the grid line. The view builds one cell per column,
          because a table's column count comes from the file and cannot be written in XAML. -->
     <DataTemplate x:Key="TableCellTemplate" x:DataType="preview:TablePreviewCellViewModel">
-      <Border Classes="table-cell" Height="24">
+      <Border Classes="table-cell"
+              Height="24"
+              PointerPressed="OnCellPressed"
+              Background="Transparent">
         <TextBlock Text="{Binding Text}"
                    Padding="6,2"
                    VerticalAlignment="Center"
@@ -68,6 +72,14 @@
                FontFamily="{DynamicResource FontMono}"
                FontSize="{DynamicResource FontSizeCode}"
                AutomationProperties.AutomationId="table-preview" />
+    <vp:RegionCommentView x:Name="RegionComposer"
+                          Grid.Row="2"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Top"
+                          Margin="0,8,20,0"
+                          MaxWidth="360"
+                          IsVisible="False"
+                          AutomationProperties.AutomationId="table-region-composer" />
     <TextBlock Grid.Row="3" Classes="caption" Margin="12,6" TextWrapping="Wrap"
                Foreground="{DynamicResource StatusErrorBrush}"
                IsVisible="{Binding HasNotice}" Text="{Binding Notice}"

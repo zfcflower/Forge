@@ -25,12 +25,14 @@ internal sealed partial class FileDocumentViewModel
     {
         // The shell re-resolves a preview's owner on every tab switch; a switch that moves neither the services nor the owner
         // must keep the tab's drafts instead of dropping and reloading them.
-        if (reviewController?.IsConfiguredFor(services, owner) == true)
+        if (reviewController?.IsConfiguredFor(services, owner) != true)
         {
-            return;
+            ReviewController.Configure(services, owner);
         }
 
-        ReviewController.Configure(services, owner);
+        // A rich preview's region comments follow the same owner and the same store: one review, in one place, whatever part of a
+        // file a person points at. The hash is the file's own bytes, taken when the preview was read.
+        preview?.ConfigureRegionReview(services, owner);
     }
 
     internal void DisposeReview()

@@ -283,6 +283,10 @@
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#0069CC" />
       <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#3D0069CC" />
+      <!-- The rectangle a drag draws over a rich preview: a translucent accent fill and its own outline, so a region reads over a
+           picture the selection tint alone would barely show on. -->
+      <SolidColorBrush x:Key="RegionSelectionFillBrush" Color="#332B7CF6" />
+      <SolidColorBrush x:Key="RegionSelectionBorderBrush" Color="#CC2B7CF6" />
       <!-- Fluent's TextBox reads this key for its own selection: point it at the one selection brush so the composer, the
            search boxes and the dialogs select with the same translucent tint instead of the theme's opaque accent. -->
       <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="SelectionBackgroundBrush" />
@@ -507,6 +511,8 @@
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#6FBCDF" />
       <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#4D3994BC" />
+      <SolidColorBrush x:Key="RegionSelectionFillBrush" Color="#3D6FA8FF" />
+      <SolidColorBrush x:Key="RegionSelectionBorderBrush" Color="#CC6FA8FF" />
       <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="SelectionBackgroundBrush" />
 
       <SolidColorBrush x:Key="BorderBrush" Color="#2A2B2C" />

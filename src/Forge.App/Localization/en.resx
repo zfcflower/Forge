@@ -3617,6 +3617,9 @@ Try again once it is idle.</value>
   <data name="review.panel.delete" feature="inspector" xml:space="preserve">
     <value>Delete</value>
   </data>
+  <data name="review.panel.region" feature="inspector" xml:space="preserve">
+    <value>Region</value>
+  </data>
   <data name="review.panel.reviewLevel" feature="inspector" xml:space="preserve">
     <value>The review as a whole</value>
     <comment>Stands in for the file path of a comment that is about the review and not about a line.</comment>
@@ -5558,6 +5561,48 @@ Try again once it is idle.</value>
   </data>
   <data name="prComments.action.failed" feature="prComments" xml:space="preserve">
     <value>It did not work: {0}</value>
+  </data>
+  <data name="files.preview.region.title" feature="preview" xml:space="preserve">
+    <value>Comment on a region</value>
+  </data>
+  <data name="files.preview.region.placeholder" feature="preview" xml:space="preserve">
+    <value>What is wrong with this part of the file…</value>
+  </data>
+  <data name="files.preview.region.save" feature="preview" xml:space="preserve">
+    <value>Save draft</value>
+  </data>
+  <data name="files.preview.region.send" feature="preview" xml:space="preserve">
+    <value>Send</value>
+  </data>
+  <data name="files.preview.region.cancel" feature="preview" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="files.preview.region.hint" feature="preview" xml:space="preserve">
+    <value>Drag over the part you mean, then write what is wrong with it.</value>
+  </data>
+  <data name="files.preview.region.saved" feature="preview" xml:space="preserve">
+    <value>The comment is a draft in the review panel.</value>
+  </data>
+  <data name="files.preview.region.sent" feature="preview" xml:space="preserve">
+    <value>Sent to the review chat of {0}.</value>
+  </data>
+  <data name="files.preview.region.noSession" feature="preview" xml:space="preserve">
+    <value>This file is open without a session, so a comment has nowhere to belong.</value>
+  </data>
+  <data name="files.preview.region.nothingSelected" feature="preview" xml:space="preserve">
+    <value>Select the part of the file the comment is about first.</value>
+  </data>
+  <data name="files.preview.region.bodyNeeded" feature="preview" xml:space="preserve">
+    <value>A comment needs something written in it.</value>
+  </data>
+  <data name="files.preview.region.sendFailed" feature="preview" xml:space="preserve">
+    <value>Could not send the comment; it is still a draft in the review panel.</value>
+  </data>
+  <data name="files.preview.region.sendProblem" feature="preview" xml:space="preserve">
+    <value>Could not send the comment on {0} ({1}); it is still a draft in the review panel.</value>
+  </data>
+  <data name="files.preview.region.outdated" feature="preview" xml:space="preserve">
+    <value>outdated</value>
   </data>
   <data name="files.preview.settings.sectionTitle" feature="preview" xml:space="preserve">
     <value>File preview</value>

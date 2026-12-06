@@ -199,6 +199,94 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Contains(all, guide => guide.StepId is null && guide.Guide.Summary == "A branch-wide rename.");
     }
 
+    // forge-workspace — a region comment is about a part of a file that has no lines: stored with its file and no line numbers,
+    // positioned by its region, and never carrying a line anchor as well.
+    [Fact]
+    public async Task A_region_comment_is_stored_without_lines_and_with_its_region()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+
+        var added = await reviews.AddAsync(
+            new NewReviewComment
+            {
+                WorkspacePath = Workspace,
+                SessionId = Session,
+                FilePath = "docs/diagram.png",
+                NewLineStart = 0,
+                Body = "this arrow points the wrong way",
+                Region = ReviewRegionAnchor.Image(0.25, 0.5, 0.4, 0.2, "hash-1"),
+            },
+            ct);
+
+        Assert.True(added.IsRegion);
+        Assert.Equal(0, added.NewLineStart);
+        Assert.Equal(0, added.NewLineEnd);
+        Assert.Equal(ReviewRegionKind.Image, added.Region!.Kind);
+        Assert.Equal(0.25, added.Region.Left);
+        Assert.Equal("hash-1", added.Region.ContentHash);
+
+        var read = (await reviews.GetAsync(added.Id, ct))!;
+        Assert.Equal(added.Region, read.Region);
+        Assert.Equal("docs/diagram.png", read.FilePath);
+    }
+
+    // forge-workspace — a diff anchor is a position among lines, so a region comment carrying one as well is a shape the store
+    // refuses rather than stores two contradictory positions for.
+    [Fact]
+    public async Task A_region_comment_cannot_also_carry_a_line_anchor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => reviews.AddAsync(
+            new NewReviewComment
+            {
+                WorkspacePath = Workspace,
+                SessionId = Session,
+                FilePath = "docs/diagram.png",
+                NewLineStart = 0,
+                Body = "positioned twice",
+                Region = ReviewRegionAnchor.Image(0, 0, 0.5, 0.5, "hash-1"),
+                Anchor = new Forge.Workspace.DiffAnchor("docs/diagram.png", "@@ -1 +1 @@", 0, 1, 1, 1, "hash-1"),
+            },
+            ct));
+    }
+
+    // forge-workspace — the anchor is the file's bytes: a changed file makes the comment outdated, and there is no re-anchoring
+    // to guess where a rectangle moved.
+    [Fact]
+    public void A_region_is_outdated_once_the_files_bytes_change()
+    {
+        var region = ReviewRegionAnchor.Image(0.1, 0.2, 0.3, 0.4, "bytes-when-written");
+
+        Assert.False(region.IsOutdatedAgainst("bytes-when-written"));
+        Assert.True(region.IsOutdatedAgainst("bytes-after-an-edit"));
+        // A file that can no longer be read cannot confirm the region either.
+        Assert.True(region.IsOutdatedAgainst(null));
+    }
+
+    // forge-workspace — each kind says where it points, which is what the panel row and the agent's list both show.
+    [Fact]
+    public void Every_region_kind_describes_itself()
+    {
+        Assert.Equal("image region 25%-65%, 50%-70%", ReviewRegionAnchor.Image(0.25, 0.5, 0.4, 0.2, "h").Describe());
+        Assert.Equal("table block rows 2-4, columns 1-3", ReviewRegionAnchor.Table(2, 4, 1, 3, "h").Describe());
+        Assert.Equal("table cell row 2, column 3", ReviewRegionAnchor.Table(2, 2, 3, 3, "h").Describe());
+        Assert.Equal("notebook cell 7", ReviewRegionAnchor.Notebook(7, "h").Describe());
+    }
+
+    // forge-workspace — a region outside the picture or with no extents is a coordinate nobody could have drawn, so it is refused
+    // rather than clamped into a position the person never selected.
+    [Fact]
+    public void An_impossible_region_is_refused_at_construction()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Image(0.9, 0, 0.4, 0.1, "h"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Image(0, 0, 0, 0.1, "h"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Table(4, 2, 0, 0, "h"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Notebook(-1, "h"));
+    }
+
     // forge-core-sessions/R6 — an approval given by hand is refused while a reviewer is still reading the step: the two write
     // the same ledger row, so the later one would silently replace the earlier.
     [Fact]
