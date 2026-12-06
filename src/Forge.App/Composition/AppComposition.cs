@@ -898,6 +898,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var reviewFindings = new ReviewFindingSeam(reviewStore, sessions);
         runtimeServices.ReviewFindings = reviewFindings;
         runtimeServices.ReviewFindingWriter = reviewFindings;
+        runtimeServices.ReviewGuideWriter = reviewFindings;
         runtimeServices.TurnLedger = turnLedger;
         runtimeServices.Mcp = mcp;
         runtimeServices.ToolRouter = toolRouter;

@@ -9,4 +9,5 @@ namespace Forge.Workspace;
 /// <see cref="JsonPayload"/>.
 /// </summary>
 [JsonSerializable(typeof(DiffAnchor))]
+[JsonSerializable(typeof(IReadOnlyList<ReviewReadingStep>))]
 internal sealed partial class WorkspaceJsonContext : JsonSerializerContext;

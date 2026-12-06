@@ -116,8 +116,9 @@ internal sealed record AgentRuntimeServices(
 
     /// <summary>
     /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>). Read when a host is built,
-    /// like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without the tool there is no
-    /// step gate either (nothing could earn the verdict). Null = on.
+    /// like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without the tool the step gate
+    /// goes too (a gate would ask for a verdict nothing could earn), but the review pipeline stays: the panel still reviews a
+    /// step and a person still approves one. Null = on.
     /// </summary>
     public Func<bool>? ReviewToolEnabled { get; set; }
 
@@ -167,6 +168,13 @@ internal sealed record AgentRuntimeServices(
     /// not stored and the tool result says so.
     /// </summary>
     public Forge.Core.Tools.IReviewFindingWriter? ReviewFindingWriter { get; set; }
+
+    /// <summary>
+    /// Where <c>request_review</c> stores the reviewer's guide - its summary of the change and the order that makes it readable
+    /// (handed to <c>AgentHostOptions.ReviewGuideWriter</c>) - so the review panel and the changes view can show it when the
+    /// review is reopened. Null: no guide is stored and the review is unchanged.
+    /// </summary>
+    public Forge.Core.Tools.IReviewGuideWriter? ReviewGuideWriter { get; set; }
 
     /// <summary>
     /// The window's side of session-to-session delivery (forge-core "session messaging"): running a root turn, the checkpoint numbering
@@ -2433,7 +2441,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 StepCommitter = services.StepCommitter,
                 // A General session has no git tools and its repository is shared by every General session, so a review or a
                 // step gate there would diff and probe other sessions' changes.
-                Reviews = !gitToolsOn || (services.ReviewToolEnabled is { } reviewToolEnabled && !reviewToolEnabled()) ? null : services.Reviews,
+                Reviews = gitToolsOn ? services.Reviews : null,
+                // Whether the agent gets request_review is a separate decision: with the tool off the panel can still review a
+                // step and a person can still approve one, so the pipeline stays.
+                AgentReview = gitToolsOn ? services.ReviewToolEnabled : null,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
                 WorkingTree = services.WorkingTreeChanges,
                 StepGatesEnabled = services.StepReviewRequired,
@@ -2447,6 +2458,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // General session, so its findings and the gate that reads them do not exist there.
                 ReviewFindings = gitToolsOn ? services.ReviewFindings : null,
                 ReviewFindingWriter = gitToolsOn ? services.ReviewFindingWriter : null,
+                ReviewGuideWriter = gitToolsOn ? services.ReviewGuideWriter : null,
                 StepReviewStore = services.StepReviewStore,
                 TurnLedger = services.TurnLedger,
                 Artifacts = services.Artifacts,

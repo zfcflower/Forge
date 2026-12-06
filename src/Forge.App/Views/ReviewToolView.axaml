@@ -209,6 +209,53 @@
 
     <ScrollViewer Grid.Row="2" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="14">
+        <!-- The reviewer's guide: what the change does and the order that makes it readable. Guidance, not findings, so it sits
+             above the work and folds away; a review that named neither leaves the section out entirely. -->
+        <StackPanel Spacing="2" IsVisible="{Binding HasGuide}" AutomationProperties.AutomationId="review-guide">
+          <Border Classes="review-section-head">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+              <ToggleButton Classes="link"
+                            IsChecked="{Binding IsGuideExpanded, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="review-guide-toggle"
+                            AutomationProperties.Name="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}">
+                <TextBlock Text="{Binding GuideChevron}" />
+              </ToggleButton>
+              <TextBlock Grid.Column="1"
+                         Classes="review-section-title"
+                         Text="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <StackPanel Spacing="4" Margin="0,4,0,0" IsVisible="{Binding IsGuideExpanded}">
+            <TextBlock Classes="caption"
+                       Text="{Binding GuideSummary}"
+                       IsVisible="{Binding HasGuideSummary}"
+                       TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding GuideSteps}" IsVisible="{Binding HasGuideSteps}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ReviewGuideStepViewModel">
+                  <StackPanel Spacing="1" Margin="0,2,0,0">
+                    <Button Classes="link"
+                            HorizontalAlignment="Left"
+                            Command="{Binding OpenCommand}"
+                            AutomationProperties.AutomationId="review-guide-step"
+                            AutomationProperties.Name="{Binding Path}">
+                      <TextBlock Classes="mono" TextTrimming="CharacterEllipsis">
+                        <Run Text="{Binding Position}" />
+                        <Run Text=". " />
+                        <Run Text="{Binding Path}" />
+                      </TextBlock>
+                    </Button>
+                    <TextBlock Classes="caption"
+                               Text="{Binding Why}"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </StackPanel>
+
         <!-- Drafts first: they are the only rows with a message to send, and the only ones the agent has not seen. -->
         <StackPanel Spacing="2" IsVisible="{Binding HasDrafts}" AutomationProperties.AutomationId="review-drafts">
           <Border Classes="review-section-head">
