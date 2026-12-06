@@ -6,6 +6,10 @@
              x:DataType="preview:PreviewRegionReview">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <!-- A refusal is red; everything else keeps the muted caption ink. -->
+    <Style Selector="TextBlock.error">
+      <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+    </Style>
   </UserControl.Styles>
   <Border Padding="8,6"
           CornerRadius="6"
@@ -37,18 +41,13 @@
                 AutomationProperties.AutomationId="region-send" />
         <!-- One receipt, painted muted or in the error colour: a saved draft is not a failure. -->
         <TextBlock Classes="caption"
+                   Classes.error="{Binding ReceiptIsFailure}"
                    VerticalAlignment="Center"
                    TextWrapping="Wrap"
                    Text="{Binding Receipt}"
                    IsVisible="{Binding HasReceipt}"
                    Foreground="{DynamicResource TextMutedBrush}"
-                   AutomationProperties.AutomationId="region-receipt">
-          <TextBlock.Styles>
-            <Style Selector="TextBlock">
-              <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-            </Style>
-          </TextBlock.Styles>
-        </TextBlock>
+                   AutomationProperties.AutomationId="region-receipt" />
       </StackPanel>
     </StackPanel>
   </Border>

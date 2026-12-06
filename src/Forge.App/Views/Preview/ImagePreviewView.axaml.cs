@@ -129,7 +129,6 @@ public partial class ImagePreviewView : UserControl
     /// <summary>Shows the composer for the selection just made, bound to the preview's own region surface.</summary>
     private void OpenComposer(ImageFilePreviewViewModel model)
     {
-        RegionComposer.DataContext = model.RegionReview;
     }
 
     private void EndDrag()

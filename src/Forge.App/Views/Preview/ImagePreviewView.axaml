@@ -72,7 +72,8 @@
                                  VerticalAlignment="Top"
                                  Margin="12"
                                  MaxWidth="360"
-                                 IsVisible="{Binding RegionReview.IsComposing}"
+                                 DataContext="{Binding RegionReview}"
+                                 IsVisible="{Binding IsComposing}"
                                  AutomationProperties.AutomationId="image-region-composer" />
     </Grid>
     <TextBlock Grid.Row="2" Classes="caption" Margin="12,6" TextWrapping="Wrap"

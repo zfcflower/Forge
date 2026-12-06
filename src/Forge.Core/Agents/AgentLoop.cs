@@ -198,7 +198,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // turn keeps it declared and refuses the call instead (see MessageSessionTool): dropping it from the array would
             // change the tools block - and with it the whole cached prefix - twice per exchange.
             (instance.Depth == 0 || instance.IsUserSession),
-            instance.IsUserSession,
+            // A session that declares its own narrow face keeps exactly that face: the user-session tools ride along with every
+            // session the user drives, and a review chat is the one such session that must not hold them.
+            instance.IsUserSession && instance.Definition.HoldsUserSessionTools,
             AgentHost.IsLeafSubAgent(instance.Depth, services.Options.MaxSubAgentDepth, instance.IsUserSession));
         var provider = services.Providers(instance.Definition.Model);
 

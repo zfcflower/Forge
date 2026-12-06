@@ -78,7 +78,8 @@
                           VerticalAlignment="Top"
                           Margin="0,8,20,0"
                           MaxWidth="360"
-                          IsVisible="{Binding RegionReview.IsComposing}"
+                          DataContext="{Binding RegionReview}"
+                          IsVisible="{Binding IsComposing}"
                           AutomationProperties.AutomationId="table-region-composer" />
     <TextBlock Grid.Row="3" Classes="caption" Margin="12,6" TextWrapping="Wrap"
                Foreground="{DynamicResource StatusErrorBrush}"

@@ -428,28 +428,91 @@ internal static class BashPolicy
 
     private static string? CheckGh(IReadOnlyList<string> arguments, IToolRegistry? tools)
     {
-        var words = arguments.Where(argument => !argument.StartsWith('-')).Take(2).ToArray();
-        if (words.Length == 0)
+        // The command is found by name, not by position: `gh -R owner/repo pr merge` and `gh --hostname h pr merge` are the same
+        // command as `gh pr merge`, and a positional read would let a global flag shift the subcommand out of the check.
+        if (RepositoryCommandOf(arguments, GhRepositoryCommands) is not { } subcommand)
         {
-            return null;
+            return CheckGhRepo(arguments, tools);
         }
 
-        var subcommand = words[0];
-        if (GhRepositoryCommands.Contains(subcommand) && !GhReads(subcommand, words.Length > 1 ? words[1] : string.Empty, arguments))
+        if (!GhReads(subcommand, VerbAfter(arguments, subcommand), arguments))
         {
             return $"bash does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request or CI " +
                 "(shipping is the app's 打开 PR row and merging is a person's), and bash does not replace one. " +
                 "Reading (gh pr view/list/diff/checks, gh run list/view, gh workflow list/view, a GET through gh api) is open.";
         }
 
-        if (subcommand.Equals("repo", StringComparison.OrdinalIgnoreCase) && words.Length > 1
-            && words[1].Equals("sync", StringComparison.OrdinalIgnoreCase) && !HoldsAnyGitTool(tools))
+        return null;
+    }
+
+    /// <summary>
+    /// <c>gh repo sync</c> is a git sync and follows the git rule; it is the one <c>repo</c> form that is not merely a read.
+    /// </summary>
+    private static string? CheckGhRepo(IReadOnlyList<string> arguments, IToolRegistry? tools) =>
+        RepositoryCommandOf(arguments, GhRepoCommands) is "repo"
+        && string.Equals(VerbAfter(arguments, "repo"), "sync", StringComparison.OrdinalIgnoreCase)
+        && !HoldsAnyGitTool(tools)
+            ? "bash does not run 'gh repo sync': this agent holds no git tool, and bash is not a way around that."
+            : null;
+
+    /// <summary>
+    /// The first bare word of <paramref name="arguments"/> that is one of <paramref name="commands"/>: the subcommand, wherever a
+    /// global flag put it. A word that follows a flag is skipped only when the flag is one this policy knows takes a value, so
+    /// <c>-R owner/repo</c> cannot be mistaken for the command.
+    /// </summary>
+    private static string? RepositoryCommandOf(IReadOnlyList<string> arguments, HashSet<string> commands)
+    {
+        for (var index = 0; index < arguments.Count; index++)
         {
-            return "bash does not run 'gh repo sync': this agent holds no git tool, and bash is not a way around that.";
+            var argument = arguments[index];
+            if (argument.StartsWith('-'))
+            {
+                if (FlagTakesValue(argument))
+                {
+                    index++;
+                }
+
+                continue;
+            }
+
+            if (commands.Contains(argument))
+            {
+                return argument;
+            }
         }
 
         return null;
     }
+
+    /// <summary>The bare word after <paramref name="command"/>: the verb of that subcommand, or empty.</summary>
+    private static string VerbAfter(IReadOnlyList<string> arguments, string command)
+    {
+        var seen = false;
+        foreach (var argument in arguments)
+        {
+            if (argument.StartsWith('-'))
+            {
+                continue;
+            }
+
+            if (!seen)
+            {
+                seen = string.Equals(argument, command, StringComparison.Ordinal);
+                continue;
+            }
+
+            return argument;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// The flags of <c>gh</c>/<c>glab</c> that consume the next argument. A conservative list: treating a value as a flag's
+    /// argument can only skip it, never read it as a command, so an unlisted value-taking flag is the safe direction.
+    /// </summary>
+    private static bool FlagTakesValue(string argument) =>
+        argument is "-R" or "--repo" or "--hostname" or "--config" or "--profile" or "-p" or "--namespace" or "-g";
 
     /// <summary>
     /// The <c>glab</c> subcommands that change something on a GitLab host: merge requests, issues, CI and the raw API (which
@@ -458,15 +521,18 @@ internal static class BashPolicy
     /// </summary>
     private static readonly HashSet<string> GlabWritingCommands = new(["mr", "issue", "ci", "api"], StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The <c>gh repo</c> forms this policy classifies: only <c>sync</c> is not a plain read.</summary>
+    private static readonly HashSet<string> GhRepoCommands = new(["repo"], StringComparer.OrdinalIgnoreCase);
+
     private static string? CheckGlab(IReadOnlyList<string> arguments)
     {
-        var words = arguments.Where(argument => !argument.StartsWith('-')).Take(2).ToArray();
-        if (words.Length == 0 || !GlabWritingCommands.Contains(words[0]))
+        // Found by name for the same reason as `gh`: `glab -R owner/repo api -XPOST …` is the same command as `glab api …`.
+        if (RepositoryCommandOf(arguments, GlabWritingCommands) is not { } command)
         {
             return null;
         }
 
-        if (words[0].Equals("api", StringComparison.OrdinalIgnoreCase))
+        if (command.Equals("api", StringComparison.OrdinalIgnoreCase))
         {
             // A GET through the raw API is a read; a body or a method that is not a read is not. The method is read the way the
             // `gh` rule reads it, because pflag accepts the attached short form (`-XPOST`) as well.
@@ -480,10 +546,10 @@ internal static class BashPolicy
                 : null;
         }
 
-        var verb = words.Length > 1 ? words[1] : string.Empty;
-        return GlabReads(words[0], verb)
+        var verb = VerbAfter(arguments, command);
+        return GlabReads(command, verb)
             ? null
-            : $"bash does not run 'glab {words[0]} {verb}' to change anything: shipping is the app's own row and merging is a person's, " +
+            : $"bash does not run 'glab {command} {verb}' to change anything: shipping is the app's own row and merging is a person's, " +
               "and bash does not replace one. Reading (glab mr view/list/diff, glab ci status/view, glab issue view/list) is open.";
     }
 

@@ -349,7 +349,6 @@ public partial class TablePreviewView : UserControl
 
         block = null;
         model.RegionReview.SelectTableBlock(selected.FirstRow, selected.LastRow, selected.FirstColumn, selected.LastColumn);
-        RegionComposer.DataContext = model.RegionReview;
     }
 
     /// <summary>The cell view model behind a press, from the template's own data context.</summary>

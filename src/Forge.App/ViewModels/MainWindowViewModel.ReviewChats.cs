@@ -207,7 +207,12 @@ internal sealed partial class MainWindowViewModel
         you do not commit, ship or finish checklist steps.
         """,
         model,
-        ReviewChatTools);
+        ReviewChatTools)
+    {
+        // No `todo`, `ask_user`, `set_title` or `git_commit`: a comment thread about one file changes what the comment reported
+        // and finishes no checklist step.
+        HoldsUserSessionTools = false,
+    };
 
     /// <summary>The model a review chat runs on: the same one the tab on screen runs, so it costs what the workspace costs.</summary>
     private ModelSettings ReviewChatModel()
