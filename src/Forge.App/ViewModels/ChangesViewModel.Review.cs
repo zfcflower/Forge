@@ -10,6 +10,37 @@ using ZLogger;
 namespace Forge.App.ViewModels;
 
 /// <summary>
+/// One step of the reviewer's suggested reading order in the changes view: the file and the reviewer's one line saying why a
+/// reader should start there. Clicking it selects that file, whose own diff is where its review lives.
+/// </summary>
+internal sealed class ChangesReviewGuideStepViewModel : ObservableObject
+{
+    private readonly Action<string> open;
+
+    public ChangesReviewGuideStepViewModel(int position, string path, string why, Action<string> open)
+    {
+        ArgumentNullException.ThrowIfNull(open);
+        Position = position;
+        Path = path;
+        Why = why;
+        this.open = open;
+        OpenCommand = new RelayCommand(() => this.open(Path));
+    }
+
+    /// <summary>Where this step sits in the order, from 1.</summary>
+    public int Position { get; }
+
+    /// <summary>The workspace-relative file the reviewer pointed at.</summary>
+    public string Path { get; }
+
+    /// <summary>The reviewer's one line: why a reader should start here.</summary>
+    public string Why { get; }
+
+    /// <summary>Selects the file in this document.</summary>
+    public RelayCommand OpenCommand { get; }
+}
+
+/// <summary>
 /// The review half of the changes document: view mode/layout, per-file "done" and per-block "kept" marks (persisted per
 /// session in <see cref="ReviewStore"/>, content-addressed so a changed diff drops them), block/file revert and navigation.
 /// A file is done once its diff was reviewed end to end; the review itself can refuse that - a file whose comments still hold
@@ -43,6 +74,9 @@ internal sealed partial class ChangesViewModel
 
     /// <summary>True while the status line carries this document's own refusal, so completing a file can take it back.</summary>
     private bool messageIsDoneRefusal;
+
+    private StoredReviewGuide? reviewGuide;
+    private bool reviewGuideExpanded;
 
     public RelayCommand InlineModeCommand { get; private set; } = null!;
 
@@ -97,6 +131,82 @@ internal sealed partial class ChangesViewModel
     /// <summary>0–100 for the footer progress bar.</summary>
     public double CompletedPercent => files.Count == 0 ? 0 : 100.0 * CompletedCount / files.Count;
 
+    /// <summary>
+    /// What the last review of this session's branch said about the change itself: one paragraph on what it does and the order
+    /// that makes it readable. Guidance, never a finding, so it never gates anything - it is what somebody reopening the diff
+    /// needs before reading it.
+    /// </summary>
+    public string ReviewGuideSummary => reviewGuide?.Guide.Summary ?? string.Empty;
+
+    /// <summary>The suggested reading order, one row per file the reviewer pointed at.</summary>
+    public IReadOnlyList<ChangesReviewGuideStepViewModel> ReviewGuideSteps { get; private set; } = [];
+
+    /// <summary>Whether anything at all is shown of the guide, so the band can be left out entirely.</summary>
+    public bool HasReviewGuide => ReviewGuideSummary.Length > 0 || ReviewGuideSteps.Count > 0;
+
+    /// <summary>Whether the guide is unfolded; folded by default, because it is guidance and not the work.</summary>
+    public bool IsReviewGuideExpanded
+    {
+        get => reviewGuideExpanded;
+        set
+        {
+            if (Set(ref reviewGuideExpanded, value))
+            {
+                OnPropertyChanged(nameof(ReviewGuideChevron));
+            }
+        }
+    }
+
+    /// <summary>The chevron the toggle draws for the current state.</summary>
+    public string ReviewGuideChevron => reviewGuideExpanded ? "" : "";
+
+    /// <summary>
+    /// Reads the guide of this session's review, if any. Called on configure and whenever the store announces a write: a review
+    /// finishing is the only thing that writes one, and its guide is what the next read of this document should show.
+    /// </summary>
+    private async Task LoadReviewGuideAsync()
+    {
+        if (reviewServices is not { } services || !context.HasSession)
+        {
+            return;
+        }
+
+        StoredReviewGuide? read;
+        try
+        {
+            read = await Task.Run(() => services.Store.GetGuideAsync(context.WorkingDirectory, context.SessionId, stepId: null))
+                .ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            AppLogs.Changes.ZLogWarning($"loading the review guide failed: {exception.Message}");
+            return;
+        }
+
+        var summary = read?.Guide.Summary ?? string.Empty;
+        var steps = read?.Guide.ReadingOrder ?? [];
+        if (string.Equals(summary, ReviewGuideSummary, StringComparison.Ordinal) && steps.Count == ReviewGuideSteps.Count)
+        {
+            return;
+        }
+
+        reviewGuide = read;
+        ReviewGuideSteps = steps.Select((step, index) => new ChangesReviewGuideStepViewModel(index + 1, step.Path, step.Why, OpenReviewGuideStep)).ToArray();
+        OnPropertyChanged(nameof(ReviewGuideSummary));
+        OnPropertyChanged(nameof(ReviewGuideSteps));
+        OnPropertyChanged(nameof(HasReviewGuide));
+    }
+
+    /// <summary>Opens one file of the reading order: the file's own diff, which is where its review lives.</summary>
+    private void OpenReviewGuideStep(string path)
+    {
+        var target = files.FirstOrDefault(file => string.Equals(file.Path, path, StringComparison.Ordinal));
+        if (target is not null)
+        {
+            SelectedFile = target;
+        }
+    }
+
     /// <summary>Wires the review store and the confirmation dialog; called once by the composition root.</summary>
     public void ConfigureReview(ReviewServices? services, Func<string, string, string, string, Task<bool>>? confirmAsync)
     {
@@ -107,6 +217,8 @@ internal sealed partial class ChangesViewModel
         {
             _ = LoadMarksAsync();
         }
+
+        _ = LoadReviewGuideAsync();
     }
 
     private void EnsureReviewCommands()

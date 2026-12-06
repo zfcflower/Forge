@@ -161,6 +161,44 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
     }
 
+    // forge-workspace — the guide (summary and reading order) is a per-review record, keyed by the target it belongs to: a
+    // step's or the branch's, whichever the review covered.
+    [Fact]
+    public async Task A_guide_is_stored_per_review_target_and_an_empty_one_leaves_the_last_in_place()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+        var first = new ReviewGuideContent(
+            "It moves the badge into its own view.",
+            [new Forge.Workspace.ReviewReadingStep("src/Badge.cs", "the state it reads"), new Forge.Workspace.ReviewReadingStep("src/BadgeView.axaml", "where it is drawn")]);
+
+        await reviews.SaveGuideAsync(Workspace, Session, Step, first, "abc1234", ct);
+
+        var read = await reviews.GetGuideAsync(Workspace, Session, Step, ct);
+        Assert.NotNull(read);
+        Assert.Equal(Step, read.StepId);
+        Assert.Equal("It moves the badge into its own view.", read.Guide.Summary);
+        Assert.Equal(["src/Badge.cs", "src/BadgeView.axaml"], read.Guide.ReadingOrder.Select(static step => step.Path));
+        Assert.Equal("abc1234", read.HeadCommit);
+
+        // The branch's guide is a different record; a step review never overwrites it and vice versa.
+        Assert.Null(await reviews.GetGuideAsync(Workspace, Session, null, ct));
+        await reviews.SaveGuideAsync(Workspace, Session, null, new ReviewGuideContent("A branch-wide rename.", []), null, ct);
+        Assert.Equal("A branch-wide rename.", (await reviews.GetGuideAsync(Workspace, Session, null, ct))!.Guide.Summary);
+        Assert.Equal("It moves the badge into its own view.", (await reviews.GetGuideAsync(Workspace, Session, Step, ct))!.Guide.Summary);
+
+        // A reviewer that only reported findings did not withdraw what the last one said.
+        await reviews.SaveGuideAsync(Workspace, Session, Step, ReviewGuideContent.Empty, null, ct);
+        Assert.Equal("It moves the badge into its own view.", (await reviews.GetGuideAsync(Workspace, Session, Step, ct))!.Guide.Summary);
+
+        // The newest one replaces it, and both records come back from one session read.
+        await reviews.SaveGuideAsync(Workspace, Session, Step, new ReviewGuideContent("Second look.", []), "def5678", ct);
+        var all = await reviews.GetGuidesAsync(Workspace, Session, ct);
+        Assert.Equal(2, all.Count);
+        Assert.Contains(all, guide => guide.StepId == Step && guide.Guide.Summary == "Second look.");
+        Assert.Contains(all, guide => guide.StepId is null && guide.Guide.Summary == "A branch-wide rename.");
+    }
+
     // forge-core-sessions/R6 — an approval given by hand is refused while a reviewer is still reading the step: the two write
     // the same ledger row, so the later one would silently replace the earlier.
     [Fact]

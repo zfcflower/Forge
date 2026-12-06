@@ -122,7 +122,7 @@ internal sealed class AppPreferences : ObservableObject
     public const int MaxAgentsMaxParallelSubAgents = 16;
     public const int DefaultAgentsMaxParallelSubAgents = 4;
     public const bool DefaultOrchestrationEnabled = true;
-    public const bool DefaultReviewToolEnabled = true;
+    public const bool DefaultReviewToolEnabled = false;
     public const bool DefaultStepReviewRequired = true;
     public const bool DefaultPlanApprovalRequired = false;
     public const bool DefaultReviewAutoFix = false;

@@ -56,7 +56,7 @@
     <value>Offer the review tool</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents get the request_review tool and can start a review themselves. Off: the tool is not offered and the step gate stops applying (nothing to require without it). Applies to new sessions; open sessions keep their tools.</value>
+    <value>On: agents get the request_review tool and can start a review themselves, and a step with code changes needs an approving review before it can be finished. Off (default): the tool is not offered and that step gate stops applying (nothing to earn a verdict with). The review panel still reviews a step and you can still approve one by hand. Applies to new sessions; open sessions keep their tools.</value>
   </data>
   <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
     <value>Require an approved review to finish a step</value>
@@ -1005,6 +1005,9 @@
   </data>
   <data name="changes.review.kept" feature="changesReview" xml:space="preserve">
     <value>Kept {0}/{1}</value>
+  </data>
+  <data name="changes.guide.title" feature="changesReview" xml:space="preserve">
+    <value>Reading guide</value>
   </data>
   <data name="changes.review.completed" feature="changesReview" xml:space="preserve">
     <value>Done {0}/{1}</value>
@@ -3496,6 +3499,9 @@ Try again once it is idle.</value>
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>Send all</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.guide.title" feature="inspector" xml:space="preserve">
+    <value>Review guide</value>
   </data>
   <data name="review.completed.title" feature="inspector" xml:space="preserve">
     <value>Review finished</value>

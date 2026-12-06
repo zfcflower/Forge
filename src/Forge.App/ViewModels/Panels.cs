@@ -3071,6 +3071,37 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 /// hides the badge) and the rows themselves. A review-level comment is about no file, so it lands in the group whose heading is
 /// a word instead of a path and which offers no jump into a file.
 /// </summary>
+/// <summary>
+/// One step of the reviewer's suggested reading order: which file to open and the reviewer's one line saying why a reader
+/// should start there. Guidance, not a finding - clicking it opens the file in the changes view, where the review lives.
+/// </summary>
+internal sealed class ReviewGuideStepViewModel : ObservableObject
+{
+    private readonly Action<string> open;
+
+    public ReviewGuideStepViewModel(int position, string path, string why, Action<string> open)
+    {
+        ArgumentNullException.ThrowIfNull(open);
+        Position = position;
+        Path = path;
+        Why = why;
+        this.open = open;
+        OpenCommand = new RelayCommand(() => this.open(Path));
+    }
+
+    /// <summary>Where this step sits in the order, from 1.</summary>
+    public int Position { get; }
+
+    /// <summary>The workspace-relative file the reviewer pointed at.</summary>
+    public string Path { get; }
+
+    /// <summary>The reviewer's one line: why a reader should start here.</summary>
+    public string Why { get; }
+
+    /// <summary>Opens the file in the changes view.</summary>
+    public RelayCommand OpenCommand { get; }
+}
+
 internal sealed class ReviewFileGroupViewModel : ObservableObject
 {
     private readonly int blockingCount;
@@ -3219,6 +3250,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private int draftCount;
     private int openCount;
     private int closedCount;
+    private StoredReviewGuide? guide;
+    private bool guideExpanded;
     private int refreshGeneration;
     private bool disposed;
 
@@ -3311,6 +3344,41 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>True when this panel was given the step-review seam at all: without it there is no button to draw.</summary>
     public bool ShowReviewAll => stepReviews is not null;
+
+    /// <summary>
+    /// What the last finished review said about the change itself: one paragraph on what it does, and the order that makes it
+    /// readable. Empty when no review of this session left a guide, which is the ordinary state before the first one.
+    /// </summary>
+    public string GuideSummary => guide?.Guide.Summary ?? string.Empty;
+
+    /// <summary>Whether a guide carries a summary worth showing.</summary>
+    public bool HasGuideSummary => GuideSummary.Length > 0;
+
+    /// <summary>The suggested reading order, one row per step; empty when the reviewer named none.</summary>
+    public IReadOnlyList<ReviewGuideStepViewModel> GuideSteps { get; private set; } = [];
+
+    /// <summary>Whether the guide names any file to read first.</summary>
+    public bool HasGuideSteps => GuideSteps.Count > 0;
+
+    /// <summary>Whether anything at all is shown of the guide, so the section can fold away when it is not.</summary>
+    public bool HasGuide => HasGuideSummary || HasGuideSteps;
+
+    /// <summary>Whether the guide section is expanded; collapsed by default, because it is guidance and not the work.</summary>
+    public bool IsGuideExpanded
+    {
+        get => guideExpanded;
+        set
+        {
+            if (Set(ref guideExpanded, value))
+            {
+                OnPropertyChanged(nameof(GuideChevron));
+            }
+        }
+    }
+
+    public string GuideChevron => isGuideExpandedGlyph(guideExpanded);
+
+    private static string isGuideExpandedGlyph(bool expanded) => expanded ? "" : "";
 
     private bool CanReviewAll => !busy && stepReviews is not null && context.HasSession;
 
@@ -3452,7 +3520,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                         var blocking = await store
                             .OpenBlockingByFileAsync(workingDirectory, sessionId, token)
                             .ConfigureAwait(false);
-                        return new ReviewRead(comments, blocking);
+                        // The reviewer's guide is guidance, not a comment: it is read with the rows so the panel can show what
+                        // the change does and where to start reading it, and it changes when a review finishes, never per comment.
+                        var guide = await store
+                            .GetGuideAsync(workingDirectory, sessionId, stepId: null, token)
+                            .ConfigureAwait(false);
+                        return new ReviewRead(comments, blocking, guide);
                     },
                     ct)
                 .ConfigureAwait(true);
@@ -3907,6 +3980,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             Resolved.Add(row);
         }
 
+        SetGuide(read.Guide);
+
         if (receiptIsFailure)
         {
             // A read that succeeded withdraws the failure the previous one reported; a batch's own receipt is not a failure
@@ -3931,10 +4006,38 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Drafts.Clear();
         OpenFiles.Clear();
         Resolved.Clear();
+        SetGuide(null);
         draftCount = 0;
         openCount = 0;
         closedCount = 0;
         RaiseCounts();
+    }
+
+    /// <summary>
+    /// Takes the guide one read returned: the summary and the reading order, or nothing when no review of this session left
+    /// one. Only a real change notifies, so a refresh that read the same guide does not rebuild the section's rows.
+    /// </summary>
+    private void SetGuide(StoredReviewGuide? read)
+    {
+        var steps = read?.Guide.ReadingOrder ?? [];
+        var summary = read?.Guide.Summary ?? string.Empty;
+        var same = string.Equals(summary, GuideSummary, StringComparison.Ordinal)
+            && steps.Count == GuideSteps.Count
+            && !steps.Where((step, index) =>
+                !string.Equals(step.Path, GuideSteps[index].Path, StringComparison.Ordinal)
+                || !string.Equals(step.Why, GuideSteps[index].Why, StringComparison.Ordinal)).Any();
+        guide = read;
+        if (same)
+        {
+            return;
+        }
+
+        GuideSteps = steps.Select((step, index) => new ReviewGuideStepViewModel(index + 1, step.Path, step.Why, OpenPath)).ToArray();
+        OnPropertyChanged(nameof(GuideSummary));
+        OnPropertyChanged(nameof(HasGuideSummary));
+        OnPropertyChanged(nameof(GuideSteps));
+        OnPropertyChanged(nameof(HasGuideSteps));
+        OnPropertyChanged(nameof(HasGuide));
     }
 
     private void OpenPath(string path)
@@ -3944,6 +4047,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             openChange(path);
         }
     }
+
 
     /// <summary>
     /// Runs one row action or batch. Nothing is refreshed afterwards: every write raises <see cref="ReviewStore.Changed"/>, which
@@ -4127,7 +4231,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>One read of the panel's three sections: the comments themselves and the blocking count of every file.</summary>
-    private sealed record ReviewRead(IReadOnlyList<ReviewComment> Comments, IReadOnlyList<FileBlockingCount> Blocking);
+    private sealed record ReviewRead(
+        IReadOnlyList<ReviewComment> Comments,
+        IReadOnlyList<FileBlockingCount> Blocking,
+        StoredReviewGuide? Guide);
 }
 
 // ---------------------------------------------------------------- spec tree

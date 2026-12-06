@@ -93,6 +93,7 @@ public sealed class ReviewRunner
     private readonly Func<ReviewFixPolicy>? fixPolicy;
     private readonly IStepChangeProbe? changeProbe;
     private readonly IReviewFindingWriter? findingWriter;
+    private readonly IReviewGuideWriter? guideWriter;
     private readonly Action<ReviewCompletion>? reviewCompleted;
     private readonly Func<ModelSettings?>? reviewModel;
 
@@ -105,6 +106,7 @@ public sealed class ReviewRunner
     /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = the default wording without a round limit.</param>
     /// <param name="changeProbe">Takes the worktree fingerprint a step review's verdict is bound to; null = the verdict carries none, which the step gate never accepts.</param>
     /// <param name="findingWriter">Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves the report and the verdict exactly as they were before findings were stored.</param>
+    /// <param name="guideWriter">Where the reviewer's summary and suggested reading order are stored for the next person who opens this review; null stores no guide, which leaves the report and the verdict unchanged.</param>
     /// <param name="reviewModel">
     /// The model (and thinking effort) this review runs with, read once per review so a settings change applies to the next one;
     /// null or a null answer keeps <c>BuiltInAgents.Reviewer</c>'s own definition.
@@ -119,6 +121,7 @@ public sealed class ReviewRunner
         Func<ReviewFixPolicy>? fixPolicy = null,
         IStepChangeProbe? changeProbe = null,
         IReviewFindingWriter? findingWriter = null,
+        IReviewGuideWriter? guideWriter = null,
         Func<ModelSettings?>? reviewModel = null,
         Action<ReviewCompletion>? reviewCompleted = null)
     {
@@ -133,6 +136,7 @@ public sealed class ReviewRunner
         this.fixPolicy = fixPolicy;
         this.changeProbe = changeProbe;
         this.findingWriter = findingWriter;
+        this.guideWriter = guideWriter;
         this.reviewCompleted = reviewCompleted;
         this.reviewModel = reviewModel;
     }
@@ -444,7 +448,7 @@ public sealed class ReviewRunner
             // review left open, or the gate would pass it before the panel shows what the reviewer found. A step forgotten while
             // the reviewer read records nothing, the same rule its verdict follows.
             var findingsNote = ownsStep
-                ? await RecordFindingsAsync(context, step, outcome.Text).ConfigureAwait(false)
+                ? await RecordFindingsAsync(context, step, changeSet, outcome.Text).ConfigureAwait(false)
                 : null;
 
             await RecordAsync(context, step, changeSet, OutcomeOf(verdict), outcome.Text).ConfigureAwait(false);
@@ -521,21 +525,32 @@ public sealed class ReviewRunner
     /// never lands.</para>
     /// </summary>
     /// <returns>The sentence the report ends with, or null when there is nothing to say.</returns>
-    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, string text)
+    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, ReviewChangeSet changeSet, string text)
     {
-        if (findingWriter is null || step is null)
+        if (step is null || (findingWriter is null && guideWriter is null))
         {
             return null;
         }
 
-        if (!ReviewFindings.TryParse(text, out var findings, out var error))
+        // One read of the block feeds both writers: the findings and the guide come out of the same fenced JSON, and parsing it
+        // twice would let a text that parses differently between the two calls split them.
+        var readable = ReviewFindings.TryParseReport(text, out var report, out var error);
+        var findings = readable ? report.Findings : [];
+        var guideNote = await RecordGuideAsync(context, step, changeSet, readable ? report.Guide : ReviewGuide.Empty).ConfigureAwait(false);
+        if (findingWriter is null)
+        {
+            return guideNote;
+        }
+
+        if (!readable)
         {
             return "Findings were not recorded: " + (error ?? "the reviewer's text carries no readable findings block.");
         }
 
         if (findings.Count == 0)
         {
-            return error is null ? null : "Findings were not recorded: " + error;
+            var nothing = error is null ? null : "Findings were not recorded: " + error;
+            return guideNote is null ? nothing : nothing is null ? guideNote : nothing + " " + guideNote;
         }
 
         var pathless = 0;
@@ -572,13 +587,41 @@ public sealed class ReviewRunner
                 note.Append(pathless == 1 ? " 1 finding named no file." : $" {pathless} findings named no file.");
             }
 
-            return note.ToString();
+            var stored = note.ToString();
+            return guideNote is null ? stored : stored + " " + guideNote;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // Deliberately swallowed: the review is what the caller waits for, and the sentence below is what tells it that the
             // findings are missing from the panel.
-            return "Findings were not recorded: " + exception.Message;
+            var failed = "Findings were not recorded: " + exception.Message;
+            return guideNote is null ? failed : failed + " " + guideNote;
+        }
+    }
+
+    /// <summary>
+    /// Stores the reviewer's guide (summary and suggested reading order) for the review target, so whoever reopens this review
+    /// sees what the change does and where to start. A failure never fails the review: it comes back as one sentence the
+    /// report carries beside the findings note.
+    /// </summary>
+    private async ValueTask<string?> RecordGuideAsync(ToolContext context, TodoItem? step, ReviewChangeSet changeSet, ReviewGuide guide)
+    {
+        if (guideWriter is null || guide.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            await guideWriter
+                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, guide, CancellationToken.None)
+                .ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Swallowed on purpose, like the findings writer: the review is what the caller is waiting for.
+            return "The review guide was not recorded: " + exception.Message;
         }
     }
 

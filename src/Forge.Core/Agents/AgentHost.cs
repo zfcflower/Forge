@@ -99,7 +99,21 @@ public sealed record AgentHostOptions
     public Func<ReviewFixPolicy>? ReviewFix { get; init; }
 
     /// <summary>Registers the <c>request_review</c> tool when set; the app implements it over its git layer (Core has no git).</summary>
+    /// <remarks>
+    /// This is the whole review pipeline, not only the agent's way in: the host's <see cref="IReviewStarter"/> (the panel's
+    /// "review this step") and the step gate read it too, so a host whose agent is not offered the tool still reviews a step
+    /// when a person asks for it. Whether the model gets the tool is <see cref="AgentReview"/>.
+    /// </remarks>
     public IReviewChangeSetSource? Reviews { get; init; }
+
+    /// <summary>
+    /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>), read once when the host is
+    /// built because the tool definition is bytes of the cached prefix. Null means on.
+    /// <para>The tool and the step gate are one decision: a gate asks for a verdict the agent would earn with exactly that
+    /// tool, so a host whose agent cannot earn one does not gate either - it would only make every code step impossible to
+    /// finish. The panel's own review and a person's approval keep working without the tool.</para>
+    /// </summary>
+    public Func<bool>? AgentReview { get; init; }
 
     /// <summary>
     /// How much of a change set the review package carries, read when each review is built so a settings change applies to
@@ -128,6 +142,13 @@ public sealed record AgentHostOptions
     /// Null records no findings: the verdict is still recorded and the tool result says they were not.
     /// </summary>
     public IReviewFindingWriter? ReviewFindingWriter { get; init; }
+
+    /// <summary>
+    /// Where <c>request_review</c> stores the reviewer's guide - its one-paragraph summary of the change and the order that
+    /// makes it readable - so the next person who opens the review starts where the reviewer says. Null stores no guide; the
+    /// verdict and the findings are unaffected.
+    /// </summary>
+    public IReviewGuideWriter? ReviewGuideWriter { get; init; }
 
     /// <summary>
     /// The model and thinking effort a review runs with (<c>reviewModelId</c> / <c>reviewThinking</c>), read when each review is
@@ -309,6 +330,9 @@ public sealed class AgentHost : IDisposable
         }
 
         StepReviewLedger? stepReviews = null;
+        // Whether the agent is offered request_review, read once: the tool definition is bytes of the cached prefix. A host
+        // without the pipeline has no tool either, whatever the preference says.
+        var agentReview = options.Reviews is not null && (options.AgentReview?.Invoke() ?? true);
         if (options.Todos is { } todos)
         {
             // One ledger per host: request_review writes a step's verdict into it and the gate reads it back, so both tools
@@ -318,11 +342,12 @@ public sealed class AgentHost : IDisposable
             stepChangeProbe = options.StepChanges;
             stepTodos = options.Todos;
             reviewConclusions = options.ReviewConclusions;
-            // The gate only exists where its own evidence can be obtained: without request_review there is no way to earn
-            // an approving verdict, so gating there would make every code step impossible to finish rather than safer.
-            var gate = options.Reviews is null
-                ? new StepGate(stepReviews)
-                : new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled, options.ReviewFindings);
+            // The gate only exists where its own evidence can be obtained: a verdict is what the agent earns with exactly the
+            // tool it was not offered, so gating there would make every code step impossible to finish rather than safer. A
+            // person's own approval can still be recorded (ApproveStepReviewAsync); it just is not required by a gate.
+            var gate = agentReview
+                ? new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled, options.ReviewFindings)
+                : new StepGate(stepReviews);
             builtIns.Add(new TodoTool(todos, options.StepCommitter, gate, options.PlanApprovalRequired));
         }
 
@@ -370,8 +395,14 @@ public sealed class AgentHost : IDisposable
             // One runner behind both ways in: the tool a model calls, and the starter the window uses to review a step without
             // running a turn. The package, the delta base, the ledger rule and the report text live there once.
             var runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewModel, options.ReviewCompleted);
-            builtIns.Add(new RequestReviewTool(runner));
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewModel, options.ReviewCompleted);
+            if (agentReview)
+            {
+                builtIns.Add(new RequestReviewTool(runner));
+            }
+
+            // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
+            // the same ledger row a person's approval writes.
             reviewStarter = new ReviewStarter(runner, scheduler);
         }
 

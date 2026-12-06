@@ -18,6 +18,13 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
       <Setter Property="Padding" Value="8,4" />
     </Style>
+    <!-- The reviewer's guide band: the same fill as the footer, but its own class because it is a second strip on the same
+         grid row stack and the footer's identity (one strip, with the done progress) is what a test can count. -->
+    <Style Selector="Border.changes-guide-bar">
+      <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="Padding" Value="8,2" />
+    </Style>
     <Style Selector="TextBlock.changes-added">
       <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
     </Style>
@@ -142,6 +149,58 @@
                IsVisible="{Binding HasMessage}"
                Text="{Binding Message}"
                AutomationProperties.AutomationId="changes-message" />
+
+    <!-- The reviewer's guide, above the rows: what the change does and the order that makes it readable. Guidance, not the
+         work, so it starts folded and a session whose review left none draws nothing. -->
+    <Border Grid.Row="1"
+            Classes="changes-guide-bar"
+            BorderThickness="0,1,0,1"
+            IsVisible="{Binding HasReviewGuide}"
+            AutomationProperties.AutomationId="changes-review-guide">
+      <StackPanel Spacing="3" Margin="0,2">
+        <ToggleButton Classes="link"
+                      HorizontalAlignment="Left"
+                      IsChecked="{Binding IsReviewGuideExpanded, Mode=TwoWay}"
+                      AutomationProperties.AutomationId="changes-review-guide-toggle"
+                      AutomationProperties.Name="{Binding [changes.guide.title], Source={x:Static loc:Loc.Instance}}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="{Binding ReviewGuideChevron}" />
+            <TextBlock Text="{Binding [changes.guide.title], Source={x:Static loc:Loc.Instance}}"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ReviewGuideSummary}"
+                       IsVisible="{Binding IsReviewGuideExpanded}"
+                       Classes="caption"
+                       TextTrimming="CharacterEllipsis"
+                       MaxWidth="520"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+        </ToggleButton>
+        <ItemsControl ItemsSource="{Binding ReviewGuideSteps}" IsVisible="{Binding IsReviewGuideExpanded}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ChangesReviewGuideStepViewModel">
+              <StackPanel Spacing="1" Margin="18,1,0,0">
+                <Button Classes="link"
+                        HorizontalAlignment="Left"
+                        Command="{Binding OpenCommand}"
+                        AutomationProperties.AutomationId="changes-review-guide-step"
+                        AutomationProperties.Name="{Binding Path}">
+                  <TextBlock Classes="mono" TextTrimming="CharacterEllipsis">
+                    <Run Text="{Binding Position}" />
+                    <Run Text=". " />
+                    <Run Text="{Binding Path}" />
+                  </TextBlock>
+                </Button>
+                <TextBlock Classes="caption"
+                           Text="{Binding Why}"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </Border>
 
     <ch:DiffEditorView x:Name="DiffEditor"
                        Grid.Row="2"

@@ -3,6 +3,7 @@ using Forge.Core.Tools;
 using Forge.Workspace;
 using CoreBlockingFinding = Forge.Core.Tools.BlockingReviewFinding;
 using CoreFinding = Forge.Core.Tools.NewReviewFinding;
+using CoreGuide = Forge.Core.Tools.ReviewGuide;
 using CoreSeverity = Forge.Core.Tools.ReviewFindingSeverity;
 using StoredFinding = Forge.Workspace.NewReviewFinding;
 using StoredSeverity = Forge.Workspace.ReviewSeverity;
@@ -20,7 +21,7 @@ namespace Forge.App.Git;
 /// <see cref="NewReviewComment.WorkspacePath"/> and the scope check <c>review_comment_resolve</c> performs against the
 /// calling session's working directory), which is why it is taken from there rather than guessed.</para>
 /// </summary>
-internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessions) : IReviewFindings, IReviewFindingWriter
+internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessions) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
 {
     /// <summary>
     /// The step's open blocking and major findings, mapped onto Core's record. <see cref="ReviewComment.IsBlocking"/> is
@@ -87,6 +88,21 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
 
         var workspace = await WorkspaceOfAsync(sessionId, ct).ConfigureAwait(false);
         await reviews.AddFindingsAsync(workspace, sessionId, stepId, stored, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Stores one review's guide (summary and suggested reading order) under the workspace the review read, so the panel and
+    /// the changes view can show it when somebody reopens the review. The step it belongs to is Core's <c>step_id</c>, and a
+    /// branch review passes none - the store keys both the same way.
+    /// </summary>
+    public Task RecordAsync(string sessionId, string? stepId, string workedDirectory, CoreGuide guide, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(guide);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workedDirectory);
+        var stored = new ReviewGuideContent(
+            guide.Summary,
+            guide.ReadingOrder.Select(static step => new Forge.Workspace.ReviewReadingStep(step.Path, step.Why)).ToArray());
+        return reviews.SaveGuideAsync(workedDirectory, sessionId, stepId, stored, null, ct);
     }
 
     /// <summary>

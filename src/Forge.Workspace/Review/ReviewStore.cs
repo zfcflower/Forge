@@ -110,6 +110,16 @@ public sealed partial class ReviewStore : IDisposable
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_conclusions_session ON review_conclusions (session_id, created_at);
+        CREATE TABLE IF NOT EXISTS review_guides (
+            workspace_path TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            step_id TEXT NOT NULL,
+            summary TEXT NULL,
+            reading_order_json TEXT NOT NULL,
+            head_commit TEXT NULL,
+            at TEXT NOT NULL,
+            PRIMARY KEY (workspace_path, session_id, step_id)
+        ) WITHOUT ROWID;
         """;
 
     private readonly string dataDirectory;

@@ -56,7 +56,7 @@
     <value>提供评审工具</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>开：Agent 拿到 request_review 工具，可自行发起评审。关：不提供该工具，步骤闸门也随之失效（没有评审就无从要求）。改后对新建会话生效，已开的会话保持原样。</value>
+    <value>开：Agent 拿到 request_review 工具，可自行发起评审，有代码改动的步骤也必须在完成前拿到通过评审。关（默认）：不提供该工具，步骤闸门也随之失效（没有工具就无从拿到结论）。评审面板仍可评审这一步，你也可以手工批准。改后对新建会话生效，已开的会话保持原样。</value>
   </data>
   <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
     <value>完成步骤必须先评审通过</value>
@@ -995,6 +995,9 @@
   </data>
   <data name="changes.review.kept" feature="changesReview" xml:space="preserve">
     <value>已保留 {0}/{1}</value>
+  </data>
+  <data name="changes.guide.title" feature="changesReview" xml:space="preserve">
+    <value>阅读指南</value>
   </data>
   <data name="changes.review.completed" feature="changesReview" xml:space="preserve">
     <value>完成 {0}/{1}</value>
@@ -3520,6 +3523,9 @@
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>发送全部</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.guide.title" feature="inspector" xml:space="preserve">
+    <value>评审指南</value>
   </data>
   <data name="review.completed.title" feature="inspector" xml:space="preserve">
     <value>评审结束</value>

@@ -36,6 +36,37 @@ public sealed record ReviewFinding(
     string Body);
 
 /// <summary>
+/// One step of a review's suggested reading order: a changed file and the one line saying why a reader should start there.
+/// </summary>
+public sealed record ReviewReadingStep(string Path, string Why);
+
+/// <summary>
+/// What a reviewer's machine-read block holds beside its findings: the one-paragraph <see cref="Summary"/> of what the change
+/// does and the order that makes it readable (<see cref="ReadingOrder"/>). Both are guidance for a person reopening the review,
+/// not evidence, so nothing gates on them and a reviewer that leaves them out loses only the guidance.
+/// </summary>
+public sealed record ReviewGuide(string? Summary, IReadOnlyList<ReviewReadingStep> ReadingOrder)
+{
+    /// <summary>No summary and no reading order: what a reviewer that reports findings only leaves behind.</summary>
+    public static ReviewGuide Empty { get; } = new(null, []);
+
+    /// <summary>Whether this carries anything worth storing or showing.</summary>
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Summary) && ReadingOrder.Count == 0;
+}
+
+/// <summary>
+/// One reviewer's machine-read block: the findings it reported, the summary it wrote and the order it suggests. Produced
+/// from the reviewer's text by <see cref="ReviewFindings.TryParseReport"/>.
+/// </summary>
+public sealed record ReviewReport(
+    IReadOnlyList<ReviewFinding> Findings,
+    ReviewGuide Guide)
+{
+    /// <summary>A block with neither findings nor guidance, which is what an empty review reads back as.</summary>
+    public static ReviewReport Empty { get; } = new([], ReviewGuide.Empty);
+}
+
+/// <summary>
 /// Reads the structured findings a reviewer reports beside its verdict line. The verdict line stays the only contract the
 /// reviewer must keep for a review to count (<see cref="RequestReviewVerdict"/>); this block is the machine-readable copy of
 /// the same findings, and a text without a readable one is not a failed review - it is a review whose findings are not
@@ -45,6 +76,9 @@ public static class ReviewFindings
 {
     private const string Fence = "```";
     private const string JsonInfo = "json";
+
+    /// <summary>How many reading-order steps a reviewer may suggest; past this the whole block is refused rather than clamped.</summary>
+    public const int MaxReadingOrderSteps = 12;
 
     /// <summary>
     /// Reads the last <c>```json</c> block of <paramref name="reviewerText"/> (the fence and its <c>json</c> info string are
@@ -61,7 +95,20 @@ public static class ReviewFindings
     /// <returns>True when a block was found and every finding in it parsed; false otherwise, never an exception.</returns>
     public static bool TryParse(string? reviewerText, out IReadOnlyList<ReviewFinding> findings, out string? error)
     {
-        findings = [];
+        var parsed = TryParseReport(reviewerText, out var report, out error);
+        findings = report.Findings;
+        return parsed;
+    }
+
+    /// <summary>
+    /// The same block, read whole: its findings plus the summary and reading order the reviewer wrote beside them. A block
+    /// whose guidance is malformed fails the whole parse (its error names which part): a reviewer that writes a reading order
+    /// naming no file wrote something nobody can follow, and storing half of it would show a person a step that opens nothing.
+    /// A text with no block leaves <see cref="ReviewReport.Empty"/> and answers false.
+    /// </summary>
+    public static bool TryParseReport(string? reviewerText, out ReviewReport report, out string? error)
+    {
+        report = ReviewReport.Empty;
         if (string.IsNullOrWhiteSpace(reviewerText))
         {
             error = "The reviewer's text is empty, so it carries no findings block.";
@@ -74,7 +121,7 @@ public static class ReviewFindings
             return false;
         }
 
-        return TryReadFindings(block, out findings, out error);
+        return TryReadReport(block, out report, out error);
     }
 
     /// <summary>
@@ -134,10 +181,10 @@ public static class ReviewFindings
         return false;
     }
 
-    /// <summary>Turns the block's JSON into findings; any shape problem fails the whole block, naming the finding it is in.</summary>
-    private static bool TryReadFindings(string block, out IReadOnlyList<ReviewFinding> findings, out string? error)
+    /// <summary>Turns the block's JSON into findings and guidance; any shape problem fails the whole block, naming what is in it.</summary>
+    private static bool TryReadReport(string block, out ReviewReport report, out string? error)
     {
-        findings = [];
+        report = ReviewReport.Empty;
         error = null;
 
         JsonDocument document;
@@ -155,6 +202,8 @@ public static class ReviewFindings
         {
             var root = document.RootElement;
             JsonElement items;
+            string? summary = null;
+            IReadOnlyList<ReviewReadingStep> readingOrder = [];
             if (root.ValueKind == JsonValueKind.Array)
             {
                 items = root;
@@ -165,31 +214,49 @@ public static class ReviewFindings
             {
                 items = array;
             }
+            else if (root.ValueKind == JsonValueKind.Object && !root.TryGetProperty("findings", out _))
+            {
+                // Guidance alone is a legal block: a review with nothing to report still says what the change does and where
+                // to read it, and refusing that would throw away the one thing a clean review can tell a person.
+                items = default;
+            }
             else
             {
-                error = "The reviewer's findings block must be a JSON array of findings or an object with a \"findings\" array.";
+                error = "The reviewer's findings block must be a JSON array of findings or an object whose \"findings\" is an array.";
                 return false;
             }
 
-            var parsed = new List<ReviewFinding>(items.GetArrayLength());
-            var skipped = new List<string>();
-            var index = 0;
-            foreach (var item in items.EnumerateArray())
+            if (root.ValueKind == JsonValueKind.Object)
             {
-                index++;
-                if (ReadFinding(item, index, out var itemError) is { } finding)
+                if (!TryReadSummary(root, out summary, out error)
+                    || !TryReadReadingOrder(root, out readingOrder, out error))
                 {
-                    parsed.Add(finding);
-                }
-                else if (itemError is { } reason)
-                {
-                    // One unreadable finding must not throw away the readable ones: the review's findings are the work a
-                    // reviewer did, and losing all of them over one bad line is worse than storing the rest and naming it.
-                    skipped.Add(reason);
+                    return false;
                 }
             }
 
-            findings = parsed;
+            var parsed = new List<ReviewFinding>(items.ValueKind == JsonValueKind.Array ? items.GetArrayLength() : 0);
+            var skipped = new List<string>();
+            if (items.ValueKind == JsonValueKind.Array)
+            {
+                var index = 0;
+                foreach (var item in items.EnumerateArray())
+                {
+                    index++;
+                    if (ReadFinding(item, index, out var itemError) is { } finding)
+                    {
+                        parsed.Add(finding);
+                    }
+                    else if (itemError is { } reason)
+                    {
+                        // One unreadable finding must not throw away the readable ones: the review's findings are the work a
+                        // reviewer did, and losing all of them over one bad line is worse than storing the rest and naming it.
+                        skipped.Add(reason);
+                    }
+                }
+            }
+
+            report = new ReviewReport(parsed, new ReviewGuide(summary, readingOrder));
             if (skipped.Count == 0)
             {
                 return true;
@@ -199,6 +266,93 @@ public static class ReviewFindings
                 + (skipped.Count > 3 ? $" (+{skipped.Count - 3} more)" : string.Empty);
             return true;
         }
+    }
+
+    /// <summary>The block's optional <c>summary</c>: a string when present, and blank is the same as absent.</summary>
+    private static bool TryReadSummary(JsonElement root, out string? summary, out string? error)
+    {
+        summary = null;
+        error = null;
+        if (!root.TryGetProperty("summary", out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            error = "The reviewer's block has a 'summary' that is not a string.";
+            return false;
+        }
+
+        var value = element.GetString()?.Trim();
+        summary = string.IsNullOrEmpty(value) ? null : value;
+        return true;
+    }
+
+    /// <summary>
+    /// The block's optional <c>readingOrder</c>: one entry per step, each with a <c>path</c> and a <c>why</c>. Every entry has to
+    /// name both, and more than <see cref="MaxReadingOrderSteps"/> of them fails the block rather than being clamped: a reviewer
+    /// that lists twenty files is not offering an order a person can follow, and silently keeping the first twelve would show an
+    /// order nobody wrote.
+    /// </summary>
+    private static bool TryReadReadingOrder(JsonElement root, out IReadOnlyList<ReviewReadingStep> steps, out string? error)
+    {
+        steps = [];
+        error = null;
+        if (!root.TryGetProperty("readingOrder", out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            error = "The reviewer's block has a 'readingOrder' that is not an array.";
+            return false;
+        }
+
+        if (element.GetArrayLength() > MaxReadingOrderSteps)
+        {
+            error = "The reviewer's 'readingOrder' lists " + element.GetArrayLength().ToString(CultureInfo.InvariantCulture)
+                + " steps; at most " + MaxReadingOrderSteps.ToString(CultureInfo.InvariantCulture) + " are a reading order.";
+            return false;
+        }
+
+        var parsed = new List<ReviewReadingStep>(element.GetArrayLength());
+        var index = 0;
+        foreach (var item in element.EnumerateArray())
+        {
+            index++;
+            var where = "Reading-order step #" + index.ToString(CultureInfo.InvariantCulture) + " of the reviewer's block";
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                error = where + " is not a JSON object.";
+                return false;
+            }
+
+            var path = ReadRequiredString(item, "path");
+            var why = ReadRequiredString(item, "why");
+            if (path is null || why is null)
+            {
+                error = where + " needs a non-empty 'path' and a non-empty 'why' (one line: why a reader should start there).";
+                return false;
+            }
+
+            parsed.Add(new ReviewReadingStep(path.Replace('\\', '/'), why));
+        }
+
+        steps = parsed;
+        return true;
+    }
+
+    private static string? ReadRequiredString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var text = value.GetString()?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text;
     }
 
     /// <summary>One finding of the block, or null with <paramref name="error"/> saying which one is wrong and how.</summary>
@@ -372,4 +526,21 @@ public interface IReviewFindingWriter
     /// <param name="findings">The findings, in the order the reviewer wrote them.</param>
     /// <param name="ct">Cancels the write.</param>
     Task RecordAsync(string sessionId, string stepId, IReadOnlyList<NewReviewFinding> findings, CancellationToken ct);
+}
+
+/// <summary>
+/// Where <c>request_review</c> stores the reviewer's guide (its summary and suggested reading order) for a step, so the next
+/// person who opens the review sees what the change does and where to start instead of a bare list of findings. Null means
+/// no guide is kept - the review itself is unaffected.
+/// <para>The implementation may throw: a failure is reported back into the tool result and never fails the review.</para>
+/// </summary>
+public interface IReviewGuideWriter
+{
+    /// <summary>Stores one review's guide under the step it covers, replacing an earlier one for the same step.</summary>
+    /// <param name="sessionId">The session whose review wrote it.</param>
+    /// <param name="stepId">The checklist step the review covered, or null for a review of the branch.</param>
+    /// <param name="guide">What the reviewer said; an <see cref="ReviewGuide.IsEmpty"/> guide stores nothing.</param>
+    /// <param name="workedDirectory">The worktree the review read, which is the workspace the guide belongs to.</param>
+    /// <param name="ct">Cancels the write.</param>
+    Task RecordAsync(string sessionId, string? stepId, string workedDirectory, ReviewGuide guide, CancellationToken ct);
 }
