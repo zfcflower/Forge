@@ -1069,7 +1069,7 @@ public sealed class SessionMessagingTests
 
         var lineReceipt = SessionReplies.Build("2", "Worker", SessionReplyStatus.Completed, null, "task", 0, 0, 0, tooManyLines, "artifact-lines");
         Assert.Contains("\n完整报告: artifact-lines", lineReceipt);
-        Assert.Equal(SessionReplies.ReportLineLimit, lineReceipt.Split("\n报告: ", StringSplitOptions.None)[1].Split('\n').Count(line => line != "完整报告: artifact-lines"));
+        Assert.Equal(SessionReplies.ReportLineLimit, lineReceipt.Split("\n报告: ", StringSplitOptions.None)[1].Split('\n').Count(line => line != "完整报告: artifact-lines · read_artifact {\"artifact_id\":\"artifact-lines\"}"));
     }
 
     /// <summary>
@@ -1198,7 +1198,7 @@ public sealed class SessionMessagingTests
             new string('x', SessionReplies.ReportCharLimit + 1), "  \n\t"));
 
         var newlineId = SessionReplies.Build("3", "Worker", SessionReplyStatus.Completed, null, "task", 0, 0, 0, "short report", "\nartifact\nid\n");
-        Assert.EndsWith("\n完整报告: artifact id", newlineId);
+        Assert.EndsWith("\n完整报告: artifact id · read_artifact {\"artifact_id\":\"artifact id\"}", newlineId);
         Assert.Equal(4, newlineId.Split('\n').Length);
     }
 }

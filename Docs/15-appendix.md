@@ -19,7 +19,7 @@
 | `todo` | 会话 | R/W | * | 7 种操作：清单、分组、计划摘要 |
 | `set_title` | 会话 | W | * | 命名本会话（只写 `sessions.title_source`，只在第一轮生效、名字截成 24 字符标签，用户改名永久优先，不动分支与目录） |
 | `ask_user` | 会话 | R | * | 问题卡（关于/选项/自由文本/选项补充/多选） |
-| `message_session` | 会话 | W | * † | 根会话与 Agent 会话间的纯异步投递（无授权表，见 02 §2.3） |
+| `message_session` | 会话 | W | — | 根与用户驱动的会话之间的纯异步投递（无授权表，见 02 §2.3） |
 | `skill` | 会话 | R | — | 按名取技能全文（≤64000 字符） |
 | `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan/Reviewer 或用户 Agent；可带这一次的模型与档位 |
 | `models` | Agent | R | * | 列已连接模型与接受档位，隐藏模型不列，内置子 Agent 不持有 |
@@ -27,8 +27,10 @@
 | `subagent_followup` | Agent | R | — | 结束时追加后续指令 |
 | `subagent_stop` | Agent | R | — | 只取消该子 Agent |
 | `request_review` | Agent | R | * | 派生 Reviewer，结论落库 |
-| `search_history` | 检索 | R | * | 全文检索历史消息 |
-| `read_history` | 检索 | R | * | 取回被压缩的原文 |
+| `search_history` | 检索 | R | — | 全文检索历史消息 |
+| `read_history` | 检索 | R | — | 取回被压缩的原文 |
+| `read_context` | 检索 | R | — | 按轮取回 entry 原文（折叠块的 `retrieve:` 行即用法） |
+| `search_context` | 检索 | R | — | 全文检索历史轮（命中给轮号、seq 范围与片段） |
 | `read_artifact` | 检索 | R | — | 读回超长输出 |
 | `web_fetch` | Web | R | * | http/https 抓取，默认拒私网，5 MB/30 s |
 | `web_search` | Web | R | * | Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可复用模型提供商密钥）/ Brave / SearXNG，无可用后端不注册 |
@@ -38,6 +40,7 @@
 | `git_fetch` | Git | R | * | 抓取 |
 | `git_branch` | Git | W | * | 分支操作 |
 | `git_sync` | Git | W | * | 拉取/推送（只 `--force-with-lease`） |
+| `git_commit` | Git | W | * | 只给用户驱动的会话：`git commit --only` 提交它自己轮次改过的路径（根用步骤提交，模型派生的子 Agent 不给） |
 | `pr_view` | PR | R | * | PR 概览 |
 | `pr_workflow` | PR | R | * | 五段 PR 流程文本 |
 | `pr_checks` | PR | R | * | 检查与判决 |

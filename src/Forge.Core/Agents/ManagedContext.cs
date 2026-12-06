@@ -57,7 +57,7 @@ internal static class ManagedContext
     public static string RenderReply(TurnLedgerEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        // The settle already took any echoed label or receipt marker off, so the stored text is what the entry shows.
+        // The settle only trims what the turn ended on, so the stored text is exactly what the entry shows.
         return entry.ConclusionText.Length == 0 ? TurnReportTemplate.EmptyValue : entry.ConclusionText;
     }
 
@@ -209,15 +209,15 @@ internal static class ManagedContext
             folded.Count.ToString(CultureInfo.InvariantCulture),
             " turns · body not in context]\n");
         var tail = string.Concat(
-            "retrieve: read_context(from_turn=",
+            "retrieve: read_context {\"from_turn\":",
             first.TurnSequence.ToString(CultureInfo.InvariantCulture),
-            ", to_turn=",
+            ",\"to_turn\":",
             last.TurnSequence.ToString(CultureInfo.InvariantCulture),
-            ")\noriginals: read_history(from_seq=",
+            "}\noriginals: read_history {\"from_seq\":",
             first.FromSeq.ToString(CultureInfo.InvariantCulture),
-            ", to_seq=",
+            ",\"to_seq\":",
             last.ToSeq.ToString(CultureInfo.InvariantCulture),
-            ")");
+            "}");
 
         return string.Concat(header, tail);
     }
@@ -336,8 +336,9 @@ internal static class ManagedContext
         + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: turn feeds "
         + "read_context's from_turn, seq feeds read_history's from_seq..to_seq, end (only when present) says the turn did not "
         + "finish on its own - cancelled, failed, limit or stalled - so its answer is only what was said before it was cut off, "
-        + "reads are the files opened (readsMore: how many more), writes the files changed through the file tools "
-        + "(read-and-changed counts as changed; what a bash command changed is not listed), specs the specs looked up, messages other user messages inside that turn "
+        + "reads are the files opened (readsMore: how many more), writes the files changed through the file tools or by a "
+        + "command whose run the harness watched (read-and-changed counts as changed; a command's files come from the working "
+        + "tree and are best effort), specs the specs looked up, messages other user messages inside that turn "
         + "(a delivered report, a steer) as cut previews to read whole with read_history at their seq, more how many were left out. "
         + "A [compacted: ...] block replaces older turns: their body is no longer in the context, and the two lookups it names "
         + "are the way back to it.";

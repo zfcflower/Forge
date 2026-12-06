@@ -10,8 +10,8 @@ namespace Forge.HostClient;
 /// <summary>
 /// <c>run_code</c> as the main program exposes it: AOT-safe proxy that validates the arguments locally and sends
 /// one <c>code.execute</c> request to the Extension Host, which owns compilation, the script worker and its
-/// lifetime. The stable description is built from the main-program tool registry, so two turns with the same tools
-/// send identical bytes.
+/// lifetime. The stable description is built from the budgets alone - never from the tool set - so two turns with the
+/// same budgets send identical bytes even when tools were added or removed.
 /// </summary>
 internal sealed class RunCodeProxyTool : ITool
 {
@@ -187,15 +187,15 @@ internal sealed class RunCodeProxyTool : ITool
 internal readonly record struct RunCodeToolEntry(
     string Name, string Description, string SchemaJson, ToolSideEffect SideEffect);
 
-/// <summary>The single derivation of the callable tool surface. The description text, the change fingerprint and the
-/// <c>code.execute</c> declarations all come from one <see cref="Snapshot"/> result, so the three can never disagree
-/// about which tools are callable or which definition content was read.</summary>
+/// <summary>The single derivation of the callable tool surface: one <see cref="Snapshot"/> result is what the
+/// <c>code.execute</c> declarations are built from, so the declaration cannot disagree with itself about which tools are
+/// callable or which definition content was read. The description has no tool content at all - its fingerprint is the
+/// budgets alone.</summary>
 internal static class RunCodeToolSurface
 {
     /// <summary>Callable tools of a live registry, ordinal-sorted by name. Every <see cref="RunCodeProxyTool"/> is
-    /// dropped <b>by type before any <c>Definition</c> is read</b>: a proxy derives its description from this same
-    /// registry, so reading it while a proxy is registered (this one or a second proxy sharing the registry) would
-    /// recurse without a base case and overflow the stack, which no handler can catch. Tools that are merely
+    /// dropped <b>by type before any <c>Definition</c> is read</b>: a proxy is never part of the surface it computes, and
+    /// dropping by type (rather than by name) keeps that true whatever a tool is called. Tools that are merely
     /// <i>named</i> <c>run_code</c> are dropped afterwards, by name, from the remaining (proxy-free) tools.</summary>
     internal static List<RunCodeToolEntry> Snapshot(IReadOnlyList<ITool> tools)
     {
@@ -235,6 +235,7 @@ internal static class RunCodeToolSurface
         hash.Add(maxTimeout);
         hash.Add(execution.MaxConcurrentToolCalls);
         hash.Add(execution.MaxInnerResultChars);
+        hash.Add(execution.MaxResultChars);
         return hash.ToHashCode();
     }
 
@@ -314,6 +315,16 @@ internal static class RunCodeDescription
         ("Cancellation", "token cancelled when the run times out; call ThrowIfCancellationRequested() in long loops"),
     ];
 
+    /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
+    /// tree and the code-mode layer itself rather than a workspace action. The text renders this set verbatim and a test
+    /// pins it against the tool catalog, so adding a harness tool means either a surface entry or a line here.</summary>
+    internal static readonly string[] NeverCallable =
+    [
+        "run_code", "read_artifact", "read_history", "read_context", "search_history", "search_context",
+        "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
+        "subagent_steer", "subagent_followup", "subagent_stop", "message_session", "request_review",
+    ];
+
     private static readonly int SurfaceWidth = WidestForm() + 2;
 
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)
@@ -354,7 +365,7 @@ internal static class RunCodeDescription
         text.Append("  - Copy/Move/Delete are the tools that copy, move and delete paths when your Tools.List() names ")
             .Append("them; do not run cp, mv or rm in Sh instead.\n");
         text.Append("  - Sh: prefer Read/Grep/Find/Ls/Edit/Write/WebFetch for what they do (bounded output, calls the harness records); ")
-            .Append("the shell equivalents still run. Reading commands joined only by | (no redirection, glob or ~) ask nothing; ")
+            .Append("the shell equivalents still run. Reading commands joined only by | (no redirection or ~; a glob is fine except on find) ask nothing; ")
             .Append("other commands ask only for a path outside the workspace (the network never asks); non-trivial ")
             .Append("commands run one at a time per workspace.\n");
         text.Append("  - Each one-line call follows its tool's schema: same order, camelCase names (the schema's ")
@@ -379,21 +390,25 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" inner calls in flight; inner results are cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars; a long result - Log output included - is kept whole as an artifact and you see its head and ")
-            .Append("tail (read_artifact for the rest), so one script can gather everything the next step needs.\n");
+            .Append(" chars; a long result - Log output included - is kept whole as an artifact up to ")
+            .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
+            .Append(" chars, and you see its head and tail (read_artifact for the rest), so one script can gather everything ")
+            .Append("the next step needs.\n");
         text.Append("Each script runs in its own process with an exclusive slot: a run that exceeds its budget is terminated ")
             .Append("with that process, and the main program never runs script code itself. The script needs no approval of its ")
             .Append("own: it cannot touch files, the network or other processes, so every effect it has goes through the tools it ")
             .Append("calls, and each of those is approval-checked on its own, exactly like a direct call. That is process ")
-            .Append("separation, not an OS sandbox - the tools you call keep their own access. A compile or runtime error costs ")
-            .Append("a whole turn, so keep it short and split it when in doubt; whatever the outcome, the result ends with a ")
-            .Append("[calls] ledger naming each tool call the script made and how it ended, so edits made before a failure are ")
-            .Append("never hidden. A failed or denied call throws ToolCallException; catch it to go on. run_code cannot be ")
+            .Append("separation, not an OS sandbox - the tools you call keep their own access. A compile or runtime error loses ")
+            .Append("the whole script, so keep it short and split it when in doubt; when the script made any call, the result ends with a ")
+            .Append("[calls] ledger naming each tool call and how it ended (up to 50 lines, the rest counted), so you can see ")
+            .Append("what already landed before a failure. A failed or denied call throws ToolCallException; catch it to go on. run_code cannot be ")
             .Append("invoked from inside another extension invocation - a script or a plugin callback - and a plugin may not be ")
             .Append("called back into while it is already on the call chain.\n\n");
 
         text.Append("Callable tools: this description does not list them, because the set changes between requests. Call Tools.List() for the names available in this run, and Tools.Describe(\"name\") for one tool's description and argument schema.\n");
-        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: read_artifact, read_history, read_context, search_history, ask_user, todo, skill, spawn_agent and the spec tools (call those directly), git_diff, pr_create and the other git and pull-request write tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
+        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: the harness's own tools (")
+            .Append(string.Join(", ", NeverCallable))
+            .Append("); the spec tools (call those directly); git_diff and the git write tools; every pull-request tool; the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
         return text.ToString();
     }
 

@@ -41,12 +41,14 @@ each call is approval-checked exactly like a direct one.
 ## The surface
 
 Callable inside a script: **only tools your own agent holds *and* that belong to the script surface** — the file and
-shell tools, web, the read-only git tools, MCP and plugin tools. A sub-agent holds less than the root, so the same
-script can see fewer tools there. Never callable, whatever the agent holds: `read_artifact`, `read_history`, `read_context`, `search_history`,
-`ask_user`, `todo`, `skill`, `spawn_agent` and the spec tools (call those directly), `git_diff`, `pr_create`, the git and
-pull-request write tools, the extension authoring tools. `Tools.List()` is the authority — a name outside it throws.
-Whatever the outcome, the result ends with a `[calls]` ledger: each call the script made and how it ended
-(`ok`/`failed`/`denied`/`refused`), so edits made before a failure are never hidden.
+shell tools, web, the git read tools except `git_diff`, MCP and plugin tools. A sub-agent holds less than the root, so the same
+script can see fewer tools there. Never callable, whatever the agent holds: `run_code`, `read_artifact`, `read_history`,
+`read_context`, `search_history`, `search_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`,
+`subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session` and `request_review` (the harness's own tools);
+the spec tools (call those directly); `git_diff` and the git write tools; every pull-request tool; the extension authoring
+tools. `Tools.List()` is the authority — a name outside it throws.
+When the script made any call, the result ends with a `[calls]` ledger: each call and how it ended
+(`ok`/`failed`/`denied`/`refused`, up to 50 lines with the rest counted), so you can see what already landed before a failure.
 
 API: one-line built-ins `Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?)`, `Edit(path, oldText, newText, replaceAll?)`,
 `Write(path, content, append?)`, `Copy`/`Move(from, to, overwrite?)`, `Delete(path, recursive?)`, `Ls(path?, depth?)`,
@@ -55,8 +57,8 @@ API: one-line built-ins `Read(path, offset?, limit?, maxBytes?, pattern?, contex
 `Sh(command, timeoutSeconds?, workdir?)`, `WebFetch(url, maxChars?)`,
 `WebSearch(query, count?)` — each `await`ed, each returns the tool's text; any other tool through
 `await Tools.Call("name", new { … })`, its arguments from `Tools.Describe("name")`; `Tools.Json<T>(text)`, `Log(value)`.
-Multi-line text goes in a raw string `"""…"""`. Limits: 60 s by default (600 s at most), 8 inner calls in flight,
-20 000 characters per inner result; a long result — `Log` output included — is kept whole as an artifact (head and
+Multi-line text goes in a raw string `"""…"""`. Limits (defaults; `run_code`'s own description carries the live
+numbers): 60 s (600 s at most), 8 inner calls in flight, 20 000 characters per inner result; a long result — `Log` output included — is kept whole as an artifact up to the transport bound (head and
 tail inline, `read_artifact` for the rest), so there is no reason to split one question into small scripts.
 
 ## Landmines
@@ -121,7 +123,7 @@ return string.Join("\n---\n", excerpts);
    reads everything again and the script saved nothing.
 2. **Return the smallest thing that answers the question.** The script may read everything; the conversation pays for
    what comes back.
-3. **Keep it short.** A compile or runtime error costs a whole turn, so prefer a straight loop over clever generics and
+3. **Keep it short.** A compile or runtime error loses the whole script, so prefer a straight loop over clever generics and
    split the work instead of nesting it.
 4. **Say what you left out** (`… N more not returned`), the way the file tools do.
 5. **One script per question, not per file.** Gather everything the next decision needs — every file you will read

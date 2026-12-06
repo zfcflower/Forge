@@ -229,7 +229,7 @@ internal static class TurnResultElision
                     "{\"moved_out_of_context\":\"",
                     call.ArgumentsJson.Length.ToString("N0", CultureInfo.InvariantCulture),
                     " characters of input · ",
-                    ReadBack(held.Seq, held.Seq),
+                    ReadBack(held.Seq, held.Seq).Replace("\"", "\\\"", StringComparison.Ordinal),
                     "\"}"),
             };
         }
@@ -259,11 +259,11 @@ internal static class TurnResultElision
 
     private static string ReadBack(long from, long to) =>
         string.Concat(
-            "read_history(from_seq=",
+            "read_history {\"from_seq\":",
             from.ToString(CultureInfo.InvariantCulture),
-            ", to_seq=",
+            ",\"to_seq\":",
             to.ToString(CultureInfo.InvariantCulture),
-            ")");
+            "}");
 
     private static string FirstLine(string text)
     {

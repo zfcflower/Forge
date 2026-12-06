@@ -17,8 +17,8 @@
 [图例]      [managed context] …turn: <n> is the ledger turn number…   ← 每请求一次，请求的第一条（不在视图里）
 [历史区]    ← 每回合开头由 turn_ledger 重建；下面这些块字节稳定
     [compacted: turns 1–30 · seq 1–18640 · 30 turns · body not in context]  ← 折叠块（若有）：正文不在上下文里
-    retrieve: read_context(from_turn=1, to_turn=30)
-    originals: read_history(from_seq=1, to_seq=18640)
+    retrieve: read_context {"from_turn":1,"to_turn":30}
+    originals: read_history {"from_seq":1,"to_seq":18640}
 
     user:      修复登录跳转                                ← 一轮 = 三条消息：任务（user）
     assistant: 修好了：401 现在会回跳到原页面。      ← 就是模型那一轮的回复，原样，不改写、不加标题、不裁剪
@@ -61,15 +61,15 @@
 |---|---|---|
 | 某几轮的 **entry 原文**（托管上下文本身） | `read_context` | 折叠块的 `retrieve:` 行直接给出 `from_turn`/`to_turn`；一次最多 50 轮，装不下就按条目边界分页并在末尾给 `next` 指针 |
 | 按关键词找哪一轮说过什么 | `search_context` | 查 `turn_ledger` 的 FTS 索引（task + 回复）；命中行是 `turn 3 · seq 7-9 · 0.83: 片段`，拿到轮号与 seq 就能接上面两个工具 |
-| 某轮的**原始消息与工具输出** | `read_history` | entry 的 `seq:` 行、或折叠块的 `originals:` 行；头行回显轮号，按条目边界分页并给 `next` 指针，一次最多 200,000 字符 |
+| 某轮的**原始消息与工具输出** | `read_history` | entry 收据里的 `seq` 字段、或折叠块的 `originals:` 行；头行回显轮号，按条目边界分页（budget 与转存阈值同值，默认 16,000 字符）并给 `next` 指针，一次回答硬上限 200,000 字符 |
 | 按关键词找哪条原始消息 | `search_history` | 命中行给 seq、score 与片段，拿 seq 就能用 `read_history` 取回整条 |
 | 单条超长工具输出（不自限长度的工具，超过配置阈值即转存，默认 16,000 字符） | `read_artifact` | 工具结果末尾的收据（artifact id + 直接可抄的下一步）；`offset` 是 1-based 行号（负数从末尾数），一次最多 32,000 字节，单行超窗用 `column` 续读，只能读本会话的 artifact |
 
 链子连起来是这样：
 
 ```
-折叠块  --retrieve-->  read_context(from_turn, to_turn)  -->  那几轮的 entry 原文
-entry   --seq-->       read_history(from_seq, to_seq)     -->  原始消息（user/assistant/tool）
+折叠块  --retrieve-->  read_context {"from_turn":…,"to_turn":…}  -->  那几轮的 entry 原文
+entry   --seq-->       read_history {"from_seq":…,"to_seq":…}     -->  原始消息（user/assistant/tool）
 工具结果 --artifact id--> read_artifact(id, offset 行, limit 行, column) -->  超长输出的全文（负数 offset 从末尾数；单行超窗时用 column 续读）
 ```
 
@@ -77,7 +77,7 @@ entry   --seq-->       read_history(from_seq, to_seq)     -->  原始消息（us
 
 **分页与取回的边界**：两个读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next read_context {"from_turn":N}` / `next read_history {"from_seq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
 
-**三个量，三个单位**：转存阈值是用户可配的 4,000–256,000 **字符**（默认 16,000，设置页可调），也是两个读工具分页的 budget；`read_artifact` 一次最多 32,000 **字节**；`read_history` 一次最多 200,000 **字符**。三者量级相近但单位不同，数字不可互换。
+**三个量，三个单位**：转存阈值是用户可配的 4,000–256,000 **字符**（默认 16,000，设置页可调），也是两个读工具分页的 budget；`read_artifact` 一次最多 32,000 **字节**；`read_history` 另有一次回答 200,000 **字符**的硬上限。三者量级相近但单位不同，数字不可互换。
 
 ---
 

@@ -39,8 +39,8 @@ public static class SessionReplies
 
     /// <summary>
     /// The wire text in front of a stored report's artifact id: a receipt that was cut, or whose report was stored at all, ends
-    /// with this line and the id behind it. It is wire text the model reads next turn, never translated copy, and it is defined
-    /// only here - the card that turns the line into "open the full report" reads this constant instead of repeating the words.
+    /// with this line, the id behind it and the call that reads it back (see AppendFullReport). It is wire text the
+    /// model reads next turn, never translated copy, and it is defined only here.
     /// </summary>
     public const string FullReportPointer = "\n完整报告: ";
 
@@ -140,11 +140,19 @@ public static class SessionReplies
 
         if (!fitted || store is not null)
         {
-            text.Append(FullReportPointer).Append(store);
+            AppendFullReport(text, store!);
         }
 
         return text.ToString();
     }
+
+    /// <summary>
+    /// The pointer line plus the call that reads the stored report back: the id alone names a tool nobody told the model to
+    /// use, and the tool description is a different message from this receipt.
+    /// </summary>
+    private static void AppendFullReport(System.Text.StringBuilder text, string artifactId) =>
+        text.Append(FullReportPointer).Append(artifactId)
+            .Append(" · read_artifact {\"artifact_id\":\"").Append(artifactId).Append("\"}");
 
     /// <summary>
     /// Builds the receipt one <b>background</b> sub-agent leaves in its parent session when it ends (a child spawned with
@@ -185,7 +193,7 @@ public static class SessionReplies
 
         if (!fitted || store is not null)
         {
-            text.Append(FullReportPointer).Append(store);
+            AppendFullReport(text, store!);
         }
 
         return text.ToString();

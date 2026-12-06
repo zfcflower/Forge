@@ -313,8 +313,8 @@ public sealed class ManagedContextTests : IDisposable
         Assert.Equal(
             """
             [compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context]
-            retrieve: read_context(from_turn=1, to_turn=2)
-            originals: read_history(from_seq=1, to_seq=20)
+            retrieve: read_context {"from_turn":1,"to_turn":2}
+            originals: read_history {"from_seq":1,"to_seq":20}
             """,
             text);
     }
@@ -512,8 +512,8 @@ public sealed class ManagedContextTests : IDisposable
         // The folded block in particular: its full range and lookup lines are deterministic, not just its prefix.
         const string expectedFold = """
             [compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context]
-            retrieve: read_context(from_turn=1, to_turn=2)
-            originals: read_history(from_seq=1, to_seq=20)
+            retrieve: read_context {"from_turn":1,"to_turn":2}
+            originals: read_history {"from_seq":1,"to_seq":20}
             """;
         Assert.Equal(expectedFold, Flat(first[0]));
         Assert.Equal(expectedFold, Flat(second[0]));
@@ -613,7 +613,7 @@ public sealed class ManagedContextTests : IDisposable
         foreach (var index in new[] { 0, 1 })
         {
             Assert.StartsWith($"batch-{index + 1} xxx", results[index], StringComparison.Ordinal);
-            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history(from_seq=", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history {\"from_seq\":", results[index], StringComparison.Ordinal);
             Assert.True(results[index].Length < 500, $"result {index + 1} was kept at {results[index].Length} characters");
         }
 
@@ -628,7 +628,7 @@ public sealed class ManagedContextTests : IDisposable
         {
             using var note = System.Text.Json.JsonDocument.Parse(call.ArgumentsJson);
             Assert.Matches(
-                @"^4,0\d\d characters of input · read_history\(from_seq=\d+, to_seq=\d+\)$",
+                "^4,0\\d\\d characters of input · read_history \\{\"from_seq\":\\d+,\"to_seq\":\\d+\\}$",
                 note.RootElement.GetProperty("moved_out_of_context").GetString());
         }
 
@@ -842,7 +842,7 @@ public sealed class ManagedContextTests : IDisposable
         for (var index = 0; index < movedOut.Length; index++)
         {
             Assert.StartsWith($"batch-{movedOut[index]} xxx", results[index], StringComparison.Ordinal);
-            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history(from_seq=", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history {\"from_seq\":", results[index], StringComparison.Ordinal);
         }
 
         Assert.Equal(verbatim.Select(static number => SequencedDumpTool.Text(number)), results.Skip(movedOut.Length));
@@ -851,13 +851,15 @@ public sealed class ManagedContextTests : IDisposable
     private static string[] CollapseNotes(IEnumerable<ChatMessage> messages) =>
         [.. messages.Select(Flat).Where(static text => text.StartsWith("[earlier part of this turn moved out of context · ", StringComparison.Ordinal))];
 
-    /// <summary>The stored messages the first <c>read_history(from_seq=A, to_seq=B)</c> in <paramref name="note"/> names.</summary>
+    /// <summary>The stored messages the first <c>read_history {"from_seq":A,"to_seq":B}</c> in <paramref name="note"/> names.</summary>
     private static async Task<List<StoredMessage>> ReadBackAsync(NumberedStore store, string note)
     {
-        var from = note.IndexOf("from_seq=", StringComparison.Ordinal) + "from_seq=".Length;
-        var to = note.IndexOf("to_seq=", from, StringComparison.Ordinal) + "to_seq=".Length;
+        const string FromMark = "\"from_seq\":";
+        const string ToMark = "\"to_seq\":";
+        var from = note.IndexOf(FromMark, StringComparison.Ordinal) + FromMark.Length;
+        var to = note.IndexOf(ToMark, from, StringComparison.Ordinal) + ToMark.Length;
         var fromSeq = long.Parse(note[from..note.IndexOf(',', from)], System.Globalization.CultureInfo.InvariantCulture);
-        var toSeq = long.Parse(note[to..note.IndexOf(')', to)], System.Globalization.CultureInfo.InvariantCulture);
+        var toSeq = long.Parse(note[to..note.IndexOf('}', to)], System.Globalization.CultureInfo.InvariantCulture);
         var read = new List<StoredMessage>();
         await foreach (var stored in store.ReadAsync("s1", fromSeq, toSeq, TestContext.Current.CancellationToken))
         {

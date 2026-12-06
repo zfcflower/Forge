@@ -2246,6 +2246,16 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     {
         // Never below what the preview itself needs - a "cut" that keeps more than the limit would be a cut that grows the text.
         var threshold = Math.Max(services.Options.ArtifactThresholdChars, services.Options.ArtifactPreviewChars + 1);
+        // The two paged readers return a single entry/message whole when it alone exceeds their budget, so their own hard
+        // cap is also where the loop spills: a threshold the user raised above it must not leave one oversized answer inline,
+        // where nothing can page it. The cap wins over the preview too - a preview at or above the cap would make the "cut"
+        // keep (almost) everything and grow the result instead of shrinking it.
+        var readersCapped = tool.Definition.Name is ReadContextTool.Name or ReadHistoryTool.Name;
+        if (readersCapped)
+        {
+            threshold = Math.Min(threshold, ReadContextTool.MaxOutputChars);
+        }
+
         if (services.Artifacts is not { } artifacts || result.IsError || services.Options.ArtifactThresholdChars <= 0)
         {
             return result;
@@ -2270,6 +2280,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
         // second copy nobody needs while claiming nothing was left out.
         var preview = Math.Clamp(services.Options.ArtifactPreviewChars, 0, text.Length - 1);
+        if (readersCapped)
+        {
+            // Half the cap keeps the head and tail (plus the note) strictly under it.
+            preview = Math.Min(preview, threshold / 2);
+        }
+
         // Head and tail: the end of a command's output (an error summary, a result line) is as useful as its start.
         var head = preview - preview / 2;
         var tail = preview / 2;

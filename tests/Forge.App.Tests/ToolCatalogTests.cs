@@ -3,6 +3,8 @@ using Forge.App.Agents;
 using Forge.App.ViewModels.Settings;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
+using Forge.HostClient;
+using CodeExecutionOptions = Forge.Plugin.Sdk.CodeExecutionOptions;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -128,9 +130,59 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.False(byName["subagent_stop"].CanDisable);
         Assert.False(byName["skill"].CanDisable);
 
+        // The five names are pinned here independently: deriving the expectation from HarnessRetrievalTools itself would let
+        // a tool drop out of both lists without this test noticing.
+        Assert.Equal(
+            ["read_artifact", "read_history", "read_context", "search_context", "search_history"],
+            ToolRegistry.HarnessRetrievalTools);
+
+        // The five retrieval tools are a session's own past, and the loop writes three of them into the context as the
+        // model's next step: none of them may be switched off, whether or not the harness itself points at it.
+        foreach (var name in ToolRegistry.HarnessRetrievalTools)
+        {
+            Assert.False(byName[name].CanDisable, $"{name} must have no switch: it is how the session's own past is read back.");
+        }
+
         // Everything else on the page is the user's to switch off, and the stored switch is what the next turn applies.
         Assert.True(byName["read"].CanDisable);
         Assert.True(byName["todo"].CanDisable);
         Assert.True(byName["spawn_agent"].CanDisable);
+    }
+
+    /// <summary>
+    /// A script may call only the tools its agent holds <em>and</em> that belong to the script surface; everything else is
+    /// never callable. That set is one constant rendered into the <c>run_code</c> description, and this holds it to the
+    /// catalog: every Core built-in (plus <c>skill</c> and <c>models</c>, which are added outside it) is in the set, the
+    /// description names every member, and so does the codemode skill - the three texts cannot drift apart unnoticed.
+    /// </summary>
+    [Fact]
+    public void The_run_code_description_and_the_codemode_skill_name_every_harness_tool_a_script_cannot_call()
+    {
+        var description = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
+        var skill = File.ReadAllText(Path.Combine(
+            RepositoryRoot(), "src", "Forge.App", "Skills", "BuiltIn", "codemode", "SKILL.md"));
+
+        var expected = ToolCatalog.CoreNames.Concat(["skill", "models"]).ToHashSet(StringComparer.Ordinal);
+        Assert.Equal(expected.Order(StringComparer.Ordinal), RunCodeDescription.NeverCallable.Order(StringComparer.Ordinal));
+
+        foreach (var name in RunCodeDescription.NeverCallable)
+        {
+            Assert.Contains(name, description, StringComparison.Ordinal);
+            Assert.Contains("`" + name + "`", skill, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The tested binary lives under <c>tests/Forge.App.Tests/bin/&lt;configuration&gt;/&lt;tfm&gt;</c>.</summary>
+    private static string RepositoryRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Forge.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new InvalidOperationException($"No Forge.slnx above {AppContext.BaseDirectory}.");
     }
 }
