@@ -456,9 +456,9 @@ internal static class BashPolicy
             : null;
 
     /// <summary>
-    /// The first bare word of <paramref name="arguments"/> that is one of <paramref name="commands"/>: the subcommand, wherever a
-    /// global flag put it. A word that follows a flag is skipped only when the flag is one this policy knows takes a value, so
-    /// <c>-R owner/repo</c> cannot be mistaken for the command.
+    /// The command of a <c>gh</c>/<c>glab</c> invocation, wherever a global flag put it: the first bare word that is not the value
+    /// of one of the root flags that take one. The scan stops at that word either way - a bare <c>pr</c> appearing later is an
+    /// argument (<c>gh issue list --label pr</c>), not a command, and reading it as one would refuse an honest read.
     /// </summary>
     private static string? RepositoryCommandOf(IReadOnlyList<string> arguments, HashSet<string> commands)
     {
@@ -475,10 +475,7 @@ internal static class BashPolicy
                 continue;
             }
 
-            if (commands.Contains(argument))
-            {
-                return argument;
-            }
+            return commands.Contains(argument) ? argument : null;
         }
 
         return null;
@@ -508,11 +505,11 @@ internal static class BashPolicy
     }
 
     /// <summary>
-    /// The flags of <c>gh</c>/<c>glab</c> that consume the next argument. A conservative list: treating a value as a flag's
-    /// argument can only skip it, never read it as a command, so an unlisted value-taking flag is the safe direction.
+    /// The root flags of <c>gh</c>/<c>glab</c> that consume the next argument. Only the ones that really do: a name invented here
+    /// would skip the word after it, and a skipped word is how a write subcommand hides.
     /// </summary>
     private static bool FlagTakesValue(string argument) =>
-        argument is "-R" or "--repo" or "--hostname" or "--config" or "--profile" or "-p" or "--namespace" or "-g";
+        argument is "-R" or "--repo" or "--hostname" or "--config";
 
     /// <summary>
     /// The <c>glab</c> subcommands that change something on a GitLab host: merge requests, issues, CI and the raw API (which

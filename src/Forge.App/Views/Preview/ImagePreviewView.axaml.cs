@@ -121,15 +121,9 @@ public partial class ImagePreviewView : UserControl
         }
 
         model.RegionReview.SelectImageRegion(region.X, region.Y, region.Width, region.Height);
-        OpenComposer(model);
     }
 
     private void OnRegionCaptureLost(object? sender, PointerCaptureLostEventArgs e) => EndDrag();
-
-    /// <summary>Shows the composer for the selection just made, bound to the preview's own region surface.</summary>
-    private void OpenComposer(ImageFilePreviewViewModel model)
-    {
-    }
 
     private void EndDrag()
     {

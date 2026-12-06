@@ -3222,9 +3222,11 @@ internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf)
 {
     /// <summary>
     /// The hash of a file's current bytes, for a region comment's "outdated": the review panel has no file reader of its own,
-    /// and the answer has to be the same one the preview's own region surface computes.
+    /// and the answer has to be the same one the preview's own region surface computes. It takes the workspace and the
+    /// workspace-relative path, which is the shape the panel holds - an absolute path would have to be guessed against the
+    /// process's current directory.
     /// </summary>
-    public Func<string, string?>? ContentHashOf { get; init; }
+    public Func<string, string, string?>? ContentHashOf { get; init; }
 }
 
 /// <summary>
@@ -4154,7 +4156,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         {
             try
             {
-                hashes[path] = await Task.Run(() => hashOf(path)).ConfigureAwait(true);
+                hashes[path] = await Task.Run(() => hashOf(context.WorkingDirectory, path)).ConfigureAwait(true);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

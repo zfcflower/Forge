@@ -72,7 +72,7 @@
                FontFamily="{DynamicResource FontMono}"
                FontSize="{DynamicResource FontSizeCode}"
                AutomationProperties.AutomationId="table-preview" />
-    <vp:RegionCommentView x:Name="RegionComposer"
+    <vp:RegionCommentView
                           Grid.Row="2"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Top"
