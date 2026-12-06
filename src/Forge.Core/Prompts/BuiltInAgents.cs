@@ -16,7 +16,7 @@ public static class BuiltInAgents
         Report findings, not code changes; when the question asks which fix to make, give the smallest one in a sentence or two. Keep it under 200 words.
         """,
         new ModelSettings("default", ThinkingEffort.Low),
-        ["read", "grep", "find", "ls", "git_log", "git_status", "web_search", "web_fetch", "run_code"]);
+        ["read", "grep", "find", "ls", "git_log", "git_status", "web_search", "web_fetch", "run_code", "pin_context"]);
 
     public static AgentDefinition Worker { get; } = new(
         "Worker",
@@ -27,7 +27,7 @@ public static class BuiltInAgents
         When you hold git_commit, it is yours to finish with: it commits only the paths your own turns changed, so use it once your task is done and checked, with an imperative subject in the repository's own style. Without it, commits belong to the main agent - never stage or commit yourself. When a check fails, fix the cause instead of weakening the check.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "git_status", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code"]);
+        ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "git_status", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code", "pin_context"]);
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",
@@ -40,7 +40,7 @@ public static class BuiltInAgents
         Output the plan only: no code, no diffs.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code"]);
+        ["read", "grep", "find", "ls", "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code", "pin_context"]);
 
     public static AgentDefinition Reviewer { get; } = new(
         "Reviewer",
@@ -66,7 +66,7 @@ public static class BuiltInAgents
         Return deduplicated findings, most severe first. End with exactly one verdict line: `verdict: approve` or `verdict: request changes`. Never report the same problem twice and never pad the list.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "git_diff", "spec_get", "spec_graph", "run_code"]);
+        ["read", "grep", "find", "ls", "git_diff", "spec_get", "spec_graph", "run_code", "pin_context"]);
 
     public static IReadOnlyList<AgentDefinition> All { get; } = [Scout, Worker, Plan, Reviewer];
 }

@@ -310,6 +310,8 @@ public sealed class AgentHost : IDisposable
             {
                 builtIns.Add(new ReadArtifactTool(artifacts));
             }
+
+            builtIns.Add(new PinContextTool());
         }
 
         StepReviewLedger? stepReviews = null;

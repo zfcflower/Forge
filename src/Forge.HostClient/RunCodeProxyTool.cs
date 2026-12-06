@@ -320,7 +320,7 @@ internal static class RunCodeDescription
     /// pins it against the tool catalog, so adding a harness tool means either a surface entry or a line here.</summary>
     internal static readonly string[] NeverCallable =
     [
-        "run_code", "read_artifact", "read_history", "read_context", "search_history", "search_context",
+        "run_code", "read_artifact", "read_history", "read_context", "search_history", "search_context", "pin_context",
         "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
         "subagent_steer", "subagent_followup", "subagent_stop", "message_session", "request_review",
     ];

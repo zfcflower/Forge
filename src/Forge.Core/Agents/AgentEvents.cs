@@ -54,10 +54,11 @@ internal sealed class AgentScope
 {
     private static readonly AsyncLocal<AgentScope?> Slot = new();
 
-    private AgentScope(IAgentEventSink sink, string agentId, AgentSlot slot)
+    private AgentScope(IAgentEventSink sink, string agentId, AgentInstance? instance, AgentSlot slot)
     {
         Sink = sink;
         AgentId = agentId;
+        Instance = instance;
         Permit = slot;
     }
 
@@ -65,14 +66,22 @@ internal sealed class AgentScope
 
     public string AgentId { get; }
 
+    public AgentInstance? Instance { get; }
+
     public AgentSlot Permit { get; }
 
     public static AgentScope? Current => Slot.Value;
 
-    public static IDisposable Enter(IAgentEventSink sink, string agentId, AgentSlot slot)
+    public static IDisposable Enter(IAgentEventSink sink, string agentId, AgentSlot slot) =>
+        Enter(sink, agentId, instance: null, slot);
+
+    public static IDisposable Enter(IAgentEventSink sink, AgentInstance instance, AgentSlot slot) =>
+        Enter(sink, instance.Id, instance, slot);
+
+    private static IDisposable Enter(IAgentEventSink sink, string agentId, AgentInstance? instance, AgentSlot slot)
     {
         var previous = Slot.Value;
-        Slot.Value = new AgentScope(sink, agentId, slot);
+        Slot.Value = new AgentScope(sink, agentId, instance, slot);
         return new Restore(previous);
     }
 

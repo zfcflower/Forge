@@ -165,6 +165,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // tool for every later turn.
             instance.TurnNote = null;
             instance.ReceiptTurn = false;
+            instance.ClearTurnPins();
         }
     }
 
@@ -178,10 +179,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         ArgumentNullException.ThrowIfNull(sink);
 
         using var slot = await AcquireAsync(instance, sink, ct).ConfigureAwait(false);
-        using var scope = AgentScope.Enter(sink, instance.Id, slot);
+        using var scope = AgentScope.Enter(sink, instance, slot);
         // The turn's wall clock starts once the slot is held — the same moment the App's running marker counts from — so
         // a queued child's wait for the slot never lands inside any turn's elapsed.
         var turnStartedAt = DateTimeOffset.UtcNow;
+        var meterStartedAt = services.Options.CacheTtlClock.GetUtcNow();
+        var elisions = 0;
         var control = instance.Control;
         if (control is not null && control.Admit() is { Length: > 0 } queued)
         {
@@ -236,7 +239,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 ct.ThrowIfCancellationRequested();
                 // The first request of a turn checks the trigger line, later ones the in-turn line (or the provider refusing the
                 // request as too long); see FoldIfNeededAsync for what each one shrinks.
-                await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
+                var (foldedElided, measuredContext) = await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
+                if (foldedElided)
+                {
+                    elisions++;
+                }
 
                 ChatMessage? assistant = null;
                 var usage = TokenUsage.Empty;
@@ -249,7 +256,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 {
                     var registry = tools.Current();
                     await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
-                    var request = BuildRequest(instance, registry.Definitions);
+                    var request = BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elisions, measuredContext);
                     messagesAtRequest = instance.Messages.Count;
                     versionAtRequest = instance.HistoryVersion;
                     instance.BeginText();
@@ -311,7 +318,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                         // attempt yielded no MessageCompleted and its measurement never landed anywhere - the resent attempt
                         // measures its own stream from its own first increment.
                         overflowRetried = true;
-                        if (!await FoldAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false))
+                        var (resend, elided, afterOverflow) = await FoldAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false);
+                        if (elided)
+                        {
+                            elisions++;
+                        }
+
+                        measuredContext = afterOverflow;
+                        if (!resend)
                         {
                             throw;
                         }
@@ -583,7 +597,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return message with { Content = content };
     }
 
-    private ChatRequest BuildRequest(AgentInstance instance, IReadOnlyList<ToolDefinition> definitions)
+    private ChatRequest BuildRequest(
+        AgentInstance instance,
+        IReadOnlyList<ToolDefinition> definitions,
+        ToolSelection tools,
+        int step,
+        DateTimeOffset meterStartedAt,
+        int elisions,
+        int? measuredContext)
     {
         var messages = new List<ChatMessage>(instance.Messages.Count + 2);
         // The legend leads every request a ledger host sends - including a session's very first one, where the view has no
@@ -610,7 +631,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             ? instance.ManagedCount - 1 + lead
             : null;
         var cacheTtl = ResolveCacheTtl(instance);
-        var dynamicText = DynamicText(instance);
+        var dynamicText = DynamicText(instance, tools, step, meterStartedAt, elisions, measuredContext);
         if (dynamicText.Length > 0)
         {
             messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
@@ -835,12 +856,166 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
     }
 
+    /// <summary>Minimum 1-based step inside a turn before the lightweight meter appears on its own.</summary>
+    internal const int MeterMinStep = 10;
+
+    /// <summary>Minimum percentage of usable context budget before the lightweight meter appears on its own.</summary>
+    internal const int MeterMinPercent = 50;
+
     /// <summary>
-    /// The trailing text of one request: whatever the host adds for that agent id. The id matters — a sub-agent's window and
-    /// budget are its own, so the host must not answer with the root's numbers. Nothing here is stored or written to history:
-    /// the tail rides one request and is gone.
+    /// The trailing text of one request: whatever the host adds for that agent id, plus the lightweight turn meter (on long
+    /// or high-utilization turns) and any turn-scoped pinned notes. Nothing here is stored or written to history: the tail
+    /// rides one request behind <see cref="ContextCarrier"/> and is gone.
     /// </summary>
-    private string DynamicText(AgentInstance instance) => services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
+    private string DynamicText(
+        AgentInstance instance,
+        ToolSelection tools,
+        int step,
+        DateTimeOffset meterStartedAt,
+        int elisions,
+        int? measuredContext)
+    {
+        var hostText = services.DynamicContext?.Invoke(instance.Id);
+        var meterText = TurnMeter(instance, tools, step, meterStartedAt, elisions, measuredContext);
+        var pinsText = instance.TryTurnPins is { HasNotes: true } pins ? pins.RenderDynamicBlock() : null;
+
+        var hasHost = !string.IsNullOrEmpty(hostText);
+        var hasMeter = !string.IsNullOrEmpty(meterText);
+        var hasPins = !string.IsNullOrEmpty(pinsText);
+
+        if (!hasHost && !hasMeter && !hasPins)
+        {
+            return string.Empty;
+        }
+
+        if (hasHost && !hasMeter && !hasPins)
+        {
+            return hostText!;
+        }
+
+        if (!hasHost && hasMeter && !hasPins)
+        {
+            return meterText!;
+        }
+
+        if (!hasHost && !hasMeter && hasPins)
+        {
+            return pinsText!;
+        }
+
+        var builder = new StringBuilder(
+            (hasHost ? hostText!.Length + 1 : 0)
+            + (hasMeter ? meterText!.Length + 1 : 0)
+            + (hasPins ? pinsText!.Length : 0));
+        if (hasHost)
+        {
+            builder.Append(hostText);
+        }
+
+        if (hasMeter)
+        {
+            if (builder.Length > 0)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(meterText);
+        }
+
+        if (hasPins)
+        {
+            if (builder.Length > 0)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(pinsText);
+        }
+
+        return builder.ToString();
+    }
+
+    private string? TurnMeter(
+        AgentInstance instance,
+        ToolSelection tools,
+        int step,
+        DateTimeOffset meterStartedAt,
+        int elisions,
+        int? measuredContext)
+    {
+        var policy = CurrentCompaction;
+        var budget = BudgetOf(instance, policy);
+        if (step < MeterMinStep && elisions == 0 && budget is null)
+        {
+            return null;
+        }
+
+        var context = measuredContext ?? ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
+        if (step < MeterMinStep && elisions == 0 && budget is { } low && (long)context * 100 < (long)low.Usable * MeterMinPercent)
+        {
+            return null;
+        }
+
+        var elapsed = services.Options.CacheTtlClock.GetUtcNow() - meterStartedAt;
+        if (elapsed < TimeSpan.Zero)
+        {
+            elapsed = TimeSpan.Zero;
+        }
+
+        var builder = new StringBuilder(96);
+        builder.Append("[meter: ctx ");
+        if (budget is { } active)
+        {
+            var percent = Math.Clamp((int)Math.Round(100.0 * context / active.Usable), 0, 999);
+            builder.Append(percent.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Append("% (").Append(FormatMeterTokens(context)).Append('/').Append(FormatMeterTokens(active.Usable));
+            if (policy.Enabled)
+            {
+                var shrinkPercent = (int)Math.Round(policy.EmergencyRatio * 100);
+                builder.Append(" · shrink at ").Append(shrinkPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('%');
+            }
+
+            builder.Append(')');
+        }
+        else
+        {
+            builder.Append(FormatMeterTokens(context));
+        }
+
+        builder.Append(" · step ").Append(step.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append(" · elapsed ").Append(FormatMeterElapsed(elapsed));
+        if (elisions > 0)
+        {
+            builder.Append(" · elisions ").Append(elisions.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return builder.Append(']').ToString();
+    }
+
+    private static string FormatMeterTokens(int tokens) =>
+        tokens >= 1_000
+            ? string.Concat((tokens / 1_000).ToString(System.Globalization.CultureInfo.InvariantCulture), "k")
+            : tokens.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FormatMeterElapsed(TimeSpan elapsed)
+    {
+        var totalSeconds = (long)elapsed.TotalSeconds;
+        if (totalSeconds < 60)
+        {
+            return string.Concat(totalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "s");
+        }
+
+        var totalMinutes = totalSeconds / 60;
+        var seconds = totalSeconds % 60;
+        if (totalMinutes < 60)
+        {
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{totalMinutes}m{seconds:D2}s");
+        }
+
+        var hours = totalMinutes / 60;
+        var minutes = totalMinutes % 60;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{hours}h{minutes:D2}m");
+    }
 
     /// <summary>The turn's ledger row while it is open: the store, the begin record it was opened with, and the evidence
     /// collected so far. The turn number is null until the begin lands - the settle's own retry or the store's own
@@ -1007,7 +1182,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// messages through <c>read_history</c>. The turn in flight is untouched: its raw exchange is what the model is working
     /// with, and folding only ever removes finished turns from the view.
     /// </summary>
-    private async ValueTask FoldIfNeededAsync(
+    private async ValueTask<(bool Elided, int? ContextTokens)> FoldIfNeededAsync(
         AgentInstance instance,
         ToolSelection tools,
         IAgentEventSink sink,
@@ -1017,7 +1192,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var policy = CurrentCompaction;
         if (!policy.Enabled || services.TurnLedger is null || BudgetOf(instance, policy) is not { } budget)
         {
-            return;
+            return (false, null);
         }
 
         var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
@@ -1025,14 +1200,16 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var current = ContextTokens(instance, toolTokens);
         if (current < line)
         {
-            return;
+            return (false, current);
         }
 
         // When the finished turns are folded as far as they go and the request is still over the line, what is left to shrink
         // is the turn in flight (or the cut-off one the open tail carries). However many steps that takes, the card gets one
         // notice per request: the size before and after.
         var after = await FoldAsync(instance, current, policy.KeepRecentTurns, ct).ConfigureAwait(false);
-        var size = after < line ? after : ShrinkTurnUnder(instance, toolTokens, after, line) ?? after;
+        var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
+        var shrunk = after < line ? null : ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+        var size = shrunk ?? after;
         if (size < current)
         {
             sink.Emit(new AgentCompacted(instance.Id, current, size));
@@ -1045,6 +1222,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // as the managed context can be, and no further request can change that until something outside the history moves.
             sink.Emit(new AgentCompactionStalled(instance.Id, size, budget.TriggerTokens(policy.TriggerRatio)));
         }
+
+        return (shrunk is not null, size);
     }
 
     /// <summary>
@@ -1059,19 +1238,23 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             instance.Compaction.RefusedWindow is { } refused && refused.Model == ModelKey(model) ? refused.Tokens : null);
     }
 
+    private enum ElisionStep { Stale, All, Collapse }
+
+    private static readonly ElisionStep[] ElisionSteps = [ElisionStep.Stale, ElisionStep.All, ElisionStep.Collapse];
+
     /// <summary>
     /// Shrinks the turn in flight down <see cref="TurnResultElision.Ladder"/> until the context is under <paramref name="line"/>
-    /// (with no line, as far as it goes): at each step its old big results and inputs move out first, then its oldest exchange as
-    /// a whole. Answers the new size, or null when nothing moved.
+    /// (with no line, as far as it goes): at each step deterministically superseded results move out first, then remaining old
+    /// big results and inputs, then its oldest exchange as a whole. Answers the new size, or null when nothing moved.
     /// </summary>
-    private int? ShrinkTurnUnder(AgentInstance instance, int toolTokens, int size, int? line)
+    private int? ShrinkTurnUnder(AgentInstance instance, int toolTokens, int size, int? line, IReadOnlySet<long>? pinnedSeqs)
     {
         int? moved = null;
         foreach (var keep in TurnResultElision.Ladder)
         {
-            for (var level = 0; level < 2; level++)
+            foreach (var step in ElisionSteps)
             {
-                if (ShrinkTurn(instance, toolTokens, keep, collapse: level == 1) is { } shrunk)
+                if (ShrinkTurn(instance, toolTokens, keep, step, pinnedSeqs) is { } shrunk)
                 {
                     moved = shrunk;
                     if (shrunk < line)
@@ -1187,7 +1370,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             }
             else
             {
-                tail = TurnResultElision.Restore(tail, collapsed);
+                tail = TurnResultElision.Restore(tail, collapsed, instance.TryTurnPins?.SnapshotExemptSeqs());
             }
         }
 
@@ -1226,7 +1409,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// turns stay readable through <c>read_context</c>), and the alternative to freeing it is a refused request. False when
     /// nothing moved - the request itself is what does not fit.
     /// </summary>
-    private async Task<bool> FoldAfterOverflowAsync(
+    private async Task<(bool Resend, bool Elided, int ContextTokens)> FoldAfterOverflowAsync(
         AgentInstance instance, ToolSelection tools, IAgentEventSink sink, Exception refusal, CancellationToken ct)
     {
         var policy = CurrentCompaction;
@@ -1259,36 +1442,54 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // The fold alone may already fit the stated window; otherwise the turn shrinks. Every move makes the request smaller, so
         // a smaller size is what says the resend is a different request.
         var after = await FoldAsync(instance, before, keepRecentTurns: 1, ct).ConfigureAwait(false);
-        var size = after < line ? after : ShrinkTurnUnder(instance, toolTokens, after, line) ?? after;
+        var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
+        var shrunk = after < line ? null : ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+        var size = shrunk ?? after;
+        // Hard overflow fallback: when the refusal stated no window (line is null, so we must shrink as far as possible) or
+        // honoring pinned seqs still did not fit the stated line (or moved nothing), break pin exemption so a pinned result
+        // can never lock the session into an unrecoverable 413.
+        if (pinned is { Count: > 0 } && (line is null || size >= before || size >= line))
+        {
+            if (ShrinkTurnUnder(instance, toolTokens, size, line, pinnedSeqs: null) is { } forced)
+            {
+                shrunk = forced;
+                size = forced;
+            }
+        }
+
         if (size >= before)
         {
-            return false;
+            return (false, shrunk is not null, size);
         }
 
         sink.Emit(new AgentCompacted(instance.Id, before, size));
         ReportContext(instance, sink, size);
-        return true;
+        return (true, shrunk is not null, size);
     }
 
     /// <summary>
-    /// Moves the turn in flight's old big results and inputs out of the request - or, with <paramref name="collapse"/>, its
-    /// oldest exchange as a whole (see <see cref="TurnResultElision"/>) - keeping its newest <paramref name="keep"/> batches, and
-    /// answers the new size, or null when there was nothing to move. The stored messages are not touched.
+    /// Moves the turn in flight's old big results and inputs out of the request - stale ones first, then the rest, or its
+    /// oldest exchange as a whole (see <see cref="TurnResultElision"/>) - keeping its newest <paramref name="keep"/> batches,
+    /// and answers the new size, or null when there was nothing to move. The stored messages are not touched.
     /// </summary>
-    private int? ShrinkTurn(AgentInstance instance, int toolTokens, int keep, bool collapse)
+    private int? ShrinkTurn(AgentInstance instance, int toolTokens, int keep, ElisionStep step, IReadOnlySet<long>? pinnedSeqs)
     {
         List<AgentMessage>? replaced;
-        if (collapse)
+        if (step == ElisionStep.Collapse)
         {
-            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range);
+            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, pinnedSeqs);
             if (replaced is not null)
             {
                 instance.Collapsed = range;
             }
         }
+        else if (step == ElisionStep.Stale)
+        {
+            replaced = TurnResultElision.ApplyStale(instance.Messages, instance.ManagedCount, keep, pinnedSeqs);
+        }
         else
         {
-            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep);
+            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, pinnedSeqs);
         }
 
         if (replaced is null)

@@ -35,6 +35,7 @@ internal static class ToolCatalog
         (SearchContextTool.Name, ToolGroups.Retrieval),
         (ReadContextTool.Name, ToolGroups.Retrieval),
         (ReadArtifactTool.Name, ToolGroups.Retrieval),
+        (PinContextTool.Name, ToolGroups.Retrieval),
         (TodoTool.Name, ToolGroups.Session),
         (AskUser, ToolGroups.Session),
         (SetTitleTool.Name, ToolGroups.Session),

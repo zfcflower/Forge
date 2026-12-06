@@ -26,6 +26,7 @@ public sealed class AgentInstance
     private TaskCompletionSource? idle;
     private DateTimeOffset? lastRequestAt;
     private string? cacheTtlInUse;
+    private TurnPins? turnPins;
 
     /// <summary>
     /// The two cumulative counters as one immutable value: the run driving this instance moves them on its own thread while
@@ -207,6 +208,76 @@ public sealed class AgentInstance
     /// moves it out again under the same note instead of carrying it back; null once the tail it belonged to has closed.
     /// </summary>
     internal CollapsedRange? Collapsed { get; set; }
+
+    /// <summary>Turn-scoped pinned context (lazy: null until <see cref="PinContextTool"/> is actually used in a turn).</summary>
+    internal TurnPins? TryTurnPins => Volatile.Read(ref turnPins);
+
+    internal TurnPins GetOrCreateTurnPins()
+    {
+        if (Volatile.Read(ref turnPins) is { } existing)
+        {
+            return existing;
+        }
+
+        var created = new TurnPins();
+        return Interlocked.CompareExchange(ref turnPins, created, null) ?? created;
+    }
+
+    internal void ClearTurnPins() => Volatile.Read(ref turnPins)?.Clear();
+
+    /// <summary>
+    /// Finds the stored sequence number of the in-flight tool message carrying <paramref name="callId"/>; returns null when
+    /// no tool result with that id exists in this turn, or 0 when the message was never persisted.
+    /// </summary>
+    internal long? FindToolResultSeq(string callId)
+    {
+        lock (historyGate)
+        {
+            var start = Math.Clamp(ManagedCount, 0, history.Count);
+            for (var index = history.Count - 1; index >= start; index--)
+            {
+                var entry = history[index];
+                if (entry.Message.Role != MessageRole.Tool)
+                {
+                    continue;
+                }
+
+                foreach (var block in entry.Message.Content)
+                {
+                    if (block is ToolResultBlock result && string.Equals(result.CallId, callId, StringComparison.Ordinal))
+                    {
+                        return entry.Seq;
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>True when <paramref name="seq"/> names an in-flight non-user message of the current turn.</summary>
+    internal bool ContainsInFlightSeq(long seq)
+    {
+        if (seq <= 0)
+        {
+            return false;
+        }
+
+        lock (historyGate)
+        {
+            var start = Math.Clamp(ManagedCount, 0, history.Count);
+            for (var index = history.Count - 1; index >= start; index--)
+            {
+                var entry = history[index];
+                if (entry.Seq == seq && entry.Message.Role != MessageRole.User)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
