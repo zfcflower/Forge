@@ -853,6 +853,23 @@ internal sealed class AppComposition : IAsyncDisposable
 
             return choice.Settings;
         };
+        runtimeServices.ReviewCompleted = completion =>
+        {
+            // One notice per finished step review, de-duplicated by step: the panel is where the findings are, this is how a
+            // person learns there are any without keeping it open.
+            var verdict = completion.Verdict switch
+            {
+                Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
+                Forge.Core.Tools.ReviewVerdict.RequestChanges => Loc.Instance[InspectorStrings.Keys.ReviewCompletedChanges],
+                _ => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNone],
+            };
+            // The key carries the verdict: a second round with a different answer must not fold into the first toast's text.
+            notifications.Notify(
+                NotificationLevel.Info,
+                LocText.Literal(Loc.Instance[InspectorStrings.Keys.ReviewCompletedTitle]),
+                LocText.Literal(Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBody, completion.StepId, verdict)),
+                key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Verdict}");
+        };
         // The default orchestration is a prompt snapshot taken when a host is built, like the prompt templates above.
         runtimeServices.OrchestrationEnabled = () => preferences.Current.OrchestrationEnabled;
         runtimeServices.ReviewLimits = () => GitToolPreferences.ReviewLimits(preferences.Current);

@@ -16,7 +16,7 @@ parent: forge-core
 - **R3** TODO 按会话;Agent 会话的步骤完成只提交它自己轮次改过的路径,门禁按同一组路径的状态与内容指纹生效;模型派生的子 Agent 仍不提交。
 - **R4** 自动化发起的回合无人值守:工具审批与 `ask_user` 一律直接拒绝,用户此前给过的目录授权仍然生效。(manual)
 - **R5** 子 Agent 的自动复用、`resume_id` 续跑与 steer/followup/stop 只认发起会话自己那棵 Agent 树里的实例,重启恢复按同一边界还原。
-- **R6** 步骤完成门禁在 approve、内容指纹与 verification 之外,还要求该步骤没有未解决的 `blocking`/`major` 评审意见;意见来源缺失(宿主没有实现该 seam)时这一条不生效,与「没有评审工具就没有门禁」同一条规矩。
+- **R6** 步骤完成门禁在 approve、内容指纹与 verification 之外,还要求该步骤没有未解决的 `blocking`/`major` 评审意见;意见来源缺失(宿主没有实现该 seam)时这一条不生效,与「没有评审工具就没有门禁」同一条规矩。**approve 可以由人给出**(面板「完成本轮」→ `AgentHost.ApproveStepReviewAsync`:探针取当前工作树指纹、写同一条台账、另写一行 `review_conclusions` 作为"谁批的"的审计;只对**本会话 `in_progress`** 的步骤生效)。门禁看不到来源差异——覆盖就是覆盖,区别只留在结论表里。(manual)
 
 ## 关键决策
 

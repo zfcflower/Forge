@@ -3521,6 +3521,36 @@
     <value>发送全部</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
   </data>
+  <data name="review.completed.title" feature="inspector" xml:space="preserve">
+    <value>评审结束</value>
+  </data>
+  <data name="review.completed.body" feature="inspector" xml:space="preserve">
+    <value>步骤 {0}：{1}</value>
+  </data>
+  <data name="review.completed.approve" feature="inspector" xml:space="preserve">
+    <value>通过</value>
+  </data>
+  <data name="review.completed.changes" feature="inspector" xml:space="preserve">
+    <value>要求修改</value>
+  </data>
+  <data name="review.completed.none" feature="inspector" xml:space="preserve">
+    <value>无结论</value>
+  </data>
+  <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
+    <value>完成本轮</value>
+  </data>
+  <data name="review.panel.completeRound.tip" feature="inspector" xml:space="preserve">
+    <value>你已看过：记录一次人工批准（与 reviewer 的通过同一种覆盖），并把已解决的意见归档</value>
+  </data>
+  <data name="review.panel.completeRound.noStep" feature="inspector" xml:space="preserve">
+    <value>这个会话没有进行中的步骤，没有可批准的对象。</value>
+  </data>
+  <data name="review.panel.completeRound.blocked" feature="inspector" xml:space="preserve">
+    <value>还有 {0} 条未解决的阻塞意见：先解决或驳回它们。</value>
+  </data>
+  <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
+    <value>本轮已批准并归档 {0} 条已关闭意见。</value>
+  </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>评审下一步</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>

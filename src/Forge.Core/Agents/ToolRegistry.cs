@@ -103,9 +103,10 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para><c>message_session</c> is the other way round: only the root and the sessions the user drives
     /// (<paramref name="canMessage"/>) may see it, and a model-spawned child drops it even when its allow-list names it - the
     /// model's only channel to a user session is the user's own <c>@</c> mention.</para>
-    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes their calls into the
+    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to three of them into the
     /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
-    /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back. A session the user drives
+    /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back; the two searches ride along because a
+    /// sub-agent's kind is resumable and it has to find ranges it was not handed. A session the user drives
     /// (<paramref name="userSession"/>) also keeps <c>ask_user</c>, <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the user
     /// is there to answer, the checklist is how the work is shown to them, the tab is a conversation of its own that the model
     /// may name, and its work is its own to commit. Anyone else loses <c>git_commit</c> even when the registry holds it: a root
@@ -117,14 +118,19 @@ public sealed class ToolRegistry : IToolRegistry
         IReadOnlyList<string> subAgentTools,
         bool isRoot = true,
         bool canMessage = false,
-        bool userSession = false)
+        bool userSession = false,
+        bool leaf = false)
     {
+        // A leaf is the deepest sub-agent: it cannot spawn and its work is one bounded task, so it keeps the pointers the loop
+        // writes but not the searches that would turn it into a second investigator.
+        var retrieval = leaf ? PointerRetrievalTools : HarnessRetrievalTools;
         var selected = new List<ITool>(Tools.Count);
         if (toolNames is null)
         {
             foreach (var tool in Tools)
             {
-                if ((canSpawn || !IsSubAgentTool(tool, subAgentTools))
+                if ((leaf ? !IsSearchRetrieval(tool.Definition.Name) : true)
+                    && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(tool.Definition.Name))
                     && (canMessage || !IsSessionMessageTool(tool.Definition.Name))
                     && (userSession || !IsUserSessionTool(tool.Definition.Name)))
@@ -150,7 +156,13 @@ public sealed class ToolRegistry : IToolRegistry
                 allowed.Add(SessionReplies.ToolName);
             }
 
-            allowed.UnionWith(HarnessRetrievalTools);
+            allowed.UnionWith(retrieval);
+            if (leaf)
+            {
+                // An allow-list may name a search tool; a leaf does not get it either way. The rule is about the tree's shape, not
+                // about who wrote the list.
+                allowed.ExceptWith(SearchRetrievalTools);
+            }
             if (userSession)
             {
                 allowed.UnionWith(UserSessionTools);
@@ -210,8 +222,29 @@ public sealed class ToolRegistry : IToolRegistry
         return this;
     }
 
-    /// <summary>The retrieval tools the loop names in its own notes; every allow-list keeps them (read-only, bounded).</summary>
-    public static IReadOnlyList<string> HarnessRetrievalTools { get; } = [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name];
+    /// <summary>
+    /// The tools a session's own past is reached with; every allow-list keeps them. Three of them are where the loop's own notes
+    /// point (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
+    /// <c>read_context</c>) - a next step the agent cannot call is a cut with no way back. The two searches are here for the other
+    /// half of the same need: a sub-agent is not a one-shot answer. Its kind can be resumed by id and it works across turns, so it
+    /// also has to find a turn or message whose range it does not yet know. Stripping them would leave discovery to the root and
+    /// force the child to guess numbers. The deepest sub-agent keeps the three pointers only: it is a leaf of the tree, cannot
+    /// spawn, and its work is one bounded task handed to it by its parent - see <see cref="PointerRetrievalTools"/>.
+    /// </summary>
+    public static IReadOnlyList<string> HarnessRetrievalTools { get; } =
+        [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name, SearchContextTool.Name, SearchHistoryTool.Name];
+
+    /// <summary>
+    /// The retrieval tools the loop itself writes calls to. They are kept on every allow-list at every depth, because a next step
+    /// the agent cannot call is a cut with no way back; the searches are the ones a leaf does without.
+    /// </summary>
+    public static IReadOnlyList<string> PointerRetrievalTools { get; } =
+        [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name];
+
+    /// <summary>The two searches a leaf drops. Named apart so an explicit allow-list naming one is filtered too, not only spared
+    /// the automatic addition.</summary>
+    public static IReadOnlyList<string> SearchRetrievalTools { get; } =
+        [SearchContextTool.Name, SearchHistoryTool.Name];
 
     /// <summary>
     /// What a session the user drives keeps on top of its kind's allow-list: a kind's whitelist is about its work in a
@@ -233,6 +266,9 @@ public sealed class ToolRegistry : IToolRegistry
 
     private static bool IsSessionMessageTool(string name) =>
         string.Equals(name, SessionReplies.ToolName, StringComparison.Ordinal);
+
+    /// <summary>The two tools a leaf does without: they would make it a second investigator instead of the one task it was given.</summary>
+    private static bool IsSearchRetrieval(string name) => SearchRetrievalTools.Contains(name, StringComparer.Ordinal);
 
     private static bool IsSubAgentTool(ITool tool, IReadOnlyList<string> names)
     {

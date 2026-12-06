@@ -187,6 +187,17 @@
             ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
             AutomationProperties.AutomationId="review-all-steps"
             AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
+    <!-- "Finish round": a person's own approval (the same coverage a reviewer's approve leaves) plus archiving the comments
+         that are already closed. Refused while a blocking comment is open - the gate would refuse the step anyway. -->
+    <Button Classes="link"
+            HorizontalAlignment="Left"
+            Margin="0,0,0,4"
+            IsVisible="{Binding ShowCompleteRound}"
+            Command="{Binding CompleteRoundCommand}"
+            Content="{Binding [review.panel.completeRound], Source={x:Static loc:Loc.Instance}}"
+            ToolTip.Tip="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}"
+            AutomationProperties.AutomationId="review-complete-round"
+            AutomationProperties.Name="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}" />
 
     <!-- The status line: what the last batch did ("已发送 2 个文件 · 1 个文件未发出：…"), the store's failure, or why there is
          nothing to show. The three section heads carry the counts, so an idle panel leaves this row empty. -->

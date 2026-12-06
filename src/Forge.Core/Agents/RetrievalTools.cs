@@ -23,8 +23,10 @@ public sealed class ReadArtifactTool : ITool
     private const int MaxLines = 4_000;
 
     /// <summary>
-    /// The most text one call returns: the same size a spill threshold keeps out of the context, so reading an artifact back
-    /// never re-creates the problem it was moved for.
+    /// The most text one call returns: a window of 32,000 <b>bytes</b>. The spill threshold it is often confused with
+    /// (<c>AgentOptions.ArtifactThresholdChars</c>) counts <b>characters</b> and is the user's to set (4,000 to 256,000,
+    /// 16,000 by default), so the two are not the same size by either unit - the window stays fixed and small because every
+    /// read_artifact result is text the context pays for.
     /// </summary>
     private const int MaxWindowBytes = 32_000;
 
@@ -32,7 +34,7 @@ public sealed class ReadArtifactTool : ITool
     private const int ScanWindowBytes = 1 << 20;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id reported by a truncated tool result."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000. A window over 32000 bytes stops at a line boundary."},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id reported by a truncated tool result."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000. The window is at most 32000 bytes and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`."},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
 
     private readonly IArtifactStore artifacts;
 
@@ -105,7 +107,9 @@ public sealed class ReadArtifactTool : ITool
         try
         {
             var info = await artifacts.GetInfoAsync(id, ct).ConfigureAwait(false);
-            if (info is null)
+            // An artifact belongs to the session that spilled it, and the id is not a capability: another session's id
+            // answers exactly as a missing one does, because "exists, but not yours" still confirms the id and its size.
+            if (info is null || !string.Equals(info.SessionId, context.SessionId, StringComparison.Ordinal))
             {
                 return new ToolResult($"No artifact '{id}' exists.", IsError: true);
             }
@@ -362,7 +366,11 @@ public sealed class SearchHistoryTool : ITool
         this.store = store;
     }
 
-    public ToolDefinition Definition { get; } = new(Name, "Search earlier conversation text and tool output by query; returns message sequence numbers.", SchemaJson);
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Search earlier conversation text and tool output by query; each hit gives its message seq, the match score and a " +
+        "snippet. Read a hit's range back whole with read_history.",
+        SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
 
@@ -423,22 +431,37 @@ public sealed class ReadHistoryTool : ITool
     public const string Name = "read_history";
     private const int MaxOutputChars = 200_000;
 
+    /// <summary>
+    /// Room one page keeps for its own continuation pointer (see <see cref="ReadContextTool"/>): a message joins the page
+    /// only when it, the page so far and this reserve fit the budget, so a page is never pushed over the spill threshold by
+    /// the pointer that tells the model how to go on.
+    /// </summary>
+    private const int PointerReserve = 200;
+
     private const string SchemaJson =
-        """{"type":"object","properties":{"from_seq":{"type":"integer","description":"First sequence number to read: the first number of a receipt line's seq= range."},"to_seq":{"type":"integer","description":"Last sequence number to read; defaults to the newest message."}},"required":["from_seq"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from_seq":{"type":"integer","description":"First sequence number: the start of a receipt's \"seq\" range (\"9-14\"), a `read_history` pointer, or a `search_history` hit."},"to_seq":{"type":"integer","description":"Last sequence number to read; defaults to the newest message."}},"required":["from_seq"],"additionalProperties":false}""";
 
     private readonly ISessionStore store;
 
-    public ReadHistoryTool(ISessionStore store)
+    private readonly int budgetChars;
+
+    private readonly ITurnLedgerStore? ledger;
+
+    public ReadHistoryTool(ISessionStore store, int budgetChars, ITurnLedgerStore? ledger = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
+        // The hard cap is a page's size too: a threshold the user raised past it must not lift the cap as well.
+        this.budgetChars = Math.Min(budgetChars, MaxOutputChars);
+        this.ledger = ledger;
     }
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read earlier messages back by sequence range: the ones no longer in the context, folded or cut down to a receipt. " +
-        "Sequence numbers come from a receipt line's seq= or from search_history. The recent conversation is already in the " +
-        "context - do not replay it.",
+        "Read earlier messages back by sequence range: the turns a [compacted: ...] block replaced, and the tool output that " +
+        "was moved out of the context. Sequence numbers come from a receipt line's \"seq\" range, from a read_history " +
+        "pointer when an answer stopped early, or from search_history. The recent conversation is already in the context - " +
+        "do not replay it.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -478,25 +501,73 @@ public sealed class ReadHistoryTool : ITool
             return new ToolResult("This agent has no session to read.", IsError: true);
         }
 
+        // The turn each sequence number belongs to, read once per call rather than per message: on its own a seq is easy to
+        // mistake for a turn number, and the receipt the entry carries names the turn. A host without a ledger, or a seq in
+        // no turn's range, prints the message without it.
+        IReadOnlyList<TurnRange> ranges = [];
+        if (ledger is { } turns)
+        {
+            // The same window the read below asks for: the ledger is handed an ordered range, never an inverted one.
+            ranges = await turns.ListRangesAsync(context.SessionId, fromSeq, Math.Max(fromSeq, toSeq ?? long.MaxValue), ct).ConfigureAwait(false);
+        }
+
         var builder = new StringBuilder(4096);
         var count = 0;
+        var cursor = 0;
+        long? next = null;
         await foreach (var stored in store.ReadAsync(context.SessionId, fromSeq, toSeq, ct).ConfigureAwait(false))
         {
-            if (builder.Length >= MaxOutputChars)
+            var turn = TurnOf(ranges, ref cursor, stored.Seq);
+            var line = string.Concat(
+                "#", stored.Seq.ToString(CultureInfo.InvariantCulture), " ",
+                turn is { } number ? string.Concat("turn ", number.ToString(CultureInfo.InvariantCulture), " ") : string.Empty,
+                MessageJson.RoleName(stored.Message.Role), ": ",
+                MessageJson.ExtractFullText(stored.Message), "\n\n");
+            // Page on message boundaries: the first message is written whatever its size - one oversized message is still
+            // readable, and the loop spills it to an artifact - while a second one is not added to it. The answer therefore
+            // ends with a pointer, never with silently dropped text.
+            if (count > 0
+                && (builder.Length + line.Length + PointerReserve > budgetChars))
             {
-                builder.Append("\n[remaining messages omitted; narrow the range]");
+                next = stored.Seq;
                 break;
             }
 
-            builder.Append('#').Append(stored.Seq.ToString(CultureInfo.InvariantCulture)).Append(' ')
-                .Append(MessageJson.RoleName(stored.Message.Role)).Append(": ")
-                .Append(MessageJson.ExtractFullText(stored.Message)).Append("\n\n");
+            builder.Append(line);
             count++;
+        }
+
+        if (next is { } continuation)
+        {
+            // An argument the model can copy as it stands, and the same bound it asked for: a pointer that dropped an explicit
+            // to_seq would read past it to the newest message, turning a bounded read into a wider one.
+            builder.Append("\n… more messages: next read_history {\"from_seq\":")
+                .Append(continuation.ToString(CultureInfo.InvariantCulture));
+            if (toSeq is { } last)
+            {
+                builder.Append(",\"to_seq\":").Append(last.ToString(CultureInfo.InvariantCulture));
+            }
+
+            builder.Append('}');
         }
 
         return count == 0
             ? new ToolResult($"No stored messages between #{fromSeq} and #{(toSeq?.ToString(CultureInfo.InvariantCulture) ?? "end")}.")
             : new ToolResult(builder.ToString());
+    }
+
+    /// <summary>
+    /// The turn that holds <paramref name="seq"/>, from the one range list the call loaded. Ranges and sequence numbers both
+    /// ascend, so one forward cursor maps every message of the page in a single pass; null when the seq lies in no turn.
+    /// </summary>
+    private static long? TurnOf(IReadOnlyList<TurnRange> ranges, ref int cursor, long seq)
+    {
+        while (cursor < ranges.Count && ranges[cursor].ToSeq < seq)
+        {
+            cursor++;
+        }
+
+        return cursor < ranges.Count && ranges[cursor].FromSeq <= seq ? ranges[cursor].TurnSequence : null;
     }
 }
 

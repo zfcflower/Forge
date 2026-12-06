@@ -3497,6 +3497,36 @@ Try again once it is idle.</value>
     <value>Send all</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
   </data>
+  <data name="review.completed.title" feature="inspector" xml:space="preserve">
+    <value>Review finished</value>
+  </data>
+  <data name="review.completed.body" feature="inspector" xml:space="preserve">
+    <value>Step {0}: {1}</value>
+  </data>
+  <data name="review.completed.approve" feature="inspector" xml:space="preserve">
+    <value>approved</value>
+  </data>
+  <data name="review.completed.changes" feature="inspector" xml:space="preserve">
+    <value>requested changes</value>
+  </data>
+  <data name="review.completed.none" feature="inspector" xml:space="preserve">
+    <value>no verdict</value>
+  </data>
+  <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
+    <value>Finish round</value>
+  </data>
+  <data name="review.panel.completeRound.tip" feature="inspector" xml:space="preserve">
+    <value>You looked: record a human approval (the same coverage a reviewer's approve leaves) and archive the closed comments</value>
+  </data>
+  <data name="review.panel.completeRound.noStep" feature="inspector" xml:space="preserve">
+    <value>No step is in progress in this session, so there is nothing to approve.</value>
+  </data>
+  <data name="review.panel.completeRound.blocked" feature="inspector" xml:space="preserve">
+    <value>{0} blocking comment(s) are still open: resolve or dismiss them first.</value>
+  </data>
+  <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
+    <value>The round is approved; {0} closed comment(s) archived.</value>
+  </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>Review next step</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>

@@ -1,3 +1,4 @@
+using Forge.Abstractions.Logging;
 using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Agents;
@@ -92,6 +93,7 @@ public sealed class ReviewRunner
     private readonly Func<ReviewFixPolicy>? fixPolicy;
     private readonly IStepChangeProbe? changeProbe;
     private readonly IReviewFindingWriter? findingWriter;
+    private readonly Action<ReviewCompletion>? reviewCompleted;
     private readonly Func<ModelSettings?>? reviewModel;
 
     /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
@@ -117,7 +119,8 @@ public sealed class ReviewRunner
         Func<ReviewFixPolicy>? fixPolicy = null,
         IStepChangeProbe? changeProbe = null,
         IReviewFindingWriter? findingWriter = null,
-        Func<ModelSettings?>? reviewModel = null)
+        Func<ModelSettings?>? reviewModel = null,
+        Action<ReviewCompletion>? reviewCompleted = null)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
         ArgumentNullException.ThrowIfNull(changeSets);
@@ -130,6 +133,7 @@ public sealed class ReviewRunner
         this.fixPolicy = fixPolicy;
         this.changeProbe = changeProbe;
         this.findingWriter = findingWriter;
+        this.reviewCompleted = reviewCompleted;
         this.reviewModel = reviewModel;
     }
 
@@ -365,6 +369,21 @@ public sealed class ReviewRunner
     /// step can never be marked done on a verdict only the model has read. The text has the shape the tool result itself used to
     /// have: the verdict line, what was reviewed and the next step, then the reviewer's own words.
     /// </summary>
+    /// <summary>Hands one finished review to the window without ever letting that hand-off break the report itself.</summary>
+    private void NotifyCompleted(ToolContext context, TodoItem step, ReviewVerdict verdict)
+    {
+        try
+        {
+            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step.Id, verdict));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The verdict and its ledger row are already written; a listener that throws is logged, not propagated into the
+            // report shape the parent waits for.
+            ForgeLog.Warn("review", $"the completion notice for step '{step.Id}' threw: {exception.Message}");
+        }
+    }
+
     private async ValueTask<ShapedReport> ReviewReportAsync(
         ToolContext context,
         TodoItem? step,
@@ -431,6 +450,13 @@ public sealed class ReviewRunner
                 // Not cancellable: the reviewer already finished, and a stopped turn must not make its verdict disappear.
                 await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
                 ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, tree);
+            }
+
+            if (ownsStep && step is not null)
+            {
+                // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
+                // notice that arrives before the verdict would be reporting the wrong round.
+                NotifyCompleted(context, step, verdict);
             }
 
             var builder = new StringBuilder(384 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars));
@@ -686,3 +712,6 @@ public sealed class ReviewRunner
         };
     }
 }
+
+/// <summary>One finished step review, as the host's window hears about it: which step, and how it ended.</summary>
+public sealed record ReviewCompletion(string SessionId, string StepId, ReviewVerdict Verdict);

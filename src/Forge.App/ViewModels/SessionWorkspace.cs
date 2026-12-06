@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -196,6 +197,34 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Times the model read a spilled result back this turn: the other half of the answer, whether spent room was
     /// recoverable or just lost.</summary>
     private int turnArtifactReads;
+
+    /// <summary>This turn's <c>read_context</c> calls by the root agent. The field counts calls, not answers, so a request the
+    /// tool refused is in it too: whether the model could name the turn it wanted is the question, not whether the range was
+    /// valid.</summary>
+    private int turnContextReads;
+
+    /// <summary>This turn's <c>read_history</c> calls by the root agent, failed ones included, on the same reading as
+    /// <see cref="turnContextReads"/>: the two apart say whether the model went back to a turn it worked on or down to the raw
+    /// messages of one.</summary>
+    private int turnHistoryReads;
+
+    /// <summary>This turn's <c>search_context</c> plus <c>search_history</c> calls: one count, because both are the same step -
+    /// not knowing which turn or message to read yet - and what they answer with is a range for one of the two readers
+    /// above.</summary>
+    private int turnSearchReads;
+
+    /// <summary>How many read ranges the turn line names, and how many slots there are for them: a model that hunts through ten
+    /// ranges is described by the first three and by <see cref="turnContextReads"/>, not by ten strings.</summary>
+    private const int TurnReadRangeSlots = 3;
+
+    /// <summary>
+    /// The ranges this turn's root agent asked its two range readers for, in arrival order, one string per request
+    /// (<c>t:1-6</c>, <c>s:41-41</c>, <c>t:7-*</c>) and at most <see cref="TurnReadRangeSlots"/> of them: each request takes the
+    /// next free slot on the event thread and a later one finds none, so what the line names is what the turn first asked for.
+    /// Slots are written once and read once, hence the <c>Volatile</c> access rather than a lock.
+    /// </summary>
+    private readonly string?[] turnReadRanges = new string?[TurnReadRangeSlots];
+    private int turnReadRangeRequests;
 
     /// <summary>Requests of the naming turn that carried the naming line: incremented from the agent loop's thread, so the cap
     /// holds without a lock. The window never reopens, so the counter never has to be reset.</summary>
@@ -2513,6 +2542,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnSpillCalls, 0);
         Interlocked.Exchange(ref turnSpilledChars, 0);
         Interlocked.Exchange(ref turnArtifactReads, 0);
+        Interlocked.Exchange(ref turnContextReads, 0);
+        Interlocked.Exchange(ref turnHistoryReads, 0);
+        Interlocked.Exchange(ref turnSearchReads, 0);
+        // The count is also the number of slots in use: a range this turn never asks for is never read, so the slots a
+        // previous turn filled do not have to be cleared.
+        Interlocked.Exchange(ref turnReadRangeRequests, 0);
         turnRetryReason = null;
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
@@ -2997,6 +3032,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     Interlocked.Increment(ref turnSpillCalls);
                     Interlocked.Add(ref turnSpilledChars, spilled);
                 }
+
+                // Retrieval is what the shaping is judged against: the reads say whether the model found its way back through
+                // the context it was given, and the ranges say how wide it had to ask.
+                NoteRetrievalCall(finished.Call);
             }
 
             if (Interlocked.Decrement(ref runningTools) < 0)
@@ -3663,14 +3702,114 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// tool calls, how many of them were scripts, and how many characters of result text they put into the conversation. It
     /// is a log line rather than a <c>turn_metrics</c> column on purpose: the columns need a schema migration and the
     /// contract around them, and the number is useful today without either. <c>scripts</c> is also the adoption signal the
-    /// CodeMode question was missing — a ratio, not a total.
+    /// CodeMode question was missing — a ratio, not a total. The retrieval tail (<c>context_reads</c>/<c>history_reads</c>/
+    /// <c>search_reads</c> and the three <c>read_ranges</c>) is the other half of the spill numbers: <c>artifact_reads</c> says
+    /// how often a cut result was fetched back, these say how often the model had to go find context at all.
     /// </summary>
     private void LogTurnToolUsage(int turn) =>
         AppLogs.Usage.ZLogInformation(
             $"turn tools session={SessionId} turn={turn} calls={turnToolCalls} "
             + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
             + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
-            + $"artifact_reads={Volatile.Read(ref turnArtifactReads)}");
+            + $"artifact_reads={Volatile.Read(ref turnArtifactReads)} context_reads={Volatile.Read(ref turnContextReads)} "
+            + $"history_reads={Volatile.Read(ref turnHistoryReads)} search_reads={Volatile.Read(ref turnSearchReads)} "
+            + $"read_ranges={FormatReadRanges()}");
+
+    /// <summary>
+    /// Counts one retrieval call of the root agent and keeps the range the two range readers asked for. Counted on the event
+    /// thread, from the finished event's call: a call the tool refused reached a finished event too, and no other counter in
+    /// this line asks whether the answer was good.
+    /// </summary>
+    private void NoteRetrievalCall(ToolCall call)
+    {
+        if (string.Equals(call.Name, Core.Agents.ReadContextTool.Name, StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref turnContextReads);
+            NoteReadRange("t", call.ArgumentsJson, "from_turn", "to_turn");
+        }
+        else if (string.Equals(call.Name, Core.Agents.ReadHistoryTool.Name, StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref turnHistoryReads);
+            NoteReadRange("s", call.ArgumentsJson, "from_seq", "to_seq");
+        }
+        else if (string.Equals(call.Name, Core.Agents.SearchContextTool.Name, StringComparison.Ordinal)
+            || string.Equals(call.Name, Core.Agents.SearchHistoryTool.Name, StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref turnSearchReads);
+        }
+    }
+
+    /// <summary>
+    /// Writes one requested range into the next free slot; a request beyond <see cref="TurnReadRangeSlots"/> is still counted by
+    /// <see cref="NoteRetrievalCall"/> but not named. In arrival order, so the line says what the turn asked for first: a first
+    /// wide read and three narrow ones after it tell a different story than the reverse.
+    /// </summary>
+    private void NoteReadRange(string prefix, string argumentsJson, string fromProperty, string toProperty)
+    {
+        // The slot index comes from the same counter the line reads, so a slot and the count that vouches for it cannot
+        // disagree in the direction that matters: a count without its range reads as fewer ranges, never as a stale one.
+        var slot = Interlocked.Increment(ref turnReadRangeRequests) - 1;
+        if (slot < TurnReadRangeSlots)
+        {
+            Volatile.Write(ref turnReadRanges[slot], FormatReadRange(prefix, argumentsJson, fromProperty, toProperty));
+        }
+    }
+
+    /// <summary>
+    /// One range as the turn line spells it: <c>t:1-6</c> for <c>read_context</c>'s <c>from_turn</c>-<c>to_turn</c> and
+    /// <c>s:41-41</c> for <c>read_history</c>'s <c>from_seq</c>-<c>to_seq</c>, with a missing upper bound written <c>*</c>
+    /// (the tool then reads to the newest turn or message). Arguments that do not parse, or that name no lower bound, become
+    /// <c>t:?</c>/<c>s:?</c>: the call happened either way, and a broken range must never make the turn's log line throw.
+    /// </summary>
+    private static string FormatReadRange(string prefix, string argumentsJson, string fromProperty, string toProperty)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty(fromProperty, out var from)
+                || !from.TryGetInt64(out var start))
+            {
+                return prefix + ":?";
+            }
+
+            return root.TryGetProperty(toProperty, out var to) && to.TryGetInt64(out var end)
+                ? string.Create(CultureInfo.InvariantCulture, $"{prefix}:{start}-{end}")
+                : string.Create(CultureInfo.InvariantCulture, $"{prefix}:{start}-*");
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // Swallowed on purpose, and it is not an error path: a turn's log line must never cost the turn, and "the
+            // arguments did not parse" is exactly what the unknown range says.
+            return prefix + ":?";
+        }
+    }
+
+    /// <summary>The ranges the turn asked for, comma separated and <c>-</c> when it asked for none.</summary>
+    private string FormatReadRanges()
+    {
+        var requested = Volatile.Read(ref turnReadRangeRequests);
+        var builder = new StringBuilder();
+        for (var index = 0; index < (requested < TurnReadRangeSlots ? requested : TurnReadRangeSlots); index++)
+        {
+            // A slot is written after the count that vouches for it, so the last request of a turn can still be in flight
+            // here; it reads as one range fewer rather than as a wrong string.
+            if (Volatile.Read(ref turnReadRanges[index]) is not { } range)
+            {
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append(',');
+            }
+
+            builder.Append(range);
+        }
+
+        return builder.Length == 0 ? "-" : builder.ToString();
+    }
 
     /// <summary>The characters of text a tool result carried into the conversation, without flattening images into
     /// placeholders first: this runs on the event thread for every finished call.</summary>

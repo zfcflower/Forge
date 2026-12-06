@@ -334,6 +334,35 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             : await SearchLikeAsync(sessionId, query, limit, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The turn number and seq range of every row overlapping the requested seq window, oldest turn first. Three columns a
+    /// row: no text column is read, so naming the turns behind a history range costs what its index does.
+    /// </summary>
+    public Task<IReadOnlyList<TurnRange>> ListRangesAsync(string sessionId, long fromSeq, long toSeq, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        return _writer.ReadAsync(
+            async connection =>
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText =
+                    "SELECT turn_sequence, from_seq, to_seq FROM turn_ledger "
+                    + "WHERE session_id = $session AND to_seq >= $from AND from_seq <= $to ORDER BY turn_sequence";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$from", fromSeq);
+                command.Parameters.AddWithValue("$to", toSeq);
+                var ranges = new List<TurnRange>();
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    ranges.Add(new TurnRange(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)));
+                }
+
+                return (IReadOnlyList<TurnRange>)ranges;
+            },
+            ct);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -452,6 +481,13 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             ("$text", text)).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The FTS5 path. The search table carries the matched text and the ledger the row's seq range, so the two are joined on
+    /// the primary key rather than the range being copied into the index: the range is the ledger's to own, and the schema
+    /// already keeps the index free of rows the ledger has lost. The search table keeps its own name in the query - an FTS5
+    /// table's <c>MATCH</c>, <c>snippet()</c> and <c>bm25()</c> all resolve by table name, not by alias - so the join's
+    /// duplicate <c>turn_sequence</c> is told apart by that name instead.
+    /// </summary>
     private async Task<IReadOnlyList<TurnLedgerHit>> SearchFullTextAsync(string sessionId, string query, int limit, CancellationToken ct)
     {
         var match = BuildMatchQuery(query);
@@ -463,10 +499,12 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         await using var connection = await StorageDb.OpenAsync(_writer.ConnectionString, ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT turn_sequence, snippet(turn_ledger_fts, 2, '[', ']', '…', 16), bm25(turn_ledger_fts)
+            SELECT turn_ledger_fts.turn_sequence, snippet(turn_ledger_fts, 2, '[', ']', '…', 16), bm25(turn_ledger_fts),
+                l.from_seq, l.to_seq
             FROM turn_ledger_fts
-            WHERE turn_ledger_fts MATCH $q AND session_id = $id
-            ORDER BY bm25(turn_ledger_fts), turn_sequence
+            JOIN turn_ledger l ON l.session_id = turn_ledger_fts.session_id AND l.turn_sequence = turn_ledger_fts.turn_sequence
+            WHERE turn_ledger_fts MATCH $q AND turn_ledger_fts.session_id = $id
+            ORDER BY bm25(turn_ledger_fts), turn_ledger_fts.turn_sequence
             LIMIT $limit
             """;
         command.Parameters.AddWithValue("$q", match);
@@ -476,21 +514,28 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            hits.Add(new TurnLedgerHit(reader.GetInt64(0), -reader.GetDouble(2), reader.GetString(1)));
+            hits.Add(new TurnLedgerHit(reader.GetInt64(0), -reader.GetDouble(2), reader.GetString(1))
+            {
+                FromSeq = reader.GetInt64(3),
+                ToSeq = reader.GetInt64(4),
+            });
         }
 
         return hits;
     }
 
+    /// <summary>The LIKE fallback for a build without FTS5, joined to the ledger for the same seq range as the FTS5 path.</summary>
     private async Task<IReadOnlyList<TurnLedgerHit>> SearchLikeAsync(string sessionId, string query, int limit, CancellationToken ct)
     {
         var needle = query.Trim();
         await using var connection = await StorageDb.OpenAsync(_writer.ConnectionString, ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT turn_sequence, text FROM turn_ledger_text
-            WHERE session_id = $id AND text LIKE $pattern ESCAPE '\'
-            ORDER BY turn_sequence
+            SELECT turn_ledger_text.turn_sequence, turn_ledger_text.text, l.from_seq, l.to_seq
+            FROM turn_ledger_text
+            JOIN turn_ledger l ON l.session_id = turn_ledger_text.session_id AND l.turn_sequence = turn_ledger_text.turn_sequence
+            WHERE turn_ledger_text.session_id = $id AND turn_ledger_text.text LIKE $pattern ESCAPE '\'
+            ORDER BY turn_ledger_text.turn_sequence
             LIMIT $limit
             """;
         command.Parameters.AddWithValue("$id", sessionId);
@@ -504,7 +549,11 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             var index = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
             var start = Math.Max(0, index - 32);
             var end = Math.Min(text.Length, start + needle.Length + 64);
-            hits.Add(new TurnLedgerHit(reader.GetInt64(0), 1, text[start..end]));
+            hits.Add(new TurnLedgerHit(reader.GetInt64(0), 1, text[start..end])
+            {
+                FromSeq = reader.GetInt64(2),
+                ToSeq = reader.GetInt64(3),
+            });
         }
 
         return hits;

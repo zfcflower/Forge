@@ -115,7 +115,20 @@ public sealed record TurnLedgerCompletion(
     TurnLedgerBegin? Opened = null);
 
 /// <summary>One hit of the ledger's full-text search: which turn, how well it matched, and the matching text.</summary>
-public sealed record TurnLedgerHit(long TurnSequence, double Score, string Snippet);
+public sealed record TurnLedgerHit(long TurnSequence, double Score, string Snippet)
+{
+    /// <summary>The first message seq of the turn's range, so a hit also names what <c>read_history</c> reads back.</summary>
+    public long FromSeq { get; init; }
+
+    /// <summary>The last message seq of the turn's range.</summary>
+    public long ToSeq { get; init; }
+}
+
+/// <summary>
+/// One turn's number and the seq range it covers - the three columns a reader needs to name the turns a history range falls
+/// in, without reading a byte of their text.
+/// </summary>
+public sealed record TurnRange(long TurnSequence, long FromSeq, long ToSeq);
 
 /// <summary>
 /// One page of one session's rows, read backwards from the newest: the rows themselves oldest first, whether older turns
@@ -168,6 +181,14 @@ public interface ITurnLedgerStore
 
     /// <summary>Full-text search over the normalized fields of one session's rows, best match first.</summary>
     Task<IReadOnlyList<TurnLedgerHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct);
+
+    /// <summary>
+    /// The number and seq range of every row of one session whose range overlaps <paramref name="fromSeq"/>..
+    /// <paramref name="toSeq"/> (the caller keeps <paramref name="toSeq"/> at or above <paramref name="fromSeq"/>), oldest
+    /// turn first. Three columns a row and none of the text: what <c>read_history</c> needs to echo the turn numbers the
+    /// messages it returns belong to.
+    /// </summary>
+    Task<IReadOnlyList<TurnRange>> ListRangesAsync(string sessionId, long fromSeq, long toSeq, CancellationToken ct);
 
     /// <summary>
     /// Absorbs every row up to and including <paramref name="throughTurn"/> into the session's folded block. Monotonic: a

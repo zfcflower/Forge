@@ -18,7 +18,7 @@ Agent 循环、模型提供商、提示词合成、SubAgent 调度与会话存�
 - **R4** 系统提示词只含字节稳定前缀;工具定义的内置固定段按声明顺序(`bash` 在文件工具之后),条件段与外部段按名称排序,外部工具增减只改尾部。
 - **R5** 动态信息只作为末尾一条临时 user 消息,不落库、不进历史。
 - **R6** 取消时每个待决工具调用都补一条“已取消”结果,历史始终合法。
-- **R7** 不自限长度的工具结果超过 16,000 字符时转存 Artifact,上下文留头尾预览与可直接照抄的读取收据;`IBoundedOutputTool` 与 `read_artifact` 不转存。
+- **R7** 不自限长度的工具结果超过当前转存阈值(`chatArtifactSpillChars`,4,000–256,000,默认 16,000 字符)时转存 Artifact,上下文留头尾预览与可直接照抄的读取收据;`IBoundedOutputTool` 与 `read_artifact` 不转存。
 - **R8** `spawn_agent` 拒绝没有 `tools` 列表的 Agent;深度 2 的 Agent 不再派生。
 - **R9** `extension_*` 工具只对根 Agent 可见、可调用。
 - **R10** SQLite 是消息的唯一事实来源,返回 seq 时已落盘;摘要行只追加不改写。
@@ -54,7 +54,7 @@ Agent 循环、模型提供商、提示词合成、SubAgent 调度与会话存�
 - Artifact 转存阈值、keepRecent 默认值与摘要文件清单的两个字符预算(4000/8000)都未经使用验证(前两项现分别由 `preferences.chatArtifactSpillChars`/`ChatArtifactPreviewChars` 与 `compaction.keepRecentTurns` 覆盖);清单预算没有设置项,按长会话实测再调。
 - 文件追踪只认 `read`/`edit`/`write`/`delete`/`copy`/`move` 的工具参数；`grep`/`ls`/`find` 与插件工具不产生条目。
 - 分批预算按 4 字符/token 折算,对中文等高密度文本偏乐观,0.6 的窗口份额是余量;旧 Turn Context 的合并依赖摘要模型遵从指令,代码只保证正式标题不叠加。
-- `search_history`/`read_history` 只看本会话自己的消息。`read_history` 的单条消息超过 200,000 字符时被截断,而提示的 "narrow the range" 切不开单条消息——越出的尾部只能靠 Spill 后的 Artifact 分片读,(未修)。
+- `search_history`/`read_history` 只看本会话自己的消息。`read_history` 的普通读取按条目边界分页(budget 处停下、给一条可照抄的 `next` 指针),但**单条消息超过 200,000 字符时仍被截断**:单条没有“下一个条目”可续,提示的 "narrow the range" 也切不开它,越出的尾部只能靠 Spill 后的 Artifact 分片读,(未修)——分页解决的是“多条装不下”,不是“一条装不下”。
 - Tavily 的 Bearer 认证方式未经实测。
 - Exa 公共 MCP 的匿名限额与可用性未量化实测(已实调成功);其文本区块格式与 DeepSeek Search 的字段映射未经长期验证,DeepSeek 的 Bearer 鉴权也未实测(无密钥)。
 - 网络栈:socks4(非 4a)代理由 .NET 在本机用系统 DNS 解析目标;DoH 服务器自身的主机名用系统解析器解析(写 IP 形式的 URL 可避免)——两者是平台/协议限制,不在 Core 修,App 的网络设置页对这两种输入给出内联提示;代理服务器地址本身不过地址过滤。
