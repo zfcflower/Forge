@@ -2213,6 +2213,15 @@ Try again once it is idle.</value>
   <data name="git.ship.reopen.done" feature="git" xml:space="preserve">
     <value>PR #{0} is open again.</value>
   </data>
+  <data name="git.ship.composeMergeRequest" feature="git" xml:space="preserve">
+    <value>Create MR on GitLab</value>
+  </data>
+  <data name="git.ship.createdMergeRequest" feature="git" xml:space="preserve">
+    <value>The merge request is open.</value>
+  </data>
+  <data name="git.ship.createFailed" feature="git" xml:space="preserve">
+    <value>Could not create it.</value>
+  </data>
   <data name="git.ship.compose" feature="git" xml:space="preserve">
     <value>Open a pull request…</value>
   </data>

@@ -308,6 +308,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             path => OpenFile(path, newTab: false),
             composition.Notifications,
             composition.Gh.PullRequests,
+            composition.Gh.GitLab,
             ComposePullRequestAsync,
             ConfirmGitRowActionAsync,
             DescribePullRequestAsync,

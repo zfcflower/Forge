@@ -46,6 +46,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly GitPanelSettings settings;
     private readonly Action<string>? openFile;
     private readonly GhPullRequests? pullRequests;
+    private readonly GlabCli? gitLab;
 
     /// <summary>
     /// The pull request this branch has, read once per worktree refresh: the dock's ready/reopen rows need its number and its
@@ -53,6 +54,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// while the platform could not be asked - the rows are then not drawn.
     /// </summary>
     private GhPullRequest? pullRequest;
+
+    /// <summary>
+    /// Whether <c>glab</c> can be run, read once per refresh: a repository whose remote is GitLab gets its merge request from
+    /// the same compose dialog, and the row is drawn only where the tool exists. False everywhere else, including a machine
+    /// with no <c>glab</c> at all.
+    /// </summary>
+    private bool gitLabAvailable;
     private readonly Func<PullRequestDraft, Task<PullRequestDraft?>>? composePullRequest;
     private readonly Func<string, string, Task<bool>>? confirm;
     private readonly Func<Task<string?>>? describePullRequest;
@@ -133,6 +141,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         Action<string>? openFile = null,
         INotifications? notifications = null,
         GhPullRequests? pullRequests = null,
+        GlabCli? gitLab = null,
         Func<PullRequestDraft, Task<PullRequestDraft?>>? composePullRequest = null,
         Func<string, string, Task<bool>>? confirm = null,
         Func<Task<string?>>? describePullRequest = null,
@@ -148,6 +157,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.openFile = openFile;
         this.notifications = notifications;
         this.pullRequests = pullRequests;
+        this.gitLab = gitLab;
         this.composePullRequest = composePullRequest;
         this.confirm = confirm;
         this.describePullRequest = describePullRequest;
@@ -163,6 +173,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         AbortOperationCommand = new RelayCommand(() => Launch(AbortOperationAsync, GitAction.Abort), CanOperate);
         ContinueOperationCommand = new RelayCommand(() => Launch(ContinueOperationAsync, GitAction.Continue), CanOperate);
         ComposePullRequestCommand = new RelayCommand(() => Launch(ComposePullRequestAsync), () => !busy && CanComposePullRequest);
+        ComposeMergeRequestCommand = new RelayCommand(() => Launch(ComposeMergeRequestAsync), () => !busy && CanComposePullRequest);
         ReadyForReviewCommand = new RelayCommand(() => Launch(() => ChangePullRequestStateAsync(markReady: true)), () => !busy);
         ReopenPullRequestCommand = new RelayCommand(() => Launch(() => ChangePullRequestStateAsync(markReady: false)), () => !busy);
         MergeLocallyCommand = new RelayCommand(() => Launch(MergeLocallyAsync), () => !busy && CanMergeLocally());
@@ -447,6 +458,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>Asks for a title, a body and the draft flag, then opens the pull request.</summary>
     public RelayCommand ComposePullRequestCommand { get; }
 
+    /// <summary>Opens a merge request on a GitLab remote, through the same dialog the pull request uses.</summary>
+    public RelayCommand ComposeMergeRequestCommand { get; }
+
     /// <summary>Marks the branch's draft pull request ready for review; needs the number the refresh read.</summary>
     public RelayCommand ReadyForReviewCommand { get; }
 
@@ -471,6 +485,18 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             () => CanComposePullRequest,
             () => GitStrings.GitShipCompose,
             () => ShipComposeHint()));
+
+        // A GitLab remote opens a merge request through the same dialog: the one action GitHub's CLI cannot do. The row is drawn
+        // only where glab answers, and it is the same compose path with a different command behind it.
+        if (gitLabAvailable)
+        {
+            ShipActions.Add(new ShipActionViewModel(
+                "compose-mr",
+                ComposeMergeRequestCommand,
+                () => CanComposePullRequest,
+                () => GitStrings.GitShipComposeMergeRequest,
+                () => ShipComposeHint()));
+        }
         ShipActions.Add(new ShipActionViewModel(
             "local",
             MergeLocallyCommand,
@@ -593,6 +619,42 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// <summary>Whether a state change of that pull request is possible at all: a platform, a session that may write, no write in flight.</summary>
     private bool CanChangePullRequestState(GhPullRequest request) =>
         fullWrites && pullRequests is not null && !busy && request.Number > 0;
+
+    /// <summary>
+    /// The GitLab form of the compose dialog: the same prefilled title and body, and <c>glab mr create</c> behind the confirm.
+    /// Nothing is merged, and the description is the one the user edited.
+    /// </summary>
+    private async Task ComposeMergeRequestAsync()
+    {
+        if (composePullRequest is null || gitLab is null || !CanComposePullRequest)
+        {
+            return;
+        }
+
+        var directory = context.WorkingDirectory;
+        var branch = BranchLabel;
+        var described = (describePullRequest is null ? null : await describePullRequest().ConfigureAwait(true)) ?? string.Empty;
+        var draft = await composePullRequest(new PullRequestDraft(branch, described, false)).ConfigureAwait(true);
+        if (draft is null || disposed || !string.Equals(context.WorkingDirectory, directory, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await RunShipWriteAsync(async writing =>
+        {
+            var baseBranch = await Task.Run(() => git.GetDefaultBranchAsync(directory, lifetime.Token), lifetime.Token)
+                .ConfigureAwait(true) ?? "main";
+            var created = await Task.Run(
+                    () => gitLab.CreateMergeRequestAsync(directory, draft.Title, draft.Body, baseBranch, branch, draft.Draft, lifetime.Token),
+                    lifetime.Token)
+                .ConfigureAwait(true);
+
+            Report(writing, created.Success
+                ? WriteOutcome.Success(GitStrings.GitShipCreatedMergeRequest)
+                : WriteOutcome.Failed(GitRemoteFailureKind.Other, created.Error ?? GitStrings.GitShipCreateFailed));
+            await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
+        }).ConfigureAwait(true);
+    }
 
     /// <summary>
     /// Marks the branch's draft ready, or reopens a closed one. One `gh` command each, never a merge and never a change to what
@@ -1081,10 +1143,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
                 .ConfigureAwait(true);
             var request = await Task.Run(() => ReadPullRequestAsync(workingDirectory, source.Token), source.Token)
                 .ConfigureAwait(true);
+            var glab = await Task.Run(() => ReadGlabAsync(workingDirectory, source.Token), source.Token)
+                .ConfigureAwait(true);
             if (IsCurrentRead(source))
             {
                 Apply(read);
                 pullRequest = request;
+                gitLabAvailable = glab;
                 RebuildShipActions();
             }
         }
@@ -1106,6 +1171,28 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             }
 
             source.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Whether <c>glab</c> answers at all, which is what decides whether a GitLab repository is offered a merge request row.
+    /// Asked once per refresh like the pull request read; a tool that is missing or slow is simply not offered.
+    /// </summary>
+    private async Task<bool> ReadGlabAsync(string workingDirectory, CancellationToken ct)
+    {
+        if (gitLab is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await gitLab.IsAvailableAsync(workingDirectory, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            AppLogs.Changes.ZLogWarning($"could not ask glab whether it is installed: {exception.Message}");
+            return false;
         }
     }
 
