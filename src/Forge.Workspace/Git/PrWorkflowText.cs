@@ -56,7 +56,7 @@ public static class PrWorkflowText
         4. Pushes the audited HEAD (rebase: `--force-with-lease` with a fresh `ls-remote` lease; merge: plain push). A concurrent commit fails as a gate-to-push race (retry `pr_sync`). Never forces past unknown remote commits — read them first.
 
         ## Conflicts
-        `pr_sync` stops and lists conflicted files. Before editing any file, inspect both sides with `git_log` (`patch: true`, `paths: ["<file>"]`):
+        `pr_sync` stops and lists conflicted files. Before editing any file, inspect both sides with `git_log` (`patch: true`, `paths: ["<file>"]`; via `run_code` `Tools.Call("git_log", ...)` if not directly offered):
         - base changes: `revision: "<branch>..origin/<base>"`
         - branch changes: `revision: "origin/<base>..<branch>"`
         Combine both intents (never take one side wholesale), stage resolved files (`git add`), run `git_sync` `continue` (repeat if rebase stops again), then call `pr_sync` again to push. `git_sync` `abort` backs out.
@@ -116,7 +116,7 @@ public static class PrWorkflowText
 
         ## Local review comments (`review_comments`, `review_comment_resolve`)
         Covers both user review-panel comments and step-reviewer findings for **this session only** (other sessions in the same worktree are isolated). Drafts (unsent) cannot be answered.
-        - Judge with `review_comment_resolve` (`id`, `verdict`, `note` required for `push_back`/`clarify`): `apply` resolves it, `push_back` marks it `disputed` (stays open until the user decides — no further agent answer allowed), `clarify` marks it awaiting an answer.
+        - Judge with `review_comment_resolve` (`id`, `verdict`, `note` required for `push_back`/`clarify`): `apply` resolves it, `push_back` marks it `disputed` (stays open and cannot be re-answered while disputed until the user decides: accepted = dismissed, rejected = reopened for a new answer), `clarify` marks it awaiting an answer.
         - Open `blocking` or `major` local comments block step completion (`todo done`) until resolved (`apply`) or dismissed by the user.
         """;
 

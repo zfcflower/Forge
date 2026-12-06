@@ -12,7 +12,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
     git,
     PrCommentTools.ReviewResolveName,
     "Answer one sent local review comment of this session (user comment or reviewer finding; read `pr_workflow` phase 'review-comments' first). " +
-    "Verdicts: `apply` (resolves it after you fix the code), `push_back` (requires `note`; marks `disputed` — stays open until the user decides, after which the agent cannot re-answer it), or `clarify` (requires `note`; marks awaiting an answer, and can be answered again later). " +
+    "Verdicts: `apply` (resolves it after you fix the code), `push_back` (requires `note`; marks `disputed` — stays open and cannot be re-answered while waiting for the user's decision; if accepted it is dismissed, if rejected it reopens for a new answer), or `clarify` (requires `note`; marks awaiting an answer, and can be answered again later). " +
     "Refuses drafts (unsent), other sessions' comments, and `disputed` comments; `apply` on an already resolved or dismissed comment is a no-op (while `push_back`/`clarify` is refused).",
     """
     {"type":"object","properties":{"id":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["id","verdict"],"additionalProperties":false}

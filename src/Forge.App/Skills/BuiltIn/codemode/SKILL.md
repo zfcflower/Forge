@@ -28,7 +28,7 @@ Callable: **only tools your agent holds AND on the script surface** (file/shell 
 
 Never callable inside `run_code` (always call directly if held):
 - Harness tools: `run_code`, `read_artifact`, `read_history`, `read_context`, `search_history`, `search_context`, `pin_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`, `request_review`
-- Spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, all PR/review-comment tools, and extension authoring tools.
+- `mcp_tool_search`, spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, all PR/review-comment tools, and extension authoring tools.
 
 See `run_code`'s tool description for live limits, exact one-line helper signatures, and built-in rules. Quick notes:
 - Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON; `Log(value)` to append diagnostics.

@@ -348,7 +348,8 @@ internal static class RunCodeDescription
         text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (capped by depth/limit), `Grep` searches file contents.\n");
         text.Append("  - Copy/Move/Delete: use these instead of `cp`/`mv`/`rm` in `Sh` when listed in `Tools.List()`.\n");
         text.Append("  - Sh: prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-trivial commands serialize per workspace.\n");
-        text.Append("  - One-line helpers mirror tool schemas in parameter order using camelCase (`max_chars` → `maxChars`). Pass array arguments (`read.paths`, multi-source `copy`/`move`/`delete`) via `Tools.Call`.\n");
+        text.Append("  - Read-only git (`git_status`, `git_log`, `git_fetch`): call via `await Tools.Call(\"git_log\", new { revision = ..., paths = new[] { ... }, patch = true, limit = 20 })` when in `Tools.List()` (`git_diff` stays direct).\n");
+        text.Append("  - One-line helpers mirror tool schemas in parameter order using camelCase (`max_chars` → `maxChars`, except `Edit`: `old_string`/`new_string` → `oldText`/`newText`). Pass array arguments (`read.paths`, multi-source `copy`/`move`/`delete`) via `Tools.Call`.\n");
         text.Append("  - `Tools.Describe(\"grep\")` takes the snake_case tool name and is synchronous (no `await`).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
@@ -374,7 +375,7 @@ internal static class RunCodeDescription
             .Append("Runs that call tools end with a `[calls]` ledger (up to 50 lines) showing what landed. Cannot nest inside another script/plugin callback.\n\n");
         text.Append("Callable tools: call `Tools.List()` / `Tools.Describe(\"name\")` (only tools your agent holds AND on the script surface). Never callable: ")
             .Append(string.Join(", ", NeverCallable))
-            .Append("; spec tools (`spec_*`); `git_diff` and git write tools; PR/review-comment tools; extension authoring tools.\n");
+            .Append("; `mcp_tool_search`; spec tools (`spec_*`); `git_diff` and git write tools; PR/review-comment tools; extension authoring tools.\n");
         return text.ToString();
     }
 

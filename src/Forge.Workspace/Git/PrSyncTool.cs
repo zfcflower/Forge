@@ -17,7 +17,7 @@ internal sealed class PrSyncTool(GitCli git, IPrPlatform platform, GitToolSettin
     "Update an existing pull request's branch from its base and push the audited HEAD (read `pr_workflow` phase 'syncing' first). " +
     "Refuses if the branch has no open PR (use `pr_create` to open one, or `git_sync` to rebase/merge beforehand). " +
     "Fetches `origin`, merges `origin/<base>` if `origin/<base>..HEAD` has merge commits or else rebases onto it, then pushes (rebase: `--force-with-lease` with fresh lease; merge: plain push; refuses unknown remote commits or concurrent local commits). " +
-    "On conflicts, stops and lists files: inspect both sides with `git_log` (`patch: true`, `paths: [<file>]`), resolve, stage, run `git_sync continue`, then call `pr_sync` again. Re-run tests and `git_diff` when HEAD changes.",
+    "On conflicts, stops and lists files: inspect both sides with `git_log` (`patch: true`, `paths: [<file>]`; via `run_code` `Tools.Call` if not direct), resolve, stage, run `git_sync continue`, then call `pr_sync` again. Re-run tests and `git_diff` when HEAD changes.",
     """
     {"type":"object","properties":{},"additionalProperties":false}
     """,
@@ -238,7 +238,7 @@ internal sealed class PrSyncTool(GitCli git, IPrPlatform platform, GitToolSettin
         return PrLifecycleFailure.Error(
             GitRemoteFailureKind.Conflict,
             text.ToString(),
-            "Read both sides of each file with git_log (patch: true, paths: [<file>]) before editing: base changes with revision \"" + branch + ".." + baseRef +
+            "Read both sides of each file with git_log (patch: true, paths: [<file>]; via run_code Tools.Call if not direct) before editing: base changes with revision \"" + branch + ".." + baseRef +
             "\", branch changes with revision \"" + baseRef + ".." + branch + "\". Combine both intents; never take one side wholesale. Then stage resolved files, run git_sync continue (repeat if rebase stops again), and call pr_sync again to push. git_sync abort backs out.");
     }
 }

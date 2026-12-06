@@ -36,7 +36,7 @@ internal static class ChatRenderingPrompt
 
     private const string Rest =
         """
-        - Images: `![alt](path.png)` renders local images inline (PNG/JPEG/GIF/WebP/BMP); remote images are linked only.
+        - Images: `![alt](path)` renders local and remote images inline as thumbnails (PNG/JPEG/GIF/WebP/BMP/SVG, plus fenced `svg` blocks); use plain `[label](https://...)` links for remote images unless embedding them is intended.
         - Files: wrap workspace or absolute paths in backticks (`src/App.cs`) or Markdown links so the user can click to open them.
         - Code: fenced blocks with a language tag; show only relevant lines.
         </chat-rendering>

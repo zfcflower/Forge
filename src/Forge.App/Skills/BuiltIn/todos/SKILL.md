@@ -37,7 +37,7 @@ Marking a step `done` **commits every uncommitted change in the worktree** as th
 
 - `summary`: what changed and why (key decisions the diff cannot show) — becomes the commit body and PR plan entry.
 - `verification`: concrete `check → result` entries (command + outcome; Markdown list for multiple checks; never `"tests pass"`). Write `not verified` honestly if nothing was run. Kept on the step/PR, excluded from commit message.
-- `commit_subject`: one imperative line matching repo style (`git_log {"limit": 20}`); defaults to step title.
+- `commit_subject`: one imperative line matching repo style (check recent commits via `git_log` with `limit: 20` — inside `run_code` via `await Tools.Call("git_log", new { limit = 20 })` when `run_code` is active); defaults to step title.
 
 If the commit fails, the step remains `done`; fix the cause and call `update` with `status: "done"` again.
 
@@ -63,7 +63,7 @@ When `preferences.planApprovalRequired` is on:
 - `todo list` opens with a `plan approval is required …` status line.
 - Starting or reopening a grouped step before approval is refused **once per step** (a retry goes through); loose items are never refused; `pr_create` **always** refuses until approved.
 - Write the summary (`text`) with the first grouped `add`, add all steps, then tell the user the plan awaits approval in the plan panel and end your turn (never use `ask_user` for plan approval).
-- Adding/renaming steps or rewriting `text` withdraws approval (status/note/summary/verification updates do not; an in-progress step may finish).
+- Adding, removing, or renaming grouped steps, or rewriting `text`, withdraws approval (status/note/summary/verification updates do not; an in-progress step may finish).
 
 ## Final plan summary
 
