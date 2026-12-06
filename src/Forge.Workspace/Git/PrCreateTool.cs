@@ -20,21 +20,13 @@ internal sealed class PrCreateTool(
     git,
     platform,
     PrTools.CreateName,
-    "Open a pull request for the current branch. Read pr_workflow with phase 'creating' first. Five gates are checked in " +
-    "code, in order, and any failure refuses the call and says what to do: (1) the working tree is clean, untracked " +
-    "files included; (2) after a fresh fetch, origin/<base> is an ancestor of HEAD, otherwise bring the branch up to " +
-    "date first (pr_sync); (3) the full git_diff (no paths, not stat_only) was read at this exact HEAD and every changed file was shown (a " +
-    "large diff is capped: read the files it names with paths) - code can only enforce that it was read, whether you actually cleaned up debug output, scratch files and unrelated " +
-    "edits is your own judgement and nothing here checks it; (4) the body has a '## Testing' section that is not empty " +
-    "and not a platitude such as 'tests pass', so say what you ran and what it showed (code cannot verify that it " +
-    "happened - be honest); (5) every step of the session's plan (todo items with a group) is done - finish the " +
-    "unfinished steps or remove the ones you will not do; loose queue items without a group are the user's queued " +
-    "input, not plan steps, and do not block; where the user requires plan approval the same gate also needs the user's " +
-    "approval of the current plan summary and steps (the refusal says what to do). body defaults to the plan summary plus a generated '## Plan' section; " +
-    "base defaults to the repository's default branch; draft only when true. After the gates the state is read once " +
-    "more, an existing pull request for the branch is reported instead of creating another, the branch is pushed with " +
-    "a lease read fresh from the remote (the refspec names the audited HEAD, so a commit that lands while the checks " +
-    "run is refused as a gate-to-push race instead of being published), and the pull request is created. It is never merged.",
+    "Open a pull request for the current branch (read `pr_workflow` phase 'creating' first; never merges). Enforces five gates in order: " +
+    "(1) clean working tree including untracked files; " +
+    "(2) after fresh fetch, `origin/<base>` is an ancestor of HEAD (if behind before a PR exists, update with `git_sync` rebase/merge, not `pr_sync`); " +
+    "(3) full `git_diff` (no `paths`, not `stat_only`) read at this exact HEAD with every changed file shown (read capped files with `paths`; thorough cleanup is your judgement); " +
+    "(4) body has a non-empty, non-platitude `## Testing` section reporting real runs; " +
+    "(5) every grouped todo step is `done` (loose items do not block), plus plan approval if required. " +
+    "`body` defaults to the plan summary + generated `## Plan`; `base` defaults to repo default branch. Refuses if a PR already exists, then pushes the exact audited HEAD with a fresh lease and creates the PR.",
     """
     {"type":"object","properties":{"title":{"type":"string","description":"Pull request title (one line)."},"body":{"type":"string","description":"Description in Markdown with a non-trivial '## Testing' section; default the plan summary plus a generated '## Plan' section."},"base":{"type":"string","description":"Branch to merge into; default the repository's default branch."},"draft":{"type":"boolean","description":"Open as a draft; default false."}},"required":["title"],"additionalProperties":false}
     """,
@@ -301,8 +293,8 @@ internal sealed class PrCreateTool(
                 "gate 2: up to date with the base",
                 $"{baseRef} has {missing.ToString(CultureInfo.InvariantCulture)} commit(s) that HEAD does not contain " +
                 "(checked right after a fresh fetch).",
-                "Bring the branch up to date with pr_sync (or git_sync rebase onto " + baseRef + "), resolve any conflicts " +
-                "after reading both sides, re-run the tests, read git_diff again because HEAD changes, then retry.");
+                "Bring the branch up to date with git_sync (rebase or merge onto " + baseRef + "; do not call pr_sync before a PR exists), resolve any conflicts " +
+                "after reading both sides with git_log, re-run the tests, read git_diff again because HEAD changes, then retry.");
         }
 
         var ahead = await Git.CountCommitsAheadAsync(directory, head, baseRef, ct).ConfigureAwait(false);

@@ -14,17 +14,9 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     PrCommentTools.ReviewListName,
-    "List the local review comments of this session: the ones the user wrote in the review panel and the findings a reviewer " +
-    "recorded for a step, as one kind of object with id, file:lines, author (user or reviewer), severity (note, minor, " +
-    "major, blocking) and state (open, disputed, awaiting an answer, resolved, dismissed), whether it was already sent (a " +
-    "draft is not yet addressed to you: do not act on drafts unless asked), the base commit it was written against and the " +
-    "text. A major or blocking comment that is still open blocks its step: the step cannot be completed until it is " +
-    "resolved (apply) or dismissed by the user, and pushing back keeps it open and blocking. A comment belongs to the " +
-    "session that wrote it: another session in the same worktree – the root session and its agent sessions share one – " +
-    "keeps its own comments, which are neither listed here nor answerable from this session. " +
-    "Open comments only by default; all=true includes resolved and dismissed ones. Judge every comment first (apply, " +
-    "push_back or clarify), then change code, then close each one with review_comment_resolve. Local comments and pull " +
-    "request threads share one flow: read pr_workflow (phase review-comments) first. Read-only.",
+    "List local review comments for this session only (user review-panel comments and step-reviewer findings; isolated per session even in a shared worktree). " +
+    "Open comments only by default (`all: true` includes resolved/dismissed). Ignore `draft` comments unless asked. " +
+    "Open `major`/`blocking` comments block step completion (`todo done`) until resolved via `review_comment_resolve` (`apply`) or dismissed by the user (`push_back` keeps them open and blocking). Read `pr_workflow` phase 'review-comments' first.",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Also list resolved and dismissed comments; default false (open comments only)."}},"additionalProperties":false}
     """,

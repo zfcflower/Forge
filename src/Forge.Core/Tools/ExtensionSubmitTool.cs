@@ -14,24 +14,24 @@ public sealed class ExtensionSubmitTool : ITool
         """{"type":"object","properties":{"id":{"type":"string","description":"Stable extension id; names the plugin directory."},"version":{"type":"string","description":"Version of this draft; a deleted id and version stay blocked."},"kind":{"type":"string","enum":["plugin","workflow"],"description":"plugin = C# run in a worker; workflow = workflow.json run by the host."},"files":{"type":"object","description":"Relative '/'-separated path -> full file text. plugin: one .cs file. workflow: workflow.json. Never manifest.json.","additionalProperties":{"type":"string"}},"permissions":{"type":"array","description":"Declared permissions, shown on the approval card.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["ReadFile","WriteFile","ExecuteCommand","Network","Database"]},"scope":{"type":"string","description":"Optional path, host or database limit."}},"required":["kind"],"additionalProperties":false}},"dependencies":{"type":"array","description":"NuGet-style dependencies for a plugin.","items":{"type":"object","properties":{"name":{"type":"string"},"version":{"type":"string"}},"required":["name","version"],"additionalProperties":false}},"tool":{"type":"object","description":"workflow only: the one tool it exposes; omit for a plugin.","properties":{"name":{"type":"string"},"description":{"type":"string"},"input_schema":{"type":"object","description":"JSON Schema of the arguments, bound as $input in the workflow."}},"required":["name","description","input_schema"],"additionalProperties":false}},"required":["id","version","kind","files"],"additionalProperties":false}""";
 
     private const string CreateIntro =
-        "Create an extension that adds new tools to the session. The call stages the draft and then waits for the user to approve or reject it in the approval queue, so a slow call is normal; it returns only after that decision. Approved: the extension is live and its tools can be called from your next model request. Rejected: the draft is discarded and any live version stays exactly as it was. Never claim an approval the result did not report. The manifest is generated from id, version, kind, permissions and dependencies, so never send manifest.json. A deleted id and version stay blocked; submit a new version instead.";
+        "Create an extension that adds new tools. Stages the draft and waits for user approval (blocking until decided). Approved: live and callable on your next model request. Rejected: draft discarded, live version unchanged. Never claim unconfirmed approval. Never include `manifest.json` (generated automatically). A deleted id+version stays blocked; use a new version.";
 
     private const string UpdateIntro =
-        "Replace an existing extension with a new version. The call stages the draft and then waits for the user to approve or reject it: until that approval the live version keeps running, and a rejection changes nothing at all. Same arguments and file format as extension_create, and the id must already exist — use extension_list when you are not sure. Never claim an approval the result did not report. A deleted id and version stay blocked; submit a new version instead.";
+        "Replace an existing extension with a new version (`id` must exist — check `extension_list`). Stages the draft and waits for user approval; until approved the live version keeps running, and rejection changes nothing. Uses the same arguments, `plugin`/`workflow` file formats, and rules as `extension_create`.";
 
     private const string PluginFormat =
-        "plugin: files carries exactly one .cs file. The plugin is a public class implementing Forge.Plugin.Sdk.IPlugin with a public parameterless constructor: Info returns a Forge.Plugin.Sdk.PluginInfo (id, version, description), and Register(IRegistrationContext context) adds its tools with context.AddTool and its permissions with context.RequirePermission. A plugin takes no tool argument.";
+        "plugin: `files` holds exactly one `.cs` file containing a public `Forge.Plugin.Sdk.IPlugin` class with a public parameterless constructor (`Info` returns `PluginInfo(id, version, description)`; `Register(IRegistrationContext)` calls `context.AddTool` and `context.RequirePermission`). Omit `tool`.";
 
     private const string WorkflowFormat =
         """
-        workflow: files carries workflow.json and tool describes the one tool the workflow exposes. workflow.json is {"version":1,"steps":[{"id":"fetch","tool":"read_file","args":{"path":"README.md"},"after":[]}]}. Every step calls a registered tool. A step without after runs right after the previous step, after:[] starts in parallel, and a list waits for exactly those step ids. Step arguments can bind earlier output with {"$ref":"$.steps.<step-id>.json.field"} (also .content, .isError and .status) and the arguments of this tool's own call with {"$ref":"$input.field"}.
+        workflow: `files` holds `workflow.json` and `tool` defines the exposed tool. Format: {"version":1,"steps":[{"id":"fetch","tool":"read","args":{"path":"README.md"},"after":[]}]}. Each step calls a registered tool; omit `after` for sequential, `after:[]` for parallel, or list step ids to wait on. Bind prior outputs with {"$ref":"$.steps.<step-id>.json.field"} (or .content/.isError/.status) and tool inputs with {"$ref":"$input.field"}.
         """;
 
     private const string DraftFormat = "\n\n" + PluginFormat + "\n\n" + WorkflowFormat;
 
     private const string CreateDescription = CreateIntro + DraftFormat;
 
-    private const string UpdateDescription = UpdateIntro + DraftFormat;
+    private const string UpdateDescription = UpdateIntro;
 
     private readonly IExtensionAuthoring authoring;
     private readonly bool isUpdate;

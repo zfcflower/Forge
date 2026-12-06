@@ -8,12 +8,8 @@ namespace Forge.Workspace;
 internal sealed class PrCommentResolveTool(PrCommentEnvironment environment) : GitToolBase(
     environment.Git,
     PrCommentTools.ResolveName,
-    "Mark one review thread of this branch's pull request resolved. Code-enforced: the thread must carry your own reply " +
-    "with verdict apply or push_back (post it with pr_comment_reply first); a clarify reply cannot resolve, and neither " +
-    "can a thread that got any comment after your verdict reply – even one from the same account, because the reviewer " +
-    "and you may share one platform account: read what was written and answer again. A thread pr_comments marks as " +
-    "'cannot be resolved from here' stays open: your verdict reply is the answer. The thread is re-read right before " +
-    "resolving; one that is already resolved is left alone. Read pr_workflow (phase review-comments) first.",
+    "Resolve one PR review thread (read `pr_workflow` phase 'review-comments' first). " +
+    "Code-enforced: requires your prior `pr_comment_reply` with verdict `apply` or `push_back` (`clarify` cannot resolve) and zero newer comments after it (even from the same account). Threads marked unresolvable stay open; already-resolved threads are a no-op.",
     """
     {"type":"object","properties":{"thread_id":{"type":"string","description":"Thread id from pr_comments."}},"required":["thread_id"],"additionalProperties":false}
     """,

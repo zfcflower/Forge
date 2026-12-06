@@ -58,28 +58,12 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
     public BashTool(IProcessRunner runner, Func<ToolOptions> options, ExecutionGate executionGate)
         : base(
             "bash",
-            "Run a command line in the workspace and return its exit code, duration and output. The text is parsed by PowerShell 7 on " +
-            "Windows (cmd.exe when it is missing) and by bash or sh on Unix — not by the shell the tool is named after: for several " +
-            "lines or nested quotes, write a script with `write` and run that file. For what the built-in tools do not cover: " +
-            "building, testing, running programs, package managers. Reading is open (files, git, gh, the network); changing the " +
-            "repository needs a git_* tool and changing PRs a pr_* tool; git aliases and add-ons are refused (run the real command). " +
-            "The network is open, sending included. " +
-            "Prefer the built-in tool where one exists - listing (ls), reading (read), searching (grep, find), writing (write, edit), " +
-            "copy/move/delete, git_status/git_log/git_diff, web_fetch: their output is bounded and their calls are what the harness " +
-            "records (a whole-file write needs the file read by read; pr_create counts only git_diff). The shell equivalents still run, " +
-            "with a note; switching branches and pull/push/rebase/merge stay with git_branch/git_sync. " +
-            "An empty stream is an answer, not a lost one: exit 0 with nothing under `--- stdout` means the program printed nothing " +
-            "(`git status --porcelain` prints nothing on a clean tree), and only a command that could not start is an error result; a stream " +
-            "that stopped on a read error is labeled so. " +
-            "A line of reading commands joined only by | (cat, ls, grep, find, wc, diff, and PowerShell's Get-ChildItem, Get-Content, "
-            + "Select-String and friends; no redirection, no ~) is approved like read, anywhere - a glob is fine except on find, "
-            + "whose options can act on what a glob expands to. Any other line asks only when it names a path outside the workspace, "
-            + "and that card offers to allow its directories for the session when the line is nothing but file operations. " +
-            "A throwaway program is C#, not python, node or a long shell script: a fact over file contents is computed in run_code after " +
-            "Read; heavier work is a one-file C# app run with `dotnet run --file` (skill csharp-file-apps). " +
-            "Such an app is not held to this tool's limits (network, paths): say what it reads, writes, deletes and calls before running it. " +
-            "Piping a command's output through grep, head or tail is fine. Commands that are not trivially cheap run one at a time per workspace; " +
-            "that wait does not count against timeout_seconds.",
+            "Run a command in the workspace and return exit code, duration, stdout, and stderr (exit 0 with empty stdout means no output; only startup/policy failures are tool errors). " +
+            "Shell dialect: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix — for multi-line scripts or complex quoting, write a file and run it. " +
+            "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`pr_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, repo/PR writes require holding matching git/pr tools, and git aliases/add-ons are refused. " +
+            "Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open). " +
+            "Throwaway programs are C# (never python/node/long shell scripts): compute over files in `run_code`, or run a one-file C# app via `dotnet run --file` (skill `csharp-file-apps`, stating its side effects first). " +
+            "Non-trivial commands serialize per workspace (queue wait does not count toward `timeout_seconds`).",
             Schema,
             ToolSideEffect.Execute)
     {

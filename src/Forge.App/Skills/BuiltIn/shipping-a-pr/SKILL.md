@@ -1,88 +1,44 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: pr_workflow pr_create pr_sync pr_edit git_sync git_diff git_log request_review todo
+allowed-tools: pr_workflow pr_create pr_sync pr_edit pr_view pr_checks pr_ci_log pr_comments pr_comment_reply pr_comment_resolve review_comments review_comment_resolve git_sync git_diff git_log request_review todo
 description: >-
-  Use when finished work has to become a pull request, or when an existing pull request needs tending: creating it,
-  bringing it up to date with its base, driving CI failures and review comments back into the code, or editing the
-  description. Do not use it for work that is not being delivered as a pull request, and do not use it to merge.
+  Use when delivering finished work as a pull request or tending an existing pull request (syncing with base, fixing CI
+  failures, handling review comments, editing title/description). Never use to merge a pull request.
 ---
 
 # Shipping a pull request
 
-The pull request tools are gated in code: a gate that fails refuses the call and names itself plus the next step.
-The written guidance for each phase is served by `pr_workflow`. Read the phase, then use the tool it describes.
+PR tools enforce mechanical gates in code and refuse calls with the failing gate and next step. Read the matching `pr_workflow` phase first — it holds the detailed rules for each tool.
 
-## Read the phase first
+## Phase guide
 
-`pr_workflow {"phase": "<phase>"}` with one of:
+Call `pr_workflow {"phase": "<phase>"}` before acting in that phase:
 
-| phase | when |
+| Phase | When |
 |---|---|
 | `creating` | before `pr_create` |
-| `syncing` | before `pr_sync`, or when the base moved and a conflict stopped an integration |
+| `syncing` | before `pr_sync` or resolving rebase/merge conflicts |
 | `body` | before `pr_edit` |
-| `checks` | when CI has to be watched; it names the checks tools |
-| `review-comments` | when a review thread needs a verdict and a reply |
+| `checks` | when inspecting or waiting on CI and merge readiness (`pr_checks`, `pr_ci_log`, `pr_view`) |
+| `review-comments` | before answering PR review threads (`pr_comments`, `pr_comment_reply`, `pr_comment_resolve`) or local review comments (`review_comments`, `review_comment_resolve`) |
 
-The phase text carries the details and the tool names. This skill carries the order and the non-negotiables.
+## Order & non-negotiables
 
-## Before creating
-
-Read phase `creating`. `pr_create` enforces five gates in code (clean tree, base is an ancestor of HEAD, the full diff
-read at this exact HEAD, a real `## Testing` section, every grouped step done); a refusal names the gate and the next
-step. `todo {"operation": "list"}` one last time before calling it. A refusal is an instruction, not a race to win:
-fix the cause and call again. Never retry a gate into passing and never work around it with raw git commands.
-
-## The body
-
-- Default: the plan summary plus a generated `## Plan` section (one entry per step with its commit). Pass `body`
-  only when the summary is not what should be read.
-- `## Testing` states the real commands and their results. A manual check is written as a manual check with what
-  you observed. Code cannot verify that you ran anything - that is exactly why it must be true.
-- `title`: one line, in the repository's own style (`git_log {"limit": 20}` shows it). Not "various fixes".
-- `draft` only when the user asked for a draft.
-- Change one section later with `pr_edit` (a `section` edit), not by replacing the whole body, unless you mean to
-  rewrite all of it. `pr_edit` refuses a full replacement when someone else edited the body in between: combine
-  both, then call again.
-
-## After creation: checks
-
-- Watch with the checks tools that phase `checks` names. An empty list of checks means "not registered yet", not
-  "no CI". Pending, queued and unknown are not results.
-- A failing check is a bug in your change until proven otherwise: read the failed job's log tail, reproduce it
-  locally, fix the cause, publish, watch again. A rerun without reading the log is not a diagnosis.
-- The merge readiness and what each value means are in phase `checks`. Never report green while a check is pending or
-  the readiness is unknown.
-
-## Publish, and the base moved
-
-`pr_sync` brings the branch up to date with the pull request's base and pushes the audited HEAD; read phase `syncing`
-before it and before resolving a conflict. Never take one side of a conflict wholesale, and never retry a push the
-tool refused because the remote holds commits this checkout never had: read those commits first. Whenever HEAD
-changed, everything downstream is stale: re-run the tests, read `git_diff` again, and check whether the description
-still matches.
-
-## Fixes go back into the implementation
-
-A CI failure or a review comment is not answered on the pull request. It goes back into the code:
-
-1. Judge the review comment (phase `review-comments`): apply, push back with a reason, or clarify with a question.
-   Never change code to make a comment go away.
-2. Reopen the step it belongs to (the same step id) and fix it there; the `todos` skill covers the review and the
-   approval the step needs before it goes back to `done`.
-3. Publish with `pr_sync` (it pushes even when there was nothing to integrate), then watch the checks again.
-4. Keep the description true: update `## Testing` and `## Changes` when the fix changed what was run or what
-   changed. Reply to the review thread only after the fix is published, then resolve it.
+1. **Before creating (`creating`)**: run `todo {"operation": "list"}`, ensure the branch is clean and up to date with `origin/<base>` (if behind before a PR exists, use `git_sync` — `pr_sync` only works after a PR exists), run real tests, read the full `git_diff` at exact HEAD, write the final plan summary, then call `pr_create`. Treat any gate refusal as an instruction to fix the cause — never bypass with raw git.
+2. **Checks (`checks`)**: watch CI after pushing. Empty checks ≠ no CI; pending/queued/UNKNOWN ≠ green. On failure, read the log via `pr_ci_log` and reproduce locally before changing code.
+3. **Syncing an existing PR (`syncing`)**: decide before updating `BEHIND`/`CONFLICTING` branches; resolve conflicts only after reading both sides via `git_log` (`patch: true`). Whenever HEAD moves, re-run tests, re-read `git_diff`, and verify the PR description is still accurate.
+4. **Fixes go back through the plan**:
+   - Judge every review comment first (`apply`, `push_back`, or `clarify`) — never edit code merely to silence a comment.
+   - Reopen the owning todo step, fix, verify, review (`request_review`), and mark it `done` (commits it).
+   - Publish with `pr_sync`, update `## Testing`/`## Changes` via `pr_edit` (`section`) if needed, reply to threads only after the fix commit is pushed, resolve answered threads, and re-watch CI.
 
 ## Never
 
-- Never merge a pull request.
-- Never force-push the base branch, and never override a refusal with raw git.
-- Never claim a run, a test or a screenshot you did not make, in the body, in a review reply or to the user.
-- Never leave a review thread answered by silence.
+- Never merge a pull request or mark a draft ready (only the user does).
+- Never force-push the base branch or work around tool gates with raw git.
+- Never claim unrun tests or leave review threads unanswered.
 
 ## Done
 
-When the checks are green, the merge readiness is READY, and the description is true: tell the user the pull request
-URL and what remains (a human merge, a required review), then stop. The delivery ends here.
+When checks are green, merge readiness is `READY`, and the description is accurate, report the PR URL and any remaining human actions (required review, merge) and stop.

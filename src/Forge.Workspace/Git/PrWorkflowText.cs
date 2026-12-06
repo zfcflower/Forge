@@ -24,100 +24,100 @@ public static class PrWorkflowText
         # Creating a pull request (tool: pr_create)
 
         ## Order of work
-        1. Do the work as todo steps; each finished step is committed for you. Nothing may stay uncommitted, and untracked files count.
-        2. Run the project's own build and tests on the final code. Note the exact commands and what they showed.
-        3. Read the whole branch diff once: git_diff with no paths and no stat_only. Clean up what it shows: debug output, commented-out code, scratch and temporary files, unrelated edits, secrets. Commit the cleanup. A new commit moves HEAD, so read git_diff again afterwards.
-        4. Write the plan summary (Summary / Changes / Testing). The Testing section must say what you ran and what it showed (a command and its outcome, or a manual check and its result). Never claim a run you did not do.
-        5. Call pr_create with title, and optionally body, base and draft. body defaults to the plan summary plus a generated "## Plan" section (one entry per step with its commit). base defaults to the repository's default branch. Pass draft only when the user asked for a draft.
+        1. Complete work as grouped todo steps (marking each step `done` commits it). Nothing may remain uncommitted, including untracked files.
+        2. Run the project's build and tests on the final code; note exact commands and outcomes.
+        3. Self-review the full branch diff: call `git_diff` with no `paths` and `stat_only: false` (default base). Clean up debug output, commented-out code, scratch files, unrelated edits, and secrets; commit cleanup and re-read `git_diff` at the new HEAD.
+        4. Update the final plan summary (`## Summary` / `## Changes` / `## Testing`) with real commands/outcomes or manual checks. Never claim unperformed checks.
+        5. Call `pr_create` with `title` (optional `body`, `base`, `draft`). `body` defaults to the plan summary + generated `## Plan`; `base` defaults to the repo's default branch. Pass `draft: true` only if requested.
 
-        ## What pr_create checks, in this order
-        1. The working tree is clean, untracked files included.
-        2. After a fresh fetch, origin/<base> is an ancestor of HEAD. If not, run pr_sync (phase "syncing"), re-run the tests, and read git_diff again.
-        3. The full git_diff was read at this exact HEAD and every changed file of it was shown (a large diff is capped; read the files it names with paths). Code only enforces that the diff was read; whether the cleanup is actually good is your judgement, and nothing checks it.
-        4. The body has a non-empty "## Testing" section that is not a platitude ("tests pass", "tested", "n/a" and the like are refused). Code cannot tell whether you really ran anything; be honest.
-        5. Every grouped step of this session is done. Items in the loose queue do not count and do not block.
+        ## Gates enforced by pr_create (in order)
+        1. Clean working tree (untracked files included, no rebase/merge in progress).
+        2. Fresh fetch + `origin/<base>` is an ancestor of HEAD (and HEAD is ahead of it). If behind before a PR exists, update with `git_sync` (`rebase` or `merge` onto `origin/<base>`) — do not call `pr_sync` (it refuses branches without a PR) — then re-run tests and re-read `git_diff`.
+        3. Full `git_diff` read at this exact HEAD with every changed file shown (if capped, read remaining listed files with `paths`). Code verifies only that diffs were shown; thorough cleanup is your responsibility.
+        4. Non-empty `## Testing` section without platitudes ("tests pass", "tested", "n/a").
+        5. Every grouped todo step is `done` (loose queue items do not block), and if plan approval is enabled, the current plan summary and steps are approved.
 
-        After the gates it reads the state once more (HEAD unchanged, still clean), refuses if a pull request for the branch already exists (and returns its URL), pushes with -u and a lease taken from a fresh ls-remote, then creates the pull request. The push names the reviewed HEAD itself: a commit that lands after the gates is refused as a gate-to-push race instead of being published, and you read git_diff again. It never merges.
+        After gates pass, `pr_create` re-verifies HEAD and cleanliness, refuses if a PR already exists (returning its URL), pushes the exact audited HEAD with a fresh lease (a concurrent commit fails as a gate-to-push race), and opens the PR. Never merges.
 
-        ## After it is created
-        Read phase "checks" to watch CI and understand the merge readiness. Use phase "body" to adjust the description.
+        ## Next
+        Read phase `checks` to watch CI and merge readiness; use phase `body` to edit title/description.
         """;
 
     public const string Syncing = """
-        # Bringing a pull request branch up to date (tool: pr_sync)
+        # Syncing an existing pull request branch (tool: pr_sync)
 
         ## When
-        The branch already has a pull request (pr_create made one) and pr_view or pr_checks reports BEHIND or CONFLICTING and you decided to update the branch, or pr_create refused gate 2.
+        The branch already has an open pull request and you need to publish new commits or update a `BEHIND` / `CONFLICTING` branch. (Before a PR exists, use `git_sync` — `pr_sync` refuses branches without a PR.)
 
         ## What pr_sync does
-        1. Refuses when the branch has no pull request: creating one is pr_create's job, with its gates. It then fetches origin and resolves the base: the open pull request's base branch.
-        2. If origin/<base> is already in HEAD there is nothing to integrate.
-        3. Otherwise it follows the branch's own history: any merge commit in origin/<base>..HEAD means merge, no merge commit means rebase.
-        4. Pushes: after a rebase with --force-with-lease and a lease read fresh with ls-remote, after a merge with a plain push. The push names the HEAD it audited, so a commit that lands while the checks run is refused as a gate-to-push race; call pr_sync again when that happens. It refuses to overwrite remote commits that this checkout never had (someone else pushed); do not force past that refusal, read those commits first.
+        1. Verifies the branch has an open PR, fetches `origin`, and uses the PR's base branch.
+        2. If `origin/<base>` is already in HEAD, skips integration and proceeds to push.
+        3. Otherwise follows branch history: merges `origin/<base>` if `origin/<base>..HEAD` contains merge commits, else rebases onto `origin/<base>`.
+        4. Pushes the audited HEAD (rebase: `--force-with-lease` with a fresh `ls-remote` lease; merge: plain push). A concurrent commit fails as a gate-to-push race (retry `pr_sync`). Never forces past unknown remote commits — read them first.
 
         ## Conflicts
-        pr_sync stops and lists the conflicted files. Before editing any of them, read both sides with git_log, patch true and paths [<file>]:
-        - what the base changed: revision <branch>..origin/<base>
-        - what this branch changed: revision origin/<base>..<branch>
-        Work out what each side intended and combine them. Never take one side wholesale just to make the conflict go away. Then stage the resolved files (git add), run git_sync continue (a rebase may stop again on the next commit; repeat), and call pr_sync again to push. git_sync abort backs out entirely.
+        `pr_sync` stops and lists conflicted files. Before editing any file, inspect both sides with `git_log` (`patch: true`, `paths: ["<file>"]`):
+        - base changes: `revision: "<branch>..origin/<base>"`
+        - branch changes: `revision: "origin/<base>..<branch>"`
+        Combine both intents (never take one side wholesale), stage resolved files (`git add`), run `git_sync` `continue` (repeat if rebase stops again), then call `pr_sync` again to push. `git_sync` `abort` backs out.
 
         ## Afterwards
-        HEAD changed, so everything that depended on it is stale: re-run the tests, read git_diff again (pr_create's review gate is bound to HEAD), and check whether the description still matches (phase "body"). Then wait for checks again (phase "checks").
+        When HEAD changes, re-run tests, re-read `git_diff`, update PR description if needed (phase `body`), and watch checks (phase `checks`).
         """;
 
     public const string Body = """
-        # Editing the title and body (tool: pr_edit)
+        # Editing pull request title and body (tool: pr_edit)
 
-        - Prefer a section edit: {"section": {"heading": "Testing", "content": "..."}} replaces only that "## " section and leaves every other section as it is. Replace the whole body only when you mean to rewrite all of it.
-        - pr_edit reads the current title and body, computes your change, reads again right before writing, writes, and reads back to check it took effect. If someone changed the body in between, a section edit is applied onto the newest body; a full replacement is refused and both versions are shown, so decide how to combine them and call again. A read-back that differs from what was written is reported as an error: do not assume it worked.
-        - Keep the description true. After re-running tests or changing the approach, update "## Testing" and "## Changes". The "## Plan" section lists the steps with their commits; update it when steps change.
-        - Say what changed and why it matters, not a diff of the diff. Do not put secrets, tokens or local paths in a body. A body longer than the platform accepts is refused before anything is written; shorten it.
+        - Prefer `section` (`{"heading": "Testing", "content": "..."}`) to replace one `## ` section without touching others; use `body` only for a full rewrite.
+        - `pr_edit` reads before writing and verifies by reading back. Concurrent edits merge automatically for `section`, but refuse full `body` replacements (showing both versions to combine). Treat a read-back mismatch error as unverified.
+        - Keep `## Testing`, `## Changes`, and `## Plan` accurate after fixes or re-runs.
+        - Explain what changed and why (not a diff restatement). Never include secrets, tokens, or local paths; stay within platform length limits.
         """;
 
     public const string Checks = """
-        # Watching a pull request (tools: pr_checks, pr_ci_log, pr_view)
+        # Watching CI and merge readiness (tools: pr_checks, pr_ci_log, pr_view)
 
-        ## Snapshot or wait
-        A snapshot reads the checks and the merge readiness once and reports what it saw. With wait it polls until a final state, a bounded time at most, and is cancelled with the turn. Use a snapshot to look; use wait right after a push when you have nothing else to do. Report exactly what you observed.
+        ## Snapshot vs. wait
+        - Default (`wait: false`): single snapshot of checks and merge readiness.
+        - `wait: true`: polls until a final verdict (bounded by user settings, cancellable with turn). Use right after pushing when nothing else is pending. Report exact observed state.
 
-        ## Rules for reading the result
-        - An empty list of checks means "not determined yet", not "there is no CI": a fresh push may not have registered its checks. Only repeated empty reads justify "this repository has no CI".
-        - Pending, queued and UNKNOWN are not results; keep waiting.
-        - The pull request is only good when the merge readiness is READY and every check passed. The readiness covers only the required conditions: a failing check that is not required still shows in the check list, so read the list too.
-        - READY never guarantees the merge: the platform runs its own server-side rules when it merges and can still refuse. Tell the user it is ready, not that it will merge.
+        ## Reading results
+        - Empty checks = "not determined yet", not "no CI" (checks may still be registering). Only repeated empty reads confirm no CI.
+        - Pending, queued, and `UNKNOWN` are not final results.
+        - A PR is green only when readiness is `READY` **and** every check (including non-required ones) passed. `READY` does not guarantee a merge (server-side rules run on merge) — report it is ready, not that it will merge.
 
-        ## Merge readiness and what to do
-        - READY: every required merge condition is met.
-        - BEHIND: the base moved on. Decide first whether to update: pr_sync (phase "syncing") rebases or merges and pushes. Do not sync by reflex, and do not run git commands to fix it without deciding.
-        - CONFLICTING: the branch conflicts with the base. Same: decide, then resolve with both sides read (phase "syncing").
-        - BLOCKED: a required check, review or rule is missing, or the pull request is a draft. Read the checks, the review decision and the draft flag; do not try to get around the rule. A draft is the user's to mark ready, never yours.
-        - UNKNOWN: the platform has not computed it yet. Read again shortly; never treat it as good.
+        ## Merge readiness
+        - `READY`: required merge conditions met.
+        - `BEHIND`: base moved; decide whether to update with `pr_sync` (phase `syncing`) rather than syncing reflexively.
+        - `CONFLICTING`: conflicts with base; decide, then resolve via `pr_sync` (phase `syncing`).
+        - `BLOCKED`: missing required check/review/rule, or PR is a draft. Inspect checks, review decision, and draft flag; never bypass rules or mark a draft ready (user-only).
+        - `UNKNOWN`: not yet computed; re-check shortly.
 
-        ## A failing check
-        Take the log_ref of the failed check from the snapshot and read the failed steps with pr_ci_log; the failure is at the end of the log. A check without a log_ref has no readable log: follow its link. Reproduce it locally, fix the cause, push, and watch again. A rerun without reading the log is not a diagnosis.
+        ## Failing checks
+        Read failed-step logs using `pr_ci_log` with the failed check's `log_ref` (failure is at the tail; if no `log_ref`, follow its link). Reproduce locally, fix the root cause, push, and watch again. Never rerun blindly without reading logs.
 
-        Never merge a pull request yourself. When everything is green, tell the user and stop.
+        Never merge a pull request. When green and `READY`, report to the user and stop.
         """;
 
     public const string ReviewComments = """
-        # Handling review comments (tools: pr_comments for pull request threads, review_comments for local comments)
+        # Handling review comments (tools: pr_comments/pr_comment_reply/pr_comment_resolve, review_comments/review_comment_resolve)
 
-        ## Judge before changing
-        A review comment is a claim, not an order. For each one, read the code it points at and its context (the pull request diff helps), then give it a verdict before touching anything:
-        - apply: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (request_review) and mark it done, which commits it. Once it is published with pr_sync, reply with verdict apply and cite the pushed commit sha. The reply is refused unless that commit is the head of the pull request or is contained in it (the platform reports the head with the pull request; a commit that only exists locally is refused).
-        - push_back: the comment is wrong, out of scope, or conflicts with a requirement. Reply with verdict push_back and the concrete reason (the code, the requirement, the test that shows it).
-        - clarify: you cannot judge without more information. Reply with verdict clarify and a precise question. Change nothing; the thread stays open.
+        ## Judge before editing
+        Treat each comment as a claim to verify, not an order. Read the referenced code and diff context, then pick a verdict:
+        - `apply`: comment is valid. Reopen the owning todo step, fix, verify, review (`request_review`), and mark it `done` (commits it). For PR threads, push first (`pr_sync`), then call `pr_comment_reply` with `verdict: "apply"` and the pushed `commit` sha (refused unless contained in the PR head).
+        - `push_back`: wrong, out of scope, or conflicts with requirements. Reply with concrete evidence (code, spec, or test).
+        - `clarify`: need more information. Ask a precise question without editing code; thread stays open.
 
-        ## Order
-        List all threads first, group them by file, judge all of them, then make the changes through the steps they belong to and publish once with pr_sync. After that reply to each thread, then resolve.
+        ## Order (PR threads)
+        List all threads (`pr_comments`), group by file, judge all, apply fixes through todo steps, push once (`pr_sync`), reply (`pr_comment_reply`), then resolve (`pr_comment_resolve`). Watch checks again (phase `checks`).
 
-        ## Resolving
-        Resolve a thread only after you replied to it with apply or push_back. A clarify thread cannot be resolved; the reviewer answers first. Any comment that arrives after your verdict reply blocks resolving, even one written by the same account (the reviewer and you may share one platform account): read it and answer again. A thread that pr_comments marks as "cannot be resolved from here" stays open; your verdict reply is the answer. Outdated threads still deserve a verdict.
+        ## Resolving PR threads
+        Resolve only after replying with `apply` or `push_back`. `clarify` threads cannot be resolved. Any comment posted after your verdict reply (even from the same account) blocks resolving — read and answer again. Threads marked "cannot be resolved from here" stay open (your reply is the answer). Outdated threads still get a verdict.
 
-        ## Local comments
-        Comments the user left in the local review pane (review_comments) get the same judgement. Read them with list, decide, make the change, then resolve them with resolve. Only comments that were actually sent can be resolved; a draft has nobody to answer and is refused. A comment belongs to the session that wrote it, and one worktree can host more than one session (the root session and its agent sessions): you only see and answer your own. There is no pull request reply for these.
-
-        After pushing, watch the checks again (phase "checks"); changes made for a review can break CI.
+        ## Local review comments (`review_comments`, `review_comment_resolve`)
+        Covers both user review-panel comments and step-reviewer findings for **this session only** (other sessions in the same worktree are isolated). Drafts (unsent) cannot be answered.
+        - Judge with `review_comment_resolve` (`id`, `verdict`, `note` required for `push_back`/`clarify`): `apply` resolves it, `push_back` marks it `disputed` (stays open until the user decides — no further agent answer allowed), `clarify` marks it awaiting an answer.
+        - Open `blocking` or `major` local comments block step completion (`todo done`) until resolved (`apply`) or dismissed by the user.
         """;
 
 

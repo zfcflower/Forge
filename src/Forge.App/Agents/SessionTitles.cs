@@ -144,7 +144,6 @@ internal static class SessionTitles
         "Session title: this chat is still unnamed"
         + (string.IsNullOrWhiteSpace(currentTitle)
             ? string.Empty
-            : $" (showing \"{currentTitle}\", a placeholder derived from the first message)")
-        + ". Call set_title once with a 3-6 word name for this task, in the user's language; "
-        + "do not call it again after it answers \"set\" or \"kept\".";
+            : $" (placeholder: \"{currentTitle}\")")
+        + ". Call `set_title` once with a 3-6 word name in the user's language; do not call it again once set or kept.";
 }
