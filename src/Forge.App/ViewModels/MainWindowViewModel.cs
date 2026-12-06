@@ -3410,7 +3410,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // The step a comment written over a file belongs to: the in-progress row of the session that owns the comment,
             // read from the plan store when the draft is created (null when nothing is in progress). It is the owner's plan,
             // not the active tab's, because the problem list opens files from other sessions.
-            CurrentStepAsync);
+            CurrentStepAsync)
+        {
+            // One review chat per file: the comments about a file are one conversation, and its mapping outlives this window.
+            FileSession = (ownerSessionId, filePath, ct) => ReviewFileSessionAsync(ownerSessionId, filePath, ct),
+        };
 
     /// <summary>
     /// The step a review comment belongs to: the session's own in-progress checklist row, read from the plan store rather than

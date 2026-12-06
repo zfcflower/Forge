@@ -1094,6 +1094,61 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
+    /// Opens the review chat of one file under this host's root and runs its first turn: the same lifecycle a user-driven
+    /// session has (row, run slot, approval path, cancellation table), with <c>child_driver='review-file'</c> so that archiving
+    /// the root never promotes it. The definition comes from the window, which is what keeps commit, pull-request and plan tools
+    /// out of a chat that is about one file.
+    /// </summary>
+    internal async Task<ReviewChatStart> StartReviewChatAsync(
+        AgentDefinition definition,
+        ChatMessage message,
+        string? sessionTitle,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(message);
+        lock (gate)
+        {
+            outsideChildren++;
+        }
+
+        try
+        {
+            var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
+            if (Volatile.Read(ref skillSnapshot) is { } skills)
+            {
+                definition = skills.Decorate(definition);
+            }
+
+            var run = new UserChildRun();
+            var forward = new ForwardingSink(value =>
+            {
+                TrackUserChildRun(value, run, sessionTitle, static _ => { });
+            });
+            var outer = currentUserChild.Value;
+            currentUserChild.Value = run;
+            try
+            {
+                return await Task.Run(
+                        () => agentHost.StartReviewFileChatAsync(definition, message, sessionTitle, forward, ct),
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                currentUserChild.Value = outer;
+            }
+        }
+        finally
+        {
+            lock (gate)
+            {
+                outsideChildren--;
+            }
+        }
+    }
+
+    /// <summary>
     /// One more turn of a user session (Core: <see cref="AgentHost.RunUserChildTurnAsync"/>): one message is one run, so it
     /// queues for a tree slot exactly like the first one and ends with one <see cref="AgentSubAgentFinished"/> carrying that
     /// run's usage. The events reach <paramref name="sink"/> on a worker thread.

@@ -287,6 +287,55 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Notebook(-1, "h"));
     }
 
+    // forge-workspace — one file, one review chat: the mapping is what makes a reopened review find the conversation it already
+    // had instead of starting a second one about the same file.
+    [Fact]
+    public async Task A_files_review_chat_is_remembered_and_replaced_when_the_chat_changes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+
+        Assert.Null(await reviews.GetFileSessionAsync(Workspace, Session, "src/A.cs", ct));
+
+        await reviews.SetFileSessionAsync(Workspace, Session, "src/A.cs", "session-1", ct);
+        await reviews.SetFileSessionAsync(Workspace, Session, "src/B.cs", "session-2", ct);
+
+        Assert.Equal("session-1", await reviews.GetFileSessionAsync(Workspace, Session, "src/A.cs", ct));
+        Assert.Equal("session-2", await reviews.GetFileSessionAsync(Workspace, Session, "src/B.cs", ct));
+        // A chat rebuilt after its row was lost replaces the mapping rather than adding a second one.
+        await reviews.SetFileSessionAsync(Workspace, Session, "src/A.cs", "session-3", ct);
+        Assert.Equal("session-3", await reviews.GetFileSessionAsync(Workspace, Session, "src/A.cs", ct));
+    }
+
+    // forge-core-sessions — a review chat is a child with its own driver, so archiving the root never promotes it: a comment
+    // thread about one file must not become the session the whole workspace runs on.
+    [Fact]
+    public async Task A_review_chat_session_is_stored_with_its_own_driver()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new Forge.Core.Storage.SqliteSessionStore(Path.Combine(dir, "sessions"));
+        var root = await store.CreateAsync(
+            new SessionCreate(Workspace, "the workspace") { WorktreePath = Workspace },
+            ct);
+        var chat = await store.CreateAsync(
+            new SessionCreate(Workspace, "Review: A.cs")
+            {
+                ParentSessionId = root.Id,
+                WorktreePath = Workspace,
+                ChildDriver = Forge.Core.Storage.StorageSchema.ChildDriverReviewFile,
+            },
+            ct);
+
+        Assert.Equal(Forge.Core.Storage.StorageSchema.ChildDriverReviewFile, chat.ChildDriver);
+        // Archiving the root leaves the chat a plain child: the mapping still points at it, and it is not the new root.
+        var promoted = await store.ArchiveAndPromoteAsync(root.Id, null, ct);
+        Assert.Null(promoted);
+        var reloaded = await store.GetSessionAsync(chat.Id, ct);
+        Assert.Equal(chat.Id, reloaded!.Id);
+        Assert.Equal(root.Id, reloaded.ParentSessionId);
+        Assert.Equal(Forge.Core.Storage.StorageSchema.ChildDriverReviewFile, reloaded.ChildDriver);
+    }
+
     // forge-core-sessions/R6 — an approval given by hand is refused while a reviewer is still reading the step: the two write
     // the same ledger row, so the later one would silently replace the earlier.
     [Fact]

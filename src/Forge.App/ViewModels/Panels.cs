@@ -3701,7 +3701,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc.Send);
+            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc);
             var result = await sender.SendAsync(ids, ct).ConfigureAwait(true);
             SetReceipt(SendResultText(result));
         });
@@ -3800,7 +3800,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc.Send);
+            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc);
             var result = await sender.SendAsync([added.Id], ct).ConfigureAwait(true);
             SetReceipt(SendResultText(result));
         });

@@ -112,6 +112,14 @@ public sealed partial class ReviewStore : IDisposable
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_conclusions_session ON review_conclusions (session_id, created_at);
+        CREATE TABLE IF NOT EXISTS review_file_sessions (
+            workspace_path TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            child_session_id TEXT NOT NULL,
+            at TEXT NOT NULL,
+            PRIMARY KEY (workspace_path, session_id, file_path)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS review_guides (
             workspace_path TEXT NOT NULL,
             session_id TEXT NOT NULL,
