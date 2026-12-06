@@ -22,13 +22,9 @@ public sealed class GlabCli
     public const string DefaultExecutable = "glab";
 
     private readonly string? executablePath;
-    private readonly GitCli git;
 
-    public GlabCli(string? executablePath = null, GitCli? git = null)
-    {
+    public GlabCli(string? executablePath = null) =>
         this.executablePath = string.IsNullOrWhiteSpace(executablePath) ? null : executablePath.Trim();
-        this.git = git ?? new GitCli();
-    }
 
     /// <summary>Timeout for every call; a change in the settings applies to the next one.</summary>
     public TimeSpan NetworkTimeout { get; init; } = TimeSpan.FromMinutes(2);
@@ -48,8 +44,8 @@ public sealed class GlabCli
     }
 
     /// <summary>
-    /// <c>glab mr create</c>: opens the merge request the user described. The body goes through a file, so its text never
-    /// becomes part of a command line; nothing is merged, and a draft is a flag on the same command.
+    /// <c>glab mr create</c>: opens the merge request the user described. Nothing is merged, and a draft is a flag on the same
+    /// command.
     /// </summary>
     public async Task<GlabResult> CreateMergeRequestAsync(
         string workingDirectory,
@@ -73,38 +69,24 @@ public sealed class GlabCli
 
         ArgumentNullException.ThrowIfNull(body);
 
-        var bodyFile = Path.Combine(Path.GetTempPath(), "forge-mr-create-" + Guid.NewGuid().ToString("N") + ".md");
-        try
+        // The description travels as one argument: glab has no description-file flag, and its argument vector is not a shell, so
+        // the text is neither re-parsed nor interpolated. The cost is a length bound the platform imposes anyway.
+        var arguments = new List<string>
         {
-            await File.WriteAllTextAsync(bodyFile, body, new System.Text.UTF8Encoding(false), ct).ConfigureAwait(false);
-            var arguments = new List<string>
-            {
-                "mr", "create",
-                "--title", title,
-                "--description", File.ReadAllText(bodyFile),
-                "--source-branch", headBranch.Trim(),
-                "--target-branch", baseBranch.Trim(),
-                "--yes",
-            };
-            if (draft)
-            {
-                arguments.Add("--draft");
-            }
+            "mr", "create",
+            "--title", title,
+            "--description", body,
+            "--source-branch", headBranch.Trim(),
+            "--target-branch", baseBranch.Trim(),
+            "--yes",
+        };
+        if (draft)
+        {
+            arguments.Add("--draft");
+        }
 
-            var result = await RunAsync(workingDirectory, arguments, NetworkTimeout, ct).ConfigureAwait(false);
-            return result.Success ? GlabResult.Ok(result.Output) : GlabResult.Fail(result.Error ?? "glab failed.");
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(bodyFile);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // A temporary file left behind is the operating system's cleanup problem; the command already ran.
-            }
-        }
+        var result = await RunAsync(workingDirectory, arguments, NetworkTimeout, ct).ConfigureAwait(false);
+        return result.Success ? GlabResult.Ok(result.Output) : GlabResult.Fail(result.Error ?? "glab failed.");
     }
 
     /// <summary>One <c>glab</c> invocation; a failure is reported, never thrown, and cancellation is the one exception.</summary>

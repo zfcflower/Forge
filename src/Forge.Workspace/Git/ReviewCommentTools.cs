@@ -6,7 +6,7 @@ namespace Forge.Workspace;
 /// Registration entry point of the two local review-comment tools. They answer the comments the review panel holds for the
 /// calling session (<see cref="ReviewCommentsTool"/> lists them, <see cref="ReviewCommentResolveTool"/> answers one), which
 /// is a different thing from a pull request's review threads: those belong to the hosting platform and are read by the
-/// <c>review-a-pr</c> skill through <c>bash</c>. Both tools are built over the same <see cref="ReviewStore"/>, so a session
+/// <c>reviewing-a-pr</c> skill through <c>bash</c>. Both tools are built over the same <see cref="ReviewStore"/>, so a session
 /// that has none (a general-area session) gets no tools at all.
 /// </summary>
 public static class ReviewCommentTools

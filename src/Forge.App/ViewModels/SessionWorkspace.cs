@@ -1505,7 +1505,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // A session the user opened under this one (an "Agent session") is a session row of its own beside the root, with
             // its own tab: listing it here would draw the same session twice and hang the sub-agents it spawned under the
             // root instead of under its own row. The tree plans those rows from the child links itself (PlanAgentSessions).
-            if (string.Equals(child.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal))
+            if (AgentSessionKinds.IsUserDriven(child.ChildDriver))
             {
                 continue;
             }

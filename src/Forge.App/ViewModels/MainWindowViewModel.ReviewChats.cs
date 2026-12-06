@@ -18,7 +18,7 @@ internal sealed partial class MainWindowViewModel
     /// finishes steps or ships a branch, and the one thing it must be able to do is act on what the review found.
     /// </summary>
     private static readonly string[] ReviewChatTools =
-        ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "git_status", "git_diff", "spec_get", "spec_search"];
+        ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "git_status", "git_diff", "spec_get", "spec_graph"];
 
     /// <summary>
     /// The review chat of one file: the session its comments are sent to. One chat per file, stored in <c>reviews.db</c>, so a
@@ -156,6 +156,18 @@ internal sealed partial class MainWindowViewModel
         if (string.IsNullOrWhiteSpace(created))
         {
             return null;
+        }
+
+        // The chat is a session like any other and needs its tab: the message goes through the window's own sessions, and a
+        // session no tab holds cannot take one. Opening it also shows the user the conversation their comments live in.
+        try
+        {
+            await OpenAgentSessionByIdAsync(created, activate: false, ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
+        {
+            // Not fatal: the send falls back to the owner session, so the comments still reach somebody.
+            AppLogs.Review.ZLogWarning($"review chat '{created}' of '{filePath}' could not be opened as a tab: {exception.Message}");
         }
 
         try

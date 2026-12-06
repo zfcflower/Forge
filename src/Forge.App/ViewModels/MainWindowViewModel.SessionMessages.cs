@@ -663,8 +663,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             List<SessionMentionTarget> targets = [];
             foreach (var child in children)
             {
-                if (string.Equals(child.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal)
-                    && child.Status == SessionStatus.Active)
+                if (AgentSessionKinds.IsUserDriven(child.ChildDriver) && child.Status == SessionStatus.Active)
                 {
                     targets.Add(new SessionMentionTarget(child.Id, child.Title));
                 }

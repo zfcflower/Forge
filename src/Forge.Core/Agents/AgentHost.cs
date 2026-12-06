@@ -593,6 +593,14 @@ public sealed class AgentHost : IDisposable
         }
 
         await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        // A review of this step is already reading it - the agent asked for one, or a person pressed review. Starting a second
+        // would give the step two pending marks and two verdicts for the same content, and the later would silently replace the
+        // earlier. The claim is therefore not spent: the fix is reviewed by the one already running.
+        if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
+        {
+            return false;
+        }
+
         // The claim is taken before the review starts so two commits racing each other cannot both start one; a start that then
         // fails leaves the claim spent, which costs at most one skipped re-review rather than a second review of the fix.
         if (!stepLedger.TryClaimAutoRereview(sessionId, stepId))

@@ -103,7 +103,7 @@ internal sealed partial class MainWindowViewModel
                     token => composition.Catalog.QueryAsync(new SessionQuery { ParentSessionId = current.Id }, token),
                     ct)
                 .ConfigureAwait(true);
-            stored = children.Count(child => string.Equals(child.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal));
+            stored = children.Count(child => AgentSessionKinds.IsUserDriven(child.ChildDriver));
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -169,7 +169,7 @@ internal sealed partial class MainWindowViewModel
 
         if (child is null
             || child.ParentSessionId is not { } rootId
-            || !string.Equals(child.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal))
+            || !AgentSessionKinds.IsUserDriven(child.ChildDriver))
         {
             return;
         }

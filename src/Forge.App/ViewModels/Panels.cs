@@ -2925,21 +2925,62 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>The comment is about the review, not a line: it is stored with no file, no lines and no anchor.</summary>
     public bool IsReviewLevel => comment.IsReviewLevel;
 
+    /// <summary>The comment points at a region of a rich file rather than at lines, so its position is geometry and its anchor a hash.</summary>
+    public bool IsRegion => comment.IsRegion;
+
+
     /// <summary>The comment is about the base side of the diff, so its line numbers count the base commit's lines.</summary>
     public bool IsBaseSide => comment.Side == ReviewCommentSide.Base;
 
     /// <summary>
     /// Where the comment sits: "L12" or "L12–14" on the new side, "旧侧 · L88" on the old one, the region it was drawn on for a
     /// comment about a part of a rich file ("区域 · 图片区域 12%-40%…"), and the word for the review itself on a review-level
-    /// comment - its stored lines are 0, which is not a position and would read as one.
+    /// comment - its stored lines are 0, which is not a position and would read as one. A region whose file's bytes changed since
+    /// says so: its hash is the only anchor there is, so "outdated" is the one honest thing to add.
     /// </summary>
-    public string Line => IsReviewLevel
-        ? InspectorStrings.ReviewPanelReviewLevel
-        : comment.Region is { } region
-            ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelRegion, region.Describe())
-            : IsBaseSide
+    public string Line
+    {
+        get
+        {
+            if (IsReviewLevel)
+            {
+                return InspectorStrings.ReviewPanelReviewLevel;
+            }
+
+            if (comment.Region is { } region)
+            {
+                var where = InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelRegion, region.Describe());
+                return region.IsOutdatedAgainst(currentHash)
+                    ? InspectorStrings.ReviewPanelMeta(where, PreviewStrings.RegionOutdatedLabel)
+                    : where;
+            }
+
+            return IsBaseSide
                 ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, InspectorStrings.ReviewLine(lineStart, lineEnd))
                 : InspectorStrings.ReviewLine(lineStart, lineEnd);
+        }
+    }
+
+    /// <summary>
+    /// The hash of the file's current bytes, for a region comment: the panel is given the same answer the preview computes, so
+    /// "outdated" means the same thing in both places. Null for every other comment, which has lines to be re-anchored instead.
+    /// </summary>
+    internal string? CurrentHash
+    {
+        get => currentHash;
+        set
+        {
+            if (string.Equals(currentHash, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            currentHash = value;
+            OnPropertyChanged(nameof(Line));
+        }
+    }
+
+    private string? currentHash;
 
     /// <summary>
     /// A review-level comment has no position of its own (its file slot already says "评审整体"), and a base-side one says which
@@ -3177,7 +3218,14 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
 /// a mark the changes view cannot match is a file that stays unfinished however often it is ticked.
 /// </summary>
 /// <param name="FingerprintOf">The diff fingerprint of a workspace-relative path, or null when the file is not in the change set.</param>
-internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf);
+internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf)
+{
+    /// <summary>
+    /// The hash of a file's current bytes, for a region comment's "outdated": the review panel has no file reader of its own,
+    /// and the answer has to be the same one the preview's own region surface computes.
+    /// </summary>
+    public Func<string, string?>? ContentHashOf { get; init; }
+}
 
 /// <summary>
 /// What the review panel's "review all steps" needs from the shell: the session's checklist (the steps to review, in the
@@ -4065,6 +4113,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         }
 
         SetGuide(read.Guide);
+        _ = ApplyRegionHashesAsync(drafts, open, closed);
 
         if (receiptIsFailure)
         {
@@ -4078,6 +4127,51 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         openCount = open.Count;
         closedCount = closed.Count;
         RaiseCounts();
+    }
+
+    /// <summary>
+    /// Hands each region comment the hash of its file's current bytes, which is what makes "outdated" observable: the same
+    /// predicate the preview uses, answered from the same place. Read off the UI thread, once per file that has a region
+    /// comment, and only when the panel was given the seam - without it a region row simply shows where it points.
+    /// </summary>
+    private async Task ApplyRegionHashesAsync(params IReadOnlyList<ReviewEntryViewModel>[] sections)
+    {
+        if (fileReview?.ContentHashOf is not { } hashOf)
+        {
+            return;
+        }
+
+        var rows = sections.SelectMany(static section => section)
+            .Where(static row => row.IsRegion)
+            .ToArray();
+        if (rows.Length == 0)
+        {
+            return;
+        }
+
+        var hashes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var path in rows.Select(static row => row.Path).Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                hashes[path] = await Task.Run(() => hashOf(path)).ConfigureAwait(true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Review.ZLogWarning($"could not hash '{path}' for its region comments: {exception.Message}");
+                hashes[path] = null;
+            }
+        }
+
+        if (disposed)
+        {
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            row.CurrentHash = hashes.GetValueOrDefault(row.Path);
+        }
     }
 
     /// <summary>Drops every section and everything selected with it, for a context that has no session to read.</summary>

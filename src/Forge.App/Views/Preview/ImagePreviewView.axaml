@@ -12,7 +12,7 @@
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <Border Classes="toolbar">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
         <TextBlock Classes="caption" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Caption}" />
         <wc:PanelIconButton x:Name="PreviousButton" Grid.Column="1" Icon="{DynamicResource IconChevronLeft}" Click="OnPrevious" IsVisible="False"
                             ToolTip.Tip="{Binding [viewer.previous], Source={x:Static loc:Loc.Instance}}"
@@ -34,6 +34,17 @@
         <wc:PanelIconButton Grid.Column="6" Icon="{DynamicResource IconScaleFit}" Click="OnFit"
                             ToolTip.Tip="{Binding [viewer.fit], Source={x:Static loc:Loc.Instance}}"
                             AutomationProperties.AutomationId="image-zoom-fit" AutomationProperties.Name="{Binding [viewer.fit], Source={x:Static loc:Loc.Instance}}" />
+        <!-- The region mode is explicit: while it is off the picture keeps its own gestures (drag to pan, wheel to zoom,
+             double click to fit), and only in it does a drag draw a comment's rectangle. -->
+        <ToggleButton x:Name="RegionMode"
+                      Grid.Column="7"
+                      Classes="band-toggle"
+                      IsVisible="{Binding CanCommentOnRegion}"
+                      ToolTip.Tip="{Binding [files.preview.region.hint], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="image-region-mode"
+                      AutomationProperties.Name="{Binding [files.preview.region.hint], Source={x:Static loc:Loc.Instance}}">
+          <TextBlock Text="⬚" />
+        </ToggleButton>
       </Grid>
     </Border>
     <!-- The picture and, over it, the region surface: dragging draws the rectangle a comment is about. The overlay is inert
@@ -42,7 +53,7 @@
       <views:ZoomPanView x:Name="Zoom" />
       <Canvas x:Name="RegionLayer"
               Background="Transparent"
-              IsVisible="{Binding CanCommentOnRegion}"
+              IsVisible="False"
               AutomationProperties.AutomationId="image-region-layer"
               AutomationProperties.Name="{Binding [files.preview.region.hint], Source={x:Static loc:Loc.Instance}}"
               PointerPressed="OnRegionPressed"
@@ -61,7 +72,7 @@
                                  VerticalAlignment="Top"
                                  Margin="12"
                                  MaxWidth="360"
-                                 IsVisible="False"
+                                 IsVisible="{Binding RegionReview.IsComposing}"
                                  AutomationProperties.AutomationId="image-region-composer" />
     </Grid>
     <TextBlock Grid.Row="2" Classes="caption" Margin="12,6" TextWrapping="Wrap"

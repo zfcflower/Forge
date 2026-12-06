@@ -191,12 +191,10 @@ public sealed class ReviewRoundClosingTests : IDisposable
         await reviews.SaveGuideAsync(Workspace, Session, Step, ReviewGuideContent.Empty, null, ct);
         Assert.Equal("It moves the badge into its own view.", (await reviews.GetGuideAsync(Workspace, Session, Step, ct))!.Guide.Summary);
 
-        // The newest one replaces it, and both records come back from one session read.
+        // The newest one replaces it, and the branch's record is untouched by that.
         await reviews.SaveGuideAsync(Workspace, Session, Step, new ReviewGuideContent("Second look.", []), "def5678", ct);
-        var all = await reviews.GetGuidesAsync(Workspace, Session, ct);
-        Assert.Equal(2, all.Count);
-        Assert.Contains(all, guide => guide.StepId == Step && guide.Guide.Summary == "Second look.");
-        Assert.Contains(all, guide => guide.StepId is null && guide.Guide.Summary == "A branch-wide rename.");
+        Assert.Equal("Second look.", (await reviews.GetGuideAsync(Workspace, Session, Step, ct))!.Guide.Summary);
+        Assert.Equal("A branch-wide rename.", (await reviews.GetGuideAsync(Workspace, Session, null, ct))!.Guide.Summary);
     }
 
     // forge-workspace — a region comment is about a part of a file that has no lines: stored with its file and no line numbers,
@@ -285,6 +283,54 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Image(0, 0, 0, 0.1, "h"));
         Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Table(4, 2, 0, 0, "h"));
         Assert.Throws<ArgumentOutOfRangeException>(() => ReviewRegionAnchor.Notebook(-1, "h"));
+    }
+
+    // forge-core-sessions — the auto re-review stands down while a review of the same step is already reading it: two pending
+    // marks over one content would give the step two verdicts, and the later would silently replace the earlier.
+    [Fact]
+    public async Task A_fix_is_not_re_reviewed_while_a_review_of_that_step_is_already_running()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.InProgress, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = static _ => throw new InvalidOperationException("no model is asked here"),
+            Todos = todos,
+            Tools = [],
+            Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])],
+            Layers = new PromptLayers(string.Empty, null, null),
+            Composer = new PromptComposer(),
+            Reviews = new OneFileChangeSets(),
+            StepChanges = new FixedProbe("T1"),
+            // The verdict a fix answers is what the store holds from an earlier run: the host loads it, which is the same path a
+            // restarted app takes.
+            StepReviewStore = new SeededStepReviews(new StepReviewEntry(
+                step.Id, new StepReviewRecord(ReviewVerdict.RequestChanges, "aaaaaaa", DateTimeOffset.UtcNow, "T1"), 1)),
+            ReviewFix = () => new ReviewFixPolicy(AutoFix: false, MaxRounds: 3),
+            ReviewCompleted = notice => settled.TrySetResult(notice),
+        });
+        host.SubAgents.Runner = async (instance, message, sink, token) =>
+        {
+            instance.Add(message, 1);
+            var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
+            instance.Add(ChatMessage.Assistant(text), 2);
+            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
+        };
+
+        // A review of the step is started by hand and is still reading: the committed fix does not start a second one.
+        Assert.Equal(ReviewStartStatus.Started, (await host.StartReviewAsync(Session, "wd", step.Id, ct)).Status);
+        Assert.False(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
+
+        // That review answers request changes, so the fix it reports is still worth its own review - and the claim was not spent
+        // by the refusal above.
+        reply.SetResult("verdict: request changes\n\nThe badge is still wrong.");
+        await Task.Yield();
+
+        Assert.True(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
     }
 
     // forge-workspace — one file, one review chat: the mapping is what makes a reopened review find the conversation it already
@@ -555,6 +601,17 @@ public sealed class ReviewRoundClosingTests : IDisposable
     {
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
             Task.FromResult(ReviewChangeSetResult.Failed("fatal: not a git repository"));
+    }
+
+    /// <summary>A verdict store that answers with one already-recorded entry, as a restarted host would read it.</summary>
+    private sealed class SeededStepReviews(StepReviewEntry entry) : IStepReviewStore
+    {
+        public Task<IReadOnlyList<StepReviewEntry>> LoadAsync(string sessionId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<StepReviewEntry>>([entry]);
+
+        public Task SaveAsync(string sessionId, StepReviewEntry saved, CancellationToken ct) => Task.CompletedTask;
+
+        public Task DeleteAsync(string sessionId, string stepId, CancellationToken ct) => Task.CompletedTask;
     }
 
     /// <summary>One changed file, for the cases that need a review to actually reach its reviewer.</summary>

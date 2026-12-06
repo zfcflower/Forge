@@ -13,7 +13,7 @@
                           VerticalAlignment="Top"
                           Margin="0,8,20,0"
                           MaxWidth="360"
-                          IsVisible="False"
+                          IsVisible="{Binding RegionReview.IsComposing}"
                           AutomationProperties.AutomationId="notebook-region-composer" />
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <ItemsControl Margin="12,0" ItemsSource="{Binding Cells}">
@@ -27,7 +27,6 @@
             <Border Padding="10,6" Margin="0,4" CornerRadius="6"
                     BorderThickness="1" BorderBrush="{DynamicResource BorderStrongBrush}"
                     Background="{DynamicResource CardBackgroundBrush}"
-                    PointerPressed="OnCellPressed"
                     AutomationProperties.AutomationId="notebook-cell">
               <StackPanel Spacing="4">
                 <Grid ColumnDefinitions="*,Auto">
