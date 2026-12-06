@@ -41,5 +41,5 @@ depends-on: [forge-ipc, forge-scripting]
 - **命令行与并发。** `--pipe <name>`、可选 `--max-concurrency <n>` 与 `--data <dir>`(Host 总是传,用来写这个进程自己的 `forge-worker-*.log`;默认值与 Host 的状态目录相同);`--dotnet <path>` 仅为兼容旧 Host 而接受并忽略(Worker 不启动子进程),其余未知参数仍是退出码 2;并发上限默认 8;工具异常只返回错误结果、不拖垮进程,取消向上抛出而不回复。
 - **入口类型。** 唯一公开 `IPlugin` 实现;多个则按 `Info.Id` 匹配,零或多匹配即 `load_failed`。
 - 连接先订阅处理器再连管道,避免 Host 在接入瞬间发出的 `worker.load` 丢失。
-- **不含 P/Invoke,也不自管进程组。** 原生进程归属全在 Host 侧 `forge-extension-host`(`posix_spawn` + `POSIX_SPAWN_SETPGROUP`):Worker 不再调用 `setpgid`,本项目没有 `DllImport`/`LibraryImport`、没有 `Marshal`、没有 unsafe,启动时也不做任何平台相关动作——进程组在 spawn 系统调用内建立,子进程执行第一条指令时已是组长,Host 用 `kill(-pgid, SIGKILL)` 整组清理并自管收割循环。这个组**不是硬边界**:插件代码可自行 `setsid`/`setpgid` 脱离,Host 被强杀时 POSIX 侧没有 KILL_ON_JOB_CLOSE 等价物;Windows 上 Worker 仍自动继承 Host 的 Job Object。
+- **不含 P/Invoke,也不自管进程组。** 原生进程归属全在 Host 侧(`posix_spawn` + `POSIX_SPAWN_SETPGROUP`,见 `forge-extension-host`):本项目没有 `DllImport`/`LibraryImport`、没有 `Marshal`、没有 unsafe。这个组**不是硬边界**(见 `forge-architecture`);Windows 上 Worker 仍自动继承 Host 的 Job Object。
 - 退出码:0 正常/Host 关闭,1 协议或连接失败,2 命令行错误。
