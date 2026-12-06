@@ -29,7 +29,7 @@ Every `module-design` and `submodule-design` spec must open with a `## Rules` se
 5. **Unique rule numbers** within the spec (`duplicate-rule-number`). Never reuse a deleted rule's number.
 
 Every rule is protected by either:
-- an automated test citing `<spec-id>/R<n>` in a comment (e.g., `billing/R3`), or
+- an automated test citing `<spec-id>/R<n>` in a comment (e.g., `billing-core/R3`), or
 - the literal suffix `(manual)` on the rule line when no automated test can check it, with the manual check criteria stated in the body.
 
 `## Rules` and the body below it must stay consistent: `## Rules` is the crisp checklist; the body gives exact contract details, boundaries, and edge cases.

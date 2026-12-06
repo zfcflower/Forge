@@ -34,7 +34,7 @@ Discover the exact test command from repo files (CI workflow, Makefile/justfile,
 ## 2. Identify candidate gaps
 
 1. **Existing coverage (if built-in)**: if the repo already supports a coverage flag/report with zero added tooling, run one bounded collection to spot uncovered branches; otherwise skip.
-2. **Code & test reading**: compare each in-scope member against sibling overloads/paths, contracts/doc comments, real caller inputs, and `git_log` (`paths`, `patch: true`) history. Note contract inputs or assertions the existing tests omit.
+2. **Code & test reading**: compare each in-scope member against sibling overloads/paths, contracts/doc comments, real caller inputs, and `git_log` (`paths`, `patch: true`; via `run_code` `Tools.Call` if not direct) history. Note contract inputs or assertions the existing tests omit.
 
 Log candidates in `.forge/context/_work/` (one line each: member, missing input/check, evidence).
 
