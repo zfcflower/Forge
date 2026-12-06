@@ -695,9 +695,11 @@ public sealed class StepGate
 
     /// <summary>
     /// Whether <paramref name="verification"/> carries evidence. The form's placeholder counts as none, with or without a
-    /// closing period and in any casing.
+    /// closing period and in any casing. Public because the same judgement is what the review panel's "finish round" receipt
+    /// tells a person: the gate reads it on the next completion attempt, and a receipt that says nothing would leave them
+    /// waiting on a step that cannot complete.
     /// </summary>
-    private static bool IsVerified(string? verification)
+    public static bool IsVerified(string? verification)
     {
         if (string.IsNullOrWhiteSpace(verification))
         {

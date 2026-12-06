@@ -562,9 +562,22 @@ public sealed class AgentHost : IDisposable
         // Only a step this session is actually working on can be approved: a stale id (another session's step, or one already
         // done) would otherwise write a ledger row nobody reads and answer "approved" for work that was never looked at.
         var plan = await stepTodos.ListAsync(sessionId, ct).ConfigureAwait(false);
-        if (!plan.Any(item => string.Equals(item.Id, stepId, StringComparison.Ordinal) && item.Status == TodoStatus.InProgress))
+        var step = plan.FirstOrDefault(item =>
+            string.Equals(item.Id, stepId, StringComparison.Ordinal) && item.Status == TodoStatus.InProgress);
+        if (step is null)
         {
             return new StepReviewApproval(false, "That step is not in progress in this session, so there is nothing to approve.");
+        }
+
+        // A review of this step is already reading it. Approving now would write the very ledger row that review's report is about
+        // to overwrite (or be overwritten by), and the person would be looking at a verdict the panel will not show them: the
+        // reviewer's answer is the one this round is waiting for, so the answer is to wait for it rather than race it.
+        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
+        {
+            return new StepReviewApproval(
+                false,
+                "A review of this step is still running: wait for its report before approving the round by hand.");
         }
 
         StepChangeProbe probe;

@@ -173,9 +173,9 @@ public sealed class ReviewRunner
 
             if (result.ChangeSet is not { } changeSet)
             {
-                return new ReviewRunResult(
-                    ReviewRunStatus.Failed,
-                    "The change set could not be read: " + (result.Error ?? "the change set source returned no change set."));
+                var reason = "The change set could not be read: " + (result.Error ?? "the change set source returned no change set.");
+                NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
             if (changeSet.Files.Count == 0 && changeSet.Commits.Count == 0 && changeSet.DiffText.Length == 0)
@@ -198,6 +198,7 @@ public sealed class ReviewRunner
                     nothing += " Its last recorded verdict stands: nothing changed since " + ReviewPackageText.ShortSha(deltaFrom) + ".";
                 }
 
+                NotifyCompleted(context, step, ReviewCompletionStatus.NothingToReview, ReviewVerdict.Unstructured, nothing);
                 return new ReviewRunResult(ReviewRunStatus.NothingToReview, nothing, changeSet);
             }
 
@@ -253,9 +254,11 @@ public sealed class ReviewRunner
 
                 ClearReviewPending(ledger, context, request.Step, token);
                 // The scheduler's refusals (depth limit, unknown kind, a stopped child) name the mechanism, not this call.
-                await RecordAsync(context, request.Step, changeSet, ReviewConclusionOutcome.Failed, "The review could not be started: " + refusal.Text)
+                var failed = "The review could not be started: " + refusal.Text;
+                await RecordAsync(context, request.Step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
-                return new ReviewRunResult(ReviewRunStatus.Failed, "The review could not be started: " + refusal.Text);
+                NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
+                return new ReviewRunResult(ReviewRunStatus.Failed, failed);
             }
 
             running = true;
@@ -370,17 +373,17 @@ public sealed class ReviewRunner
     /// have: the verdict line, what was reviewed and the next step, then the reviewer's own words.
     /// </summary>
     /// <summary>Hands one finished review to the window without ever letting that hand-off break the report itself.</summary>
-    private void NotifyCompleted(ToolContext context, TodoItem step, ReviewVerdict verdict)
+    private void NotifyCompleted(ToolContext context, TodoItem? step, ReviewCompletionStatus status, ReviewVerdict verdict, string? detail = null)
     {
         try
         {
-            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step.Id, verdict));
+            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step?.Id, status, verdict, detail));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The verdict and its ledger row are already written; a listener that throws is logged, not propagated into the
             // report shape the parent waits for.
-            ForgeLog.Warn("review", $"the completion notice for step '{step.Id}' threw: {exception.Message}");
+            ForgeLog.Warn("review", $"the completion notice for step '{step?.Id}' threw: {exception.Message}");
         }
     }
 
@@ -403,8 +406,10 @@ public sealed class ReviewRunner
 
             if (outcome.IsError)
             {
-                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review ended without a verdict: " + outcome.Text)
+                var failed = "The review ended without a verdict: " + outcome.Text;
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
+                NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
                 return new ShapedReport(label, "The review could not be run to a verdict: " + outcome.Text);
             }
 
@@ -413,6 +418,7 @@ public sealed class ReviewRunner
                 // A stopped reviewer's partial text can already hold a verdict line it wrote before it read everything (or one
                 // quoted from its instructions); reading it would turn an unfinished review into an approval.
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
+                NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
                 return new ShapedReport(
                     label,
                     new StringBuilder(160 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars))
@@ -425,9 +431,11 @@ public sealed class ReviewRunner
 
             if (string.IsNullOrWhiteSpace(outcome.Text))
             {
-                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The reviewer returned no text; nothing was reviewed.")
+                const string empty = "The reviewer returned no text; nothing was reviewed.";
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, empty)
                     .ConfigureAwait(false);
-                return new ShapedReport(label, "The reviewer returned no text; nothing was reviewed.");
+                NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, empty);
+                return new ShapedReport(label, empty);
             }
 
             var verdict = RequestReviewVerdict.Parse(outcome.Text);
@@ -456,7 +464,7 @@ public sealed class ReviewRunner
             {
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
                 // notice that arrives before the verdict would be reporting the wrong round.
-                NotifyCompleted(context, step, verdict);
+                NotifyCompleted(context, step, ReviewCompletionStatus.Finished, verdict);
             }
 
             var builder = new StringBuilder(384 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars));
@@ -713,5 +721,30 @@ public sealed class ReviewRunner
     }
 }
 
-/// <summary>One finished step review, as the host's window hears about it: which step, and how it ended.</summary>
-public sealed record ReviewCompletion(string SessionId, string StepId, ReviewVerdict Verdict);
+/// <summary>How a finished review ended, as the one notice a window shows for it reads it. Only <see cref="Finished"/> has a verdict; the other three are the early ends that used to leave a person wondering whether anything had happened, and none of them is an approval.</summary>
+public enum ReviewCompletionStatus
+{
+    /// <summary>The reviewer read the change set and answered with a verdict line.</summary>
+    Finished = 0,
+
+    /// <summary>The reviewer was stopped before it finished, so it has no verdict; a verdict line it wrote early is not one.</summary>
+    Stopped = 1,
+
+    /// <summary>The review could not be run to a verdict: the change set was unreadable, the start was refused, or the reviewer returned nothing.</summary>
+    Failed = 2,
+
+    /// <summary>There was nothing to review, so no reviewer was started at all.</summary>
+    NothingToReview = 3,
+}
+
+/// <summary>
+/// One finished review, as the host's window hears about it: which session and step (empty for a review of the branch rather
+/// than a step), how it ended, and the verdict it reached. <see cref="Verdict"/> is <see cref="ReviewVerdict.Unstructured"/>
+/// whenever <see cref="Status"/> is not <see cref="ReviewCompletionStatus.Finished"/> - the status is what tells those apart.
+/// </summary>
+public sealed record ReviewCompletion(
+    string SessionId,
+    string? StepId,
+    ReviewCompletionStatus Status,
+    ReviewVerdict Verdict,
+    string? Detail = null);

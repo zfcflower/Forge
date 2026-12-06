@@ -74,7 +74,7 @@
     <value>评审意见自动修复</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过或达到轮数上限。关：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
+    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过或达到轮数上限。关（默认）：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>自动修复轮数上限</value>
@@ -3527,6 +3527,9 @@
   <data name="review.completed.body" feature="inspector" xml:space="preserve">
     <value>步骤 {0}：{1}</value>
   </data>
+  <data name="review.completed.bodyNoStep" feature="inspector" xml:space="preserve">
+    <value>评审：{0}</value>
+  </data>
   <data name="review.completed.approve" feature="inspector" xml:space="preserve">
     <value>通过</value>
   </data>
@@ -3535,6 +3538,15 @@
   </data>
   <data name="review.completed.none" feature="inspector" xml:space="preserve">
     <value>无结论</value>
+  </data>
+  <data name="review.completed.stopped" feature="inspector" xml:space="preserve">
+    <value>未出结论即被停止</value>
+  </data>
+  <data name="review.completed.failed" feature="inspector" xml:space="preserve">
+    <value>没能跑起来，无结论</value>
+  </data>
+  <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
+    <value>没有可评审的改动</value>
   </data>
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>完成本轮</value>
@@ -3550,6 +3562,9 @@
   </data>
   <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
     <value>本轮已批准并归档 {0} 条已关闭意见。</value>
+  </data>
+  <data name="review.panel.completeRound.needsVerification" feature="inspector" xml:space="preserve">
+    <value>本轮已批准并归档 {0} 条已关闭意见。这一步还需要写明跑过什么的 verification——没有它，步骤仍不能被标为完成。</value>
   </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>评审下一步</value>

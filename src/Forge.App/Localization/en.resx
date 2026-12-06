@@ -74,7 +74,7 @@
     <value>Fix review findings automatically</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves or the round limit is reached. Off: the agent only reports the findings to you and waits, changing nothing on its own. Applies at once.</value>
+    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves or the round limit is reached. Off (default): the agent only reports the findings to you and waits, changing nothing on its own. Applies at once.</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>Auto-fix round limit</value>
@@ -3503,6 +3503,9 @@ Try again once it is idle.</value>
   <data name="review.completed.body" feature="inspector" xml:space="preserve">
     <value>Step {0}: {1}</value>
   </data>
+  <data name="review.completed.bodyNoStep" feature="inspector" xml:space="preserve">
+    <value>Review: {0}</value>
+  </data>
   <data name="review.completed.approve" feature="inspector" xml:space="preserve">
     <value>approved</value>
   </data>
@@ -3511,6 +3514,15 @@ Try again once it is idle.</value>
   </data>
   <data name="review.completed.none" feature="inspector" xml:space="preserve">
     <value>no verdict</value>
+  </data>
+  <data name="review.completed.stopped" feature="inspector" xml:space="preserve">
+    <value>stopped before a verdict</value>
+  </data>
+  <data name="review.completed.failed" feature="inspector" xml:space="preserve">
+    <value>could not run — no verdict</value>
+  </data>
+  <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
+    <value>nothing to review</value>
   </data>
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>Finish round</value>
@@ -3526,6 +3538,9 @@ Try again once it is idle.</value>
   </data>
   <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
     <value>The round is approved; {0} closed comment(s) archived.</value>
+  </data>
+  <data name="review.panel.completeRound.needsVerification" feature="inspector" xml:space="preserve">
+    <value>The round is approved; {0} closed comment(s) archived. The step still needs a verification that says what was run — it cannot be marked done without one.</value>
   </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>Review next step</value>

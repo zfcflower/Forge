@@ -3147,6 +3147,21 @@ internal sealed record StepReviewSeam(
 
         return null;
     }
+
+    /// <summary>The checklist item with this id from the session's plan, or null when the plan has none.</summary>
+    internal async Task<TodoItem?> StepAsync(string sessionId, string stepId, CancellationToken ct)
+    {
+        var items = await Todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        foreach (var item in items)
+        {
+            if (string.Equals(item.Id, stepId, StringComparison.Ordinal))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>
@@ -3680,7 +3695,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 .Select(static comment => comment.Id)
                 .ToArray();
             var archived = closed.Length == 0 ? 0 : await store.ArchiveAsync(closed, ct).ConfigureAwait(true);
-            SetReceipt(InspectorStrings.ReviewPanelCompleteRoundDoneText(archived));
+            // An approval is one condition of the gate, not all of them: the step still needs evidence of what was run. The receipt
+            // says so rather than letting a person believe the round just marked the step complete.
+            var step = await seam.StepAsync(sessionId, stepId, ct).ConfigureAwait(true);
+            SetReceipt(Forge.Core.Tools.StepGate.IsVerified(step?.Verification)
+                ? InspectorStrings.ReviewPanelCompleteRoundDoneText(archived)
+                : InspectorStrings.ReviewPanelCompleteRoundNeedsVerificationText(archived));
         });
 
     /// <summary>
