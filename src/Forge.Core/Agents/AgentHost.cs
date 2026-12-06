@@ -574,6 +574,37 @@ public sealed class AgentHost : IDisposable
             : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review a step."));
 
     /// <summary>
+    /// The one automatic re-review a committed fix is worth (<c>preferences.reviewAutoRereview</c>): after a fix hand-off the
+    /// step is committed, and one delta review of what changed since the last one is what says whether the fix answered the
+    /// findings. It starts only when the step's last recorded verdict was not an approve - an approved step has nothing to
+    /// re-review - and only once per verdict (<see cref="StepReviewLedger.TryClaimAutoRereview"/>), so committing a fix twice
+    /// reviews it once. The review itself is the same runner a person's press starts; its report arrives like any other.
+    /// </summary>
+    /// <returns>True when a review was started; false when nothing needed one or the host cannot review.</returns>
+    public async Task<bool> StartAutoRereviewAsync(
+        string sessionId,
+        string workingDirectory,
+        string stepId,
+        CancellationToken ct = default)
+    {
+        if (reviewStarter is null || stepLedger is null)
+        {
+            return false;
+        }
+
+        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        // The claim is taken before the review starts so two commits racing each other cannot both start one; a start that then
+        // fails leaves the claim spent, which costs at most one skipped re-review rather than a second review of the fix.
+        if (!stepLedger.TryClaimAutoRereview(sessionId, stepId))
+        {
+            return false;
+        }
+
+        var started = await reviewStarter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct).ConfigureAwait(false);
+        return started.IsStarted;
+    }
+
+    /// <summary>
     /// A person's own approval of a step review: no reviewer runs, the host records an approving verdict bound to the worktree
     /// the probe reads now - exactly the coverage a reviewer's approve would carry - so the step's gate opens on the same
     /// evidence. Refused when the probe cannot name the content (unknown state, no fingerprint, or a session with nothing to

@@ -203,6 +203,13 @@ internal sealed class AppComposition : IAsyncDisposable
     public Func<string, IAgentMessageHost?> SessionMessageHost { get; set; } = static _ => null;
 
     /// <summary>
+    /// Starts the host's own re-review of a step whose fix was just committed, or answers false when that session cannot review
+    /// (its tab is closed). Installed by the window like <see cref="SessionMessageHost"/>: the runtime a step's review belongs to
+    /// lives there, and a step commit only knows the session id.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<bool>> StepReviewStarter { get; set; } = static (_, _, _) => Task.FromResult(false);
+
+    /// <summary>
     /// The window's side of session-to-session delivery (forge-core "session messaging"): handed to every session host as
     /// <see cref="AgentHostOptions.SessionMessages"/>. The window installs itself here when it is constructed; null before
     /// that (and in a headless composition), which leaves a host's <c>message_session</c> answering that nothing is connected.
@@ -811,6 +818,10 @@ internal sealed class AppComposition : IAsyncDisposable
             StepReviewSettings.Live(preferences.Current),
             new StepReviewMessenger(
                 sessionId => created?.SessionMessageHost(sessionId),
+                DispatcherUiThread.Instance),
+            // The host's own re-review of a committed fix: no turn, no message, the same runner a person's press starts.
+            new StepReviewHostStarter(
+                (sessionId, stepId, ct) => created?.StepReviewStarter(sessionId, stepId, ct) ?? Task.FromResult(false),
                 DispatcherUiThread.Instance));
         runtimeServices.StepCommitter = stepCommitter;
         // Core has no git: the review change set is built here over the app's git layer and handed to the host. A session the

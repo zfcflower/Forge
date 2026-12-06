@@ -133,14 +133,22 @@
                      VerticalAlignment="Center"
                      IsVisible="{Binding !CanOpen}"
                      Text="{Binding Title}" />
-          <Border Grid.Column="1"
-                  Classes="count-badge"
-                  IsVisible="{Binding HasBlocking}"
-                  ToolTip.Tip="{Binding BlockingLabel}"
-                  AutomationProperties.AutomationId="review-file-blocking"
-                  AutomationProperties.Name="{Binding BlockingLabel}">
-            <TextBlock Text="{Binding BlockingCount}" />
-          </Border>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Border Classes="count-badge"
+                    IsVisible="{Binding HasBlocking}"
+                    ToolTip.Tip="{Binding BlockingLabel}"
+                    AutomationProperties.AutomationId="review-file-blocking"
+                    AutomationProperties.Name="{Binding BlockingLabel}">
+              <TextBlock Text="{Binding BlockingCount}" />
+            </Border>
+            <!-- The file's own "done": the same mark the changes view writes, refused while a blocking finding is open. -->
+            <Button Classes="link"
+                    Command="{Binding FinishCommand}"
+                    IsVisible="{Binding CanFinish}"
+                    Content="{Binding [review.panel.finish], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="review-file-finish"
+                    AutomationProperties.Name="{Binding [review.panel.finish], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
         </Grid>
         <ItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
       </StackPanel>

@@ -68,6 +68,7 @@ internal sealed class StepCommitter : IStepCommitter
     private readonly INotifications? notifications;
     private readonly Func<StepReviewSettings>? reviewSettings;
     private readonly IStepReviewMessenger? messenger;
+    private readonly IStepReviewStarter? starter;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="git">The git wrapper every command goes through.</param>
@@ -79,7 +80,11 @@ internal sealed class StepCommitter : IStepCommitter
     /// Reads the two review preferences at each commit, so a change in the settings section applies to the next one; null
     /// (or <see cref="StepReviewSettings.WantsReview"/> false) means no automatic review.
     /// </param>
-    /// <param name="messenger">Hands the review request to the session's agent; null means no automatic review at all.</param>
+    /// <param name="messenger">Hands the review request to the session's agent; null means no automatic review of that kind.</param>
+    /// <param name="starter">
+    /// Starts the one delta re-review a committed fix is worth (the host's own review, no turn); null means a committed fix is
+    /// not re-reviewed automatically.
+    /// </param>
     public StepCommitter(
         GitCli git,
         ITodoStore store,
@@ -87,7 +92,8 @@ internal sealed class StepCommitter : IStepCommitter
         Func<bool> isEnabled,
         INotifications? notifications = null,
         Func<StepReviewSettings>? reviewSettings = null,
-        IStepReviewMessenger? messenger = null)
+        IStepReviewMessenger? messenger = null,
+        IStepReviewStarter? starter = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(store);
@@ -100,6 +106,7 @@ internal sealed class StepCommitter : IStepCommitter
         this.notifications = notifications;
         this.reviewSettings = reviewSettings;
         this.messenger = messenger;
+        this.starter = starter;
     }
 
     public async Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct)
@@ -175,7 +182,40 @@ internal sealed class StepCommitter : IStepCommitter
 
         // Deliberately outside the gate: an idle session runs the review as a turn at once, and that turn may commit its own
         // steps, which would wait for a gate this call still held.
-        return await WithReviewRequestAsync(item, result).ConfigureAwait(false);
+        var reviewed = await WithReviewRequestAsync(item, result).ConfigureAwait(false);
+        return await WithAutoRereviewAsync(item, reviewed).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Re-reviews a fix that was just committed: the review found problems, the agent acted on them, and this commit is the fix.
+    /// It is the host's own review of the delta - no turn, no message to the agent - and it runs at most once per verdict
+    /// (<c>StartAutoRereviewAsync</c> claims that), so a fix committed twice is reviewed once and an approved step is not
+    /// reviewed again. Nothing here can change the commit result: a failure is traced and the commit still returns as committed.
+    /// </summary>
+    private async Task<StepCommitResult> WithAutoRereviewAsync(TodoItem item, StepCommitResult result)
+    {
+        if (result.Outcome != StepCommitOutcome.Committed
+            || starter is null
+            || reviewSettings is null
+            || string.IsNullOrWhiteSpace(item.SessionId)
+            || !reviewSettings().WantsAutoRereview)
+        {
+            return result;
+        }
+
+        try
+        {
+            if (await starter.StartAsync(item.SessionId, item.Id, CancellationToken.None).ConfigureAwait(false))
+            {
+                AppLogs.StepCommit.ZLogInformation($"re-reviewing step '{item.Id}' after its committed fix");
+            }
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            AppLogs.StepCommit.ZLogWarning($"could not re-review step '{item.Id}' after its commit: {exception.Message}");
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -638,11 +678,12 @@ internal sealed class StepCommitter : IStepCommitter
 /// <see cref="Live"/>, so a change in the <c>git</c> settings section applies to the next commit without a restart).
 /// </summary>
 /// <param name="AfterStepCommit">The <c>reviewAfterStepCommit</c> switch; off by default.</param>
+/// <param name="AutoRereview">The <c>reviewAutoRereview</c> switch; on by default, and the only switch that makes a committed fix start a review by itself.</param>
 /// <param name="SubAgentMode">
 /// The <c>reviewMode</c> is <c>subagent</c> (<paramref name="AfterStepCommit"/> is the only switch that can make a
 /// commit ask for a review); the <c>manual</c> mode never triggers one.
 /// </param>
-internal readonly record struct StepReviewSettings(bool AfterStepCommit, bool SubAgentMode)
+internal readonly record struct StepReviewSettings(bool AfterStepCommit, bool SubAgentMode, bool AutoRereview = false)
 {
     /// <summary>The <c>reviewMode</c> token of the default mode: one read-only Reviewer pass per review.</summary>
     internal const string SubAgentModeToken = "subagent";
@@ -653,14 +694,32 @@ internal readonly record struct StepReviewSettings(bool AfterStepCommit, bool Su
     /// <summary>A committed step should be handed to a review: the switch is on and the mode is the sub-agent.</summary>
     public bool WantsReview => AfterStepCommit && SubAgentMode;
 
+    /// <summary>
+    /// A committed fix is re-reviewed automatically (<c>reviewAutoRereview</c>, on by default): after the agent acted on a
+    /// request-changes verdict and committed, one delta review of what changed is what says whether the findings are answered.
+    /// It is the host's own review, not a hand-off asking the agent to start one, so it costs no turn.
+    /// </summary>
+    public bool WantsAutoRereview => AutoRereview && SubAgentMode;
+
     /// <summary>The live reader the composition root hands to <see cref="StepCommitter"/>.</summary>
     public static Func<StepReviewSettings> Live(Forge.App.Preferences.AppPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
         return () => new StepReviewSettings(
             preferences.ReviewAfterStepCommit,
-            !string.Equals(preferences.ReviewMode, ManualModeToken, StringComparison.Ordinal));
+            !string.Equals(preferences.ReviewMode, ManualModeToken, StringComparison.Ordinal),
+            preferences.ReviewAutoRereview);
     }
+}
+
+/// <summary>
+/// Starts the host's own re-review of a step whose fix was just committed. Separate from <see cref="IStepReviewMessenger"/>
+/// because nothing is asked of the agent: no turn runs, and the review is the same one a person's press starts.
+/// </summary>
+internal interface IStepReviewStarter
+{
+    /// <summary>True when a review started; false when the step had nothing to re-review or the session cannot review.</summary>
+    Task<bool> StartAsync(string sessionId, string stepId, CancellationToken ct);
 }
 
 /// <summary>
@@ -673,6 +732,23 @@ internal interface IStepReviewMessenger
     /// True when a turn ran, false when the message was queued in the session's composer or the session cannot take it.
     /// </summary>
     Task<bool> HandAsync(string sessionId, string message, LocText origin);
+}
+
+/// <summary>
+/// The product <see cref="IStepReviewStarter"/>: a step commit runs off the UI thread and starting a review touches the
+/// window's runtime, so the hop is explicit. A session the window does not hold (its tab closed) answers false, and the commit
+/// simply returns as committed - a fix nobody re-reviewed is not a failed commit.
+/// </summary>
+internal sealed class StepReviewHostStarter(
+    Func<string, string, CancellationToken, Task<bool>> start,
+    IUiThread ui) : IStepReviewStarter
+{
+    public Task<bool> StartAsync(string sessionId, string stepId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
+        return ui.InvokeAsync(() => start(sessionId, stepId, ct));
+    }
 }
 
 /// <summary>

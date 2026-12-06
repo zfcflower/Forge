@@ -96,6 +96,9 @@ public sealed class StepReviewLedger
     private readonly ConcurrentDictionary<(string SessionId, string StepId), StepReviewRecord> records = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> rounds = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId, string Token), StepReviewPending> pending = new();
+
+    /// <summary>The verdict each step's one automatic re-review was already spent on (<see cref="TryClaimAutoRereview"/>).</summary>
+    private readonly ConcurrentDictionary<(string SessionId, string StepId), string> autoRereviewed = new();
     private readonly IStepReviewStore? store;
     private readonly Dictionary<string, Task> loads = new(StringComparer.Ordinal);
     private readonly HashSet<(string SessionId, string StepId)> touched = [];
@@ -349,6 +352,39 @@ public sealed class StepReviewLedger
             }
 
             PersistLocked(sessionId, stepId, null);
+        }
+    }
+
+    /// <summary>
+    /// Claims the one automatic re-review the last recorded verdict of that step is worth: true the first time for that verdict
+    /// and false after, so a step whose fix is committed twice is re-reviewed once. A verdict is identified by the commit it was
+    /// recorded against plus the moment it was recorded, which is what tells one request-changes round from the next.
+    /// <para>In memory only: a restart forgets the claim, and the cost of that is one extra review rather than a loop, because a
+    /// round whose verdict is an approve claims nothing at all.</para>
+    /// </summary>
+    public bool TryClaimAutoRereview(string sessionId, string stepId)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId))
+        {
+            return false;
+        }
+
+        lock (chainLock)
+        {
+            if (!records.TryGetValue((sessionId, stepId), out var record) || record.Verdict == ReviewVerdict.Approve)
+            {
+                return false;
+            }
+
+            var marker = (record.CommitId ?? string.Empty) + "@" + record.At.UtcTicks.ToString(CultureInfo.InvariantCulture);
+            var key = (sessionId, stepId);
+            if (autoRereviewed.TryGetValue(key, out var existing) && string.Equals(existing, marker, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            autoRereviewed[key] = marker;
+            return true;
         }
     }
 

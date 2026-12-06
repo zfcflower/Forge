@@ -70,6 +70,12 @@
   <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
     <value>开:在计划面板里批准计划摘要和步骤之前,Agent 不能开始计划分组里的步骤(或完成没开始过的步骤)、不能重开已完成的步骤,也不能创建 PR;摘要或步骤任何一处改动都会使批准失效。关(默认):不需要批准。每次尝试时读取,立即生效。</value>
   </data>
+  <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
+    <value>修完提交后自动重评</value>
+  </data>
+  <data name="agents.review.autoRereviewHint" feature="agentSettings" xml:space="preserve">
+    <value>开（默认）：按评审意见修完并提交这一步后，自动发起一次针对“自上次以来改了什么”的评审——不起回合、不要求 Agent 做什么——修得好不好当场就有结论。关：修完的步骤要等人来评审。每个结论最多自动重评一次，已通过的步骤不会再评。</value>
+  </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>评审意见自动修复</value>
   </data>
@@ -3523,6 +3529,18 @@
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>发送全部</value>
     <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.panel.finishDone" feature="inspector" xml:space="preserve">
+    <value>{0}：已完成。</value>
+  </data>
+  <data name="review.panel.finishBlocked" feature="inspector" xml:space="preserve">
+    <value>{0} 还有 {1} 条未解决的阻塞意见：先解决或驳回它们，再完成这个文件。</value>
+  </data>
+  <data name="review.panel.finishNoFile" feature="inspector" xml:space="preserve">
+    <value>{0} 已不在变更集里，没有可以标为完成的对象。</value>
+  </data>
+  <data name="review.panel.finish" feature="inspector" xml:space="preserve">
+    <value>完成</value>
   </data>
   <data name="review.guide.title" feature="inspector" xml:space="preserve">
     <value>评审指南</value>

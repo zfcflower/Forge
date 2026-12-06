@@ -44,6 +44,20 @@ internal sealed class AgentsSettingsSectionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Whether committing a fix re-reviews it automatically (<c>reviewAutoRereview</c>); read at every step commit. It costs no
+    /// turn: the host starts the review itself.
+    /// </summary>
+    public bool ReviewAutoRereview
+    {
+        get => preferences.ReviewAutoRereview;
+        set
+        {
+            preferences.ReviewAutoRereview = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>Whether a step may only be completed after an approving review; read at every completion attempt.</summary>
     public bool StepReviewRequired
     {

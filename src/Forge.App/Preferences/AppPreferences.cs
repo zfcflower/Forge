@@ -126,6 +126,13 @@ internal sealed class AppPreferences : ObservableObject
     public const bool DefaultStepReviewRequired = true;
     public const bool DefaultPlanApprovalRequired = false;
     public const bool DefaultReviewAutoFix = false;
+
+    /// <summary>
+    /// Whether a fix that was just committed is re-reviewed automatically (<c>reviewAutoRereview</c>). On by default: a review
+    /// that asked for changes is not answered until somebody reads what changed since, and the host can read that delta without
+    /// costing a turn.
+    /// </summary>
+    public const bool DefaultReviewAutoRereview = true;
     public const int MinReviewAutoFixMaxRounds = 1;
     public const int MaxReviewAutoFixMaxRounds = 10;
     public const int DefaultReviewAutoFixMaxRounds = 3;
@@ -320,6 +327,7 @@ internal sealed class AppPreferences : ObservableObject
     private bool stepReviewRequired = DefaultStepReviewRequired;
     private bool planApprovalRequired = DefaultPlanApprovalRequired;
     private bool reviewAutoFix = DefaultReviewAutoFix;
+    private bool reviewAutoRereview = DefaultReviewAutoRereview;
     private int reviewAutoFixMaxRounds = DefaultReviewAutoFixMaxRounds;
     private string reviewModelId = string.Empty;
     private string reviewThinking = string.Empty;
@@ -709,6 +717,12 @@ internal sealed class AppPreferences : ObservableObject
     /// reports them to the user and waits. Read on every review result.
     /// </summary>
     public bool ReviewAutoFix { get => reviewAutoFix; set => Set(ref reviewAutoFix, value); }
+
+    /// <summary>
+    /// Whether committing a fix starts one delta re-review by itself. Read at each step commit, so a change applies to the next
+    /// one; it never asks the agent for anything and never costs a turn.
+    /// </summary>
+    public bool ReviewAutoRereview { get => reviewAutoRereview; set => Set(ref reviewAutoRereview, value); }
 
     /// <summary>Non-approving reviews of one step the auto-fix loop may spend before it stops and asks the user; clamped to [1, 10].</summary>
     public int ReviewAutoFixMaxRounds
@@ -1170,6 +1184,7 @@ internal sealed class AppPreferences : ObservableObject
         stepReviewRequired = section.StepReviewRequired ?? section.WorkflowGatesEnabled ?? DefaultStepReviewRequired;
         planApprovalRequired = section.PlanApprovalRequired ?? DefaultPlanApprovalRequired;
         reviewAutoFix = section.ReviewAutoFix ?? DefaultReviewAutoFix;
+        reviewAutoRereview = section.ReviewAutoRereview ?? DefaultReviewAutoRereview;
         reviewAutoFixMaxRounds = section.ReviewAutoFixMaxRounds is { } reviewRounds
             ? Math.Clamp(reviewRounds, MinReviewAutoFixMaxRounds, MaxReviewAutoFixMaxRounds)
             : DefaultReviewAutoFixMaxRounds;
@@ -1333,6 +1348,7 @@ internal sealed class AppPreferences : ObservableObject
             StepReviewRequired = stepReviewRequired,
             PlanApprovalRequired = planApprovalRequired,
             ReviewAutoFix = reviewAutoFix,
+            ReviewAutoRereview = reviewAutoRereview,
             ReviewAutoFixMaxRounds = reviewAutoFixMaxRounds,
             ReviewModelId = reviewModelId.Length == 0 ? null : reviewModelId,
             ReviewThinking = reviewThinking.Length == 0 ? null : reviewThinking,
@@ -1796,6 +1812,9 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("reviewAutoFix")]
     public bool? ReviewAutoFix { get; set; }
+
+    [JsonPropertyName("reviewAutoRereview")]
+    public bool? ReviewAutoRereview { get; set; }
 
     [JsonPropertyName("reviewAutoFixMaxRounds")]
     public int? ReviewAutoFixMaxRounds { get; set; }

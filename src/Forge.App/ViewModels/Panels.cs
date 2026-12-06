@@ -3106,7 +3106,12 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
 {
     private readonly int blockingCount;
 
-    public ReviewFileGroupViewModel(string path, int blockingCount, IEnumerable<ReviewEntryViewModel> items, Action<ReviewFileGroupViewModel> open)
+    public ReviewFileGroupViewModel(
+        string path,
+        int blockingCount,
+        IEnumerable<ReviewEntryViewModel> items,
+        Action<ReviewFileGroupViewModel> open,
+        Action<ReviewFileGroupViewModel>? finish = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(open);
@@ -3118,6 +3123,9 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
         }
 
         OpenCommand = new RelayCommand(() => open(this));
+        FinishCommand = finish is null
+            ? null
+            : new AsyncRelayCommand(ct => { finish(this); return Task.CompletedTask; }, () => true);
     }
 
     /// <summary>The file's path as stored, or empty for the group of review-level comments.</summary>
@@ -3142,6 +3150,16 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
     /// <summary>Opens the file; the panel turns it into the changes view of that path.</summary>
     public RelayCommand OpenCommand { get; }
 
+    /// <summary>
+    /// "Done": mark this file finished from the review panel, with the same mark the changes view writes (its own "done"). Null
+    /// when the panel was built without a way to learn the file's content fingerprint, which is what a test gets; the button is
+    /// then not drawn. A review-level group has no file to finish, and a file with open blocking findings is refused there.
+    /// </summary>
+    public AsyncRelayCommand? FinishCommand { get; }
+
+    /// <summary>Whether this group draws a "done" action at all.</summary>
+    public bool CanFinish => FinishCommand is not null && Path.Length > 0;
+
     /// <summary>Re-reads the localized texts after a language switch; the panel calls this for every group.</summary>
     internal void RefreshText()
     {
@@ -3149,6 +3167,14 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
         OnPropertyChanged(nameof(BlockingLabel));
     }
 }
+
+/// <summary>
+/// What the review panel needs from the changes view to finish a file there: the fingerprint the file's "done" mark is stored
+/// against. The changes view is the one that computes it (from the diff), so the panel asks instead of deriving a second answer -
+/// a mark the changes view cannot match is a file that stays unfinished however often it is ticked.
+/// </summary>
+/// <param name="FingerprintOf">The diff fingerprint of a workspace-relative path, or null when the file is not in the change set.</param>
+internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf);
 
 /// <summary>
 /// What the review panel's "review all steps" needs from the shell: the session's checklist (the steps to review, in the
@@ -3222,6 +3248,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly StepReviewSeam? stepReviews;
 
+    /// <summary>
+    /// The changes view's own file list, when the window has one: the fingerprint a file's "done" mark is stored against, and the
+    /// files the review is about. Null when there is no changes document (a test), and the per-file "done" is then not drawn -
+    /// a fingerprint invented here would write a mark the changes view could never match.
+    /// </summary>
+    private readonly FileReviewSeam? fileReview;
+
     /// <summary>The drafts the user ticked, by id; the rows of that section are rebuilt on every refresh.</summary>
     private readonly HashSet<long> selectedDrafts = [];
 
@@ -3262,7 +3295,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         ReviewStore store,
         Action<string> openChange,
         Func<ReviewServices?> services,
-        StepReviewSeam? stepReviews = null)
+        StepReviewSeam? stepReviews = null,
+        FileReviewSeam? fileReview = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(openChange);
@@ -3271,6 +3305,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         this.openChange = openChange;
         this.services = services;
         this.stepReviews = stepReviews;
+        this.fileReview = fileReview;
         RefreshCommand = new AsyncRelayCommand(
             ct => RefreshAsync(ct),
             () => true,
@@ -3542,6 +3577,51 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             AppLogs.Review.ZLogWarning($"review panel read failed: {exception.Message}");
             SetReceipt(LocText.Literal(exception.Message), failure: true);
         }
+    }
+
+    /// <summary>
+    /// "Done" on one file group: the same mark the changes view's own per-file done writes, stored against the file's content
+    /// fingerprint so a changed diff drops it. Refused with the count when that file still holds an open blocking or major
+    /// comment - the same judgement the changes view applies, read from the same rows - because a file with queued findings is
+    /// not finished. A file the changes view does not list has no fingerprint to bind to and is refused by name.
+    /// </summary>
+    private async Task FinishFileAsync(ReviewFileGroupViewModel group)
+    {
+        if (fileReview is not { } files || !context.HasSession)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            if (files.FingerprintOf(group.Path) is not { } fingerprint)
+            {
+                SetReceipt(InspectorStrings.ReviewPanelFinishNoFileText(group.Path), failure: true);
+                return;
+            }
+
+            var sessionId = context.SessionId;
+            var blocking = await store
+                .OpenBlockingByFileAsync(context.WorkingDirectory, sessionId, ct: CancellationToken.None)
+                .ConfigureAwait(true);
+            foreach (var file in blocking)
+            {
+                if (!string.Equals(file.FilePath, group.Path, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                SetReceipt(InspectorStrings.ReviewPanelFinishBlockedText(group.Path, file.Count), failure: true);
+                return;
+            }
+
+            // The changes view reads marks back through the store's change event, so this mark is the "done" the file shows
+            // there - one mark, one answer, no second table.
+            await store
+                .SetMarkAsync(context.WorkingDirectory, sessionId, ReviewMarkKind.Viewed, group.Path, fingerprint)
+                .ConfigureAwait(true);
+            SetReceipt(InspectorStrings.ReviewPanelFinishDoneText(group.Path));
+        }).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -3971,7 +4051,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 group.Key,
                 blocking.GetValueOrDefault(group.Key),
                 group,
-                rowGroup => Open(rowGroup)));
+                rowGroup => Open(rowGroup),
+                fileReview is null ? null : rowGroup => _ = FinishFileAsync(rowGroup)));
         }
 
         Resolved.Clear();
