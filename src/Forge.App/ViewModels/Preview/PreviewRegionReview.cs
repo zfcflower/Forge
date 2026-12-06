@@ -198,7 +198,7 @@ internal sealed class PreviewRegionReview : ObservableObject
         {
             // The draft is in the store before the message is built, so a send that fails leaves a draft the panel shows rather
             // than losing what was typed. The sender groups by file, exactly as it does for line comments.
-            var sender = new ReviewSender(reviewServices.Store, reviewOwner, reviewServices.Send);
+            var sender = new ReviewSender(reviewServices.Store, reviewOwner, reviewServices);
             var result = await sender.SendAsync([added.Id], ct).ConfigureAwait(true);
             if (result.SentFiles == 0)
             {

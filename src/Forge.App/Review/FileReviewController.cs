@@ -32,7 +32,25 @@ internal sealed record ReviewServices(
     ReviewStore Store,
     Func<string, string, Action, bool> Send,
     Action Changed,
-    Func<string, CancellationToken, Task<string?>>? CurrentStepId = null);
+    Func<string, CancellationToken, Task<string?>>? CurrentStepId = null)
+{
+    /// <summary>
+    /// Which session a file's review comments go to, when this build opens one chat per file. Null keeps the old answer (the
+    /// session that wrote them) and is what a window without the feature, and a test, gets.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<string?>>? FileSession { get; init; }
+
+    /// <summary>The session one file's comments belong to: the file's own chat when there is one, else the owner session.</summary>
+    public async Task<string> SessionForFileAsync(string ownerSessionId, string filePath, CancellationToken ct)
+    {
+        if (FileSession is null || filePath.Length == 0)
+        {
+            return ownerSessionId;
+        }
+
+        return await FileSession(ownerSessionId, filePath, ct).ConfigureAwait(false) ?? ownerSessionId;
+    }
+}
 
 /// <summary>Drafts pinned to the file's owning session. Sending saves and validates before queueing.</summary>
 internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable

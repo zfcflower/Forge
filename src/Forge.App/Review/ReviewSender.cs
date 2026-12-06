@@ -56,7 +56,23 @@ internal sealed class ReviewSender
     private readonly ReviewStore store;
     private readonly ReviewOwner owner;
     private readonly Func<string, string, Action, bool> send;
+    private readonly ReviewServices? services;
 
+    /// <param name="store">Where the drafts and the sent marks live.</param>
+    /// <param name="owner">The workspace and session the comments belong to.</param>
+    /// <param name="services">The review services, whose file-session resolver says which chat a file's message goes to; null sends to the owner session.</param>
+    public ReviewSender(ReviewStore store, ReviewOwner owner, ReviewServices services)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(services);
+        this.store = store;
+        this.owner = owner;
+        this.services = services;
+        send = services.Send;
+    }
+
+    /// <summary>The bare form: no file sessions, every message goes to the owner session.</summary>
     public ReviewSender(ReviewStore store, ReviewOwner owner, Func<string, string, Action, bool> send)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -140,7 +156,12 @@ internal sealed class ReviewSender
             _ = RestoreQuietlyAsync(filePath, ids);
         }
 
-        if (!send(owner.SessionId, dispatch.Text, OnWithdrawn))
+        // One chat per file when the window opens one: the comments about a file are one conversation, and a message that went
+        // to the session that wrote them instead would leave that conversation without the remarks it is about.
+        var target = services is null
+            ? owner.SessionId
+            : await services.SessionForFileAsync(owner.SessionId, filePath, ct).ConfigureAwait(false);
+        if (!send(target, dispatch.Text, OnWithdrawn))
         {
             return new ReviewSendFailure(filePath, ReviewSendProblem.SessionGone);
         }

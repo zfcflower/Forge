@@ -723,6 +723,46 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>
+    /// Starts the review chat of one file: a session the user drives under this root, with
+    /// <see cref="Storage.StorageSchema.ChildDriverReviewFile"/> as its driver so archiving the root never promotes it - a review
+    /// chat that became the workspace's session would put a whole workspace behind a comment thread about one file.
+    /// <para>Its definition comes from the caller, which is what keeps commit, pull-request and plan tools out of it: a review
+    /// chat changes what the review reported, and the rest of the workspace is not its business.</para>
+    /// </summary>
+    public async Task<ReviewChatStart> StartReviewFileChatAsync(
+        AgentDefinition definition,
+        ChatMessage message,
+        string? sessionTitle,
+        IAgentEventSink sink,
+        CancellationToken ct,
+        string? turnNote = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(sink);
+        var root = Volatile.Read(ref rootSession) ?? throw new InvalidOperationException(
+            "This host has no root session yet: create or resume the root agent before starting a review chat under it.");
+        var outcome = await scheduler
+            .StartUserSessionAsync(
+                definition,
+                message,
+                sessionTitle,
+                root.SessionId,
+                root.WorkingDirectory,
+                sink,
+                ct,
+                turnNote,
+                Storage.StorageSchema.ChildDriverReviewFile)
+            .ConfigureAwait(false);
+
+        // The session id is what the mapping stores, and it exists only once the scheduler has looked its instance up: the
+        // outcome names the agent, not the row.
+        return scheduler.TryGetInstance(outcome.AgentId, out var instance)
+            ? new ReviewChatStart(instance.SessionId, outcome)
+            : new ReviewChatStart(null, outcome);
+    }
+
+    /// <summary>
     /// Runs one more turn of a user-driven session as a stream of its events. It is the same run as
     /// <see cref="RunAsync(AgentInstance, ChatMessage, CancellationToken)"/> - same loop, same slot pool, same approval
     /// path - plus the user-session lifecycle: the run joins the cancellation table, so <see cref="SubAgentControl"/> stops
@@ -1174,3 +1214,9 @@ public sealed class AgentHost : IDisposable
 
 /// <summary>The answer to a person's own step approval: recorded, or why not.</summary>
 public sealed record StepReviewApproval(bool Ok, string? Reason = null);
+
+/// <summary>
+/// One review chat that was just opened: the session row the comments are filed under (null when the scheduler could not name
+/// its instance, which the caller treats as "no chat"), and the run's own outcome.
+/// </summary>
+public sealed record ReviewChatStart(string? SessionId, SubAgentOutcome Outcome);
