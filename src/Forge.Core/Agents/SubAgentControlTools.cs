@@ -88,7 +88,7 @@ public sealed class SubAgentStopTool : ITool
         this.control = control;
         Definition = new ToolDefinition(
             Name,
-            "Stop a running or queued sub-agent now. It does not affect the caller or its other sub-agents; the partial output of the stopped sub-agent comes back in the spawn_agent result.",
+            "Stop a running or queued sub-agent now without affecting the caller or sibling sub-agents. Its partial output arrives later as a session-reply message.",
             SchemaJson);
     }
 

@@ -1,96 +1,78 @@
 ---
 name: writing-specs
 description: >-
-  Use before you create or edit a spec file, and when a finished change moves its durable decisions into the owning
-  spec. It says which spec owns a file, what a spec states and what it leaves to the code, how to keep each fact in
-  one place, and how to keep the spec graph valid. Do not use it to decide what to build (brainstorming) or for an
-  edit that touches no spec.
+  Use before creating or editing a spec file, and when moving durable rules from a task spec into the owning spec.
+  Defines spec ownership, normative content standards (what belongs vs. what is forbidden), exact frontmatter and
+  `## Rules` validation rules, and graph hygiene. Not for deciding what to build (`brainstorming`) or edits touching no spec.
 ---
 
 # Writing specs
 
-A spec is the contract the code is held to. The agent that reads it next has no memory of why it was written, so it
-must state the rule, not the story, and it must be the only place the rule is stated.
+A spec is the normative standard that governs code and guides agents to follow the right design and best practices. It states rules, contracts, invariants, and boundaries — never stories, evidence, or implementation steps.
 
-## Which spec owns a file
+## Ownership
 
-A spec is a Markdown file whose frontmatter carries an `id`. A spec owns the directory its file sits in, or the path
-prefixes its `paths` field lists; the owner of a file is the spec with the longest prefix of it. Ask `spec_get` with the
-file's `path` when it is in your tool list; otherwise `grep` for `^id:` in `*.md`. Declare `paths` only when the spec
-does not sit in the directory it governs.
+A spec is a Markdown file whose frontmatter declares **both `id` and `type`** (files missing either are invisible to `spec_get`/`spec_graph`/`spec_validate`).
 
-A rule that spans modules belongs to their common parent (the architecture spec), not to each of them.
+- A spec owns the directory it sits in, or the workspace-relative prefixes listed in `paths` (**exact whole-segment prefixes only — no globs or wildcards**). Declare `paths` only when the spec does not sit in the directory it governs.
+- A file's owner is the spec with the longest matching prefix (ties break by deeper `parent` chain, then ordinal `id`). Look up the owner with `spec_get {"path": "<file>"}` (or `grep` for `^id:` in `*.md` if spec tools are unavailable).
+- Cross-module rules belong in their common parent (e.g., the architecture spec), never duplicated across child modules.
 
-## Rules
+## `## Rules` (validated by `spec_validate`)
 
-A `module-design` or `submodule-design` spec opens with a `## Rules` section: the constraints anyone changing its code
-must keep, each one checkable, in at most 1500 characters. `spec_get` hands this section to every agent that asks
-about a path the spec owns, so it is the part read most; the reasons and details stay in the sections below it.
+Every `module-design` and `submodule-design` spec must open with a `## Rules` section — this is the summary `spec_get` hands to every agent inspecting files under that spec. `spec_validate` enforces all five constraints:
 
-Write one rule per line as `- **R1** …`, `- **R2** …`. Numbers are permanent: a deleted rule's number is never
-reused, so a stale reference can never point at a different rule.
+1. **Present and non-empty** (`missing-rules`).
+2. **First level-2 (`##`) section** of the file (`rules-not-first`); only `# Title` and a brief scope line may precede it.
+3. **At most 1500 characters** for the section body excluding the heading (`rules-too-long`).
+4. **Every non-empty line** must be a single line matching `- **R<n>** <rule>` with `n >= 1` (`malformed-rule-line`): no intro prose, no `###` subheadings, no multi-line wrapping, no `R0`.
+5. **Unique rule numbers** within the spec (`duplicate-rule-number`). Never reuse a deleted rule's number.
 
-A rule is protected by a test. The test names it in a comment as `<spec id>/R<n>` — rule 3 of `billing` is
-`billing/R3` — so a reader can go from the rule to its test and back.
+Every rule is protected by either:
+- an automated test citing `<spec-id>/R<n>` in a comment (e.g., `billing-core/R3`), or
+- the literal suffix `(manual)` on the rule line when no automated test can check it, with the manual check criteria stated in the body.
 
-Some rules no test can reach, such as a window's layout or a manual smoke step. Those end with the literal marker
-`(manual)`, and the body says what a person does to check them. A rule with neither a test nor the marker is
-unprotected: unfinished work, not a shortcut.
+`## Rules` and the body below it must stay consistent: `## Rules` is the crisp checklist; the body gives exact contract details, boundaries, and edge cases.
 
 ## What goes in
 
-- Contracts and invariants: what callers may rely on, what never happens, the limits and defaults as numbers.
-- Boundaries: what this unit does not do, and which unit does it instead.
-- Decisions that the code alone cannot explain: the chosen shape and, in one line, the alternative that was rejected
-  and why, when that alternative is the obvious regression.
-- How it is verified: the observable behavior a test or a command checks.
+Only normative standards that tell an agent what must hold and how to do the right thing:
 
-## What stays out
+- **Contracts and invariants**: caller guarantees, forbidden states, state transitions, exact limits/defaults/formats.
+- **Module boundaries**: what this module owns, what it must never do, and which module owns the excluded responsibility.
+- **Prescriptive best practices and guardrails**: required patterns and hard prohibitions — when preventing an obvious regression, state the prohibition and invariant in one crisp rule ("Never do X; do Y instead because Z breaks invariant W").
+- **Verification criteria**: observable behavior a test or check must verify.
 
-- Implementation steps, pseudo-code, and the order of edits; the code is the authority on how. The test for a line:
-  if a different implementation with the same behavior would have to change it, it does not belong in the spec.
-- History: what it used to be, when it changed, who asked. Git keeps that.
-- Interview notes, plans, open questions that are now settled, and anything else from a task spec that was only true
-  while the work was in flight. An open-questions section holds only what is still undecided or not yet built; once
-  settled, the answer moves into the body as a rule.
+## What stays out (forbidden)
+
+Delete anything that falls into these categories — never write them into a spec:
+
+- **Evidence and measurements**: benchmark numbers, profiling output, token/timing measurements, test-run logs, probe counts, production incident forensics, bug reproduction narratives.
+- **Background and storytelling**: problem motivation essays, feature history ("used to be / replaced / migrated from"), who asked for a change, task/PR context. Git keeps history.
+- **Implementation details**: step-by-step plans, edit order, pseudo-code, internal helper walkthroughs, or restatements of code. Litmus test: *if a different implementation with identical behavior would require changing this line, it does not belong in the spec.*
+- **In-flight scratch**: interview notes, rejected-options debates, task-spec checklists, and settled open questions. Keep an open-questions section only for genuinely undecided or unbuilt items; once decided, move the rule into the body and remove the item.
 
 ## Spec first, then code
 
-- A change in behavior changes the spec first; the code is then brought in line with it.
-- Code that breaks its spec is a bug: the spec stays as it is, and a test that reproduces the bug comes with the fix.
-- A test takes its expectations from the spec, not from the code. A test that disagrees with the code stays failing
-  until one of them is fixed; never loosen its assertion to match the code.
-- When writing a spec for code that already exists, record what the code gets wrong as a bug or an open question, never
-  as a rule.
+- Behavior change = update the spec first, then align the code.
+- Code violating the spec = bug: keep the spec intact, fix the code, and add a regression test.
+- Tests follow the spec, never the code: never weaken a test assertion to match broken code.
+- When documenting existing code, record known defects as open issues — never canonize buggy behavior as a rule.
 
 ## One fact, one place
 
-- Write each rule, number or default once, in its owner. Everywhere else, refer to it by spec id and section name;
-  do not copy the value.
-- Before adding a rule, search the specs for it. If it is already stated, move or link it instead of stating it twice.
-- When two specs disagree, the code decides nothing: report the conflict and fix the spec that is not the owner.
+- Define each rule, limit, or default once in its owning spec. Elsewhere, cite it by `<spec-id>` and section title — never copy values or duplicate rules.
+- Search existing specs before adding a rule; move or link instead of restating.
+- If two specs conflict, do not let code break the tie: fix the non-owning spec.
 
-## Anchors
+## Anchors, frontmatter, and size
 
-Name code by path and symbol (`src/Billing/Invoice.cs`, `InvoiceBuilder.Close`), never by line number: a line number
-is wrong after the next edit.
+- **Anchors**: reference code by path and symbol (`src/Billing/Invoice.cs`, `InvoiceBuilder.Close`), never line numbers.
+- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`). Standard: `title`. Optional edges/metadata: `parent`, `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
+- **Size**: keep each non-task spec under ~400 lines (or the repository's configured limit). When larger, split sections into `submodule-design` specs with `parent` pointing to the module spec, leaving a one-line pointer in the parent.
 
-## Frontmatter
+## Before finishing
 
-Every new spec starts with a frontmatter block, or the spec tools cannot see it:
-
-- `id` (stable, unique, kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`,
-  `submodule-design` or `task-spec`) and `title`.
-- When they apply: `parent` (the tree edge), `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
-
-## Size
-
-A spec that one task has to read end to end should fit that task. When one grows past a few hundred lines, split it by
-section into `submodule-design` specs whose `parent` is the module spec, and leave a one-line pointer where each
-section was.
-
-## Before you finish
-
-- Run `spec_validate` when it is in your tool list, and fix every issue your edit introduced (dangling link, missing
-  parent, duplicate id, cycle).
-- Re-read your diff of the spec: every added line is a rule someone can check, and nothing in it restates another spec.
+1. Run `spec_validate` (if available) and fix all graph issues (`duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`) and `## Rules` issues.
+2. Check repository-enforced checks not covered by `spec_validate` (rule-to-test `<spec-id>/R<n>` coverage, file line limits).
+3. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.

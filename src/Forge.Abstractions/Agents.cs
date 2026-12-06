@@ -6,7 +6,16 @@ public sealed record AgentDefinition(
     string Description,
     string Prompt,
     ModelSettings Model,
-    IReadOnlyList<string>? ToolNames = null);
+    IReadOnlyList<string>? ToolNames = null)
+{
+    /// <summary>
+    /// Whether this kind, run as a session the user drives, also gets the user-session tools (<c>ask_user</c>, <c>todo</c>,
+    /// <c>set_title</c>, <c>git_commit</c>) that ride along with every such session. True for everything the user opens; false for
+    /// the one session whose whole point is a narrow face - a file's review chat changes what a comment reported and finishes no
+    /// steps. The delivery tool is unaffected: it follows the session, not this flag.
+    /// </summary>
+    public bool HoldsUserSessionTools { get; init; } = true;
+}
 
 public abstract record AgentEvent(string AgentId);
 public sealed record AgentTextDelta(string AgentId, string Text) : AgentEvent(AgentId);

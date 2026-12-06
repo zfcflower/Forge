@@ -39,16 +39,10 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
         """{"type":"object","properties":{"path":{"type":"string","description":"File to read, workspace-relative or absolute. Omit when using `paths`."},"paths":{"type":"array","items":{"type":"string"},"description":"Several files in one call: each gets the same window (`offset`, `limit`, `max_bytes`) and they share `max_chars`. At most 64."},"offset":{"type":"integer","description":"First line to return, 1-based.","minimum":1},"limit":{"type":"integer","description":"How many lines per file.","minimum":1,"maximum":20000},"max_bytes":{"type":"integer","description":"Byte budget per file.","minimum":1,"maximum":1048576},"pattern":{"type":"string","description":"Return only lines containing this literal text (case-sensitive), with `context` lines around each match."},"context":{"type":"integer","description":"Lines around each pattern match; default 0, at most 5."},"max_chars":{"type":"integer","description":"Character budget for the whole answer; default 32000, at most 32000.","minimum":1000,"maximum":32000}},"additionalProperties":false}""";
 
     private const string Description =
-        "Read text files, inside the workspace by a relative path or anywhere by an absolute one, with line numbers. One " +
-        "call returns at most about 32,000 characters; a cut result names the lines shown and the offset to continue from. " +
-        "Read a large file by range (offset and limit), not whole. The byte budget cuts at a byte offset, so its last line " +
-        "can be partial. `paths` reads several files in one call under one character budget: every file keeps its own " +
-        "`path: lines A–B` header and the answer ends with how many files were not returned. `pattern` returns only the " +
-        "lines containing that literal text, with `context` lines around each match, so a comparison arrives as three " +
-        "excerpts instead of three whole files. A missing or binary file is reported in place and the other files still come " +
-        "back. Every numbered line comes back as `N→text`, the number right-aligned, so a pattern that starts a line anchors " +
-        "after the arrow, not at column 1. Reading several files, leave `max_chars` at its 32000 default: a smaller budget " +
-        "cuts files that then cost a second call.";
+        "Read text files (workspace-relative or any absolute path) with 1-based line numbers rendered as `N→text`. " +
+        "Caps each call at `max_chars` (default/max 32,000) and reports continuation `offset`; read large files in ranges. " +
+        "Use `paths` to read up to 64 files under one budget (leave `max_chars` at 32,000; missing/binary files report in place without aborting others), " +
+        "and `pattern` (+ `context`) to keep only lines containing literal text.";
 
     private readonly Func<ToolOptions> options;
 

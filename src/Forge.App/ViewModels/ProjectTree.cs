@@ -1917,7 +1917,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>Whether a stored child session is one the user opened under its root (an agent session) rather than a model spawn.</summary>
     internal static bool IsAgentSession(SessionInfo session) =>
-        string.Equals(session.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal);
+        AgentSessionKinds.IsUserDriven(session.ChildDriver);
 
     /// <summary>
     /// The rows under a session: the agents the model spawned (the live roster when the session is loaded, the store's parent

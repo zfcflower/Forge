@@ -224,23 +224,6 @@ public partial class MainWindow : Window
 internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
 {
     /// <summary>
-    /// The new-branch dialog: it owns the branch list and the name validation, so the shell only wires the view model to a
-    /// window and waits for the answer. Cancelled and closed dialogs both come back as null, and nothing is created.
-    /// </summary>
-    /// <summary>The pull-request dialog: three inputs and an answer, nothing else; cancelled and closed both come back null.</summary>
-    /// <summary>The merge dialog: three strategies, the delete switch, and the answer; cancelled and closed come back null.</summary>
-    public async Task<Forge.App.Git.PullRequestMergeChoice?> ComposePullRequestMergeAsync(
-        Forge.App.Git.PullRequestMergeRequest request,
-        CancellationToken ct)
-    {
-        var dialog = new MergePullRequestDialog
-        {
-            DataContext = new MergePullRequestDialogViewModel(request),
-        };
-        return await dialog.ShowDialog<Forge.App.Git.PullRequestMergeChoice?>(owner).ConfigureAwait(true);
-    }
-
-    /// <summary>
     /// The remove-workspace confirmation: the dialog owns only the rendering and the one switch, so this wires the request to a
     /// window and waits for the answer. Cancelled and closed dialogs both come back null, and nothing is removed.
     /// </summary>
@@ -255,6 +238,7 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         return await dialog.ShowDialog<WorkspaceRemovalChoice?>(owner).ConfigureAwait(true);
     }
 
+    /// <summary>The pull-request dialog: three inputs and an answer, nothing else; cancelled and closed both come back null.</summary>
     public async Task<Forge.App.Git.PullRequestDraft?> ComposePullRequestAsync(Forge.App.Git.PullRequestDraft draft, CancellationToken ct)
     {
         var dialog = new PullRequestDialog
@@ -264,6 +248,10 @@ internal sealed class ShellDialogs(Window owner, GitCli git) : IDialogService
         return await dialog.ShowDialog<Forge.App.Git.PullRequestDraft?>(owner).ConfigureAwait(true);
     }
 
+    /// <summary>
+    /// The new-branch dialog: it owns the branch list and the name validation, so the shell only wires the view model to a
+    /// window and waits for the answer. Cancelled and closed dialogs both come back as null, and nothing is created.
+    /// </summary>
     public async Task<NewBranchChoice?> PickNewBranchAsync(NewBranchRequest request, CancellationToken ct)
     {
         var model = new NewBranchDialogViewModel(git, request, ct);

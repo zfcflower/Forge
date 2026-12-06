@@ -2,117 +2,77 @@
 name: brainstorming
 workflow: true
 description: >-
-  Use after choosing-a-workflow routes a product behavior change here: a feature, a behavior change or a bug,
-  however small, or only the proposal for one. It interviews in rounds (product first, then design), records the answers in a temporary task
-  spec, plans with the todo tool, and implements in reviewed steps. Do not use it for a question, a read-only
-  look, a typo or a prose-only edit, or for handing finished work to a pull request (shipping-a-pr).
+  Use after choosing-a-workflow routes a product behavior change (feature, behavior change, bug fix, or proposal) here.
+  Runs phased interviews (product, then design), records a temporary task spec, plans via `todo`, and implements in
+  reviewed steps. Not for questions, read-only lookups, non-behavior edits, or PR delivery (`shipping-a-pr`).
 ---
 
 # Brainstorming
 
-A change to what the product does starts with questions and ends with reviewed steps. The point is not ceremony:
-the design is agreed before a source file is touched, so it does not have to be renegotiated halfway through.
+Agree on product behavior and design before touching source files so requirements are not renegotiated mid-implementation.
 
-## Order of work
+## Sequence
 
-1. Product questions: why, for whom, what the user sees.
-2. Technical questions: where the change belongs, what it costs, what it replaces.
-3. Write the task spec and get the design accepted.
-4. Plan in the `todo` tool (load the skill by name: `skill {"name": "todos"}`).
-5. Implement step by step, every code step reviewed with `request_review`.
-6. Move what lasts into the owning spec, delete the task spec, then take the `shipping-a-pr` route.
+1. **Product** — why, for whom, observable behavior.
+2. **Design** — owning module/spec, minimal approach, verification.
+3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
+4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
+5. **Implement & review** — execute step by step; review each code step with `request_review`.
+6. **Promote spec & ship** — load `skill {"name": "writing-specs"}`, move only durable standards into the owning spec, delete the task spec, then route to `shipping-a-pr` when delivering a PR.
 
-Steps 1-3 are this skill. Steps 4-5 belong to the `todos` skill. Step 6 closes this one.
+For proposal-only requests, stop after step 3 (write the accepted design where requested). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
 
-When the request is only the proposal (a plan, a design, the options), step 3 is the end: the accepted design,
-written where the user asked for it, is the deliverable, and steps 4-6 wait for a request to build it. The rounds
-still come first - a proposal finished on open choices and listing them at the end is a late question.
+## Phase 1: Product
 
-## Phase 1: the product
+Settle before any technical question:
+- Target user and problem solved.
+- Observable behavior for happy path, empty state, errors, and boundaries (0/1/many, oversized input, slow/no permission).
+- Observable done criterion.
+- Existing behavior, defaults, or flows that must not regress.
 
-Settle these before any technical question:
+Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only user-owned decisions (preferences between valid options, missing requirements, trade-offs).
 
-- Who is it for, and what problem does it remove for them?
-- What does the user see when it works, and what do they see when there is nothing (empty), when it fails (error)
-  and at the boundary (zero, one, many; very long input; slow response; no permission)?
-- How will anyone know it is done - what is observable, not what is intended?
-- What must not change: the behavior, defaults, wording or flow around it that people already depend on?
+## Phase 2: Design
 
-Facts are yours to find, not the user's to answer. Read the code, the specs and the existing behavior first;
-never spend a question on something the repository already answers. Ask only decisions that belong to the user:
-a preference between valid designs, a requirement that is missing, a cost they should choose.
+- **Owning spec/module**: inspect with `spec_get`/`spec_graph` (or `grep`/`read` if unavailable).
+- **Minimal design**: prefer extending existing code over parallel implementations; name what you reuse.
+- **Rejected alternatives**: note what was rejected and why in one line each.
+- **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change).
+- **Repo constraints**: check AGENTS.md and specs for runtime targets, dependencies, layering, and naming.
 
-## Phase 2: the design
+For broad codebase discovery, delegate to `Scout` (`spawn_agent`); for a second design opinion on large changes, use `Plan`.
 
-- Which module and which spec owns this? Specs are Markdown files with an `id` in their frontmatter, laid out the way
-  this repository's AGENTS.md says; `spec_get`/`spec_graph` read them when those tools are in your tool list, `grep`
-  and `read` otherwise. The `writing-specs` skill says how to find the owner and how to write one.
-- What is the smallest design that satisfies the product answers? Prefer extending what exists over adding a
-  parallel implementation; name the code you will reuse.
-- What did you reject, and why, in one line each? A design without a rejected alternative is usually a guess.
-- How will it be verified: the command that has to pass, and the test project that should cover it. "It builds" is
-  not a verification for a behavior change.
-- What constraints does the repository impose (runtime targets, dependency policy, layering, naming)? Read them out
-  of AGENTS.md, the specs and the code instead of asking.
+## Interview rules (`ask_user`)
 
-If reading turns into a lot of ground, delegate it: `spawn_agent` with kind `Scout` (read-only) for "where does X
-live and who calls it", or `Plan` for a second opinion on the design. You still own the decision.
+- Separate rounds: **product round first**, then **design round** — never mix "what should it do" with "which class owns it" in one call.
+- Batch related questions (1–4 per call); recommend the first option.
+- Already-stated requirements, edge cases, or design choices are pre-approved: record them in the task spec without re-asking. If the request settles both product and design, write the task spec and ask nothing.
+- If a question is skipped, decide and record it under `## Unconfirmed assumptions` with what would settle it. If dismissed, proceed on best judgment and state assumed choices.
 
-## How to ask
+## Task spec (`.forge/context/_work/TASK-<slug>.md`)
 
-`ask_user` takes one to four questions per call; use rounds and batch related questions instead of a chain.
+Update after each round. Exactly five sections:
+- `## Request`: one-paragraph summary plus referenced paths/issues.
+- `## Product`: phase 1 answers (including empty, error, boundary behavior, done criterion; for bugs, root cause in one sentence).
+- `## Design`: chosen design, 1-line rejected alternatives, affected modules/files, verification plan.
+- `## Unconfirmed assumptions`: assumption, how to settle it, owner.
+- `## Out of scope`: explicit exclusions.
 
-- Each question: a short `header`, the full `question` ending with "?", one plain sentence in `about` on what the
-  question is about and why it is being asked, and two to six `options` with a concise `description` each. Put
-  the option you recommend first; the card wraps every text, so say what it means instead of cutting it short.
-- Set `multiSelect` when several options can apply, and bound it with `minSelect` / `maxSelect` when the count
-  matters.
-- Product round first. Only after those answers, the design round. Do not mix "what should it do" with "which
-  class should own it" in one call.
-- A question the user skipped is not an answer: decide, and write the decision into the task spec as an
-  assumption with what would settle it.
-- If the whole call was dismissed, continue on your best judgment, say which choices you assumed, and keep going.
-- Parts of the design, the acceptance criteria or the edge cases the request already states are approved. Record
-  them; do not ask them again. Never ask permission for work you were already asked to do. When the request already settles the product and the
-  design, record them in the task spec and ask nothing.
+**Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request).
 
-## The task spec
+In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — then delete the task spec.
 
-Write the answers to `.forge/context/_work/TASK-<slug>.md` (kebab-case slug from the work) and update it after every
-round. Five sections, nothing else:
+## Bug-fix fast path
 
-- `## Request`: what was asked, in one paragraph, plus the paths or issues it points at.
-- `## Product`: the phase 1 answers, including empty, error and boundary behavior and the done criterion.
-- `## Design`: the chosen design, the rejected alternatives in one line each, and the files or modules involved.
-- `## Unconfirmed assumptions`: each assumption with what would settle it, and who owns it.
-- `## Out of scope`: what this change deliberately does not do, so it is not smuggled in later.
+1. **Reproduce first**: failing command, test, or trace. If unreproducible, state what is missing and ask — never fix a guess.
+2. **Find root cause**: trace callers (`grep`) and recent changes (`git_log`/`git_diff`); record root cause in `## Product`.
+3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification).
+4. Ask only about genuinely unclear expected behavior or impact.
 
-It is scratch, not a deliverable, and git ignores it. In step 6, load `skill {"name": "writing-specs"}` and move only its
-durable content into the owning spec - the contracts, boundaries and decisions, not the interview or the plan - then
-delete it.
+## Scaling
 
-The design is accepted when the user approved it in an answer, or when the request itself already stated it. It is
-not accepted because you are confident. Only after acceptance do you edit source files, plan the steps, or run
-anything that writes to the worktree (the task spec itself excepted).
+- **Small** (message, default, narrow condition): ≤1 short product round, brief task spec, 1–2 steps.
+- **Medium** (new option, changed flow): product round, design round, 2–5 steps.
+- **Large / cross-module**: update owning specs first as their own step, split by module, consider a `Plan` sub-agent.
 
-## A bug is the same workflow, shorter
-
-- Reproduce first: a failing command, an existing test, a recorded trace. If it cannot be reproduced, say what is
-  missing and ask for it; do not fix a guess.
-- Find the root cause before the fix: read the code path, `grep` for the other callers, `git_log` and `git_diff`
-  to see what changed. Write the cause in one sentence in `## Product`.
-- Fix minimally: no opportunistic refactor in the same change. If a cleanup is needed, it is a separate group.
-- Add or adjust a regression test that fails before the fix and passes after, in the project the repository uses
-  for that layer. If the layer has no test, say so in the step's verification instead of pretending.
-- The interview shrinks to what is still unclear: expected behavior, and who else is affected by the bug fix.
-
-## Scale, not ceremony
-
-- Small (a message, a default, a narrow condition): at most one short product round, a task spec of a few lines, one
-  or two steps.
-- Medium (a new option, a changed flow): product round, design round, a plan of two to five steps.
-- Large or cross-module: update the owning spec before the code as its own step, split the work by module, and
-  consider a `Plan` sub-agent before starting.
-
-Whatever the size, the sequence holds: product, design, accepted, planned, implemented, reviewed, spec updated,
-task spec deleted, then `shipping-a-pr`.
+Sequence always holds: product → design → accepted → planned → implemented & reviewed → spec updated → task spec deleted → `shipping-a-pr`.

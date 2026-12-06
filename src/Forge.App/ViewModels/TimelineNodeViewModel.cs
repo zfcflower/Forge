@@ -145,23 +145,11 @@ internal static class TimelineNodeMap
             ["bash"] = TimelineNodeKind.Command,
             [ToolCatalog.RunCode] = TimelineNodeKind.Command,
 
-            // Network calls: the web, a remote, the pull-request platform.
+            // Network calls: the web and a remote.
             [WebFetchTool.Name] = TimelineNodeKind.Network,
             [WebSearchTool.Name] = TimelineNodeKind.Network,
             [GitTools.FetchName] = TimelineNodeKind.Network,
             [GitTools.SyncName] = TimelineNodeKind.Network,
-            [PrTools.ViewName] = TimelineNodeKind.Network,
-            [PrTools.CreateName] = TimelineNodeKind.Network,
-            [PrTools.SyncName] = TimelineNodeKind.Network,
-            [PrTools.EditName] = TimelineNodeKind.Network,
-            [PrTools.WorkflowName] = TimelineNodeKind.Network,
-            [PrCheckTools.ChecksName] = TimelineNodeKind.Network,
-            [PrCheckTools.CiLogName] = TimelineNodeKind.Network,
-            [PrCommentTools.ListName] = TimelineNodeKind.Network,
-            [PrCommentTools.ReplyName] = TimelineNodeKind.Network,
-            [PrCommentTools.ResolveName] = TimelineNodeKind.Network,
-            [PrCommentTools.ReviewListName] = TimelineNodeKind.Network,
-            [PrCommentTools.ReviewResolveName] = TimelineNodeKind.Network,
 
             // MCP: the search helper, plus every server tool by its naming separator (see KindForTool).
             [McpToolSearchTool.Name] = TimelineNodeKind.McpTool,

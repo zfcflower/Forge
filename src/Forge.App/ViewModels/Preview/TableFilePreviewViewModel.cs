@@ -1,4 +1,5 @@
 using Forge.App.Localization;
+using Forge.Workspace;
 
 namespace Forge.App.ViewModels.Preview;
 
@@ -37,6 +38,7 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
         ShownRows = shownRows;
         SkippedRows = skippedRows;
         Format = format;
+        UseRegionReview(ReviewRegionKind.Table, ContentHashOf(path), services: null, owner: null);
     }
 
     /// <summary>The first row when the heuristic found a header; null when the first row is data.</summary>
@@ -85,12 +87,13 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
             }
 
             var hasHeader = TablePreviewReader.HasHeaderRow(parsed.Rows);
-            var header = hasHeader ? new TablePreviewRowViewModel(CellsFor(parsed.Rows[0], columns.Length)) : null;
+            // The header is row -1 in the file's own terms: it is not a data row, so a comment on it stores no row of the region.
+            var header = hasHeader ? new TablePreviewRowViewModel(-1, CellsFor(parsed.Rows[0], columns.Length, -1)) : null;
 
             var rows = new TablePreviewRowViewModel[parsed.Rows.Count - (hasHeader ? 1 : 0)];
             for (var r = 0; r < rows.Length; r++)
             {
-                rows[r] = new TablePreviewRowViewModel(CellsFor(parsed.Rows[r + (hasHeader ? 1 : 0)], columns.Length));
+                rows[r] = new TablePreviewRowViewModel(r, CellsFor(parsed.Rows[r + (hasHeader ? 1 : 0)], columns.Length, r));
             }
 
             return new TableFilePreviewViewModel(path, name, byteSize, header, rows, rows.Length, parsed.SkippedRows, format) { Columns = columns };
@@ -124,12 +127,12 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
         return widths;
     }
 
-    private static IReadOnlyList<TablePreviewCellViewModel> CellsFor(IReadOnlyList<string> row, int count)
+    private static IReadOnlyList<TablePreviewCellViewModel> CellsFor(IReadOnlyList<string> row, int count, int rowIndex)
     {
         var cells = new TablePreviewCellViewModel[count];
         for (var column = 0; column < count; column++)
         {
-            cells[column] = new TablePreviewCellViewModel(column < row.Count ? row[column] : string.Empty);
+            cells[column] = new TablePreviewCellViewModel(rowIndex, column, column < row.Count ? row[column] : string.Empty);
         }
 
         return cells;
@@ -139,7 +142,14 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
 /// <summary>One table row: one cell per column.</summary>
 internal sealed class TablePreviewRowViewModel
 {
-    public TablePreviewRowViewModel(IReadOnlyList<TablePreviewCellViewModel> cells) => Cells = cells;
+    public TablePreviewRowViewModel(int index, IReadOnlyList<TablePreviewCellViewModel> cells)
+    {
+        Index = index;
+        Cells = cells;
+    }
+
+    /// <summary>The row's zero-based position among the data rows, which is the coordinate a region comment stores.</summary>
+    public int Index { get; }
 
     public IReadOnlyList<TablePreviewCellViewModel> Cells { get; }
 }
@@ -147,7 +157,17 @@ internal sealed class TablePreviewRowViewModel
 /// <summary>One table cell: the text a row shows in one column.</summary>
 internal sealed class TablePreviewCellViewModel
 {
-    public TablePreviewCellViewModel(string text) => Text = text;
+    public TablePreviewCellViewModel(int row, int column, string text)
+    {
+        Row = row;
+        Column = column;
+        Text = text;
+    }
+
+    /// <summary>The zero-based row and column this cell sits at: the two numbers a region comment stores.</summary>
+    public int Row { get; }
+
+    public int Column { get; }
 
     public string Text { get; }
 }

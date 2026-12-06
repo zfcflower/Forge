@@ -103,7 +103,7 @@ internal sealed partial class MainWindowViewModel
                     token => composition.Catalog.QueryAsync(new SessionQuery { ParentSessionId = current.Id }, token),
                     ct)
                 .ConfigureAwait(true);
-            stored = children.Count(child => string.Equals(child.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal));
+            stored = children.Count(child => AgentSessionKinds.IsUserDriven(child.ChildDriver));
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -169,7 +169,7 @@ internal sealed partial class MainWindowViewModel
 
         if (child is null
             || child.ParentSessionId is not { } rootId
-            || !string.Equals(child.ChildDriver, AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal))
+            || !AgentSessionKinds.IsUserDriven(child.ChildDriver))
         {
             return;
         }
@@ -275,6 +275,13 @@ internal sealed partial class MainWindowViewModel
     private AgentDefinition? ResolveAgentKind(string workspacePath, string? storedName, out string? missing)
     {
         missing = null;
+        // A file's review chat is a kind this window names itself: it is not in the catalogue, and falling back to the default
+        // kind would hand it the Worker's tools - the very ones a comment thread about one file must not hold.
+        if (string.Equals(storedName, ReviewChatKind, StringComparison.Ordinal))
+        {
+            return ReviewChatDefinition(ReviewChatModel());
+        }
+
         var kinds = AgentCatalogue.Resolve(composition.PromptTemplates.Resolve(workspacePath), composition.AgentDefaults);
         if (AgentCatalogue.Find(kinds, storedName) is { } stored && AgentCatalogue.CanDriveUserSession(stored))
         {

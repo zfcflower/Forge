@@ -70,6 +70,15 @@
     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding [agents.review.autoFixHint], Source={x:Static loc:Loc.Instance}}" />
 
     <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding [agents.review.autoRereview], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding ReviewAutoRereview, Mode=TwoWay}"
+                AutomationProperties.AutomationId="agents-review-auto-rereview"
+                AutomationProperties.Name="{Binding [agents.review.autoRereview], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding [agents.review.autoRereviewHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
       <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding [agents.review.maxRounds], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
                      Minimum="{Binding MinReviewRounds}"

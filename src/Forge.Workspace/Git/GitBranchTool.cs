@@ -7,11 +7,9 @@ namespace Forge.Workspace;
 internal sealed class GitBranchTool(GitCli git) : GitToolBase(
     git,
     GitTools.BranchName,
-    "Create, switch, re-target the upstream of, or delete a branch. create takes name and an optional start_point; " +
-    "switch refuses when tracked files have uncommitted changes, and creates a tracking branch from origin/<name> " +
-    "when only the remote one exists; set_upstream takes upstream (e.g. origin/main) and an optional name; delete " +
-    "refuses the current branch and any branch checked out in a worktree, and refuses unmerged commits unless force " +
-    "is true.",
+    "Create, switch, set upstream of, or delete a branch. `create` creates without switching (`name`, optional `start_point`); " +
+    "`switch` refuses dirty tracked files and creates a tracking branch from `origin/<name>` if only the remote exists; " +
+    "`set_upstream` sets `upstream` (e.g. `origin/main`) on `name` or current branch; `delete` refuses the current branch, any worktree branch, and unmerged commits unless `force: true`.",
     """
     {"type":"object","properties":{"operation":{"type":"string","enum":["create","switch","set_upstream","delete"],"description":"What to do."},"name":{"type":"string","description":"Branch name; required for create, switch and delete, optional (current branch) for set_upstream."},"start_point":{"type":"string","description":"Where to create the branch; default HEAD."},"upstream":{"type":"string","description":"Upstream ref for set_upstream, e.g. origin/main."},"force":{"type":"boolean","description":"Delete even when the branch is not fully merged; default false."}},"required":["operation"],"additionalProperties":false}
     """,

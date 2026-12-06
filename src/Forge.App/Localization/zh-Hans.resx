@@ -50,13 +50,13 @@
     <value>对话</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面四项互相独立；pr_create 的闸门（评审通过、验证非空）是固定的，不受这些开关影响。</value>
+    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面四项互相独立；步骤门禁（评审通过、验证非空才允许标为完成）是固定的，不受这些开关影响。</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>提供评审工具</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>开：Agent 拿到 request_review 工具，可自行发起评审。关：不提供该工具，步骤闸门也随之失效（没有评审就无从要求）。改后对新建会话生效，已开的会话保持原样。</value>
+    <value>开：Agent 拿到 request_review 工具，可自行发起评审，有代码改动的步骤也必须在完成前拿到通过评审。关（默认）：不提供该工具，步骤闸门也随之失效（没有工具就无从拿到结论）。评审面板仍可评审这一步，你也可以手工批准。改后对新建会话生效，已开的会话保持原样。</value>
   </data>
   <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
     <value>完成步骤必须先评审通过</value>
@@ -70,11 +70,17 @@
   <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
     <value>开:在计划面板里批准计划摘要和步骤之前,Agent 不能开始计划分组里的步骤(或完成没开始过的步骤)、不能重开已完成的步骤,也不能创建 PR;摘要或步骤任何一处改动都会使批准失效。关(默认):不需要批准。每次尝试时读取,立即生效。</value>
   </data>
+  <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
+    <value>修完提交后自动重评</value>
+  </data>
+  <data name="agents.review.autoRereviewHint" feature="agentSettings" xml:space="preserve">
+    <value>开（默认）：按评审意见修完并提交这一步后，自动发起一次针对“自上次以来改了什么”的评审——不起回合、不要求 Agent 做什么——修得好不好当场就有结论。关：修完的步骤要等人来评审。每个结论最多自动重评一次，已通过的步骤不会再评。</value>
+  </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>评审意见自动修复</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过或达到轮数上限。关：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
+    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过或达到轮数上限。关（默认）：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>自动修复轮数上限</value>
@@ -996,6 +1002,9 @@
   <data name="changes.review.kept" feature="changesReview" xml:space="preserve">
     <value>已保留 {0}/{1}</value>
   </data>
+  <data name="changes.guide.title" feature="changesReview" xml:space="preserve">
+    <value>阅读指南</value>
+  </data>
   <data name="changes.review.completed" feature="changesReview" xml:space="preserve">
     <value>完成 {0}/{1}</value>
   </data>
@@ -1087,189 +1096,12 @@
   <data name="chat.selection.selectAll" feature="chat" xml:space="preserve">
     <value>全选</value>
   </data>
-  <data name="checks.title" feature="checks" xml:space="preserve">
-    <value>PR 检查</value>
-  </data>
-  <data name="checks.number" feature="checks" xml:space="preserve">
-    <value>#{0}</value>
-  </data>
-  <data name="checks.button.refresh" feature="checks" xml:space="preserve">
-    <value>刷新</value>
-  </data>
-  <data name="checks.button.markReady" feature="checks" xml:space="preserve">
-    <value>标记可评审</value>
-  </data>
-  <data name="checks.button.fix" feature="checks" xml:space="preserve">
-    <value>让 agent 修</value>
-  </data>
-  <data name="checks.button.openPullRequest" feature="checks" xml:space="preserve">
-    <value>在浏览器打开</value>
-  </data>
-  <data name="checks.button.log" feature="checks" xml:space="preserve">
-    <value>失败日志</value>
-  </data>
-  <data name="checks.button.hideLog" feature="checks" xml:space="preserve">
-    <value>收起日志</value>
-  </data>
-  <data name="checks.button.details" feature="checks" xml:space="preserve">
-    <value>详情</value>
-  </data>
-  <data name="checks.verdict.waiting" feature="checks" xml:space="preserve">
-    <value>等待检查结束</value>
-  </data>
-  <data name="checks.verdict.ready" feature="checks" xml:space="preserve">
-    <value>全部通过,可以合并</value>
-  </data>
-  <data name="checks.verdict.failed" feature="checks" xml:space="preserve">
-    <value>有检查失败</value>
-  </data>
-  <data name="checks.verdict.behind" feature="checks" xml:space="preserve">
-    <value>基础分支已前进,需要先同步</value>
-  </data>
-  <data name="checks.verdict.conflicting" feature="checks" xml:space="preserve">
-    <value>与基础分支冲突</value>
-  </data>
-  <data name="checks.verdict.blocked" feature="checks" xml:space="preserve">
-    <value>有要求未满足(例如必需的评审)</value>
-  </data>
-  <data name="checks.verdict.draft" feature="checks" xml:space="preserve">
-    <value>这是草稿 PR,标记可评审后才会通知评审人</value>
-  </data>
-  <data name="checks.verdict.noCi" feature="checks" xml:space="preserve">
-    <value>这个 PR 没有检查</value>
-  </data>
-  <data name="checks.verdict.notOpen" feature="checks" xml:space="preserve">
-    <value>PR 已合并或关闭</value>
-  </data>
-  <data name="checks.verdict.unknown" feature="checks" xml:space="preserve">
-    <value>状态未知</value>
-  </data>
-  <data name="checks.count.passed" feature="checks" xml:space="preserve">
-    <value>通过 {0}</value>
-  </data>
-  <data name="checks.count.failed" feature="checks" xml:space="preserve">
-    <value>失败 {0}</value>
-  </data>
-  <data name="checks.count.pending" feature="checks" xml:space="preserve">
-    <value>运行中 {0}</value>
-  </data>
-  <data name="checks.count.skipped" feature="checks" xml:space="preserve">
-    <value>跳过 {0}</value>
-  </data>
-  <data name="checks.count.separator" feature="checks" xml:space="preserve">
-    <value> · </value>
-  </data>
-  <data name="checks.bucket.pass" feature="checks" xml:space="preserve">
-    <value>通过</value>
-  </data>
-  <data name="checks.bucket.fail" feature="checks" xml:space="preserve">
-    <value>失败</value>
-  </data>
-  <data name="checks.bucket.pending" feature="checks" xml:space="preserve">
-    <value>运行中</value>
-  </data>
-  <data name="checks.bucket.skipped" feature="checks" xml:space="preserve">
-    <value>跳过</value>
-  </data>
-  <data name="checks.bucket.cancelled" feature="checks" xml:space="preserve">
-    <value>已取消</value>
-  </data>
-  <data name="checks.bucket.unknown" feature="checks" xml:space="preserve">
-    <value>未知</value>
-  </data>
-  <data name="checks.detail.mergeState" feature="checks" xml:space="preserve">
-    <value>合并状态 {0}</value>
-  </data>
-  <data name="checks.detail.review" feature="checks" xml:space="preserve">
-    <value>评审 {0}</value>
-  </data>
-  <data name="checks.readiness.ready" feature="checks" xml:space="preserve">
-    <value>可以合并</value>
-  </data>
-  <data name="checks.readiness.behind" feature="checks" xml:space="preserve">
-    <value>落后于基线</value>
-  </data>
-  <data name="checks.readiness.conflicting" feature="checks" xml:space="preserve">
-    <value>有冲突</value>
-  </data>
-  <data name="checks.readiness.blocked" feature="checks" xml:space="preserve">
-    <value>被阻止</value>
-  </data>
-  <data name="checks.readiness.unknown" feature="checks" xml:space="preserve">
-    <value>未知</value>
-  </data>
-  <data name="checks.review.approved" feature="checks" xml:space="preserve">
-    <value>已批准</value>
-  </data>
-  <data name="checks.review.changesRequested" feature="checks" xml:space="preserve">
-    <value>要求修改</value>
-  </data>
-  <data name="checks.review.reviewRequired" feature="checks" xml:space="preserve">
-    <value>需要评审</value>
-  </data>
-  <data name="checks.review.unknown" feature="checks" xml:space="preserve">
-    <value>未知</value>
-  </data>
-  <data name="checks.empty.title" feature="checks" xml:space="preserve">
-    <value>这个 PR 还没有检查</value>
-  </data>
-  <data name="checks.empty.body" feature="checks" xml:space="preserve">
-    <value>新的推送可能还没有注册工作流;面板每次刷新都会重新读取。</value>
-  </data>
-  <data name="checks.read.failed" feature="checks" xml:space="preserve">
-    <value>读取失败:{0}</value>
-  </data>
-  <data name="checks.read.at" feature="checks" xml:space="preserve">
-    <value>读取于 {0}</value>
-  </data>
-  <data name="checks.read.waiting" feature="checks" xml:space="preserve">
-    <value>正在读取…</value>
-  </data>
-  <data name="checks.read.timeout" feature="checks" xml:space="preserve">
-    <value>已等待 {0} 分钟仍未结束,按「刷新」继续等待。</value>
-  </data>
-  <data name="checks.log.loading" feature="checks" xml:space="preserve">
-    <value>正在读取日志…</value>
-  </data>
 
-  <data name="checks.log.failed" feature="checks" xml:space="preserve">
-    <value>无法读取日志:{0}</value>
-  </data>
-  <data name="checks.log.tailKept" feature="checks" xml:space="preserve">
-    <value>日志很长,只显示末尾部分</value>
-  </data>
-  <data name="checks.log.none" feature="checks" xml:space="preserve">
-    <value>这项检查没有可读取的作业日志</value>
-  </data>
-  <data name="checks.fix.sent" feature="checks" xml:space="preserve">
-    <value>已交给当前会话的 agent</value>
-  </data>
-  <data name="checks.fix.origin" feature="checks" xml:space="preserve">
-    <value>PR 检查</value>
-  </data>
-  <data name="checks.fix.queued" feature="checks" xml:space="preserve">
-    <value>会话正忙,提示已放进输入框</value>
-  </data>
-  <data name="checks.fix.noSession" feature="checks" xml:space="preserve">
-    <value>没有可交付的会话</value>
-  </data>
-  <data name="checks.fix.nothing" feature="checks" xml:space="preserve">
-    <value>没有失败的检查</value>
-  </data>
-  <data name="checks.markReady.done" feature="checks" xml:space="preserve">
-    <value>已标记为可评审</value>
-  </data>
-  <data name="checks.markReady.failed" feature="checks" xml:space="preserve">
-    <value>标记失败:{0}</value>
-  </data>
-  <data name="checks.action.failed" feature="checks" xml:space="preserve">
-    <value>操作失败:{0}</value>
-  </data>
   <data name="codeMode.settings.heading" feature="codeMode" xml:space="preserve">
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、bash)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 只经脚本拿到这些工具(read 仍直接提供);git_diff、git 写工具与全部 PR 工具永不进脚本。</value>
+    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、bash)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 只经脚本拿到这些工具(read 仍直接提供);git_diff 与 git 写工具永不进脚本。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -2141,21 +1973,6 @@
   <data name="git.settings.stepCommitsHint" feature="git" xml:space="preserve">
     <value>TODO 条目标记为完成时，把工作树里所有未提交的改动提交到会话分支；提交说明取自条目的提交标题与摘要。关闭后不再自动提交。</value>
   </data>
-  <data name="git.settings.checksPoll" feature="git" xml:space="preserve">
-    <value>检查轮询间隔（秒）</value>
-  </data>
-  <data name="git.settings.checksMaxWait" feature="git" xml:space="preserve">
-    <value>检查最长等待（分钟）</value>
-  </data>
-  <data name="git.settings.checksNoChecks" feature="git" xml:space="preserve">
-    <value>无检查确认次数</value>
-  </data>
-  <data name="git.settings.checksLogTail" feature="git" xml:space="preserve">
-    <value>失败日志尾行数</value>
-  </data>
-  <data name="git.settings.checksHint" feature="git" xml:space="preserve">
-    <value>“等待检查”每隔多少秒向托管平台查询一次（10–300 秒）、最长等待多少分钟（1–180 分钟）、连续几轮读不到检查才判定没有 CI（1–10 次），以及失败日志交给 Agent 的尾行数（20–2000 行）；改动对下一次等待生效。</value>
-  </data>
   <data name="git.settings.reviewDiffChars" feature="git" xml:space="preserve">
     <value>评审包 diff 字符上限</value>
   </data>
@@ -2209,9 +2026,6 @@
   </data>
   <data name="git.settings.platformSignedIn" feature="git" xml:space="preserve">
     <value>已登录</value>
-  </data>
-  <data name="git.settings.platformSignedInAs" feature="git" xml:space="preserve">
-    <value>已登录：{0}</value>
   </data>
   <data name="git.settings.platformNotInstalled" feature="git" xml:space="preserve">
     <value>未找到命令行工具</value>
@@ -2412,11 +2226,29 @@
   <data name="git.dock.resultDiscarded" feature="git" xml:space="preserve">
     <value>已丢弃改动。</value>
   </data>
+  <data name="git.ship.ready" feature="git" xml:space="preserve">
+    <value>标记为可评审</value>
+  </data>
+  <data name="git.ship.ready.done" feature="git" xml:space="preserve">
+    <value>PR #{0} 已可评审。</value>
+  </data>
+  <data name="git.ship.reopen" feature="git" xml:space="preserve">
+    <value>重新打开 PR</value>
+  </data>
+  <data name="git.ship.reopen.done" feature="git" xml:space="preserve">
+    <value>PR #{0} 已重新打开。</value>
+  </data>
+  <data name="git.ship.composeMergeRequest" feature="git" xml:space="preserve">
+    <value>在 GitLab 创建 MR</value>
+  </data>
+  <data name="git.ship.createdMergeRequest" feature="git" xml:space="preserve">
+    <value>合并请求已创建。</value>
+  </data>
+  <data name="git.ship.createFailed" feature="git" xml:space="preserve">
+    <value>没能创建。</value>
+  </data>
   <data name="git.ship.compose" feature="git" xml:space="preserve">
     <value>打开 PR…</value>
-  </data>
-  <data name="git.ship.browser" feature="git" xml:space="preserve">
-    <value>在浏览器打开</value>
   </data>
   <data name="git.ship.noRemote" feature="git" xml:space="preserve">
     <value>没有配置远程</value>
@@ -2424,50 +2256,20 @@
   <data name="git.ship.noPlatform" feature="git" xml:space="preserve">
     <value>这个版本没有连接托管平台</value>
   </data>
-  <data name="git.ship.platformUnsupported" feature="git" xml:space="preserve">
-    <value>此远端的托管平台暂不受支持；本地 git 照常可用</value>
-  </data>
-  <data name="git.ship.platformUnavailable" feature="git" xml:space="preserve">
-    <value>暂时无法使用托管平台</value>
-  </data>
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>这个窗口无法弹出对话框</value>
   </data>
   <data name="git.ship.publishFirst" feature="git" xml:space="preserve">
     <value>先发布这个分支（首次推送顺便设上游）</value>
   </data>
-  <data name="git.ship.reading" feature="git" xml:space="preserve">
-    <value>正在读取拉取请求…</value>
-  </data>
-  <data name="git.ship.alreadyExists" feature="git" xml:space="preserve">
-    <value>这个分支已经有拉取请求</value>
-  </data>
-  <data name="git.ship.noPullRequest" feature="git" xml:space="preserve">
-    <value>当前分支还没有拉取请求</value>
-  </data>
   <data name="git.ship.created" feature="git" xml:space="preserve">
     <value>已打开 PR #{0}。</value>
-  </data>
-  <data name="git.pr.state.open" feature="git" xml:space="preserve">
-    <value>打开</value>
-  </data>
-  <data name="git.pr.state.draft" feature="git" xml:space="preserve">
-    <value>草稿</value>
-  </data>
-  <data name="git.pr.state.merged" feature="git" xml:space="preserve">
-    <value>已合并</value>
-  </data>
-  <data name="git.pr.state.closed" feature="git" xml:space="preserve">
-    <value>已关闭</value>
   </data>
   <data name="git.ship.publish" feature="git" xml:space="preserve">
     <value>发布</value>
   </data>
   <data name="git.ship.mergeLocally" feature="git" xml:space="preserve">
     <value>在本地合并到 {0}</value>
-  </data>
-  <data name="git.ship.mergePullRequest" feature="git" xml:space="preserve">
-    <value>合并 PR…</value>
   </data>
   <data name="git.ship.deleteRemote" feature="git" xml:space="preserve">
     <value>删除远程分支…</value>
@@ -2502,15 +2304,6 @@
   <data name="git.ship.remote.notPublished" feature="git" xml:space="preserve">
     <value>未发布</value>
   </data>
-  <data name="git.ship.comparePage" feature="git" xml:space="preserve">
-    <value>在浏览器打开 compare 页面</value>
-  </data>
-  <data name="git.ship.compare.unavailable" feature="git" xml:space="preserve">
-    <value>托管平台没有这个远端的 compare 页面</value>
-  </data>
-  <data name="git.ship.queuedNumber" feature="git" xml:space="preserve">
-    <value>已加入合并队列 PR #{0}（托管平台会在队列要求满足后合并）。</value>
-  </data>
   <data name="git.ship.remote.toPush" feature="git" xml:space="preserve">
     <value>{0} 个提交待推送</value>
   </data>
@@ -2537,81 +2330,6 @@
   </data>
   <data name="git.ship.mergeCommitMessage" feature="git" xml:space="preserve">
     <value>{0} 与 {1} 已经分叉，无法快进：将创建一个合并提交。继续？</value>
-  </data>
-  <data name="git.ship.mergedNumber" feature="git" xml:space="preserve">
-    <value>已合并 PR #{0}。</value>
-  </data>
-  <data name="git.ship.mergeDialog.title" feature="git" xml:space="preserve">
-    <value>合并 PR 到 {0}？</value>
-  </data>
-  <data name="git.ship.mergeDialog.body" feature="git" xml:space="preserve">
-    <value>托管平台会合并此拉取请求；这个工作区保留它本地的 {0} 分支。</value>
-  </data>
-  <data name="git.ship.mergeDialog.delete" feature="git" xml:space="preserve">
-    <value>在远端删除 {0}</value>
-  </data>
-  <data name="git.ship.mergeDialog.go" feature="git" xml:space="preserve">
-    <value>合并</value>
-  </data>
-  <data name="git.ship.mergeDialog.squash" feature="git" xml:space="preserve">
-    <value>压缩成一个提交</value>
-  </data>
-  <data name="git.ship.mergeDialog.merge" feature="git" xml:space="preserve">
-    <value>创建合并提交</value>
-  </data>
-  <data name="git.ship.mergeDialog.rebase" feature="git" xml:space="preserve">
-    <value>变基并合并</value>
-  </data>
-  <data name="git.ship.markReady" feature="git" xml:space="preserve">
-    <value>标记为可评审</value>
-  </data>
-  <data name="git.ship.readyNumber" feature="git" xml:space="preserve">
-    <value>PR #{0} 已标记为可评审</value>
-  </data>
-  <data name="git.ship.readyNotDraft" feature="git" xml:space="preserve">
-    <value>只有草稿 PR 才能标记为可评审</value>
-  </data>
-  <data name="git.ship.checks" feature="git" xml:space="preserve">
-    <value>PR 检查…</value>
-  </data>
-  <data name="git.ship.checksNoPullRequest" feature="git" xml:space="preserve">
-    <value>还没有读到 PR 编号，检查面板没有可打开的对象</value>
-  </data>
-  <data name="git.ship.mergedWithFinale" feature="git" xml:space="preserve">
-    <value>PR #{0} 已合并;{1}</value>
-  </data>
-  <data name="git.ship.mergedFinaleProblem" feature="git" xml:space="preserve">
-    <value>PR #{0} 已合并,但收尾失败:{1}</value>
-  </data>
-  <data name="git.ship.finaleUpdated" feature="git" xml:space="preserve">
-    <value>{0} 已更新到 {1}</value>
-  </data>
-  <data name="git.ship.finaleSkipped" feature="git" xml:space="preserve">
-    <value>已抓取并清理远端分支;根检出不在 {0} 上(当前 {1}),基础分支未拉动</value>
-  </data>
-  <data name="git.ship.finaleDirty" feature="git" xml:space="preserve">
-    <value>已抓取,但根检出有未提交的改动,基础分支 {0} 未拉动</value>
-  </data>
-  <data name="git.ship.mergeDraft" feature="git" xml:space="preserve">
-    <value>草稿 PR 不能合并</value>
-  </data>
-  <data name="git.ship.merged" feature="git" xml:space="preserve">
-    <value>这个 PR 已经合并</value>
-  </data>
-  <data name="git.ship.closed" feature="git" xml:space="preserve">
-    <value>这个 PR 已关闭</value>
-  </data>
-  <data name="git.ship.mergeBehind" feature="git" xml:space="preserve">
-    <value>PR 落后于基线：先在浏览器里更新分支</value>
-  </data>
-  <data name="git.ship.mergeConflicting" feature="git" xml:space="preserve">
-    <value>PR 与基线有冲突：先在浏览器里解决</value>
-  </data>
-  <data name="git.ship.mergeBlocked" feature="git" xml:space="preserve">
-    <value>还有未满足的合并要求（例如必需的评审）</value>
-  </data>
-  <data name="git.ship.mergeUnknown" feature="git" xml:space="preserve">
-    <value>平台还没算出能否合并</value>
   </data>
   <data name="git.ship.dialog.title" feature="git" xml:space="preserve">
     <value>打开拉取请求</value>
@@ -3519,13 +3237,35 @@
   </data>
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>发送全部</value>
-    <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+    <comment>The whole-section item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.more" feature="inspector" xml:space="preserve">
+    <value>更多动作</value>
+    <comment>给它按分段的动作弹出菜单：每行一枚，段头一枚。</comment>
+  </data>
+  <data name="review.panel.finishDone" feature="inspector" xml:space="preserve">
+    <value>{0}：已完成。</value>
+  </data>
+  <data name="review.panel.finishBlocked" feature="inspector" xml:space="preserve">
+    <value>{0} 还有 {1} 条未解决的阻塞意见：先解决或驳回它们，再完成这个文件。</value>
+  </data>
+  <data name="review.panel.finishNoFile" feature="inspector" xml:space="preserve">
+    <value>{0} 已不在变更集里，没有可以标为完成的对象。</value>
+  </data>
+  <data name="review.panel.finish" feature="inspector" xml:space="preserve">
+    <value>完成</value>
+  </data>
+  <data name="review.guide.title" feature="inspector" xml:space="preserve">
+    <value>评审指南</value>
   </data>
   <data name="review.completed.title" feature="inspector" xml:space="preserve">
     <value>评审结束</value>
   </data>
   <data name="review.completed.body" feature="inspector" xml:space="preserve">
     <value>步骤 {0}：{1}</value>
+  </data>
+  <data name="review.completed.bodyNoStep" feature="inspector" xml:space="preserve">
+    <value>评审：{0}</value>
   </data>
   <data name="review.completed.approve" feature="inspector" xml:space="preserve">
     <value>通过</value>
@@ -3535,6 +3275,15 @@
   </data>
   <data name="review.completed.none" feature="inspector" xml:space="preserve">
     <value>无结论</value>
+  </data>
+  <data name="review.completed.stopped" feature="inspector" xml:space="preserve">
+    <value>未出结论即被停止</value>
+  </data>
+  <data name="review.completed.failed" feature="inspector" xml:space="preserve">
+    <value>没能跑起来，无结论</value>
+  </data>
+  <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
+    <value>没有可评审的改动</value>
   </data>
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>完成本轮</value>
@@ -3550,6 +3299,9 @@
   </data>
   <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
     <value>本轮已批准并归档 {0} 条已关闭意见。</value>
+  </data>
+  <data name="review.panel.completeRound.needsVerification" feature="inspector" xml:space="preserve">
+    <value>本轮已批准并归档 {0} 条已关闭意见。这一步还需要写明跑过什么的 verification——没有它，步骤仍不能被标为完成。</value>
   </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>评审下一步</value>
@@ -3598,6 +3350,9 @@
   </data>
   <data name="review.panel.delete" feature="inspector" xml:space="preserve">
     <value>删除</value>
+  </data>
+  <data name="review.panel.region" feature="inspector" xml:space="preserve">
+    <value>区域</value>
   </data>
   <data name="review.panel.reviewLevel" feature="inspector" xml:space="preserve">
     <value>评审整体</value>
@@ -3856,9 +3611,6 @@
   </data>
   <data name="settings.tools.group.git" feature="instruments" xml:space="preserve">
     <value>内置 · Git</value>
-  </data>
-  <data name="settings.tools.group.pr" feature="instruments" xml:space="preserve">
-    <value>内置 · 拉取请求与评审</value>
   </data>
   <data name="settings.tools.group.web" feature="instruments" xml:space="preserve">
     <value>内置 · 网络</value>
@@ -5401,120 +5153,48 @@
   <data name="plan.review.open.other" feature="plan" xml:space="preserve">
     <value>{0} 条未解决</value>
   </data>
-  <data name="prComments.title" feature="prComments" xml:space="preserve">
-    <value>PR 评论</value>
-  </data>
-  <data name="prComments.number" feature="prComments" xml:space="preserve">
-    <value>#{0}</value>
-  </data>
-  <data name="prComments.button.refresh" feature="prComments" xml:space="preserve">
-    <value>刷新</value>
-  </data>
-  <data name="prComments.button.openPullRequest" feature="prComments" xml:space="preserve">
-    <value>在浏览器打开</value>
-  </data>
-  <data name="prComments.read.reading" feature="prComments" xml:space="preserve">
-    <value>正在读取…</value>
-  </data>
 
-  <data name="prComments.read.at" feature="prComments" xml:space="preserve">
-    <value>读取于 {0}</value>
+  <data name="files.preview.region.title" feature="preview" xml:space="preserve">
+    <value>评论区域</value>
   </data>
-  <data name="prComments.filter.open" feature="prComments" xml:space="preserve">
-    <value>未解决 {0}</value>
+  <data name="files.preview.region.placeholder" feature="preview" xml:space="preserve">
+    <value>这部分有什么问题…</value>
   </data>
-  <data name="prComments.filter.resolved" feature="prComments" xml:space="preserve">
-    <value>已解决 {0}</value>
+  <data name="files.preview.region.save" feature="preview" xml:space="preserve">
+    <value>存为草稿</value>
   </data>
-  <data name="prComments.filter.outdated" feature="prComments" xml:space="preserve">
-    <value>过期 {0}</value>
+  <data name="files.preview.region.send" feature="preview" xml:space="preserve">
+    <value>发送</value>
   </data>
-  <data name="prComments.empty.open" feature="prComments" xml:space="preserve">
-    <value>没有未解决的评论线程</value>
+  <data name="files.preview.region.cancel" feature="preview" xml:space="preserve">
+    <value>取消</value>
   </data>
-  <data name="prComments.empty.resolved" feature="prComments" xml:space="preserve">
-    <value>没有已解决的评论线程</value>
+  <data name="files.preview.region.hint" feature="preview" xml:space="preserve">
+    <value>先在文件上拖选你要说的那一块，再写它有什么问题。</value>
   </data>
-  <data name="prComments.empty.outdated" feature="prComments" xml:space="preserve">
-    <value>没有过期的评论线程</value>
+  <data name="files.preview.region.saved" feature="preview" xml:space="preserve">
+    <value>这条意见已是评审面板里的一条草稿。</value>
   </data>
-  <data name="prComments.empty.body" feature="prComments" xml:space="preserve">
-    <value>「刷新」会重新读取平台上的线程。</value>
+  <data name="files.preview.region.sent" feature="preview" xml:space="preserve">
+    <value>已发送到 {0} 的评审会话。</value>
   </data>
-  <data name="prComments.thread.location" feature="prComments" xml:space="preserve">
-    <value>{0}:{1}</value>
+  <data name="files.preview.region.noSession" feature="preview" xml:space="preserve">
+    <value>这个文件没有所属会话，意见没有地方可放。</value>
   </data>
-  <data name="prComments.thread.location.original" feature="prComments" xml:space="preserve">
-    <value>{0}:{1}(原行)</value>
+  <data name="files.preview.region.nothingSelected" feature="preview" xml:space="preserve">
+    <value>先选中这条意见说的那一块。</value>
   </data>
-  <data name="prComments.thread.location.unknown" feature="prComments" xml:space="preserve">
-    <value>位置未知</value>
+  <data name="files.preview.region.bodyNeeded" feature="preview" xml:space="preserve">
+    <value>意见里得写点东西。</value>
   </data>
-  <data name="prComments.thread.resolved" feature="prComments" xml:space="preserve">
-    <value>已解决</value>
+  <data name="files.preview.region.sendFailed" feature="preview" xml:space="preserve">
+    <value>没能发送，它仍是评审面板里的一条草稿。</value>
   </data>
-  <data name="prComments.thread.outdated" feature="prComments" xml:space="preserve">
+  <data name="files.preview.region.sendProblem" feature="preview" xml:space="preserve">
+    <value>{0} 的意见没能发送（{1}），它仍是评审面板里的一条草稿。</value>
+  </data>
+  <data name="files.preview.region.outdated" feature="preview" xml:space="preserve">
     <value>已过期</value>
-  </data>
-  <data name="prComments.thread.resolvedBy" feature="prComments" xml:space="preserve">
-    <value>由 {0} 解决</value>
-  </data>
-  <data name="prComments.thread.commentCount" feature="prComments" xml:space="preserve">
-    <value>{0} 条评论</value>
-  </data>
-  <data name="prComments.thread.anonymous" feature="prComments" xml:space="preserve">
-    <value>匿名</value>
-  </data>
-  <data name="prComments.button.reply" feature="prComments" xml:space="preserve">
-    <value>回复</value>
-  </data>
-  <data name="prComments.button.resolve" feature="prComments" xml:space="preserve">
-    <value>解决</value>
-  </data>
-  <data name="prComments.button.reopen" feature="prComments" xml:space="preserve">
-    <value>重开</value>
-  </data>
-  <data name="prComments.reopen.unavailable" feature="prComments" xml:space="preserve">
-    <value>平台接口没有「重开」:这里只能解决线程</value>
-  </data>
-  <data name="prComments.button.handOff" feature="prComments" xml:space="preserve">
-    <value>让 agent 处理</value>
-  </data>
-  <data name="prComments.reply.placeholder" feature="prComments" xml:space="preserve">
-    <value>写下回复…</value>
-  </data>
-  <data name="prComments.reply.empty" feature="prComments" xml:space="preserve">
-    <value>回复不能为空</value>
-  </data>
-  <data name="prComments.reply.done" feature="prComments" xml:space="preserve">
-    <value>已回复</value>
-  </data>
-  <data name="prComments.reply.failed" feature="prComments" xml:space="preserve">
-    <value>回复失败:{0}</value>
-  </data>
-  <data name="prComments.resolve.done" feature="prComments" xml:space="preserve">
-    <value>已解决</value>
-  </data>
-  <data name="prComments.resolve.already" feature="prComments" xml:space="preserve">
-    <value>这个线程已经解决</value>
-  </data>
-  <data name="prComments.resolve.failed" feature="prComments" xml:space="preserve">
-    <value>解决失败:{0}</value>
-  </data>
-  <data name="prComments.handoff.ran" feature="prComments" xml:space="preserve">
-    <value>已交给当前会话的 agent</value>
-  </data>
-  <data name="prComments.handoff.queued" feature="prComments" xml:space="preserve">
-    <value>会话正忙,提示已放进输入框</value>
-  </data>
-  <data name="prComments.handoff.none" feature="prComments" xml:space="preserve">
-    <value>没有可交付的会话</value>
-  </data>
-  <data name="prComments.handoff.origin" feature="prComments" xml:space="preserve">
-    <value>PR 评论</value>
-  </data>
-  <data name="prComments.action.failed" feature="prComments" xml:space="preserve">
-    <value>操作失败:{0}</value>
   </data>
   <data name="files.preview.settings.sectionTitle" feature="preview" xml:space="preserve">
     <value>文件预览</value>

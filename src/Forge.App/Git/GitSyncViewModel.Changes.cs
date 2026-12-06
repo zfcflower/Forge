@@ -13,9 +13,6 @@ internal enum GitPrimary
     Commit,
     Push,
     OpenPullRequest,
-    MergePullRequest,
-    MarkReady,
-    Checks,
 }
 
 /// <summary>
@@ -221,12 +218,10 @@ internal sealed partial class GitSyncViewModel
     public string DiscardBody => GitStrings.GitDockDiscardBody(RestoredCount, NewFileCount);
 
     /// <summary>
-    /// The line left of the button: the pull request, else why there is no remote to push to. Where the branch stands
-    /// (ahead, behind) is the branch row's own numbers, and how many files are dirty the 已改动 tab's badge.
+    /// The line left of the button: why there is no remote to push to. Where the branch stands (ahead, behind) is the branch
+    /// row's own numbers, and how many files are dirty the 已改动 tab's badge.
     /// </summary>
-    public string IdleReadout => HasPullRequestState
-        ? PullRequestLabel + " " + PullRequestNumberText
-        : HasRemote && HasUpstream ? string.Empty : RemoteStateText;
+    public string IdleReadout => HasRemote && HasUpstream ? string.Empty : RemoteStateText;
 
     /// <summary>A commit or a push is running: the button shows a dot instead of going quiet.</summary>
     public bool IsPrimaryRunning => Running is GitAction.Push or GitAction.Commit;
@@ -289,22 +284,7 @@ internal sealed partial class GitSyncViewModel
                 return GitPrimary.Push;
             }
 
-            if (CanComposePullRequest)
-            {
-                return GitPrimary.OpenPullRequest;
-            }
-
-            if (CanMergePullRequest && confirm is not null)
-            {
-                return GitPrimary.MergePullRequest;
-            }
-
-            if (CanMarkPullRequestReady)
-            {
-                return GitPrimary.MarkReady;
-            }
-
-            return pullRequestNumber is not null && openChecks is not null ? GitPrimary.Checks : GitPrimary.None;
+            return CanComposePullRequest ? GitPrimary.OpenPullRequest : GitPrimary.None;
         }
     }
 
@@ -317,9 +297,6 @@ internal sealed partial class GitSyncViewModel
             : GitStrings.GitDockCommit,
         GitPrimary.Push => HasUpstream ? GitStrings.GitDockPush(Ahead) : GitStrings.GitShipPublish,
         GitPrimary.OpenPullRequest => GitStrings.GitShipCompose,
-        GitPrimary.MergePullRequest => GitStrings.GitShipMergePullRequest,
-        GitPrimary.MarkReady => GitStrings.GitShipMarkReady,
-        GitPrimary.Checks => GitStrings.GitShipChecks,
         _ => string.Empty,
     };
 
@@ -331,9 +308,6 @@ internal sealed partial class GitSyncViewModel
         GitPrimary.Commit => BeginCommitCommand,
         GitPrimary.Push => PushCommand,
         GitPrimary.OpenPullRequest => ComposePullRequestCommand,
-        GitPrimary.MergePullRequest => MergePullRequestCommand,
-        GitPrimary.MarkReady => MarkPullRequestReadyCommand,
-        GitPrimary.Checks => OpenChecksCommand,
         _ => null,
     };
 

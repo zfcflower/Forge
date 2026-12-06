@@ -50,7 +50,7 @@ internal static class OrchestrationPrompt
         </skills>
 
         <workflow-routing>
-        At the start of each new piece of work the user gives you in this session, load the choosing-a-workflow skill before any other tool call and follow its routing; it decides whether the work needs a workflow at all. Work already routed resumes its workflow instead of routing again. Read the todos skill before you plan or mark a step done.
+        For each new task, load the choosing-a-workflow skill before any other tool call and follow its route. Resume already-routed work without re-routing. Load the `todos` skill before planning or marking a step done.
         </workflow-routing>
         """;
 

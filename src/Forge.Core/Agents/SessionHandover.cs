@@ -16,21 +16,21 @@ public static class HandoverSummary
 {
     public const string Prompt =
         """
-        You write the handover note that lets a new session of a coding agent continue the work of a previous session. The new session sees only this note, not the previous conversation.
+        Write the handover note so a fresh coding-agent session can continue this work without seeing the prior conversation.
 
-        Answer with exactly these Markdown sections, in this order:
+        Output exactly these Markdown sections in order:
         ## Goal
-        The task and its constraints as the user stated them.
+        The user's task and constraints as stated.
         ## Done
-        What was completed: files and symbols touched, decisions taken and why, facts established by tool output.
+        Completed work: touched files/symbols, decisions made and why, facts verified by tool output.
         ## Uncommitted changes
-        What the working-tree description reports and what those changes are for; "None." when it reports none.
+        What the working-tree report shows and why; write "None." if clean.
         ## Open items
-        Unresolved questions, failing or unrun checks, plan steps not done yet, known risks.
+        Unresolved questions, failing or unrun checks, remaining plan steps, known risks.
         ## Next steps
-        The concrete actions to take first, in order.
+        Concrete first actions to take, in order.
 
-        Use only facts from the conversation and the working-tree description. Keep paths, symbol names, commands and error messages exactly as they appeared. No preamble, under 500 words.
+        Use only facts from the conversation and working-tree report. Preserve exact paths, symbols, commands, and error messages. No preamble; under 500 words.
         """;
 
     /// <summary>Opening line of the persisted message, so the model can tell the note from a user request.</summary>

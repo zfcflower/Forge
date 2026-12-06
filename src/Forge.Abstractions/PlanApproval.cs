@@ -19,8 +19,8 @@ public enum PlanApprovalState
 /// <summary>
 /// The plan approval contract: an approval is valid only while the plan summary text and the set of plan steps are both
 /// the ones the user approved. Validity is computed from the stored approval each time it is asked, never switched off by
-/// the writers of the plan, so no write path can forget to invalidate it. One definition shared by the <c>todo</c> tool,
-/// <c>pr_create</c> and the plan panel.
+/// the writers of the plan, so no write path can forget to invalidate it. One definition shared by the <c>todo</c> tool
+/// and the plan panel.
 /// </summary>
 public static class PlanApproval
 {
@@ -76,9 +76,9 @@ public static class PlanApproval
 
     /// <summary>
     /// The model-facing refusal for a state that is not <see cref="PlanApprovalState.Approved"/>: what is missing, then
-    /// what to do instead. Shared by the <c>todo</c> tool and <c>pr_create</c> so the two never tell the model different
-    /// stories. Both texts forbid <c>ask_user</c>: the approval is a button in the plan panel, and a question left
-    /// unanswered would queue the user's approval message behind it.
+    /// what to do instead, for every place that reviews a step under the approval. The text forbids <c>ask_user</c>: the
+    /// approval is a button in the plan panel, and a question left unanswered would queue the user's approval message
+    /// behind it.
     /// </summary>
     public static string Refusal(PlanApprovalState state) => state switch
     {
