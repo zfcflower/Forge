@@ -995,7 +995,9 @@ public sealed class AgentHost : IDisposable
             SubAgentTools.Names,
             depth == 0,
             depth == 0 || isUserSession,
-            isUserSession,
+            // The same rule the loop applies: a kind that declares its own narrow face does not get the user-session tools, so the
+            // inspector and the next request cannot describe two different surfaces.
+            isUserSession && definition?.HoldsUserSessionTools != false,
             leaf: IsLeafSubAgent(depth, options.MaxSubAgentDepth, isUserSession));
 
     /// <summary>

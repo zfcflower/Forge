@@ -46,7 +46,6 @@
                    TextWrapping="Wrap"
                    Text="{Binding Receipt}"
                    IsVisible="{Binding HasReceipt}"
-                   Foreground="{DynamicResource TextMutedBrush}"
                    AutomationProperties.AutomationId="region-receipt" />
       </StackPanel>
     </StackPanel>

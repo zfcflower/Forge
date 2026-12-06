@@ -67,7 +67,7 @@
                 BorderThickness="1"
                 IsHitTestVisible="False" />
       </Canvas>
-      <vp:RegionCommentView x:Name="RegionComposer"
+      <vp:RegionCommentView
                                  HorizontalAlignment="Right"
                                  VerticalAlignment="Top"
                                  Margin="12"
