@@ -131,6 +131,14 @@ public sealed record ReviewComment(
     /// <summary>True when this comment is about the review and not about a line: no file, no lines, no anchor.</summary>
     public bool IsReviewLevel => Kind == ReviewCommentKind.Review;
 
+    /// <summary>
+    /// True when the comment is about the branch rather than a checklist step: a review of what changed, not of one step's
+    /// work. Nothing consumes a branch-level blocking comment - the step gate asks per step, and no pull-request gate exists
+    /// any more - so such a comment is always <see cref="ReviewSeverity.Note"/>; the store enforces this on every write rather
+    /// than trusting callers, and <see cref="ReviewSeverity"/> below <see cref="ReviewSeverity.Note"/> does not exist.
+    /// </summary>
+    public bool IsBranchLevel => string.IsNullOrWhiteSpace(StepId);
+
     /// <summary>Blocking means an open comment whose severity is <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/>: its step cannot complete.</summary>
     /// <summary>
     /// Open, sent, and heavy enough to hold a step back. The sent part is what keeps a draft from gating anything: a draft was

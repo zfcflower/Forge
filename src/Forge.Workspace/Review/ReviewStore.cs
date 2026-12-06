@@ -207,6 +207,11 @@ public sealed partial class ReviewStore : IDisposable
         start = isReview ? 0 : start;
         end = isReview ? 0 : end;
 
+        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level blocking comment any more
+        // (the step gate asks per step and there is no pull-request gate). Storing one as blocking would put a row in front of a
+        // person that holds nothing back, so the write itself drops it to note.
+        var severity = string.IsNullOrWhiteSpace(comment.StepId) ? ReviewSeverity.Note : comment.Severity;
+
         var now = DateTimeOffset.UtcNow;
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
@@ -230,7 +235,7 @@ public sealed partial class ReviewStore : IDisposable
         command.Parameters.AddWithValue("$base", (object?)comment.BaseCommit ?? DBNull.Value);
         command.Parameters.AddWithValue("$anchor", comment.Anchor is null ? DBNull.Value : JsonSerializer.Serialize(comment.Anchor, WorkspaceJsonContext.Default.DiffAnchor));
         command.Parameters.AddWithValue("$author", AuthorText(comment.Author));
-        command.Parameters.AddWithValue("$severity", (int)comment.Severity);
+        command.Parameters.AddWithValue("$severity", (int)severity);
         command.Parameters.AddWithValue("$step", (object?)comment.StepId ?? DBNull.Value);
         command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
         command.Parameters.AddWithValue("$kind", (int)comment.Kind);
@@ -833,21 +838,29 @@ public sealed partial class ReviewStore : IDisposable
     }
 
     /// <summary>
-    /// Sets the severity of one comment: the user's decision that a finding matters less (or more) than reported. A comment
-    /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
-    /// when the comment does not exist.
-    /// </summary>
-    /// <summary>
     /// Re-binds one comment to a step. A draft written while step A was in progress keeps A as its step even after A is done,
     /// so raising it to blocking later would hold back a step nobody is working on; the panel re-stamps it with the step that is
     /// in progress now, and a comment with no step blocks nothing.
     /// </summary>
+    /// <remarks>
+    /// Clearing the step also drops the severity to <see cref="ReviewSeverity.Note"/>: the row and its severity are then about
+    /// the branch, and nothing consumes a branch-level blocking comment. Both move in one statement, so no reader ever sees a
+    /// step-less row that still claims to block.
+    /// </remarks>
     public async Task<bool> SetStepAsync(long id, string? stepId, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE review_comments SET step_id = $step, updated_at = $now WHERE id = $id RETURNING workspace_path, session_id";
+        command.CommandText = """
+            UPDATE review_comments
+            SET step_id = $step,
+                severity = CASE WHEN $step IS NULL THEN $note ELSE severity END,
+                updated_at = $now
+            WHERE id = $id
+            RETURNING workspace_path, session_id
+            """;
         command.Parameters.AddWithValue("$step", string.IsNullOrWhiteSpace(stepId) ? DBNull.Value : stepId);
+        command.Parameters.AddWithValue("$note", (int)ReviewSeverity.Note);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
         var scopes = new List<CommentScope>(1);
@@ -863,12 +876,28 @@ public sealed partial class ReviewStore : IDisposable
         return scopes.Count > 0;
     }
 
+    /// <summary>
+    /// Sets the severity of one comment: the user's decision that a finding matters less (or more) than reported. A comment
+    /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
+    /// when the comment does not exist.
+    /// </summary>
+    /// <remarks>
+    /// A branch-level comment (one with no step) is stored as <see cref="ReviewSeverity.Note" /> whatever is asked for: nothing
+    /// consumes it as blocking, so writing a heavier value would only make the panel claim it holds something back.
+    /// </remarks>
     public async Task<bool> SetSeverityAsync(long id, ReviewSeverity severity, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE review_comments SET severity = $severity, updated_at = $now WHERE id = $id";
+        // The clamp lives in the statement, not above it: the row's own step decides, and reading it first would leave a window
+        // in which SetStepAsync cleared the step between the read and the write.
+        command.CommandText = """
+            UPDATE review_comments
+            SET severity = CASE WHEN step_id IS NULL OR step_id = '' THEN $note ELSE $severity END, updated_at = $now
+            WHERE id = $id
+            """;
+        command.Parameters.AddWithValue("$note", (int)ReviewSeverity.Note);
         command.Parameters.AddWithValue("$severity", (int)severity);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$id", id);
@@ -1312,6 +1341,15 @@ public sealed partial class ReviewStore : IDisposable
         await using var index = connection.CreateCommand();
         index.CommandText = "CREATE INDEX IF NOT EXISTS ix_review_comments_step ON review_comments (session_id, step_id);";
         await index.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        // A branch-level comment is always a note (nothing reads it as blocking any more), so a row written before that rule kept
+        // a heavy severity would claim to hold something back while gating nothing. The clamp runs after the ALTERs, because
+        // step_id and severity are both added columns on an old database, and it is idempotent: a row it already lowered matches
+        // nothing on the next open.
+        await using var clamp = connection.CreateCommand();
+        clamp.CommandText =
+            "UPDATE review_comments SET severity = 0 WHERE (step_id IS NULL OR step_id = '') AND severity <> 0;";
+        await clamp.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 }
 

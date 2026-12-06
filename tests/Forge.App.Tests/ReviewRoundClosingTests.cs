@@ -1,0 +1,384 @@
+using Forge.Abstractions;
+using Forge.App.Preferences;
+using Forge.Core.Agents;
+using Forge.Core.Prompts;
+using Forge.Core.Providers;
+using Forge.Core.Storage;
+using Forge.Core.Tools;
+using Forge.Workspace;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// The rules that close a review round down to something a person can trust: a comment that names no step cannot claim to hold
+/// one back, and a review that ended without a verdict says so instead of looking like one that never happened.
+/// </summary>
+public sealed class ReviewRoundClosingTests : IDisposable
+{
+    private const string Workspace = "D:/work/repo";
+    private const string Session = "s1";
+    private const string Step = "step-1";
+    private readonly string dir = TempDirectories.Create("forge-review-round-");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        TempDirectories.Delete(dir);
+    }
+
+    private static NewReviewComment Branch(ReviewSeverity severity) => new()
+    {
+        WorkspacePath = Workspace,
+        SessionId = Session,
+        FilePath = "a.cs",
+        NewLineStart = 4,
+        Body = "the branch as a whole reads oddly",
+        Severity = severity,
+    };
+
+    // forge-workspace/R11 — nothing consumes a branch-level blocking comment (the gate asks per step, and no pull-request gate
+    // exists), so storing one as blocking would show a person a row that holds nothing back.
+    [Fact]
+    public async Task A_comment_that_names_no_step_is_stored_as_a_note_whatever_was_asked_for()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+
+        var added = await reviews.AddAsync(Branch(ReviewSeverity.Blocking), ct);
+
+        Assert.Null(added.StepId);
+        Assert.Equal(ReviewSeverity.Note, added.Severity);
+        Assert.False(added.IsBlocking);
+        Assert.Empty(await reviews.OpenBlockingByFileAsync(Workspace, Session, ct));
+    }
+
+    // forge-workspace/R11 — the same clamp has to hold on the write that raises a comment, not just on the one that creates it.
+    [Fact]
+    public async Task Raising_a_step_less_comment_writes_a_note_back()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+        var added = await reviews.AddAsync(Branch(ReviewSeverity.Note), ct);
+        await reviews.MarkSentAsync([added.Id], ct);
+
+        Assert.True(await reviews.SetSeverityAsync(added.Id, ReviewSeverity.Blocking, ct));
+        Assert.Equal(ReviewSeverity.Note, (await reviews.GetAsync(added.Id, ct))!.Severity);
+
+        // Bound to a step it is a real blocking finding again: the clamp is about the missing step, not about the comment.
+        await reviews.SetStepAsync(added.Id, Step, ct);
+        Assert.True(await reviews.SetSeverityAsync(added.Id, ReviewSeverity.Blocking, ct));
+        Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
+    }
+
+    // forge-workspace/R11 — clearing the step has to take the severity with it in the same write: a step-less row that still
+    // claims to block is a row nothing reads and a panel that lies about it.
+    [Fact]
+    public async Task Unbinding_a_comment_from_its_step_drops_it_to_a_note_in_one_write()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+        var added = await reviews.AddAsync(
+            new NewReviewComment
+            {
+                WorkspacePath = Workspace,
+                SessionId = Session,
+                FilePath = "a.cs",
+                NewLineStart = 4,
+                Body = "the guard is gone",
+                Severity = ReviewSeverity.Blocking,
+                StepId = Step,
+            },
+            ct);
+        await reviews.MarkSentAsync([added.Id], ct);
+        Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
+
+        Assert.True(await reviews.SetStepAsync(added.Id, null, ct));
+
+        var stored = (await reviews.GetAsync(added.Id, ct))!;
+        Assert.Null(stored.StepId);
+        Assert.Equal(ReviewSeverity.Note, stored.Severity);
+        Assert.Empty(await reviews.OpenBlockingAsync(Session, Step, ct));
+    }
+
+    // forge-workspace/R11 — a database written before the rule keeps rows that were blocking without a step; opening it has to
+    // lower them once, and opening it again must not write anything further.
+    [Fact]
+    public async Task Opening_an_older_database_lowers_step_less_blocking_rows_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(dir, "reviews.db");
+        Directory.CreateDirectory(dir);
+        await using (var connection = new SqliteConnection($"Data Source={path}"))
+        {
+            await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE review_comments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workspace_path TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    new_line_start INTEGER NOT NULL,
+                    new_line_end INTEGER NOT NULL,
+                    body TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    is_resolved INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    sent_at TEXT NULL,
+                    base_commit TEXT NULL,
+                    anchor_json TEXT NULL,
+                    reply_verdict TEXT NULL,
+                    reply_text TEXT NULL,
+                    author TEXT NOT NULL DEFAULT 'user',
+                    severity INTEGER NOT NULL DEFAULT 2,
+                    step_id TEXT NULL
+                );
+                INSERT INTO review_comments
+                    (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
+                     created_at, updated_at, sent_at, severity, step_id)
+                VALUES
+                    ('D:/work/repo', 's1', 'a.cs', 4, 4, 'legacy branch finding', 'sent', 0, '2025-01-01', '2025-01-01',
+                     '2025-01-01', 3, NULL),
+                    ('D:/work/repo', 's1', 'a.cs', 8, 8, 'legacy step finding', 'sent', 0, '2025-01-01', '2025-01-01',
+                     '2025-01-01', 3, 'step-1');
+                """;
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        SqliteConnection.ClearAllPools();
+        var reviews = new ReviewStore(dir);
+        var all = await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = Workspace, SessionId = Session, Limit = 10 },
+            ct);
+
+        var branch = Assert.Single(all, comment => comment.NewLineStart == 4);
+        Assert.Equal(ReviewSeverity.Note, branch.Severity);
+        var step = Assert.Single(all, comment => comment.NewLineStart == 8);
+        Assert.Equal(ReviewSeverity.Blocking, step.Severity);
+        Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
+    }
+
+    // forge-core-sessions/R6 — an approval given by hand is refused while a reviewer is still reading the step: the two write
+    // the same ledger row, so the later one would silently replace the earlier.
+    [Fact]
+    public async Task A_hand_made_approval_is_refused_while_the_step_is_being_reviewed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.InProgress, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var host = new AgentHost(
+            new AgentHostOptions
+            {
+                Providers = static _ => throw new InvalidOperationException("no model is asked here"),
+                Todos = todos,
+                Tools = [],
+                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])],
+                Layers = new PromptLayers(string.Empty, null, null),
+                Composer = new PromptComposer(),
+                Reviews = new OneFileChangeSets(),
+                StepChanges = new FixedProbe("T1"),
+                ReviewFix = () => new ReviewFixPolicy(AutoFix: false, MaxRounds: 3),
+                ReviewCompleted = notice => settled.TrySetResult(notice),
+            });
+        host.SubAgents.Runner = async (instance, message, sink, token) =>
+        {
+            instance.Add(message, 1);
+            var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
+            instance.Add(ChatMessage.Assistant(text), 2);
+            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
+        };
+
+        var started = await host.StartReviewAsync(Session, "wd", step.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, started.Status);
+
+        // The reviewer is reading: a hand-made approval of the same step would write the row its report is about to overwrite.
+        var refused = await host.ApproveStepReviewAsync(Session, "wd", step.Id, ct);
+        Assert.False(refused.Ok);
+        Assert.Contains("still running", refused.Reason, StringComparison.Ordinal);
+
+        // Once its report lands the pending mark is gone and a hand-made approval is accepted on the same content.
+        reply.SetResult("verdict: request changes\n\nThe badge is still wrong.");
+        await settled.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        var approved = await host.ApproveStepReviewAsync(Session, "wd", step.Id, ct);
+        Assert.True(approved.Ok, approved.Reason);
+    }
+
+    // forge-core-sessions/R6 — a review that never started still ends with a notice, and the notice says how it ended rather
+    // than looking like a verdict nobody reached.
+    [Fact]
+    public async Task A_review_with_nothing_to_read_reports_that_as_its_status()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var notices = new List<ReviewCompletion>();
+        var runner = new ReviewRunner(
+            Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)),
+            new EmptyChangeSets(),
+            todos,
+            changeProbe: new FixedProbe("T1"),
+            reviewCompleted: notice =>
+            {
+                lock (notices)
+                {
+                    notices.Add(notice);
+                }
+            });
+
+        var result = await runner.RunAsync(
+            new ReviewRunRequest
+            {
+                Brief = ReviewRunner.StepBrief(step, null),
+                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = "wd" },
+                Step = step,
+                BindToTree = true,
+                Context = new ToolContext(Session, "wd"),
+                ParentAgentId = "main",
+                Sink = new Sink(),
+            },
+            ct);
+
+        Assert.Equal(ReviewRunStatus.NothingToReview, result.Status);
+        var notice = Assert.Single(notices);
+        Assert.Equal(Session, notice.SessionId);
+        Assert.Equal(step.Id, notice.StepId);
+        Assert.Equal(ReviewCompletionStatus.NothingToReview, notice.Status);
+        Assert.Equal(ReviewVerdict.Unstructured, notice.Verdict);
+        Assert.Contains("Nothing to review", notice.Detail, StringComparison.Ordinal);
+    }
+
+    // forge-core-sessions/R6 — the same for a change set that cannot be read at all.
+    [Fact]
+    public async Task A_review_whose_change_set_cannot_be_read_reports_a_failure()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var notices = new List<ReviewCompletion>();
+        var runner = new ReviewRunner(
+            Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)),
+            new FailingChangeSets(),
+            todos,
+            changeProbe: new FixedProbe("T1"),
+            reviewCompleted: notice =>
+            {
+                lock (notices)
+                {
+                    notices.Add(notice);
+                }
+            });
+
+        var result = await runner.RunAsync(
+            new ReviewRunRequest
+            {
+                Brief = ReviewRunner.StepBrief(step, null),
+                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = "wd" },
+                Step = step,
+                BindToTree = true,
+                Context = new ToolContext(Session, "wd"),
+                ParentAgentId = "main",
+                Sink = new Sink(),
+            },
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Failed, result.Status);
+        var notice = Assert.Single(notices);
+        Assert.Equal(ReviewCompletionStatus.Failed, notice.Status);
+        Assert.Equal(ReviewVerdict.Unstructured, notice.Verdict);
+        Assert.Contains("could not be read", notice.Detail, StringComparison.Ordinal);
+    }
+
+    // forge-app — the auto-fix loop is off until someone asks for it: repairing another model's findings without being asked
+    // changes code nobody agreed to change.
+    [Fact]
+    public void Auto_fix_is_off_by_default()
+    {
+        Assert.False(AppPreferences.DefaultReviewAutoFix);
+        Assert.False(new AppPreferences().ReviewAutoFix);
+    }
+
+    private static AgentCatalog Catalog() => new([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]);
+
+    private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
+    {
+        var scheduler = new SubAgentScheduler(
+            Catalog(),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            new AgentOptions { MaxSubAgentDepth = 2 });
+        scheduler.Runner = async (instance, message, sink, ct) =>
+        {
+            instance.Add(message, 1);
+            var text = await reply.Task.WaitAsync(ct).ConfigureAwait(false);
+            instance.Add(ChatMessage.Assistant(text), 2);
+            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
+        };
+        return scheduler;
+    }
+
+    private sealed class Sink : IAgentEventSink
+    {
+        public void Emit(AgentEvent value)
+        {
+        }
+    }
+
+    private sealed class FixedProbe(string tree) : IStepChangeProbe
+    {
+        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
+            Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", tree));
+    }
+
+    /// <summary>A change set of nothing at all: no files, no commits, no diff.</summary>
+    private sealed class EmptyChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Branch = "main",
+                HeadCommit = "1111111111111111111111111111111111111111",
+                Base = "2222222222222222222222222222222222222222",
+                Files = [],
+                Commits = [],
+                DiffText = string.Empty,
+            }));
+    }
+
+    /// <summary>A change set source that cannot answer, which is what a broken worktree looks like to the runner.</summary>
+    private sealed class FailingChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Failed("fatal: not a git repository"));
+    }
+
+    /// <summary>One changed file, for the cases that need a review to actually reach its reviewer.</summary>
+    private sealed class OneFileChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Branch = "main",
+                HeadCommit = "1111111111111111111111111111111111111111",
+                Base = "2222222222222222222222222222222222222222",
+                Files = [new ReviewChangedFile("src/Badge.cs", "modified", false)],
+                Commits = [],
+                DiffText = """
+                    --- a/src/Badge.cs
+                    +++ b/src/Badge.cs
+                    @@ -1 +1 @@
+                    -var badge = 7;
+                    +var badge = "7";
+                    """,
+            }));
+    }
+}

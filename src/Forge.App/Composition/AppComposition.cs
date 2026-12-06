@@ -855,20 +855,32 @@ internal sealed class AppComposition : IAsyncDisposable
         };
         runtimeServices.ReviewCompleted = completion =>
         {
-            // One notice per finished step review, de-duplicated by step: the panel is where the findings are, this is how a
-            // person learns there are any without keeping it open.
-            var verdict = completion.Verdict switch
+            // One notice per finished review, de-duplicated by step and status: the panel is where the findings are, this is
+            // how a person learns there are any without keeping it open - and how they learn that a review ended without one.
+            var verdict = completion.Status switch
             {
-                Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
-                Forge.Core.Tools.ReviewVerdict.RequestChanges => Loc.Instance[InspectorStrings.Keys.ReviewCompletedChanges],
-                _ => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNone],
+                Forge.Core.Tools.ReviewCompletionStatus.Stopped => Loc.Instance[InspectorStrings.Keys.ReviewCompletedStopped],
+                Forge.Core.Tools.ReviewCompletionStatus.Failed => Loc.Instance[InspectorStrings.Keys.ReviewCompletedFailed],
+                Forge.Core.Tools.ReviewCompletionStatus.NothingToReview => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNothing],
+                _ => completion.Verdict switch
+                {
+                    Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
+                    Forge.Core.Tools.ReviewVerdict.RequestChanges => Loc.Instance[InspectorStrings.Keys.ReviewCompletedChanges],
+                    _ => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNone],
+                },
             };
-            // The key carries the verdict: a second round with a different answer must not fold into the first toast's text.
+            // A review of the branch rather than a step has no step id to name, so it says so instead of showing a blank.
+            var body = string.IsNullOrEmpty(completion.StepId)
+                ? Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBodyNoStep, verdict)
+                : Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBody, completion.StepId, verdict);
+            // The key carries the status: a second round with a different answer must not fold into the first toast's text.
             notifications.Notify(
-                NotificationLevel.Info,
+                completion.Status == Forge.Core.Tools.ReviewCompletionStatus.Finished
+                    ? NotificationLevel.Info
+                    : NotificationLevel.Warning,
                 LocText.Literal(Loc.Instance[InspectorStrings.Keys.ReviewCompletedTitle]),
-                LocText.Literal(Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBody, completion.StepId, verdict)),
-                key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Verdict}");
+                LocText.Literal(body),
+                key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Status}:{completion.Verdict}");
         };
         // The default orchestration is a prompt snapshot taken when a host is built, like the prompt templates above.
         runtimeServices.OrchestrationEnabled = () => preferences.Current.OrchestrationEnabled;

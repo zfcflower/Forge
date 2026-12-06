@@ -125,7 +125,7 @@ internal sealed class AppPreferences : ObservableObject
     public const bool DefaultReviewToolEnabled = true;
     public const bool DefaultStepReviewRequired = true;
     public const bool DefaultPlanApprovalRequired = false;
-    public const bool DefaultReviewAutoFix = true;
+    public const bool DefaultReviewAutoFix = false;
     public const int MinReviewAutoFixMaxRounds = 1;
     public const int MaxReviewAutoFixMaxRounds = 10;
     public const int DefaultReviewAutoFixMaxRounds = 3;

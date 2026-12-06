@@ -19,7 +19,8 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
     "major, blocking) and state (open, disputed, awaiting an answer, resolved, dismissed), whether it was already sent (a " +
     "draft is not yet addressed to you: do not act on drafts unless asked), the base commit it was written against and the " +
     "text. A major or blocking comment that is still open blocks its step: the step cannot be completed until it is " +
-    "resolved (apply) or dismissed by the user, and pushing back keeps it open and blocking. A comment belongs to the " +
+    "resolved (apply) or dismissed by the user, and pushing back keeps it open and blocking. Only a comment bound to a " +
+    "step can be blocking: one about the branch as a whole is always a note and holds nothing back. A comment belongs to the " +
     "session that wrote it: another session in the same worktree – the root session and its agent sessions share one – " +
     "keeps its own comments, which are neither listed here nor answerable from this session. " +
     "Open comments only by default; all=true includes resolved and dismissed ones. Judge every comment first (apply, " +
