@@ -43,7 +43,7 @@ each call is approval-checked exactly like a direct one.
 Callable inside a script: **only tools your own agent holds *and* that belong to the script surface** — the file and
 shell tools, web, the git read tools except `git_diff`, MCP and plugin tools. A sub-agent holds less than the root, so the same
 script can see fewer tools there. Never callable, whatever the agent holds: `run_code`, `read_artifact`, `read_history`,
-`read_context`, `search_history`, `search_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`,
+`read_context`, `search_history`, `search_context`, `pin_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`,
 `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session` and `request_review` (the harness's own tools);
 the spec tools (call those directly); `git_diff` and the git write tools; every pull-request tool; the extension authoring
 tools. `Tools.List()` is the authority — a name outside it throws.
