@@ -3052,10 +3052,10 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>The agent asked a question; answering it puts the comment back in the open queue.</summary>
     public bool CanAnswer => comment.IsOpen && comment.State == ReviewCommentState.Awaiting;
 
-    /// <summary>Whether the row offers any of the decisions a sent comment can take, so a closed row draws no empty button strip.</summary>
+    /// <summary>Whether the row offers any of the decisions a sent comment can take, so a closed row draws no empty ellipsis.</summary>
     public bool HasActions => CanResolve || CanDismiss || CanDowngrade || CanBlock || CanAdjudicate || CanAnswer;
 
-    /// <summary>Whether the row draws a strip at all: a draft's three message actions or a sent comment's decision.</summary>
+    /// <summary>Whether the row draws the ellipsis at all: a draft's three message actions or a sent comment's decision.</summary>
     public bool HasAnyActions => IsDraft || HasActions;
 
     /// <summary>"Edit" needs a file to open: a review-level draft has none, so it offers only send and delete.</summary>

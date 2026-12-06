@@ -3237,7 +3237,11 @@
   </data>
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>发送全部</value>
-    <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+    <comment>The whole-section item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.more" feature="inspector" xml:space="preserve">
+    <value>更多动作</value>
+    <comment>给它按分段的动作弹出菜单：每行一枚，段头一枚。</comment>
   </data>
   <data name="review.panel.finishDone" feature="inspector" xml:space="preserve">
     <value>{0}：已完成。</value>

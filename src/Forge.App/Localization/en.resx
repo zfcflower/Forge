@@ -3213,7 +3213,11 @@ Try again once it is idle.</value>
   </data>
   <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
     <value>Send all</value>
-    <comment>The one item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+    <comment>The whole-section item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  </data>
+  <data name="review.more" feature="inspector" xml:space="preserve">
+    <value>More actions</value>
+    <comment>The ellipsis of a review row and of the draft section head; it opens their actions.</comment>
   </data>
   <data name="review.panel.finishDone" feature="inspector" xml:space="preserve">
     <value>{0}: done.</value>
