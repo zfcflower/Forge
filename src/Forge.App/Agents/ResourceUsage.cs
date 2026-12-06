@@ -29,14 +29,30 @@ internal readonly record struct UsageSize(int Chars, int Tokens)
 
 /// <summary>One tool the session registered, sized as the model is sent its definition. <paramref name="InScripts"/>: the
 /// model reaches it only inside <c>run_code</c>, so its definition is not in context (its size is zero) - it is listed so the
-/// window still shows what the session holds.</summary>
-internal sealed record ToolUsageEntry(string Name, UsageSize Size, bool InScripts = false);
+/// window still shows what the session holds. <paramref name="Calls"/>: top-level calls the session made with it, from the
+/// stored transcript (a script's inner calls count as the <c>run_code</c> that made them).</summary>
+internal sealed record ToolUsageEntry(string Name, UsageSize Size, bool InScripts = false, int Calls = 0);
 
 /// <summary>The built-in and plugin tools of one group (<see cref="ToolGroups"/>) as the model is sent their definitions.</summary>
 internal sealed record ToolUsageRow(string Group, IReadOnlyList<ToolUsageEntry> Entries, UsageSize Size)
 {
     /// <summary>How many tools the group holds: its summary column, derived from the entries so the two cannot disagree.</summary>
     public int Count => Entries.Count;
+
+    /// <summary>Calls the session made through the tools of this group: the sum of theirs, for the group's own figure.</summary>
+    public int Calls
+    {
+        get
+        {
+            var total = 0;
+            foreach (var entry in Entries)
+            {
+                total += entry.Calls;
+            }
+
+            return total;
+        }
+    }
 }
 
 /// <summary>The tools one MCP server contributes to the request.</summary>
@@ -140,7 +156,8 @@ internal static class ResourceUsageBuilder
     public static (IReadOnlyList<ToolUsageRow> Groups, IReadOnlyList<McpUsageRow> Servers) Tools(
         IReadOnlyList<ToolDescriptor> descriptors,
         IEnumerable<ITool> offered,
-        IEnumerable<ITool>? scripted = null)
+        IEnumerable<ITool>? scripted = null,
+        IReadOnlyDictionary<string, int>? calls = null)
     {
         ArgumentNullException.ThrowIfNull(descriptors);
         ArgumentNullException.ThrowIfNull(offered);
@@ -188,7 +205,9 @@ internal static class ResourceUsageBuilder
                     groups[group] = entries;
                 }
 
-                entries.Add(new ToolUsageEntry(definition.Name, size, inScripts));
+                // A call count is the session's, not the scope's: the transcript does not record which agent made a call, so
+                // every scope names the same session-wide figure instead of guessing a split.
+                entries.Add(new ToolUsageEntry(definition.Name, size, inScripts, calls is { } counted && counted.TryGetValue(definition.Name, out var count) ? count : 0));
             }
         }
     }

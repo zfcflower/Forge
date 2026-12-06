@@ -2694,7 +2694,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// window and the page can never disagree about what a tool is or where it belongs. Tools the catalog does not know are
     /// left unsized rather than guessed at.</para>
     /// </summary>
-    internal ResourceUsage DescribeUsage(AgentUsageScope scope)
+    internal ResourceUsage DescribeUsage(AgentUsageScope scope, IReadOnlyDictionary<string, int>? toolCalls = null)
     {
         AgentHost? current;
         lock (gate)
@@ -2718,7 +2718,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             ? snapshot.Decorate(original, out kindIndex)
             : scope.Definition;
         var selected = current.SelectTools(definition, scope.Depth, scope.IsUserSession);
-        var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted);
+        var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted, toolCalls);
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
         var own = kindIndex.Text.Length == 0 ? definition : original;
         var role = own is { Prompt.Length: > 0 } roleDefinition

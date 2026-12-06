@@ -245,6 +245,9 @@ public sealed record SummaryRecord(string SessionId, int Layer, long FromSeq, lo
 
 public sealed record SearchHit(long Seq, string Snippet, double Score);
 
+/// <summary>One tool and how many top-level calls the session made with it (see <c>ISessionStore.ToolCallsAsync</c>).</summary>
+public sealed record ToolCallCount(string Name, int Calls);
+
 public sealed record ArtifactInfo(string Id, string SessionId, string Name, long SizeBytes, DateTimeOffset At);
 
 public interface ISessionStore
@@ -334,6 +337,14 @@ public interface ISessionStore
 
     /// <summary>Full-text search over the session's messages, including ones already compacted away.</summary>
     Task<IReadOnlyList<SearchHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct);
+
+    /// <summary>
+    /// Top-level tool calls this session made, by name: the <c>tool_call</c> blocks of its assistant messages, which is what the
+    /// transcript stores. A call a script makes inside <c>run_code</c> is not a message of its own, so it counts as the script
+    /// that made it. A store that cannot answer reports nothing rather than guessing.
+    /// </summary>
+    Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ToolCallCount>>([]);
 }
 
 /// <summary>

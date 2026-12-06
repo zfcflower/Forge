@@ -52,11 +52,14 @@ internal interface IResourceInspectorSource
 
 /// <summary>One tool of a group: its name and what its definition costs; a tool reached only inside run_code costs nothing
 /// and says where it is instead.</summary>
-internal sealed record ResourceToolViewModel(string Name, UsageSize Size, bool InScripts = false)
+internal sealed record ResourceToolViewModel(string Name, UsageSize Size, bool InScripts = false, int Calls = 0)
 {
     public string CharsText => InScripts ? ResourceInspectorStrings.ResourcesToolsInScripts : TextFormat.Number(Size.Chars);
 
     public string TokensText => InScripts ? "—" : "≈ " + TextFormat.Number(Size.Tokens);
+
+    /// <summary>Calls the session made with it; zero is a real answer (a tool it never used) and reads as "0".</summary>
+    public string CallsText => TextFormat.Number(Calls);
 }
 
 /// <summary>
@@ -69,6 +72,7 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
     private readonly Action toggle;
     private string name;
     private int count;
+    private int calls;
     private UsageSize size;
     private bool isExpanded;
 
@@ -92,6 +96,8 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
 
     public string ToolsText => TextFormat.Number(count);
 
+    public string CallsText => TextFormat.Number(calls);
+
     public string CharsText => TextFormat.Number(size.Chars);
 
     public string TokensText => "≈ " + TextFormat.Number(size.Tokens);
@@ -113,11 +119,13 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
             OnPropertyChanged(nameof(Name));
         }
 
-        if (count != row.Count || size != row.Size)
+        if (count != row.Count || size != row.Size || calls != row.Calls)
         {
             count = row.Count;
+            calls = row.Calls;
             size = row.Size;
             OnPropertyChanged(nameof(ToolsText));
+            OnPropertyChanged(nameof(CallsText));
             OnPropertyChanged(nameof(CharsText));
             OnPropertyChanged(nameof(TokensText));
         }
@@ -127,7 +135,8 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
         {
             same = string.Equals(tools[index].Name, row.Entries[index].Name, StringComparison.Ordinal)
                 && tools[index].Size == row.Entries[index].Size
-                && tools[index].InScripts == row.Entries[index].InScripts;
+                && tools[index].InScripts == row.Entries[index].InScripts
+                && tools[index].Calls == row.Entries[index].Calls;
         }
 
         if (same)
@@ -138,7 +147,7 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
         tools.Clear();
         foreach (var entry in row.Entries)
         {
-            tools.Add(new ResourceToolViewModel(entry.Name, entry.Size, entry.InScripts));
+            tools.Add(new ResourceToolViewModel(entry.Name, entry.Size, entry.InScripts, entry.Calls));
         }
     }
 }
@@ -147,24 +156,29 @@ internal sealed class ResourceToolGroupViewModel : NotifyingObject
 internal sealed class ResourceUsageTotalsViewModel : NotifyingObject
 {
     private int count;
+    private int calls;
     private UsageSize size;
 
     public string CountText => TextFormat.Number(count);
+
+    public string CallsText => TextFormat.Number(calls);
 
     public string CharsText => TextFormat.Number(size.Chars);
 
     public string TokensText => "≈ " + TextFormat.Number(size.Tokens);
 
-    internal void Update(int tools, UsageSize usage)
+    internal void Update(int tools, UsageSize usage, int toolCalls)
     {
-        if (tools == count && usage == size)
+        if (tools == count && usage == size && toolCalls == calls)
         {
             return;
         }
 
         count = tools;
+        calls = toolCalls;
         size = usage;
         OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(CallsText));
         OnPropertyChanged(nameof(CharsText));
         OnPropertyChanged(nameof(TokensText));
     }
@@ -591,6 +605,11 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public string ColumnTools => ResourceInspectorStrings.ResourcesColumnTools;
 
+    public string ColumnCalls => ResourceInspectorStrings.ResourcesColumnCalls;
+
+    /// <summary>What the count column means: it is the session's, and a script's inner calls count as the script.</summary>
+    public string ColumnCallsTooltip => ResourceInspectorStrings.ResourcesColumnCallsTooltip;
+
     public string ColumnChars => ResourceInspectorStrings.ResourcesColumnChars;
 
     public string ColumnTokens => ResourceInspectorStrings.ResourcesColumnTokens;
@@ -818,14 +837,16 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         }
 
         var count = 0;
+        var calls = 0;
         var size = default(UsageSize);
         foreach (var group in usage.Tools)
         {
             count += group.Count;
+            calls += group.Calls;
             size += group.Size;
         }
 
-        ToolsTotal.Update(count, size);
+        ToolsTotal.Update(count, size, calls);
         ExpandAllCommand.NotifyCanExecuteChanged();
         if (ExpandAllText != expandAllText)
         {
@@ -858,7 +879,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
             }
         }
 
-        PromptsTotal.Update(0, total);
+        PromptsTotal.Update(0, total, 0);
     }
 
     /// <summary>Expands every category, or folds them all when one is open; the rows keep their state in the window's set.</summary>

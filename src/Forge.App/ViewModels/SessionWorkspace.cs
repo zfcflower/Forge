@@ -213,6 +213,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// above.</summary>
     private int turnSearchReads;
 
+    /// <summary>
+    /// Top-level tool calls this session made, by tool name: the transcript's stored calls, seeded once when the history loads
+    /// and kept current from the event funnel. The transcript does not record which agent made a call, so this is the session's
+    /// figure, not an agent scope's - the resources window labels it as such rather than splitting it by guesswork.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, int> toolCallsByName = new(StringComparer.Ordinal);
+
     /// <summary>How many read ranges the turn line names, and how many slots there are for them: a model that hunts through ten
     /// ranges is described by the first three and by <see cref="turnContextReads"/>, not by ten strings.</summary>
     private const int TurnReadRangeSlots = 3;
@@ -1263,6 +1270,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     ct)
                 .ConfigureAwait(true);
             Transcript.SeedRoundCounter(load.Page.TurnsBefore);
+            // The tool counts are the session's, not the page's: one query over the stored transcript, run with the history so
+            // the resources window never shows a reopened session as unused.
+            await LoadToolCallCountsAsync(ct).ConfigureAwait(true);
             Instruments.SeedHistory(TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics));
             // The clock, the stream time, the tool count, the outcome and the model are not in the stored messages: the
             // replay pairs each round with its own metrics row by the row's recorded seq, inside the one funnel every
@@ -3015,6 +3025,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         else if (value is AgentToolFinished finished)
         {
+            CountToolCall(finished.Call.Name);
             if (string.Equals(finished.AgentId, "root", StringComparison.Ordinal))
             {
                 Interlocked.Add(ref turnResultChars, ResultChars(finished.Result));
@@ -3736,6 +3747,40 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             || string.Equals(call.Name, Core.Agents.SearchHistoryTool.Name, StringComparison.Ordinal))
         {
             Interlocked.Increment(ref turnSearchReads);
+        }
+    }
+
+    /// <summary>Adds one finished top-level call to the session's by-name tally (see <see cref="toolCallsByName"/>).</summary>
+    private void CountToolCall(string name)
+    {
+        if (name.Length > 0)
+        {
+            toolCallsByName.AddOrUpdate(name, 1, static (_, count) => count + 1);
+        }
+    }
+
+    /// <summary>
+    /// Seeds <see cref="toolCallsByName"/> from the stored transcript: the same calls the table shows, so a reopened session
+    /// reports what it did instead of zero until it calls something again. Best effort - a read failure leaves the counts at
+    /// what this tab has seen, and the window still shows sizes.
+    /// </summary>
+    private async Task LoadToolCallCountsAsync(CancellationToken ct)
+    {
+        if (store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var entry in await store.ToolCallsAsync(SessionId, ct).ConfigureAwait(true))
+            {
+                toolCallsByName[entry.Name] = entry.Calls;
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            AppLogs.Session.ZLogWarning($"tool call counts skipped: {exception.GetType().Name}: {exception.Message}");
         }
     }
 

@@ -495,13 +495,49 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             : await SearchLikeAsync(sessionId, query, limit, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Counts the session's top-level tool calls by name: one pass over its assistant messages, each unpacked by
+    /// <c>json_each</c> so the count comes from the stored calls themselves rather than a second tally that could drift.
+    /// Calls are named exactly as the tool was, so a renamed tool appears twice - which is what the transcript shows too.
+    /// </summary>
+    public async Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            """
+            SELECT json_extract(call.value, '$.name') AS name, COUNT(*)
+            FROM messages m, json_each(m.content_json, '$.content') AS call
+            WHERE m.session_id = $session
+              AND m.role = 'assistant'
+              AND json_extract(call.value, '$.type') = 'tool_call'
+            GROUP BY name
+            ORDER BY COUNT(*) DESC, name
+            """);
+        command.Parameters.AddWithValue("$session", sessionId);
+        var counts = new List<ToolCallCount>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (reader.IsDBNull(0))
+            {
+                continue;
+            }
+
+            counts.Add(new ToolCallCount(reader.GetString(0), reader.GetInt32(1)));
+        }
+
+        return counts;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
-
         _writes.Writer.TryComplete();
         if (_writerLoop is not null)
         {
