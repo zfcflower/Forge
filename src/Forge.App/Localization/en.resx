@@ -7022,7 +7022,13 @@ Try again once it is idle.</value>
   <data name="resources.column.tokens" feature="resourceInspector" xml:space="preserve">
     <value>≈ tokens</value>
   </data>
-  <data name="resources.total" feature="resourceInspector" xml:space="preserve">
+    <data name="resources.column.calls" feature="resourceInspector" xml:space="preserve">
+    <value>Calls</value>
+  </data>
+  <data name="resources.column.callsTooltip" feature="resourceInspector" xml:space="preserve">
+    <value>Top-level calls this session made; a call a script makes inside run_code counts as the script that made it</value>
+  </data>
+<data name="resources.total" feature="resourceInspector" xml:space="preserve">
     <value>Total</value>
   </data>
   <data name="resources.tools.title" feature="resourceInspector" xml:space="preserve">

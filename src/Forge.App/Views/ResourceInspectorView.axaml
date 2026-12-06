@@ -303,11 +303,15 @@
               <Border Classes="res-table" IsVisible="{Binding HasTools}">
                 <StackPanel>
                   <Border Classes="res-head">
-                    <Grid ColumnDefinitions="*,50,80,80">
+                    <Grid ColumnDefinitions="*,50,64,80,80">
                       <TextBlock Classes="caption" Text="{Binding ToolsCategoryHeader}" />
                       <TextBlock Grid.Column="1" Classes="caption res-num" Text="{Binding ColumnTools}" />
-                      <TextBlock Grid.Column="2" Classes="caption res-num" Text="{Binding ColumnChars}" />
-                      <TextBlock Grid.Column="3" Classes="caption res-num" Text="{Binding ColumnTokens}" />
+                      <TextBlock Grid.Column="2"
+                                 Classes="caption res-num"
+                                 Text="{Binding ColumnCalls}"
+                                 ToolTip.Tip="{Binding ColumnCallsTooltip}" />
+                      <TextBlock Grid.Column="3" Classes="caption res-num" Text="{Binding ColumnChars}" />
+                      <TextBlock Grid.Column="4" Classes="caption res-num" Text="{Binding ColumnTokens}" />
                     </Grid>
                   </Border>
                   <ItemsControl ItemsSource="{Binding Tools}">
@@ -320,7 +324,7 @@
                                     ToolTip.Tip="{Binding [resources.tools.groupTooltip], Source={x:Static loc:Loc.Instance}}"
                                     AutomationProperties.AutomationId="inspector-tool-group"
                                     AutomationProperties.Name="{Binding Name}">
-                              <Grid ColumnDefinitions="*,50,80,80">
+                              <Grid ColumnDefinitions="*,50,64,80,80">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                   <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
                                                  Classes="tree-chevron"
@@ -332,8 +336,9 @@
                                              Text="{Binding Name}" />
                                 </StackPanel>
                                 <TextBlock Grid.Column="1" Classes="res-num" Text="{Binding ToolsText}" />
-                                <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CharsText}" />
-                                <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding TokensText}" />
+                                <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding CallsText}" />
+                                <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding CharsText}" />
+                                <TextBlock Grid.Column="4" Classes="res-num" Text="{Binding TokensText}" />
                               </Grid>
                             </Button>
                           </Border>
@@ -341,12 +346,13 @@
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="vm:ResourceToolViewModel">
                                 <Border Classes="res-sub-row">
-                                  <Grid ColumnDefinitions="*,50,80,80">
+                                  <Grid ColumnDefinitions="*,50,64,80,80">
                                     <TextBlock Classes="res-sub mono"
                                                TextTrimming="CharacterEllipsis"
                                                Text="{Binding Name}" />
-                                    <TextBlock Grid.Column="2" Classes="res-sub res-num" Text="{Binding CharsText}" />
-                                    <TextBlock Grid.Column="3" Classes="res-sub res-num" Text="{Binding TokensText}" />
+                                    <TextBlock Grid.Column="2" Classes="res-sub res-num" Text="{Binding CallsText}" />
+                                    <TextBlock Grid.Column="3" Classes="res-sub res-num" Text="{Binding CharsText}" />
+                                    <TextBlock Grid.Column="4" Classes="res-sub res-num" Text="{Binding TokensText}" />
                                   </Grid>
                                 </Border>
                               </DataTemplate>
@@ -357,11 +363,12 @@
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                   <Border Classes="res-row res-total" IsVisible="{Binding HasTools}">
-                    <Grid ColumnDefinitions="*,50,80,80">
+                    <Grid ColumnDefinitions="*,50,64,80,80">
                       <TextBlock Text="{Binding TotalLabel}" />
                       <TextBlock Grid.Column="1" Classes="res-num" Text="{Binding ToolsTotal.CountText}" />
-                      <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding ToolsTotal.CharsText}" />
-                      <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding ToolsTotal.TokensText}" />
+                      <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding ToolsTotal.CallsText}" />
+                      <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding ToolsTotal.CharsText}" />
+                      <TextBlock Grid.Column="4" Classes="res-num" Text="{Binding ToolsTotal.TokensText}" />
                     </Grid>
                   </Border>
                 </StackPanel>

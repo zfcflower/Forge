@@ -55,7 +55,7 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
             return ResourceUsage.Empty;
         }
 
-        return live.DescribeUsage(scope);
+        return live.DescribeUsage(scope, toolCallsByName);
     }
 
     /// <summary>
