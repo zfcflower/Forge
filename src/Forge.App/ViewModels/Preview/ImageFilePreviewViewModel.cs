@@ -4,6 +4,7 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.Services;
 using ZLogger;
+using Forge.Workspace;
 
 namespace Forge.App.ViewModels.Preview;
 
@@ -27,6 +28,7 @@ internal sealed class ImageFilePreviewViewModel : FilePreviewViewModel
         this.image = image;
         PixelWidth = pixelWidth;
         PixelHeight = pixelHeight;
+        UseRegionReview(ReviewRegionKind.Image, ContentHashOf(path), services: null, owner: null);
     }
 
     /// <summary>The decoded (and possibly scaled) bitmap; null when decoding failed or the decoder was stubbed.</summary>

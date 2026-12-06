@@ -275,60 +275,13 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
 
     /// <summary>
     /// Document lines to the line range of this surface's side. The new side is <see cref="DiffRowMap.TryMapRange"/> (context and
-    /// added rows); the old side is the same rule over the removed and context rows, whose old-side numbers are what a base
-    /// comment names.
+    /// added rows), the old side is <see cref="DiffRowMap.TryMapBaseRange"/> (context and removed rows) - one rule, told apart by
+    /// which number a row carries.
     /// </summary>
-    private bool TryMapRange(int startLine, int endLine, out DiffRange range)
-    {
-        if (side == ReviewCommentSide.Worktree)
-        {
-            return map.TryMapRange(startLine, endLine, out range);
-        }
-
-        range = default;
-        if (startLine < 1 || endLine < startLine || endLine > map.Count)
-        {
-            return false;
-        }
-
-        var file = map.ForLine(startLine).File;
-        var hunk = -2;
-        int min = int.MaxValue, max = 0;
-        for (var line = startLine; line <= endLine; line++)
-        {
-            var row = map.ForLine(line);
-            if (row.File != file)
-            {
-                return false;
-            }
-
-            if (row.Kind is not (DiffRowKind.Context or DiffRowKind.Removed) || row.OldLine <= 0)
-            {
-                continue;
-            }
-
-            if (hunk == -2)
-            {
-                hunk = row.Hunk;
-            }
-            else if (hunk != row.Hunk)
-            {
-                // One comment never spans two hunks: the lines between them are not the same change.
-                return false;
-            }
-
-            min = Math.Min(min, row.OldLine);
-            max = Math.Max(max, row.OldLine);
-        }
-
-        if (max == 0)
-        {
-            return false;
-        }
-
-        range = new DiffRange(file, hunk, min, max);
-        return true;
-    }
+    private bool TryMapRange(int startLine, int endLine, out DiffRange range) =>
+        side == ReviewCommentSide.Worktree
+            ? map.TryMapRange(startLine, endLine, out range)
+            : map.TryMapBaseRange(startLine, endLine, out range);
 
     /// <summary>The document line showing line <paramref name="line"/> of this surface's side of <paramref name="file"/>, if the row is on screen in the built document.</summary>
     private bool TryFindLine(DiffRowMap rows, int file, int line, out int docLine)

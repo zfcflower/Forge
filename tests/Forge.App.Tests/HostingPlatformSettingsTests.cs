@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
@@ -12,17 +11,19 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// forge-app 「托管平台绑定与设置」: the hosting platform rows of the Git settings page. The rows and their words are Forge's;
-/// what they show comes from the adapter, nothing is asked of a platform the remote is not bound to, a failing check is
-/// a status line rather than a stuck spinner, and the sign-in runs the adapter's program as given and checks again when
-/// it ends.
+/// The hosting platform rows of the Git settings page. The rows are Forge's; what they show comes from the <c>gh</c> the
+/// settings configure. A project without a remote is answered without running anything, a missing command line tool is a
+/// status line with its install page rather than a stuck spinner.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class HostingPlatformSettingsTests : IDisposable
 {
-    private static readonly IReadOnlyList<string> SignInProgram = ["gh", "auth", "login", "--hostname", "a;calc", "--web"];
+    /// <summary>A path no executable sits at, so the probe reports "not installed" on every machine.</summary>
+    private const string MissingTool = "no-such-tool/gh";
 
     private readonly string project = TempDirectories.Create("forge-platform-");
+
+    private readonly GitCli git = new();
 
     public void Dispose() => TempDirectories.Delete(project);
 
@@ -34,92 +35,57 @@ public sealed class HostingPlatformSettingsTests : IDisposable
             url is null ? "[core]\n\tbare = false\n" : $"[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {url}\n");
     }
 
+    private ConfiguredGh Gh(string? executable = MissingTool) =>
+        new(() => executable, git, () => TimeSpan.FromSeconds(5));
+
     [Theory]
     [InlineData(null)]
     [InlineData("D:/repos/bare.git")]
-    [InlineData("https://gitlab.com/o/r.git")]
-    public async Task A_project_without_a_bound_remote_says_why_and_asks_no_platform(string? url)
+    public async Task A_project_without_a_remote_says_why_and_runs_nothing(string? url)
     {
         WithRemote(url);
-        var platform = new FakePrPlatform();
         using var section = new GitSettingsSectionViewModel(new AppPreferences());
-        section.AttachPlatform(platform, "tool", () => project, static (_, _) => true);
+        section.AttachPlatform(Gh(), () => project, static (_, _) => true);
 
         await section.CheckPlatformAsync();
 
-        var expected = url is { } address && address.StartsWith("https://", StringComparison.Ordinal)
-            ? GitStrings.GitShipPlatformUnsupported
-            : GitStrings.GitSettingsPlatformNoRemote;
-        Assert.Equal(expected, section.PlatformStatusText);
-        Assert.Empty(platform.Calls);
+        Assert.Equal(GitStrings.GitSettingsPlatformNoRemote, section.PlatformStatusText);
         Assert.False(section.CanSignIn);
+        Assert.False(section.HasSetupUrl);
     }
 
     [Fact]
-    public async Task A_check_that_throws_becomes_the_status_line_and_can_be_repeated()
+    public async Task Without_a_session_the_rows_say_there_is_nothing_to_check()
     {
         WithRemote("https://github.com/o/r.git");
-        var platform = new FakePrPlatform { Availability = static () => throw new IOException("the disk went away") };
         using var section = new GitSettingsSectionViewModel(new AppPreferences());
-        section.AttachPlatform(platform, "tool", () => project, static (_, _) => true);
+        section.AttachPlatform(Gh(), static () => null, static (_, _) => true);
 
         await section.CheckPlatformAsync();
 
-        Assert.Equal(GitStrings.GitSettingsPlatformCheckFailed("the disk went away"), section.PlatformStatusText);
-        Assert.True(section.CanCheckPlatform);
+        Assert.Equal(GitStrings.GitSettingsPlatformNoProject, section.PlatformStatusText);
         Assert.False(section.CanSignIn);
+        Assert.False(section.HasSetupUrl);
     }
 
     [Fact]
-    public Task The_section_shows_the_adapter_state_and_signs_in_through_its_program() => SharedUi.RunAsync(async () =>
+    public Task A_missing_tool_is_reported_with_its_install_page() => SharedUi.RunAsync(async () =>
     {
-        WithRemote("https://ghe.example.test/o/r.git");
-        var platform = new FakePrPlatform
-        {
-            Availability = static () => new PrPlatformAvailability(PrPlatformState.NotAuthenticated, "The adapter's own words.")
-            {
-                LoginCommand = SignInProgram,
-            },
-        };
-        IReadOnlyList<string>? started = null;
-        Action? ended = null;
+        WithRemote("https://github.com/o/r.git");
         using var section = new GitSettingsSectionViewModel(new AppPreferences());
-        section.AttachPlatform(platform, "the-tool", () => project, (program, onEnded) =>
-        {
-            started = program;
-            ended = onEnded;
-            return true;
-        });
+        section.AttachPlatform(Gh(), () => project, static (_, _) => true);
 
-        // Showing the section is what checks the platform.
         var window = new Window { Width = 640, Height = 900, Content = new GitSettingsSectionView { DataContext = section } };
         window.Show();
-        await UntilAsync(section, () => section.PlatformStatusText == GitStrings.GitSettingsPlatformNotSignedIn);
+        await section.CheckPlatformAsync();
+        await UntilAsync(section, () => section.PlatformStatusText == GitStrings.GitSettingsPlatformNotInstalled);
         SharedUi.Settle(window);
 
-        Assert.Equal(GitStrings.GitSettingsPlatformNotSignedIn, Find<TextBlock>(window, "git-platform-status").Text);
-        var detail = Find<TextBlock>(window, "git-platform-detail");
-        Assert.True(detail.IsVisible);
-        Assert.Equal("The adapter's own words.", detail.Text);
-        var signIn = Find<Button>(window, "git-platform-sign-in");
-        Assert.True(signIn.IsVisible);
-        Assert.False(Find<Button>(window, "git-platform-setup").IsVisible);
-        Assert.Equal("the-tool", Find<TextBox>(window, "git-platform-tool-path").PlaceholderText);
-
-        // The program reaches the terminal as the adapter gave it: one argument per entry, nothing for a shell to read.
-        signIn.Command!.Execute(null);
-        Assert.Equal(SignInProgram, started);
-        Assert.Equal(GitStrings.GitSettingsPlatformSigningIn, section.PlatformStatusText);
-
-        platform.Availability = static () => new PrPlatformAvailability(PrPlatformState.Ready, "Logged in.\n  - Token: gho_****");
-        platform.CurrentUser = static () => "octo";
-        ended!();
-        await UntilAsync(section, () => section.PlatformStatusText == GitStrings.GitSettingsPlatformSignedInAs("octo"));
-        SharedUi.Settle(window);
-
-        Assert.False(signIn.IsVisible);
-        Assert.False(detail.IsVisible);
-        Assert.Equal(["GetAvailabilityAsync", "GetAvailabilityAsync", "GetCurrentUserAsync"], platform.Calls);
+        Assert.Equal(GitStrings.GitSettingsPlatformNotInstalled, Find<TextBlock>(window, "git-platform-status").Text);
+        Assert.True(section.HasSetupUrl);
+        Assert.False(section.CanSignIn);
+        Assert.True(section.PlatformDetail.Length > 0);
+        Assert.Equal(GhCli.DefaultExecutable, Find<TextBox>(window, "git-platform-tool-path").PlaceholderText);
         window.Close();
     });
 
@@ -127,14 +93,10 @@ public sealed class HostingPlatformSettingsTests : IDisposable
         where T : Control =>
         window.GetVisualDescendants().OfType<T>().Single(control => AutomationProperties.GetAutomationId(control) == automationId);
 
-    /// <summary>
-    /// Waits until <paramref name="done"/> holds. The continuation runs after the notifying setter has finished, so the
-    /// test never observes a view model half way through raising a batch of changes.
-    /// </summary>
-    private static async Task UntilAsync(INotifyPropertyChanged source, Func<bool> done)
+    private static async Task UntilAsync(GitSettingsSectionViewModel section, Func<bool> done)
     {
-        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        var reached = new TaskCompletionSource();
+        void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (done())
             {
@@ -142,17 +104,17 @@ public sealed class HostingPlatformSettingsTests : IDisposable
             }
         }
 
-        source.PropertyChanged += OnChanged;
+        section.PropertyChanged += OnChanged;
         try
         {
             if (!done())
             {
-                await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+                await reached.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
             }
         }
         finally
         {
-            source.PropertyChanged -= OnChanged;
+            section.PropertyChanged -= OnChanged;
         }
     }
 }

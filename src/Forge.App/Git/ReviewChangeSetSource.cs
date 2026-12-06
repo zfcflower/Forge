@@ -132,7 +132,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
                 // Compare from the merge-base, not from the base itself: `git diff <base>` is two-dot and would show every
                 // commit the base gained since the fork as a deletion in this change set, while the rest of the app (git_diff,
-                // the pull request, pr_create's gate) reads `base...HEAD`. The merge-base is also a sha, so the package can
+                // the pull request body) reads `base...HEAD`. The merge-base is also a sha, so the package can
                 // shorten it - a ref name shortened to seven characters reads as `origin/`.
                 if (baseSha is not null && head is not null)
                 {

@@ -66,7 +66,7 @@ depends-on: [forge-goal]
 - 列表(会话、文件树、消息、Diff)使用 Avalonia 虚拟化;Diff 与编辑器增量渲染,不整体重绘。
 - Agent 流式输出按渲染帧批量合并,每帧最多更新一次 UI(已确认)。
 
-**一个工作区同一时刻一个活动根会话。** 每个会话绑定一个 Git Worktree,会话的工具调用、文件读写和终端的工作目录均限定在其中;一个工作区同一时刻至多一个活动根会话(存储层唯一索引强制),旧会话可被接手、归档后进历史。独立的并行分支工作用分叉工作区。**Agent 会话(设计见 forge-core「Agent 会话」):** 用户可在活动根会话下手动增加用户驱动的子会话,共用根会话的目录;它们从属于根会话(根的忙判定含它们、根离开 `Active` 即随之只读、删除级联),不参与占用索引;**只有根会话能改 git 状态**(Agent 会话可选的 Agent 种类不得持有 git 写工具与 PR 工具,由 `BashPolicy` 按工具面机械保证)。同一目录内并发写的保护是 `edit` 的精确匹配与 `write` 的覆盖前版本比对(见 forge-io「`write` 覆盖检查」),不是文件锁。
+**一个工作区同一时刻一个活动根会话。** 每个会话绑定一个 Git Worktree,会话的工具调用、文件读写和终端的工作目录均限定在其中;一个工作区同一时刻至多一个活动根会话(存储层唯一索引强制),旧会话可被接手、归档后进历史。独立的并行分支工作用分叉工作区。**Agent 会话(设计见 forge-core「Agent 会话」):** 用户可在活动根会话下手动增加用户驱动的子会话,共用根会话的目录;它们从属于根会话(根的忙判定含它们、根离开 `Active` 即随之只读、删除级联),不参与占用索引;**只有根会话能改 git 状态**(Agent 会话可选的 Agent 种类不得持有 git 写工具,由 `BashPolicy` 按工具面机械保证)。同一目录内并发写的保护是 `edit` 的精确匹配与 `write` 的覆盖前版本比对(见 forge-io「`write` 覆盖检查」),不是文件锁。
 
 **文件与命令能力留在进程内,不走 shell。** Agent 读写文件、列目录、找文件、搜内容全部由 `Forge.IO` 的原生实现完成,不启动外部进程;只有真正需要外部程序时才创建子进程(搜索可由可选的 ripgrep 加速,但它只做加速,不是前提)。工具面固定为 `read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`bash` 十个,与内置 Agent 按角色选取的白名单同源;`bash` 先用 Direct(参数向量、不经 shell),只有出现 shell 语法时才走平台解释器。所有工具都有按字节的输出上限、超时、取消与路径校验:写工具限定在工作区内,只读 `read` 还允许工作区外的绝对路径;超限只截断结果而不会停止读取子进程管道。(已确认)
 
@@ -113,9 +113,9 @@ depends-on: [forge-goal]
 
 **动态工作流。** 工作流以 Markdown 技能文件定义(frontmatter + 步骤文本,同 ThinkRail/PI 的 SKILL.md),由 Agent 阅读并执行;用户与插件均可提供,由路由工作流按任务类型选择(参考 choosing-a-workflow)。不引入新语法,也不提供 C# 状态机形态(已确认)。
 
-**默认编排随产品发布,承载是嵌入式技能文件。** 产品自带五份编排技能(`choosing-a-workflow`/`brainstorming`/`todos`/`shipping-a-pr`/`hardening-tests`,范式取 ThinkRail),作为 `Forge.App` 的嵌入资源发布,启动时物化到 `<UserData>/builtin-skills/<内容哈希>/`,成为技能发现的**第四个、优先级最低**的来源——工作区与用户目录的同名技能覆盖它,所以「默认编排可改」不需要第二套机制。技能正文按设计经 `skill` 工具按名送达模型,不走 `read`:物化目录在工作区之外,但 `read` 当前允许工作区外的绝对路径,所以这不是路径守卫强制边界。路由是 **per-task** 的,索引与路由文本只注入**根 Agent 的 role 层**,不进 system 层——system 层整棵 Agent 树共享,注入它会让被派活的子 Agent 也去选工作流、访谈用户。开关 `preferences.orchestrationEnabled`(默认开)。
+**默认编排随产品发布,承载是嵌入式技能文件。** 产品自带六份编排技能(`choosing-a-workflow`/`brainstorming`/`todos`/`shipping-a-pr`/`reviewing-a-pr`/`hardening-tests`,范式取 ThinkRail),作为 `Forge.App` 的嵌入资源发布,启动时物化到 `<UserData>/builtin-skills/<内容哈希>/`,成为技能发现的**第四个、优先级最低**的来源——工作区与用户目录的同名技能覆盖它,所以「默认编排可改」不需要第二套机制。技能正文按设计经 `skill` 工具按名送达模型,不走 `read`:物化目录在工作区之外,但 `read` 当前允许工作区外的绝对路径,所以这不是路径守卫强制边界。路由是 **per-task** 的,索引与路由文本只注入**根 Agent 的 role 层**,不进 system 层——system 层整棵 Agent 树共享,注入它会让被派活的子 Agent 也去选工作流、访谈用户。开关 `preferences.orchestrationEnabled`(默认开)。
 
-**编排的约束力:关键 gate 机械,其余提示。** 路由、头脑风暴、计划都是提示引导(Agent 可以不遵守,这是技能范式的固有代价);两个节点由代码强制:改了代码的 TODO 步骤要标 done,必须先有 `request_review` 的 approve 结论与真实 `verification`(见 forge-core「步骤完成门禁」);`pr_create` 要求本会话计划的分组步骤全部 done(见 forge-workspace)。步骤门禁与自动修复由 `preferences.reviewToolEnabled`、`preferences.stepReviewRequired`、`preferences.reviewAutoFix`/`reviewAutoFixMaxRounds` 分别控制;没有 `workflowGatesEnabled` 这个总开关:读到旧文件里的 `false` 迁移为 `stepReviewRequired=false`。`pr_create` 的五道闸门固定不可关。产品**不认任何仓库特定的测试收据文件**:`forge-test.ps1`/`artifacts/testruns/` 是本仓的开发约定,不是产品能力,通用仓库没有它;证据来源是 Core 声明的窄接口,项目要接真收据源时实现它,不改契约。
+**编排的约束力:关键 gate 机械,其余提示。** 路由、头脑风暴、计划都是提示引导(Agent 可以不遵守,这是技能范式的固有代价);一个节点由代码强制:改了代码的 TODO 步骤要标 done,必须先有 `request_review` 的 approve 结论与真实 `verification`(见 forge-core「步骤完成门禁」)。步骤门禁与自动修复由 `preferences.reviewToolEnabled`、`preferences.stepReviewRequired`、`preferences.reviewAutoFix`/`reviewAutoFixMaxRounds` 分别控制;没有 `workflowGatesEnabled` 这个总开关:读到旧文件里的 `false` 迁移为 `stepReviewRequired=false`。产品**不认任何仓库特定的测试收据文件**:`forge-test.ps1`/`artifacts/testruns/` 是本仓的开发约定,不是产品能力,通用仓库没有它;证据来源是 Core 声明的窄接口,项目要接真收据源时实现它,不改契约。
 
 ## 开源代码内化
 

@@ -918,9 +918,9 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 skills ??= LoadSkills();
                 foreach (var entry in ComposerSuggestions.FilterSlash(SlashEntries(), token.Query))
                 {
-                    // An agent-session tab has no git write and no pr_* tool: a skill whose `allowed-tools` need one is greyed
-                    // here, so the reason shows up before a workflow is run halfway into a tool the session does not have.
-                    var needsRootSession = agentSession && entry.RequiresUnavailable(hasGitWrite: false, hasPrTools: false);
+                    // An agent-session tab has no git write: a skill whose `allowed-tools` need one is greyed here, so the
+                    // reason shows up before a workflow is run halfway into a tool the session does not have.
+                    var needsRootSession = agentSession && entry.RequiresUnavailable(hasGitWrite: false);
                     items.Add(new ComposerSuggestionItem(
                         entry.Name,
                         "/" + entry.Name,

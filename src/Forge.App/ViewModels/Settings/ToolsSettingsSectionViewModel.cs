@@ -73,7 +73,6 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
     [
         ToolGroups.Files,
         ToolGroups.Git,
-        ToolGroups.PullRequests,
         ToolGroups.Web,
         ToolGroups.Session,
         ToolGroups.Agents,

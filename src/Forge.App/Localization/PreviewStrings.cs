@@ -38,6 +38,26 @@ internal static partial class PreviewStrings
     /// <summary>"<file> is over <n> MB; the notebook preview does not open files that large."</summary>
     public static LocText NotebookTooLarge(string name, long limitMegabytes) => FilesPreviewNotebookTooLargeText(        LocText.Literal(name),         LocText.Literal(TextFormat.Number(limitMegabytes)));
 
+    /// <summary>"已发送到 <file> 的评审会话" / "Sent to the review chat of &lt;file&gt;".</summary>
+    public static LocText RegionSent(string file) => FilesPreviewRegionSentText(LocText.Literal(file));
+
+    /// <summary>"<file> 的意见没能发送(<问题>)" - the problem word is the sender's own neutral enum name.</summary>
+    public static LocText RegionSendProblem(string file, string problem) =>
+        FilesPreviewRegionSendProblemText(LocText.Literal(file), LocText.Literal(problem));
+
+    public static LocText RegionNoSessionText() => FilesPreviewRegionNoSessionText();
+
+    public static LocText RegionNothingSelectedText() => FilesPreviewRegionNothingSelectedText();
+
+    public static LocText RegionBodyNeededText() => FilesPreviewRegionBodyNeededText();
+
+    public static LocText RegionSendFailedText() => FilesPreviewRegionSendFailedText();
+
+    public static LocText RegionSavedText() => FilesPreviewRegionSavedText();
+
+    /// <summary>"outdated": a region comment whose file's bytes changed since it was written.</summary>
+    public static string RegionOutdatedLabel => Loc.Instance[Keys.FilesPreviewRegionOutdated];
+
     public static string NotebookCellKindLabel(NotebookCellKind kind) => Loc.Instance[CellKindKey(kind)];
 
     public static string NotebookOutputKindLabel(NotebookOutputKind kind) => Loc.Instance[OutputKindKey(kind)];

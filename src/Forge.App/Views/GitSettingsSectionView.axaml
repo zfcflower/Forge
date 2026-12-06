@@ -82,56 +82,6 @@
     <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
       <TextBlock Classes="label"
                  VerticalAlignment="Center"
-                 Text="{Binding [git.settings.checksPoll], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="10"
-                     Maximum="300"
-                     Increment="5"
-                     Value="{Binding ChecksPollSeconds, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-checks-poll"
-                     AutomationProperties.Name="{Binding [git.settings.checksPoll], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.checksMaxWait], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="1"
-                     Maximum="180"
-                     Increment="5"
-                     Value="{Binding ChecksMaxWaitMinutes, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-checks-max-wait"
-                     AutomationProperties.Name="{Binding [git.settings.checksMaxWait], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.checksNoChecks], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="1"
-                     Maximum="10"
-                     Value="{Binding ChecksNoChecksConfirmations, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-checks-no-checks"
-                     AutomationProperties.Name="{Binding [git.settings.checksNoChecks], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.checksLogTail], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="20"
-                     Maximum="2000"
-                     Increment="10"
-                     Value="{Binding ChecksFailureLogTailLines, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-checks-log-tail"
-                     AutomationProperties.Name="{Binding [git.settings.checksLogTail], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [git.settings.checksHint], Source={x:Static loc:Loc.Instance}}" />
-    <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
                      Minimum="1000"
