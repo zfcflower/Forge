@@ -99,7 +99,21 @@ public sealed record AgentHostOptions
     public Func<ReviewFixPolicy>? ReviewFix { get; init; }
 
     /// <summary>Registers the <c>request_review</c> tool when set; the app implements it over its git layer (Core has no git).</summary>
+    /// <remarks>
+    /// This is the whole review pipeline, not only the agent's way in: the host's <see cref="IReviewStarter"/> (the panel's
+    /// "review this step") and the step gate read it too, so a host whose agent is not offered the tool still reviews a step
+    /// when a person asks for it. Whether the model gets the tool is <see cref="AgentReview"/>.
+    /// </remarks>
     public IReviewChangeSetSource? Reviews { get; init; }
+
+    /// <summary>
+    /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>), read once when the host is
+    /// built because the tool definition is bytes of the cached prefix. Null means on.
+    /// <para>The tool and the step gate are one decision: a gate asks for a verdict the agent would earn with exactly that
+    /// tool, so a host whose agent cannot earn one does not gate either - it would only make every code step impossible to
+    /// finish. The panel's own review and a person's approval keep working without the tool.</para>
+    /// </summary>
+    public Func<bool>? AgentReview { get; init; }
 
     /// <summary>
     /// How much of a change set the review package carries, read when each review is built so a settings change applies to
@@ -128,6 +142,13 @@ public sealed record AgentHostOptions
     /// Null records no findings: the verdict is still recorded and the tool result says they were not.
     /// </summary>
     public IReviewFindingWriter? ReviewFindingWriter { get; init; }
+
+    /// <summary>
+    /// Where <c>request_review</c> stores the reviewer's guide - its one-paragraph summary of the change and the order that
+    /// makes it readable - so the next person who opens the review starts where the reviewer says. Null stores no guide; the
+    /// verdict and the findings are unaffected.
+    /// </summary>
+    public IReviewGuideWriter? ReviewGuideWriter { get; init; }
 
     /// <summary>
     /// The model and thinking effort a review runs with (<c>reviewModelId</c> / <c>reviewThinking</c>), read when each review is
@@ -315,6 +336,9 @@ public sealed class AgentHost : IDisposable
         }
 
         StepReviewLedger? stepReviews = null;
+        // Whether the agent is offered request_review, read once: the tool definition is bytes of the cached prefix. A host
+        // without the pipeline has no tool either, whatever the preference says.
+        var agentReview = options.Reviews is not null && (options.AgentReview?.Invoke() ?? true);
         if (options.Todos is { } todos)
         {
             // One ledger per host: request_review writes a step's verdict into it and the gate reads it back, so both tools
@@ -324,11 +348,12 @@ public sealed class AgentHost : IDisposable
             stepChangeProbe = options.StepChanges;
             stepTodos = options.Todos;
             reviewConclusions = options.ReviewConclusions;
-            // The gate only exists where its own evidence can be obtained: without request_review there is no way to earn
-            // an approving verdict, so gating there would make every code step impossible to finish rather than safer.
-            var gate = options.Reviews is null
-                ? new StepGate(stepReviews)
-                : new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled, options.ReviewFindings);
+            // The gate only exists where its own evidence can be obtained: a verdict is what the agent earns with exactly the
+            // tool it was not offered, so gating there would make every code step impossible to finish rather than safer. A
+            // person's own approval can still be recorded (ApproveStepReviewAsync); it just is not required by a gate.
+            var gate = agentReview
+                ? new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled, options.ReviewFindings)
+                : new StepGate(stepReviews);
             builtIns.Add(new TodoTool(todos, options.StepCommitter, gate, options.PlanApprovalRequired));
         }
 
@@ -376,8 +401,14 @@ public sealed class AgentHost : IDisposable
             // One runner behind both ways in: the tool a model calls, and the starter the window uses to review a step without
             // running a turn. The package, the delta base, the ledger rule and the report text live there once.
             var runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewModel, options.ReviewCompleted);
-            builtIns.Add(new RequestReviewTool(runner));
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewModel, options.ReviewCompleted);
+            if (agentReview)
+            {
+                builtIns.Add(new RequestReviewTool(runner));
+            }
+
+            // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
+            // the same ledger row a person's approval writes.
             reviewStarter = new ReviewStarter(runner, scheduler);
         }
 
@@ -549,6 +580,45 @@ public sealed class AgentHost : IDisposable
             : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review a step."));
 
     /// <summary>
+    /// The one automatic re-review a committed fix is worth (<c>preferences.reviewAutoRereview</c>): after a fix hand-off the
+    /// step is committed, and one delta review of what changed since the last one is what says whether the fix answered the
+    /// findings. It starts only when the step's last recorded verdict was not an approve - an approved step has nothing to
+    /// re-review - and only once per verdict (<see cref="StepReviewLedger.TryClaimAutoRereview"/>), so committing a fix twice
+    /// reviews it once. The review itself is the same runner a person's press starts; its report arrives like any other.
+    /// </summary>
+    /// <returns>True when a review was started; false when nothing needed one or the host cannot review.</returns>
+    public async Task<bool> StartAutoRereviewAsync(
+        string sessionId,
+        string workingDirectory,
+        string stepId,
+        CancellationToken ct = default)
+    {
+        if (reviewStarter is null || stepLedger is null)
+        {
+            return false;
+        }
+
+        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        // A review of this step is already reading it - the agent asked for one, or a person pressed review. Starting a second
+        // would give the step two pending marks and two verdicts for the same content, and the later would silently replace the
+        // earlier. The claim is therefore not spent: the fix is reviewed by the one already running.
+        if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
+        {
+            return false;
+        }
+
+        // The claim is taken before the review starts so two commits racing each other cannot both start one; a start that then
+        // fails leaves the claim spent, which costs at most one skipped re-review rather than a second review of the fix.
+        if (!stepLedger.TryClaimAutoRereview(sessionId, stepId))
+        {
+            return false;
+        }
+
+        var started = await reviewStarter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct).ConfigureAwait(false);
+        return started.IsStarted;
+    }
+
+    /// <summary>
     /// A person's own approval of a step review: no reviewer runs, the host records an approving verdict bound to the worktree
     /// the probe reads now - exactly the coverage a reviewer's approve would carry - so the step's gate opens on the same
     /// evidence. Refused when the probe cannot name the content (unknown state, no fingerprint, or a session with nothing to
@@ -568,9 +638,22 @@ public sealed class AgentHost : IDisposable
         // Only a step this session is actually working on can be approved: a stale id (another session's step, or one already
         // done) would otherwise write a ledger row nobody reads and answer "approved" for work that was never looked at.
         var plan = await stepTodos.ListAsync(sessionId, ct).ConfigureAwait(false);
-        if (!plan.Any(item => string.Equals(item.Id, stepId, StringComparison.Ordinal) && item.Status == TodoStatus.InProgress))
+        var step = plan.FirstOrDefault(item =>
+            string.Equals(item.Id, stepId, StringComparison.Ordinal) && item.Status == TodoStatus.InProgress);
+        if (step is null)
         {
             return new StepReviewApproval(false, "That step is not in progress in this session, so there is nothing to approve.");
+        }
+
+        // A review of this step is already reading it. Approving now would write the very ledger row that review's report is about
+        // to overwrite (or be overwritten by), and the person would be looking at a verdict the panel will not show them: the
+        // reviewer's answer is the one this round is waiting for, so the answer is to wait for it rather than race it.
+        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
+        {
+            return new StepReviewApproval(
+                false,
+                "A review of this step is still running: wait for its report before approving the round by hand.");
         }
 
         StepChangeProbe probe;
@@ -651,6 +734,46 @@ public sealed class AgentHost : IDisposable
         var root = Volatile.Read(ref rootSession) ?? throw new InvalidOperationException(
             "This host has no root session yet: create or resume the root agent before starting a user session under it.");
         return scheduler.StartUserSessionAsync(definition, message, sessionTitle, root.SessionId, root.WorkingDirectory, sink, ct, turnNote);
+    }
+
+    /// <summary>
+    /// Starts the review chat of one file: a session the user drives under this root, with
+    /// <see cref="Storage.StorageSchema.ChildDriverReviewFile"/> as its driver so archiving the root never promotes it - a review
+    /// chat that became the workspace's session would put a whole workspace behind a comment thread about one file.
+    /// <para>Its definition comes from the caller, which is what keeps commit, pull-request and plan tools out of it: a review
+    /// chat changes what the review reported, and the rest of the workspace is not its business.</para>
+    /// </summary>
+    public async Task<ReviewChatStart> StartReviewFileChatAsync(
+        AgentDefinition definition,
+        ChatMessage message,
+        string? sessionTitle,
+        IAgentEventSink sink,
+        CancellationToken ct,
+        string? turnNote = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(sink);
+        var root = Volatile.Read(ref rootSession) ?? throw new InvalidOperationException(
+            "This host has no root session yet: create or resume the root agent before starting a review chat under it.");
+        var outcome = await scheduler
+            .StartUserSessionAsync(
+                definition,
+                message,
+                sessionTitle,
+                root.SessionId,
+                root.WorkingDirectory,
+                sink,
+                ct,
+                turnNote,
+                Storage.StorageSchema.ChildDriverReviewFile)
+            .ConfigureAwait(false);
+
+        // The session id is what the mapping stores, and it exists only once the scheduler has looked its instance up: the
+        // outcome names the agent, not the row.
+        return scheduler.TryGetInstance(outcome.AgentId, out var instance)
+            ? new ReviewChatStart(instance.SessionId, outcome)
+            : new ReviewChatStart(null, outcome);
     }
 
     /// <summary>
@@ -878,7 +1001,9 @@ public sealed class AgentHost : IDisposable
             SubAgentTools.Names,
             depth == 0,
             depth == 0 || isUserSession,
-            isUserSession,
+            // The same rule the loop applies: a kind that declares its own narrow face does not get the user-session tools, so the
+            // inspector and the next request cannot describe two different surfaces.
+            isUserSession && definition?.HoldsUserSessionTools != false,
             leaf: IsLeafSubAgent(depth, options.MaxSubAgentDepth, isUserSession));
 
     /// <summary>
@@ -1105,3 +1230,9 @@ public sealed class AgentHost : IDisposable
 
 /// <summary>The answer to a person's own step approval: recorded, or why not.</summary>
 public sealed record StepReviewApproval(bool Ok, string? Reason = null);
+
+/// <summary>
+/// One review chat that was just opened: the session row the comments are filed under (null when the scheduler could not name
+/// its instance, which the caller treats as "no chat"), and the run's own outcome.
+/// </summary>
+public sealed record ReviewChatStart(string? SessionId, SubAgentOutcome Outcome);

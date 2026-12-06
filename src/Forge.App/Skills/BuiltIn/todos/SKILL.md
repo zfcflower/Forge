@@ -61,12 +61,12 @@ For review findings, failing tests, or corrections to a finished step, reopen **
 
 When `preferences.planApprovalRequired` is on:
 - `todo list` opens with a `plan approval is required …` status line.
-- Starting or reopening a grouped step before approval is refused **once per step** (a retry goes through); loose items are never refused; `pr_create` **always** refuses until approved.
+- Starting or reopening a grouped step before approval is refused **once per step** (a retry goes through); loose items are never refused; opening the pull request from the app **always** refuses until approved.
 - Write the summary (`text`) with the first grouped `add`, add all steps, then tell the user the plan awaits approval in the plan panel and end your turn (never use `ask_user` for plan approval).
 - Adding, removing, or renaming grouped steps, or rewriting `text`, withdraws approval (status/note/summary/verification updates do not; an in-progress step may finish).
 
 ## Final plan summary
 
-After the last step is `done`, rewrite the cumulative summary (`update` without `id`, `text` with exactly `## Summary`, `## Changes`, `## Testing` citing real commands and results). Keep it updated if later fixes change what was tested. If plan approval is required, tell the user the final PR description awaits approval and end the turn before calling `pr_create`.
+After the last step is `done`, rewrite the cumulative summary (`update` without `id`, `text` with exactly `## Summary`, `## Changes`, `## Testing` citing real commands and results). Keep it updated if later fixes change what was tested. If plan approval is required, tell the user the final PR description awaits approval and end the turn before opening the pull request from the app.
 
 Next: load `skill {"name": "shipping-a-pr"}` to deliver the pull request.

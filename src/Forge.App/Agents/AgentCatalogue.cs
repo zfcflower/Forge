@@ -19,13 +19,12 @@ internal static class AgentCatalogue
     public const string ConfiguredModelPlaceholder = "default";
 
     /// <summary>
-    /// Tools only a root session may call: they change git (branch, sync) or publish a pull request. A kind that names one of
-    /// them cannot drive a user-opened agent session, because the root session owns the branch and the remote.
+    /// Tools only a root session may call: they change git (branch, sync). A kind that names one of them cannot drive a
+    /// user-opened agent session, because the root session owns the branch and the remote.
     /// </summary>
     private static readonly string[] RootOnlyTools = ["git_branch", "git_sync"];
 
-    public static bool IsRootOnlyTool(string tool) =>
-        RootOnlyTools.Contains(tool, StringComparer.Ordinal) || tool.StartsWith("pr_", StringComparison.Ordinal);
+    public static bool IsRootOnlyTool(string tool) => RootOnlyTools.Contains(tool, StringComparer.Ordinal);
 
     /// <summary>
     /// Every kind of the snapshot with the <c>settings.json</c> default for that kind in place of the <see cref="ConfiguredModelPlaceholder"/>:

@@ -389,7 +389,9 @@ public sealed class SessionMessenger : IDisposable
         var invalidated = false;
         foreach (var child in children)
         {
-            if (!string.Equals(child.ChildDriver, StorageSchema.ChildDriverUser, StringComparison.Ordinal))
+            // Both user-driven drivers are reachable: a file's review chat is a session the user drives, and the @ picker offers
+            // it beside the agent sessions. A chat the model cannot address would be a row that looks selectable and is not.
+            if (child.ChildDriver is not (StorageSchema.ChildDriverUser or StorageSchema.ChildDriverReviewFile))
             {
                 continue;
             }

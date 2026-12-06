@@ -93,6 +93,7 @@ public sealed class ReviewRunner
     private readonly Func<ReviewFixPolicy>? fixPolicy;
     private readonly IStepChangeProbe? changeProbe;
     private readonly IReviewFindingWriter? findingWriter;
+    private readonly IReviewGuideWriter? guideWriter;
     private readonly Action<ReviewCompletion>? reviewCompleted;
     private readonly Func<ModelSettings?>? reviewModel;
 
@@ -105,6 +106,7 @@ public sealed class ReviewRunner
     /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = the default wording without a round limit.</param>
     /// <param name="changeProbe">Takes the worktree fingerprint a step review's verdict is bound to; null = the verdict carries none, which the step gate never accepts.</param>
     /// <param name="findingWriter">Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves the report and the verdict exactly as they were before findings were stored.</param>
+    /// <param name="guideWriter">Where the reviewer's summary and suggested reading order are stored for the next person who opens this review; null stores no guide, which leaves the report and the verdict unchanged.</param>
     /// <param name="reviewModel">
     /// The model (and thinking effort) this review runs with, read once per review so a settings change applies to the next one;
     /// null or a null answer keeps <c>BuiltInAgents.Reviewer</c>'s own definition.
@@ -119,6 +121,7 @@ public sealed class ReviewRunner
         Func<ReviewFixPolicy>? fixPolicy = null,
         IStepChangeProbe? changeProbe = null,
         IReviewFindingWriter? findingWriter = null,
+        IReviewGuideWriter? guideWriter = null,
         Func<ModelSettings?>? reviewModel = null,
         Action<ReviewCompletion>? reviewCompleted = null)
     {
@@ -133,6 +136,7 @@ public sealed class ReviewRunner
         this.fixPolicy = fixPolicy;
         this.changeProbe = changeProbe;
         this.findingWriter = findingWriter;
+        this.guideWriter = guideWriter;
         this.reviewCompleted = reviewCompleted;
         this.reviewModel = reviewModel;
     }
@@ -173,9 +177,9 @@ public sealed class ReviewRunner
 
             if (result.ChangeSet is not { } changeSet)
             {
-                return new ReviewRunResult(
-                    ReviewRunStatus.Failed,
-                    "The change set could not be read: " + (result.Error ?? "the change set source returned no change set."));
+                var reason = "The change set could not be read: " + (result.Error ?? "the change set source returned no change set.");
+                NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
             if (changeSet.Files.Count == 0 && changeSet.Commits.Count == 0 && changeSet.DiffText.Length == 0)
@@ -198,6 +202,7 @@ public sealed class ReviewRunner
                     nothing += " Its last recorded verdict stands: nothing changed since " + ReviewPackageText.ShortSha(deltaFrom) + ".";
                 }
 
+                NotifyCompleted(context, step, ReviewCompletionStatus.NothingToReview, ReviewVerdict.Unstructured, nothing);
                 return new ReviewRunResult(ReviewRunStatus.NothingToReview, nothing, changeSet);
             }
 
@@ -253,9 +258,11 @@ public sealed class ReviewRunner
 
                 ClearReviewPending(ledger, context, request.Step, token);
                 // The scheduler's refusals (depth limit, unknown kind, a stopped child) name the mechanism, not this call.
-                await RecordAsync(context, request.Step, changeSet, ReviewConclusionOutcome.Failed, "The review could not be started: " + refusal.Text)
+                var failed = "The review could not be started: " + refusal.Text;
+                await RecordAsync(context, request.Step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
-                return new ReviewRunResult(ReviewRunStatus.Failed, "The review could not be started: " + refusal.Text);
+                NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
+                return new ReviewRunResult(ReviewRunStatus.Failed, failed);
             }
 
             running = true;
@@ -370,17 +377,17 @@ public sealed class ReviewRunner
     /// have: the verdict line, what was reviewed and the next step, then the reviewer's own words.
     /// </summary>
     /// <summary>Hands one finished review to the window without ever letting that hand-off break the report itself.</summary>
-    private void NotifyCompleted(ToolContext context, TodoItem step, ReviewVerdict verdict)
+    private void NotifyCompleted(ToolContext context, TodoItem? step, ReviewCompletionStatus status, ReviewVerdict verdict, string? detail = null)
     {
         try
         {
-            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step.Id, verdict));
+            reviewCompleted?.Invoke(new ReviewCompletion(context.SessionId, step?.Id, status, verdict, detail));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The verdict and its ledger row are already written; a listener that throws is logged, not propagated into the
             // report shape the parent waits for.
-            ForgeLog.Warn("review", $"the completion notice for step '{step.Id}' threw: {exception.Message}");
+            ForgeLog.Warn("review", $"the completion notice for step '{step?.Id}' threw: {exception.Message}");
         }
     }
 
@@ -403,8 +410,10 @@ public sealed class ReviewRunner
 
             if (outcome.IsError)
             {
-                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The review ended without a verdict: " + outcome.Text)
+                var failed = "The review ended without a verdict: " + outcome.Text;
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
+                NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
                 return new ShapedReport(label, "The review could not be run to a verdict: " + outcome.Text);
             }
 
@@ -413,6 +422,7 @@ public sealed class ReviewRunner
                 // A stopped reviewer's partial text can already hold a verdict line it wrote before it read everything (or one
                 // quoted from its instructions); reading it would turn an unfinished review into an approval.
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
+                NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
                 return new ShapedReport(
                     label,
                     new StringBuilder(160 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars))
@@ -425,9 +435,11 @@ public sealed class ReviewRunner
 
             if (string.IsNullOrWhiteSpace(outcome.Text))
             {
-                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, "The reviewer returned no text; nothing was reviewed.")
+                const string empty = "The reviewer returned no text; nothing was reviewed.";
+                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, empty)
                     .ConfigureAwait(false);
-                return new ShapedReport(label, "The reviewer returned no text; nothing was reviewed.");
+                NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, empty);
+                return new ShapedReport(label, empty);
             }
 
             var verdict = RequestReviewVerdict.Parse(outcome.Text);
@@ -436,7 +448,7 @@ public sealed class ReviewRunner
             // review left open, or the gate would pass it before the panel shows what the reviewer found. A step forgotten while
             // the reviewer read records nothing, the same rule its verdict follows.
             var findingsNote = ownsStep
-                ? await RecordFindingsAsync(context, step, outcome.Text).ConfigureAwait(false)
+                ? await RecordFindingsAsync(context, step, changeSet, outcome.Text).ConfigureAwait(false)
                 : null;
 
             await RecordAsync(context, step, changeSet, OutcomeOf(verdict), outcome.Text).ConfigureAwait(false);
@@ -456,7 +468,7 @@ public sealed class ReviewRunner
             {
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
                 // notice that arrives before the verdict would be reporting the wrong round.
-                NotifyCompleted(context, step, verdict);
+                NotifyCompleted(context, step, ReviewCompletionStatus.Finished, verdict);
             }
 
             var builder = new StringBuilder(384 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars));
@@ -513,21 +525,32 @@ public sealed class ReviewRunner
     /// never lands.</para>
     /// </summary>
     /// <returns>The sentence the report ends with, or null when there is nothing to say.</returns>
-    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, string text)
+    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, ReviewChangeSet changeSet, string text)
     {
-        if (findingWriter is null || step is null)
+        if (step is null || (findingWriter is null && guideWriter is null))
         {
             return null;
         }
 
-        if (!ReviewFindings.TryParse(text, out var findings, out var error))
+        // One read of the block feeds both writers: the findings and the guide come out of the same fenced JSON, and parsing it
+        // twice would let a text that parses differently between the two calls split them.
+        var readable = ReviewFindings.TryParseReport(text, out var report, out var error);
+        var findings = readable ? report.Findings : [];
+        var guideNote = await RecordGuideAsync(context, step, changeSet, readable ? report.Guide : ReviewGuide.Empty).ConfigureAwait(false);
+        if (findingWriter is null)
+        {
+            return guideNote;
+        }
+
+        if (!readable)
         {
             return "Findings were not recorded: " + (error ?? "the reviewer's text carries no readable findings block.");
         }
 
         if (findings.Count == 0)
         {
-            return error is null ? null : "Findings were not recorded: " + error;
+            var nothing = error is null ? null : "Findings were not recorded: " + error;
+            return guideNote is null ? nothing : nothing is null ? guideNote : nothing + " " + guideNote;
         }
 
         var pathless = 0;
@@ -564,13 +587,41 @@ public sealed class ReviewRunner
                 note.Append(pathless == 1 ? " 1 finding named no file." : $" {pathless} findings named no file.");
             }
 
-            return note.ToString();
+            var stored = note.ToString();
+            return guideNote is null ? stored : stored + " " + guideNote;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // Deliberately swallowed: the review is what the caller waits for, and the sentence below is what tells it that the
             // findings are missing from the panel.
-            return "Findings were not recorded: " + exception.Message;
+            var failed = "Findings were not recorded: " + exception.Message;
+            return guideNote is null ? failed : failed + " " + guideNote;
+        }
+    }
+
+    /// <summary>
+    /// Stores the reviewer's guide (summary and suggested reading order) for the review target, so whoever reopens this review
+    /// sees what the change does and where to start. A failure never fails the review: it comes back as one sentence the
+    /// report carries beside the findings note.
+    /// </summary>
+    private async ValueTask<string?> RecordGuideAsync(ToolContext context, TodoItem? step, ReviewChangeSet changeSet, ReviewGuide guide)
+    {
+        if (guideWriter is null || guide.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            await guideWriter
+                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, guide, CancellationToken.None)
+                .ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Swallowed on purpose, like the findings writer: the review is what the caller is waiting for.
+            return "The review guide was not recorded: " + exception.Message;
         }
     }
 
@@ -713,5 +764,30 @@ public sealed class ReviewRunner
     }
 }
 
-/// <summary>One finished step review, as the host's window hears about it: which step, and how it ended.</summary>
-public sealed record ReviewCompletion(string SessionId, string StepId, ReviewVerdict Verdict);
+/// <summary>How a finished review ended, as the one notice a window shows for it reads it. Only <see cref="Finished"/> has a verdict; the other three are the early ends that used to leave a person wondering whether anything had happened, and none of them is an approval.</summary>
+public enum ReviewCompletionStatus
+{
+    /// <summary>The reviewer read the change set and answered with a verdict line.</summary>
+    Finished = 0,
+
+    /// <summary>The reviewer was stopped before it finished, so it has no verdict; a verdict line it wrote early is not one.</summary>
+    Stopped = 1,
+
+    /// <summary>The review could not be run to a verdict: the change set was unreadable, the start was refused, or the reviewer returned nothing.</summary>
+    Failed = 2,
+
+    /// <summary>There was nothing to review, so no reviewer was started at all.</summary>
+    NothingToReview = 3,
+}
+
+/// <summary>
+/// One finished review, as the host's window hears about it: which session and step (empty for a review of the branch rather
+/// than a step), how it ended, and the verdict it reached. <see cref="Verdict"/> is <see cref="ReviewVerdict.Unstructured"/>
+/// whenever <see cref="Status"/> is not <see cref="ReviewCompletionStatus.Finished"/> - the status is what tells those apart.
+/// </summary>
+public sealed record ReviewCompletion(
+    string SessionId,
+    string? StepId,
+    ReviewCompletionStatus Status,
+    ReviewVerdict Verdict,
+    string? Detail = null);

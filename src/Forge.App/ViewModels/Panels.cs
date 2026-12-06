@@ -2925,18 +2925,62 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>The comment is about the review, not a line: it is stored with no file, no lines and no anchor.</summary>
     public bool IsReviewLevel => comment.IsReviewLevel;
 
+    /// <summary>The comment points at a region of a rich file rather than at lines, so its position is geometry and its anchor a hash.</summary>
+    public bool IsRegion => comment.IsRegion;
+
+
     /// <summary>The comment is about the base side of the diff, so its line numbers count the base commit's lines.</summary>
     public bool IsBaseSide => comment.Side == ReviewCommentSide.Base;
 
     /// <summary>
-    /// Where the comment sits: "L12" or "L12–14" on the new side, "旧侧 · L88" on the old one, and the word for the review
-    /// itself on a review-level comment - its stored lines are 0, which is not a position and would read as one.
+    /// Where the comment sits: "L12" or "L12–14" on the new side, "旧侧 · L88" on the old one, the region it was drawn on for a
+    /// comment about a part of a rich file ("区域 · 图片区域 12%-40%…"), and the word for the review itself on a review-level
+    /// comment - its stored lines are 0, which is not a position and would read as one. A region whose file's bytes changed since
+    /// says so: its hash is the only anchor there is, so "outdated" is the one honest thing to add.
     /// </summary>
-    public string Line => IsReviewLevel
-        ? InspectorStrings.ReviewPanelReviewLevel
-        : IsBaseSide
-            ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, InspectorStrings.ReviewLine(lineStart, lineEnd))
-            : InspectorStrings.ReviewLine(lineStart, lineEnd);
+    public string Line
+    {
+        get
+        {
+            if (IsReviewLevel)
+            {
+                return InspectorStrings.ReviewPanelReviewLevel;
+            }
+
+            if (comment.Region is { } region)
+            {
+                var where = InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelRegion, region.Describe());
+                return region.IsOutdatedAgainst(currentHash)
+                    ? InspectorStrings.ReviewPanelMeta(where, PreviewStrings.RegionOutdatedLabel)
+                    : where;
+            }
+
+            return IsBaseSide
+                ? InspectorStrings.ReviewPanelMeta(InspectorStrings.ReviewPanelBaseSide, InspectorStrings.ReviewLine(lineStart, lineEnd))
+                : InspectorStrings.ReviewLine(lineStart, lineEnd);
+        }
+    }
+
+    /// <summary>
+    /// The hash of the file's current bytes, for a region comment: the panel is given the same answer the preview computes, so
+    /// "outdated" means the same thing in both places. Null for every other comment, which has lines to be re-anchored instead.
+    /// </summary>
+    internal string? CurrentHash
+    {
+        get => currentHash;
+        set
+        {
+            if (string.Equals(currentHash, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            currentHash = value;
+            OnPropertyChanged(nameof(Line));
+        }
+    }
+
+    private string? currentHash;
 
     /// <summary>
     /// A review-level comment has no position of its own (its file slot already says "评审整体"), and a base-side one says which
@@ -3071,11 +3115,47 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 /// hides the badge) and the rows themselves. A review-level comment is about no file, so it lands in the group whose heading is
 /// a word instead of a path and which offers no jump into a file.
 /// </summary>
+/// <summary>
+/// One step of the reviewer's suggested reading order: which file to open and the reviewer's one line saying why a reader
+/// should start there. Guidance, not a finding - clicking it opens the file in the changes view, where the review lives.
+/// </summary>
+internal sealed class ReviewGuideStepViewModel : ObservableObject
+{
+    private readonly Action<string> open;
+
+    public ReviewGuideStepViewModel(int position, string path, string why, Action<string> open)
+    {
+        ArgumentNullException.ThrowIfNull(open);
+        Position = position;
+        Path = path;
+        Why = why;
+        this.open = open;
+        OpenCommand = new RelayCommand(() => this.open(Path));
+    }
+
+    /// <summary>Where this step sits in the order, from 1.</summary>
+    public int Position { get; }
+
+    /// <summary>The workspace-relative file the reviewer pointed at.</summary>
+    public string Path { get; }
+
+    /// <summary>The reviewer's one line: why a reader should start here.</summary>
+    public string Why { get; }
+
+    /// <summary>Opens the file in the changes view.</summary>
+    public RelayCommand OpenCommand { get; }
+}
+
 internal sealed class ReviewFileGroupViewModel : ObservableObject
 {
     private readonly int blockingCount;
 
-    public ReviewFileGroupViewModel(string path, int blockingCount, IEnumerable<ReviewEntryViewModel> items, Action<ReviewFileGroupViewModel> open)
+    public ReviewFileGroupViewModel(
+        string path,
+        int blockingCount,
+        IEnumerable<ReviewEntryViewModel> items,
+        Action<ReviewFileGroupViewModel> open,
+        Action<ReviewFileGroupViewModel>? finish = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(open);
@@ -3087,6 +3167,9 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
         }
 
         OpenCommand = new RelayCommand(() => open(this));
+        FinishCommand = finish is null
+            ? null
+            : new AsyncRelayCommand(ct => { finish(this); return Task.CompletedTask; }, () => true);
     }
 
     /// <summary>The file's path as stored, or empty for the group of review-level comments.</summary>
@@ -3111,12 +3194,39 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
     /// <summary>Opens the file; the panel turns it into the changes view of that path.</summary>
     public RelayCommand OpenCommand { get; }
 
+    /// <summary>
+    /// "Done": mark this file finished from the review panel, with the same mark the changes view writes (its own "done"). Null
+    /// when the panel was built without a way to learn the file's content fingerprint, which is what a test gets; the button is
+    /// then not drawn. A review-level group has no file to finish, and a file with open blocking findings is refused there.
+    /// </summary>
+    public AsyncRelayCommand? FinishCommand { get; }
+
+    /// <summary>Whether this group draws a "done" action at all.</summary>
+    public bool CanFinish => FinishCommand is not null && Path.Length > 0;
+
     /// <summary>Re-reads the localized texts after a language switch; the panel calls this for every group.</summary>
     internal void RefreshText()
     {
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(BlockingLabel));
     }
+}
+
+/// <summary>
+/// What the review panel needs from the changes view to finish a file there: the fingerprint the file's "done" mark is stored
+/// against. The changes view is the one that computes it (from the diff), so the panel asks instead of deriving a second answer -
+/// a mark the changes view cannot match is a file that stays unfinished however often it is ticked.
+/// </summary>
+/// <param name="FingerprintOf">The diff fingerprint of a workspace-relative path, or null when the file is not in the change set.</param>
+internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf)
+{
+    /// <summary>
+    /// The hash of a file's current bytes, for a region comment's "outdated": the review panel has no file reader of its own,
+    /// and the answer has to be the same one the preview's own region surface computes. It takes the workspace and the
+    /// workspace-relative path, which is the shape the panel holds - an absolute path would have to be guessed against the
+    /// process's current directory.
+    /// </summary>
+    public Func<string, string, string?>? ContentHashOf { get; init; }
 }
 
 /// <summary>
@@ -3142,6 +3252,21 @@ internal sealed record StepReviewSeam(
             if (item.Status == TodoStatus.InProgress)
             {
                 return item.Id;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The checklist item with this id from the session's plan, or null when the plan has none.</summary>
+    internal async Task<TodoItem?> StepAsync(string sessionId, string stepId, CancellationToken ct)
+    {
+        var items = await Todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        foreach (var item in items)
+        {
+            if (string.Equals(item.Id, stepId, StringComparison.Ordinal))
+            {
+                return item;
             }
         }
 
@@ -3176,6 +3301,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly StepReviewSeam? stepReviews;
 
+    /// <summary>
+    /// The changes view's own file list, when the window has one: the fingerprint a file's "done" mark is stored against, and the
+    /// files the review is about. Null when there is no changes document (a test), and the per-file "done" is then not drawn -
+    /// a fingerprint invented here would write a mark the changes view could never match.
+    /// </summary>
+    private readonly FileReviewSeam? fileReview;
+
     /// <summary>The drafts the user ticked, by id; the rows of that section are rebuilt on every refresh.</summary>
     private readonly HashSet<long> selectedDrafts = [];
 
@@ -3204,6 +3336,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private int draftCount;
     private int openCount;
     private int closedCount;
+    private StoredReviewGuide? guide;
+    private bool guideExpanded;
     private int refreshGeneration;
     private bool disposed;
 
@@ -3214,7 +3348,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         ReviewStore store,
         Action<string> openChange,
         Func<ReviewServices?> services,
-        StepReviewSeam? stepReviews = null)
+        StepReviewSeam? stepReviews = null,
+        FileReviewSeam? fileReview = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(openChange);
@@ -3223,6 +3358,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         this.openChange = openChange;
         this.services = services;
         this.stepReviews = stepReviews;
+        this.fileReview = fileReview;
         RefreshCommand = new AsyncRelayCommand(
             ct => RefreshAsync(ct),
             () => true,
@@ -3296,6 +3432,41 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>True when this panel was given the step-review seam at all: without it there is no button to draw.</summary>
     public bool ShowReviewAll => stepReviews is not null;
+
+    /// <summary>
+    /// What the last finished review said about the change itself: one paragraph on what it does, and the order that makes it
+    /// readable. Empty when no review of this session left a guide, which is the ordinary state before the first one.
+    /// </summary>
+    public string GuideSummary => guide?.Guide.Summary ?? string.Empty;
+
+    /// <summary>Whether a guide carries a summary worth showing.</summary>
+    public bool HasGuideSummary => GuideSummary.Length > 0;
+
+    /// <summary>The suggested reading order, one row per step; empty when the reviewer named none.</summary>
+    public IReadOnlyList<ReviewGuideStepViewModel> GuideSteps { get; private set; } = [];
+
+    /// <summary>Whether the guide names any file to read first.</summary>
+    public bool HasGuideSteps => GuideSteps.Count > 0;
+
+    /// <summary>Whether anything at all is shown of the guide, so the section can fold away when it is not.</summary>
+    public bool HasGuide => HasGuideSummary || HasGuideSteps;
+
+    /// <summary>Whether the guide section is expanded; collapsed by default, because it is guidance and not the work.</summary>
+    public bool IsGuideExpanded
+    {
+        get => guideExpanded;
+        set
+        {
+            if (Set(ref guideExpanded, value))
+            {
+                OnPropertyChanged(nameof(GuideChevron));
+            }
+        }
+    }
+
+    public string GuideChevron => isGuideExpandedGlyph(guideExpanded);
+
+    private static string isGuideExpandedGlyph(bool expanded) => expanded ? "" : "";
 
     private bool CanReviewAll => !busy && stepReviews is not null && context.HasSession;
 
@@ -3437,7 +3608,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                         var blocking = await store
                             .OpenBlockingByFileAsync(workingDirectory, sessionId, token)
                             .ConfigureAwait(false);
-                        return new ReviewRead(comments, blocking);
+                        // The reviewer's guide is guidance, not a comment: it is read with the rows so the panel can show what
+                        // the change does and where to start reading it, and it changes when a review finishes, never per comment.
+                        var guide = await store
+                            .GetGuideAsync(workingDirectory, sessionId, stepId: null, token)
+                            .ConfigureAwait(false);
+                        return new ReviewRead(comments, blocking, guide);
                     },
                     ct)
                 .ConfigureAwait(true);
@@ -3454,6 +3630,51 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             AppLogs.Review.ZLogWarning($"review panel read failed: {exception.Message}");
             SetReceipt(LocText.Literal(exception.Message), failure: true);
         }
+    }
+
+    /// <summary>
+    /// "Done" on one file group: the same mark the changes view's own per-file done writes, stored against the file's content
+    /// fingerprint so a changed diff drops it. Refused with the count when that file still holds an open blocking or major
+    /// comment - the same judgement the changes view applies, read from the same rows - because a file with queued findings is
+    /// not finished. A file the changes view does not list has no fingerprint to bind to and is refused by name.
+    /// </summary>
+    private async Task FinishFileAsync(ReviewFileGroupViewModel group)
+    {
+        if (fileReview is not { } files || !context.HasSession)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            if (files.FingerprintOf(group.Path) is not { } fingerprint)
+            {
+                SetReceipt(InspectorStrings.ReviewPanelFinishNoFileText(group.Path), failure: true);
+                return;
+            }
+
+            var sessionId = context.SessionId;
+            var blocking = await store
+                .OpenBlockingByFileAsync(context.WorkingDirectory, sessionId, ct: CancellationToken.None)
+                .ConfigureAwait(true);
+            foreach (var file in blocking)
+            {
+                if (!string.Equals(file.FilePath, group.Path, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                SetReceipt(InspectorStrings.ReviewPanelFinishBlockedText(group.Path, file.Count), failure: true);
+                return;
+            }
+
+            // The changes view reads marks back through the store's change event, so this mark is the "done" the file shows
+            // there - one mark, one answer, no second table.
+            await store
+                .SetMarkAsync(context.WorkingDirectory, sessionId, ReviewMarkKind.Viewed, group.Path, fingerprint)
+                .ConfigureAwait(true);
+            SetReceipt(InspectorStrings.ReviewPanelFinishDoneText(group.Path));
+        }).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -3530,7 +3751,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc.Send);
+            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc);
             var result = await sender.SendAsync(ids, ct).ConfigureAwait(true);
             SetReceipt(SendResultText(result));
         });
@@ -3629,7 +3850,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc.Send);
+            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc);
             var result = await sender.SendAsync([added.Id], ct).ConfigureAwait(true);
             SetReceipt(SendResultText(result));
         });
@@ -3680,7 +3901,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 .Select(static comment => comment.Id)
                 .ToArray();
             var archived = closed.Length == 0 ? 0 : await store.ArchiveAsync(closed, ct).ConfigureAwait(true);
-            SetReceipt(InspectorStrings.ReviewPanelCompleteRoundDoneText(archived));
+            // An approval is one condition of the gate, not all of them: the step still needs evidence of what was run. The receipt
+            // says so rather than letting a person believe the round just marked the step complete.
+            var step = await seam.StepAsync(sessionId, stepId, ct).ConfigureAwait(true);
+            SetReceipt(Forge.Core.Tools.StepGate.IsVerified(step?.Verification)
+                ? InspectorStrings.ReviewPanelCompleteRoundDoneText(archived)
+                : InspectorStrings.ReviewPanelCompleteRoundNeedsVerificationText(archived));
         });
 
     /// <summary>
@@ -3878,7 +4104,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 group.Key,
                 blocking.GetValueOrDefault(group.Key),
                 group,
-                rowGroup => Open(rowGroup)));
+                rowGroup => Open(rowGroup),
+                fileReview is null ? null : rowGroup => _ = FinishFileAsync(rowGroup)));
         }
 
         Resolved.Clear();
@@ -3886,6 +4113,9 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         {
             Resolved.Add(row);
         }
+
+        SetGuide(read.Guide);
+        _ = ApplyRegionHashesAsync(drafts, open, closed);
 
         if (receiptIsFailure)
         {
@@ -3901,6 +4131,51 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         RaiseCounts();
     }
 
+    /// <summary>
+    /// Hands each region comment the hash of its file's current bytes, which is what makes "outdated" observable: the same
+    /// predicate the preview uses, answered from the same place. Read off the UI thread, once per file that has a region
+    /// comment, and only when the panel was given the seam - without it a region row simply shows where it points.
+    /// </summary>
+    private async Task ApplyRegionHashesAsync(params IReadOnlyList<ReviewEntryViewModel>[] sections)
+    {
+        if (fileReview?.ContentHashOf is not { } hashOf)
+        {
+            return;
+        }
+
+        var rows = sections.SelectMany(static section => section)
+            .Where(static row => row.IsRegion)
+            .ToArray();
+        if (rows.Length == 0)
+        {
+            return;
+        }
+
+        var hashes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var path in rows.Select(static row => row.Path).Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                hashes[path] = await Task.Run(() => hashOf(context.WorkingDirectory, path)).ConfigureAwait(true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Review.ZLogWarning($"could not hash '{path}' for its region comments: {exception.Message}");
+                hashes[path] = null;
+            }
+        }
+
+        if (disposed)
+        {
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            row.CurrentHash = hashes.GetValueOrDefault(row.Path);
+        }
+    }
+
     /// <summary>Drops every section and everything selected with it, for a context that has no session to read.</summary>
     private void Clear()
     {
@@ -3911,10 +4186,38 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Drafts.Clear();
         OpenFiles.Clear();
         Resolved.Clear();
+        SetGuide(null);
         draftCount = 0;
         openCount = 0;
         closedCount = 0;
         RaiseCounts();
+    }
+
+    /// <summary>
+    /// Takes the guide one read returned: the summary and the reading order, or nothing when no review of this session left
+    /// one. Only a real change notifies, so a refresh that read the same guide does not rebuild the section's rows.
+    /// </summary>
+    private void SetGuide(StoredReviewGuide? read)
+    {
+        var steps = read?.Guide.ReadingOrder ?? [];
+        var summary = read?.Guide.Summary ?? string.Empty;
+        var same = string.Equals(summary, GuideSummary, StringComparison.Ordinal)
+            && steps.Count == GuideSteps.Count
+            && !steps.Where((step, index) =>
+                !string.Equals(step.Path, GuideSteps[index].Path, StringComparison.Ordinal)
+                || !string.Equals(step.Why, GuideSteps[index].Why, StringComparison.Ordinal)).Any();
+        guide = read;
+        if (same)
+        {
+            return;
+        }
+
+        GuideSteps = steps.Select((step, index) => new ReviewGuideStepViewModel(index + 1, step.Path, step.Why, OpenPath)).ToArray();
+        OnPropertyChanged(nameof(GuideSummary));
+        OnPropertyChanged(nameof(HasGuideSummary));
+        OnPropertyChanged(nameof(GuideSteps));
+        OnPropertyChanged(nameof(HasGuideSteps));
+        OnPropertyChanged(nameof(HasGuide));
     }
 
     private void OpenPath(string path)
@@ -3924,6 +4227,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             openChange(path);
         }
     }
+
 
     /// <summary>
     /// Runs one row action or batch. Nothing is refreshed afterwards: every write raises <see cref="ReviewStore.Changed"/>, which
@@ -4107,7 +4411,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>One read of the panel's three sections: the comments themselves and the blocking count of every file.</summary>
-    private sealed record ReviewRead(IReadOnlyList<ReviewComment> Comments, IReadOnlyList<FileBlockingCount> Blocking);
+    private sealed record ReviewRead(
+        IReadOnlyList<ReviewComment> Comments,
+        IReadOnlyList<FileBlockingCount> Blocking,
+        StoredReviewGuide? Guide);
 }
 
 // ---------------------------------------------------------------- spec tree

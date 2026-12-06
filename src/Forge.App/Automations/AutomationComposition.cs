@@ -36,7 +36,7 @@ internal static class AutomationComposition
         Services.WorktreeService worktrees,
         Func<ModelSettings, IChatProvider> providers,
         Func<ModelSettings> defaultModel,
-        IPrPlatform pullRequests,
+        Git.ConfiguredGh gh,
         GitCli git,
         INotifications? notifications,
         Providers.ModelCatalogRefreshService modelCatalogRefresh,
@@ -60,7 +60,7 @@ internal static class AutomationComposition
         service.RegisterRunner(
             BuiltInAutomations.CiChain,
             new CiChainRunner(
-                pullRequests,
+                gh.PullRequests,
                 new GitCliCiGit(git),
                 store,
                 service.Mailbox,
@@ -100,7 +100,7 @@ internal static class AutomationComposition
         var watcher = new CiFailureWatcher(
             service.Engine,
             catalog,
-            pullRequests,
+            gh.PullRequests,
             service.Runs,
             TimeProvider.System,
             () => service.IsEnabled(BuiltInAutomations.CiChain),

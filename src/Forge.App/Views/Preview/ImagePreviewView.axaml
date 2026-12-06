@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:preview="using:Forge.App.ViewModels.Preview"
              xmlns:views="using:Forge.App.Views"
+             xmlns:vp="using:Forge.App.Views.Preview"
              xmlns:wc="using:Forge.App.Workbench.Controls"
              xmlns:loc="using:Forge.App.Localization"
              x:Class="Forge.App.Views.Preview.ImagePreviewView"
@@ -11,7 +12,7 @@
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <Border Classes="toolbar">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
         <TextBlock Classes="caption" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Caption}" />
         <wc:PanelIconButton x:Name="PreviousButton" Grid.Column="1" Icon="{DynamicResource IconChevronLeft}" Click="OnPrevious" IsVisible="False"
                             ToolTip.Tip="{Binding [viewer.previous], Source={x:Static loc:Loc.Instance}}"
@@ -33,9 +34,48 @@
         <wc:PanelIconButton Grid.Column="6" Icon="{DynamicResource IconScaleFit}" Click="OnFit"
                             ToolTip.Tip="{Binding [viewer.fit], Source={x:Static loc:Loc.Instance}}"
                             AutomationProperties.AutomationId="image-zoom-fit" AutomationProperties.Name="{Binding [viewer.fit], Source={x:Static loc:Loc.Instance}}" />
+        <!-- The region mode is explicit: while it is off the picture keeps its own gestures (drag to pan, wheel to zoom,
+             double click to fit), and only in it does a drag draw a comment's rectangle. -->
+        <ToggleButton x:Name="RegionMode"
+                      Grid.Column="7"
+                      Classes="band-toggle"
+                      IsVisible="{Binding CanCommentOnRegion}"
+                      ToolTip.Tip="{Binding [files.preview.region.hint], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="image-region-mode"
+                      AutomationProperties.Name="{Binding [files.preview.region.hint], Source={x:Static loc:Loc.Instance}}">
+          <TextBlock Text="⬚" />
+        </ToggleButton>
       </Grid>
     </Border>
-    <views:ZoomPanView x:Name="Zoom" Grid.Row="1" />
+    <!-- The picture and, over it, the region surface: dragging draws the rectangle a comment is about. The overlay is inert
+         (transparent, hit-test only where a selection is possible) unless the file has a store and a session to comment into. -->
+    <Grid Grid.Row="1">
+      <views:ZoomPanView x:Name="Zoom" />
+      <Canvas x:Name="RegionLayer"
+              Background="Transparent"
+              IsVisible="False"
+              AutomationProperties.AutomationId="image-region-layer"
+              AutomationProperties.Name="{Binding [files.preview.region.hint], Source={x:Static loc:Loc.Instance}}"
+              PointerPressed="OnRegionPressed"
+              PointerMoved="OnRegionMoved"
+              PointerReleased="OnRegionReleased"
+              PointerCaptureLost="OnRegionCaptureLost">
+        <Border x:Name="RegionBox"
+                IsVisible="False"
+                Background="{DynamicResource RegionSelectionFillBrush}"
+                BorderBrush="{DynamicResource RegionSelectionBorderBrush}"
+                BorderThickness="1"
+                IsHitTestVisible="False" />
+      </Canvas>
+      <vp:RegionCommentView
+                                 HorizontalAlignment="Right"
+                                 VerticalAlignment="Top"
+                                 Margin="12"
+                                 MaxWidth="360"
+                                 DataContext="{Binding RegionReview}"
+                                 IsVisible="{Binding IsComposing}"
+                                 AutomationProperties.AutomationId="image-region-composer" />
+    </Grid>
     <TextBlock Grid.Row="2" Classes="caption" Margin="12,6" TextWrapping="Wrap"
                Foreground="{DynamicResource StatusErrorBrush}"
                IsVisible="{Binding HasNotice}" Text="{Binding Notice}"

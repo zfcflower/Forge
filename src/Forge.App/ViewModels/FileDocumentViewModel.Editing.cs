@@ -478,6 +478,9 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
     private void AttachPreview(FilePreviewViewModel value)
     {
         preview = value;
+        // The preview is built long after the document was configured with its store and session, so the region surface is
+        // wired here: a preview attached without it would offer no comment on any picture, table or notebook.
+        value.ConfigureRegionReview(reviewServices, PinnedReviewOwner ?? ReviewOwner);
         OnPropertyChanged(nameof(Preview));
         OnPropertyChanged(nameof(HasPreview));
     }

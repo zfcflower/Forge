@@ -29,7 +29,7 @@ public sealed class RequestReviewTool : ITool
     private const string Description =
         "Start a background read-only Reviewer sub-agent over a change set. Returns immediately; findings, verdict line, and next step arrive later as a session-reply message. "
         + "With `step_id`, reviews that step's own commit (if already committed) or the branch + uncommitted tree (the normal case before `todo done`), and on re-review covers the delta since the prior review. Without `step_id`, `intent` is required and reviews `base` (default: repo default branch) + uncommitted tree. "
-        + "Step gate: a code-changing step needs an `approve` verdict from `request_review` with `step_id` (and NO `paths` filter) matching the current worktree, plus zero open `blocking`/`major` findings. On `request changes`, fix findings in the working tree (do not commit manually — `todo done` commits), resolve fixed findings via `review_comment_resolve`, and call `request_review` again. Does not replace `git_diff` before `pr_create`.";
+        + "Step gate: a code-changing step needs an `approve` verdict from `request_review` with `step_id` (and NO `paths` filter) matching the current worktree, plus zero open `blocking`/`major` findings. On `request changes`, fix findings in the working tree (do not commit manually — `todo done` commits), resolve fixed findings via `review_comment_resolve`, and call `request_review` again. Does not replace reading the diff before opening a pull request.";
 
     private readonly ReviewRunner runner;
 

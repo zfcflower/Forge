@@ -109,15 +109,16 @@ internal sealed record AgentRuntimeServices(
     public Func<bool>? StepReviewRequired { get; set; }
 
     /// <summary>
-    /// Whether a plan's steps and <c>pr_create</c> need the user's approval of the plan (<c>preferences.planApprovalRequired</c>),
+    /// Whether a plan's steps need the user's approval of the plan (<c>preferences.planApprovalRequired</c>),
     /// read on every attempt. Null = off.
     /// </summary>
     public Func<bool>? PlanApprovalRequired { get; set; }
 
     /// <summary>
     /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>). Read when a host is built,
-    /// like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without the tool there is no
-    /// step gate either (nothing could earn the verdict). Null = on.
+    /// like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without the tool the step gate
+    /// goes too (a gate would ask for a verdict nothing could earn), but the review pipeline stays: the panel still reviews a
+    /// step and a person still approves one. Null = on.
     /// </summary>
     public Func<bool>? ReviewToolEnabled { get; set; }
 
@@ -169,6 +170,13 @@ internal sealed record AgentRuntimeServices(
     public Forge.Core.Tools.IReviewFindingWriter? ReviewFindingWriter { get; set; }
 
     /// <summary>
+    /// Where <c>request_review</c> stores the reviewer's guide - its summary of the change and the order that makes it readable
+    /// (handed to <c>AgentHostOptions.ReviewGuideWriter</c>) - so the review panel and the changes view can show it when the
+    /// review is reopened. Null: no guide is stored and the review is unchanged.
+    /// </summary>
+    public Forge.Core.Tools.IReviewGuideWriter? ReviewGuideWriter { get; set; }
+
+    /// <summary>
     /// The window's side of session-to-session delivery (forge-core "session messaging"): running a root turn, the checkpoint numbering
     /// of a delivered user-session turn, a turn's change line and the receipt's way into a transcript. Handed to
     /// <see cref="AgentHostOptions.SessionMessages"/> as a lookup because the window is created after this record is built;
@@ -200,12 +208,12 @@ internal sealed record AgentRuntimeServices(
     public Func<(int Threshold, int Preview)>? ArtifactLimits { get; set; }
 
     /// <summary>
-    /// The pull request tools (<c>pr_*</c>, <c>review_comments</c>, <c>review_comment_resolve</c>),
-    /// registered after the git tools. Stateless across sessions like <see cref="Git"/>; empty without the composition root. The
-    /// read-only ones pass through the policy's read-only rule, and the write ones name no path either, so the workspace
-    /// boundary counts them as inside and they need no card.
+    /// The local review-comment tools (<c>review_comments</c>, <c>review_comment_resolve</c>), registered after the git
+    /// tools for a repository session. Stateless across sessions like <see cref="Git"/>; empty without the composition root
+    /// or without a review store. The read-only one passes through the policy's read-only rule, and the write one names no
+    /// path, so the workspace boundary counts it as inside and neither needs a card.
     /// </summary>
-    public IReadOnlyList<ITool> PullRequestTools { get; set; } = [];
+    public IReadOnlyList<ITool> ReviewTools { get; set; } = [];
 
     /// <summary>
     /// The project registry, used once per host build to tell a general-area session (no git or PR tools) from a repository
@@ -399,12 +407,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>False for a general-area session: its folder lives inside the shared General repository, so git tools would show every general session's changes at once.</summary>
     private bool gitToolsOn = true;
 
-    /// <summary>True when the primary remote of the session's repository is bound to a hosting platform adapter; the PR tools are only offered then. Re-decided when FORGE's pairing action reports a remote (<see cref="remoteAdded"/>); a remote added from outside is not noticed.</summary>
-    private bool pullRequestToolsOn;
-
-    /// <summary>Set by <see cref="RepositoryRemotes.Added"/> for this session's repository; consumed at the next turn boundary.</summary>
-    private bool remoteAdded;
-
     /// <summary>The prompt layers of the host being built, kept so the resource window can size them.</summary>
     private PromptLayers? builtLayers;
 
@@ -533,7 +535,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             changes.Changed += OnCompactionChanged;
         }
 
-        RepositoryRemotes.Added += OnRemoteAdded;
     }
 
     public SessionInfo Session { get; }
@@ -894,6 +895,41 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// same entry the automations use. A runtime that is gone answers <see cref="ReviewStartResult.Refused(string)"/> rather
     /// than throwing into a button's click handler.</para>
     /// </summary>
+    /// <summary>
+    /// The host's own re-review of a step whose fix was just committed (<c>reviewAutoRereview</c>): the same runner a person's
+    /// press starts, no turn, and the host decides whether a review is owed. False when this session cannot review at all or
+    /// nothing needed one.
+    /// </summary>
+    public async Task<bool> StartAutoRereviewAsync(string stepId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(stepId) || string.IsNullOrWhiteSpace(Session.WorkspacePath))
+        {
+            return false;
+        }
+
+        Interlocked.Increment(ref outsideChildren);
+        try
+        {
+            AgentHost host;
+            try
+            {
+                host = await ResolveHostAsync(ct).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+
+            return await host
+                .StartAutoRereviewAsync(SessionId, Session.WorkspacePath, stepId, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref outsideChildren);
+        }
+    }
+
     public async Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(stepId))
@@ -1034,6 +1070,61 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             {
                 var message = UserMessage(text, attachments);
                 return await Task.Run(() => agentHost.StartUserChildAsync(definition, message, sessionTitle, forward, ct, turnNote), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                currentUserChild.Value = outer;
+            }
+        }
+        finally
+        {
+            lock (gate)
+            {
+                outsideChildren--;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Opens the review chat of one file under this host's root and runs its first turn: the same lifecycle a user-driven
+    /// session has (row, run slot, approval path, cancellation table), with <c>child_driver='review-file'</c> so that archiving
+    /// the root never promotes it. The definition comes from the window, which is what keeps commit, pull-request and plan tools
+    /// out of a chat that is about one file.
+    /// </summary>
+    internal async Task<ReviewChatStart> StartReviewChatAsync(
+        AgentDefinition definition,
+        ChatMessage message,
+        string? sessionTitle,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(message);
+        lock (gate)
+        {
+            outsideChildren++;
+        }
+
+        try
+        {
+            var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
+            if (Volatile.Read(ref skillSnapshot) is { } skills)
+            {
+                definition = skills.Decorate(definition);
+            }
+
+            var run = new UserChildRun();
+            var forward = new ForwardingSink(value =>
+            {
+                TrackUserChildRun(value, run, sessionTitle, static _ => { });
+            });
+            var outer = currentUserChild.Value;
+            currentUserChild.Value = run;
+            try
+            {
+                return await Task.Run(
+                        () => agentHost.StartReviewFileChatAsync(definition, message, sessionTitle, forward, ct),
+                        CancellationToken.None)
                     .ConfigureAwait(false);
             }
             finally
@@ -1908,7 +1999,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             ApplyDisabledTools(host);
             ApplySubAgentLimits(host);
             RefreshWebTools(host);
-            RefreshPullRequestTools(host);
             RefreshMcpTools(host);
             RefreshPlacement(host);
             ApplyCompaction(host);
@@ -2277,48 +2367,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>
-    /// Whether the working directory's repository has a remote whose hosting platform has an adapter, read straight from the
-    /// git config (no git process): the PR tools are offered only then. A remote on another platform would get tools that
-    /// can only fail; whether the platform is signed in is not asked here, because a tool that stays is how the agent learns
-    /// what to fix.
-    /// </summary>
-    private bool ProbeRemote() => PrPlatformBinding.IsBound(RepositoryRemotes.PrimaryRemoteUrl(Session.WorkspacePath));
-
-    /// <summary>
-    /// FORGE's pairing action added a remote to a repository (the event is keyed by the repository's git config): when it is
-    /// this session's repository, the PR group is re-decided at the next turn boundary, never under a running turn.
-    /// </summary>
-    private void OnRemoteAdded(string configPath)
-    {
-        if (RepositoryRemotes.SameConfig(configPath, RepositoryRemotes.FindConfig(Session.WorkspacePath)))
-        {
-            Volatile.Write(ref remoteAdded, true);
-        }
-    }
-
-    /// <summary>
-    /// Adds the PR group when the pairing action gave the repository a remote since the last decision: replaces the external
-    /// tools only when the answer moved, so the prefix breaks from the PR group on, never before it. Caller holds <see cref="gate"/>.
-    /// </summary>
-    private void RefreshPullRequestTools(AgentHost target)
-    {
-        if (!gitToolsOn || !Volatile.Read(ref remoteAdded))
-        {
-            return;
-        }
-
-        remoteAdded = false;
-        var wanted = ProbeRemote();
-        if (wanted == pullRequestToolsOn)
-        {
-            return;
-        }
-
-        pullRequestToolsOn = wanted;
-        target.ReplaceExternalTools(CollectExternalTools());
-    }
-
     /// <summary>True when the workspace has at least one spec file with an id. Only asked when the orchestration is off.</summary>
     private static bool WorkspaceHasSpecs(string workspacePath)
     {
@@ -2409,9 +2457,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
         specToolsOn = orchestration.Length > 0 || WorkspaceHasSpecs(Session.WorkspacePath);
         gitToolsOn = !IsGeneralSession();
-        // Cleared before the probe: a pairing that finishes while it runs sets the flag again and is re-decided at the next boundary.
-        remoteAdded = false;
-        pullRequestToolsOn = gitToolsOn && ProbeRemote();
         var compaction = services.CurrentCompaction();
         var defaults = new AgentOptions();
         var artifactLimits = services.ArtifactLimits?.Invoke()
@@ -2433,7 +2478,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 StepCommitter = services.StepCommitter,
                 // A General session has no git tools and its repository is shared by every General session, so a review or a
                 // step gate there would diff and probe other sessions' changes.
-                Reviews = !gitToolsOn || (services.ReviewToolEnabled is { } reviewToolEnabled && !reviewToolEnabled()) ? null : services.Reviews,
+                Reviews = gitToolsOn ? services.Reviews : null,
+                // Whether the agent gets request_review is a separate decision: with the tool off the panel can still review a
+                // step and a person can still approve one, so the pipeline stays.
+                AgentReview = gitToolsOn ? services.ReviewToolEnabled : null,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
                 WorkingTree = services.WorkingTreeChanges,
                 StepGatesEnabled = services.StepReviewRequired,
@@ -2447,6 +2495,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // General session, so its findings and the gate that reads them do not exist there.
                 ReviewFindings = gitToolsOn ? services.ReviewFindings : null,
                 ReviewFindingWriter = gitToolsOn ? services.ReviewFindingWriter : null,
+                ReviewGuideWriter = gitToolsOn ? services.ReviewGuideWriter : null,
                 StepReviewStore = services.StepReviewStore,
                 TurnLedger = services.TurnLedger,
                 Artifacts = services.Artifacts,
@@ -2852,9 +2901,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             conditional.AddRange(services.SpecTools.All);
         }
 
-        if (pullRequestToolsOn)
+        if (gitToolsOn)
         {
-            conditional.AddRange(services.PullRequestTools);
+            conditional.AddRange(services.ReviewTools);
         }
 
         if (services.WebTools is { } webTools)
@@ -2909,7 +2958,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        // The read-only git tools a script may call; git_diff is not one of them, because pr_create's gate counts the diff
+        // The read-only git tools a script may call; git_diff is not one of them, because reading the full diff at a HEAD
         // the conversation read, and a script could read it and hand back a summary.
         var gitReads = new List<ITool>();
         if (services.Git is { } gitTools && gitToolsOn)
@@ -3049,7 +3098,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         AddNames(reserved, services.FileTools);
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
-        AddNames(reserved, services.PullRequestTools);
+        AddNames(reserved, services.ReviewTools);
         AddNames(reserved, web);
         if (services.Git is { } git)
         {
@@ -3199,7 +3248,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         lock (gate)
         {
             disposed = true;
-            RepositoryRemotes.Added -= OnRemoteAdded;
             aliases = [.. childSessions.Values];
             childSessions.Clear();
             builtToRelease = builtHost;

@@ -32,7 +32,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         + "At most one step is `in_progress` (starting one returns any previous one to `pending`). `in_progress` and `paused` never commit. "
         + "Setting `done` commits all uncommitted worktree changes as that step (`commit_subject` in repo style from `git_log`, `summary` as commit body and PR plan text, `verification` stored on step/PR only); if the commit fails, the step stays `done` — fix and set `done` again. "
         + "When step review is enabled, marking a code-changing step `done` requires: (1) an approving `request_review` (`step_id`, without `paths`) matching current worktree content, (2) non-empty real `verification`, and (3) zero open `blocking`/`major` review findings (`review_comment_resolve`). Reopening a `done` step clears its approval. "
-        + "When plan approval is enabled, starting or reopening a grouped step before approval is refused once per step (retry goes through; `pr_create` always enforces approval); write the summary + steps, tell the user the plan awaits approval in the plan panel, and end the turn (do not use `ask_user`).";
+        + "When plan approval is enabled, starting or reopening a grouped step before approval is refused once per step (retry goes through; opening the pull request from the app always enforces approval); write the summary + steps, tell the user the plan awaits approval in the plan panel, and end the turn (do not use `ask_user`).";
 
     private readonly ITodoStore store;
     private readonly IStepCommitter? committer;

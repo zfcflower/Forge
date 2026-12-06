@@ -203,6 +203,13 @@ internal sealed class AppComposition : IAsyncDisposable
     public Func<string, IAgentMessageHost?> SessionMessageHost { get; set; } = static _ => null;
 
     /// <summary>
+    /// Starts the host's own re-review of a step whose fix was just committed, or answers false when that session cannot review
+    /// (its tab is closed). Installed by the window like <see cref="SessionMessageHost"/>: the runtime a step's review belongs to
+    /// lives there, and a step commit only knows the session id.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<bool>> StepReviewStarter { get; set; } = static (_, _, _) => Task.FromResult(false);
+
+    /// <summary>
     /// The window's side of session-to-session delivery (forge-core "session messaging"): handed to every session host as
     /// <see cref="AgentHostOptions.SessionMessages"/>. The window installs itself here when it is constructed; null before
     /// that (and in a headless composition), which leaves a host's <c>message_session</c> answering that nothing is connected.
@@ -362,12 +369,6 @@ internal sealed class AppComposition : IAsyncDisposable
     internal PurgeCleanup PurgeCleanup { get; set; } = null!;
 
     /// <summary>
-    /// The pull-request platform as the files panel's dock sees it: read the branch's pull request and open one.
-    /// The same instance backs the agent's <c>pr_*</c> tools; gh is resolved from the live preferences on every call.
-    /// </summary>
-    public IPrPlatform PullRequests => Gh.Platform;
-
-    /// <summary>
     /// The startup environment report: runtime, git adoption, the extension-side components. Read by the settings section
     /// and the first-run step; refreshed there, never on a timer.
     /// </summary>
@@ -379,7 +380,11 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public EnvironmentSettingsSectionViewModel? EnvironmentSection { get; internal set; }
 
-    /// <summary>The hosting platform adapter as the settings configure it; the pairing dialog's repository creation uses its CLI.</summary>
+    /// <summary>
+    /// The <c>gh</c> command line tool as the settings configure it: the repository creation of the pairing dialog, the
+    /// settings rows that ask whether it is installed and logged in, the dock's 打开 PR row and the CI fix chain all go
+    /// through it, and it re-reads the configured path on every call.
+    /// </summary>
     internal ConfiguredGh Gh { get; private set; } = null!;
 
     /// <summary>The automation engine, runners and watchers; attached to the main window when it opens.</summary>
@@ -701,29 +706,15 @@ internal sealed class AppComposition : IAsyncDisposable
 
         // 8. The per-session agent runtimes. The git tools are built once for the whole app: they are stateless, take the
         //    session's worktree from each call's ToolContext, and read the live git preferences on every call.
-        //    The review ledger is shared: git_diff records the reviewed HEAD that pr_create's self-review gate checks.
+        //    The review ledger is shared: git_diff records the HEAD that was read, and the ledger answers what was read.
         var gitToolSettings = GitToolPreferences.ToolSettings(preferences.Current);
         var reviewLedger = new GitReviewLedger();
         var gitTools = new GitTools(git, gitToolSettings, reviewLedger, commitScopes);
         // The gh executable is a preference that is loaded after this graph is built and can change while the app runs, so
-        // gh, the platform and the poller timing are all resolved from the live preferences on each use.
+        // every gh call resolves the path from the live preferences on each use.
         var gh = new ConfiguredGh(() => preferences.Current.GitGhPath, git, gitToolSettings.NetworkTimeout);
-        var prPlatform = gh.Platform;
-        var prChecksPoller = new PrChecksPoller(prPlatform, TimeProvider.System);
-        Func<PrChecksPollerOptions> checksOptions = () => GitToolPreferences.ChecksOptions(preferences.Current);
-        IReadOnlyList<ITool> pullRequestTools =
-        [
-            .. new PrTools(
-                git,
-                prPlatform,
-                gitToolSettings,
-                reviewLedger,
-                todos,
-                (phase, directory) => promptTemplates.PrWorkflowOverride(phase, directory),
-                () => preferences.Current.PlanApprovalRequired).All,
-            .. new PrCheckTools(prPlatform, prChecksPoller, checksOptions).All,
-            .. new PrCommentTools(git, prPlatform, gitToolSettings, new PrReplyLedger(), workspace?.Reviews).All,
-        ];
+        // The local review-comment tools answer the review panel's comments; a session without a review store gets none.
+        IReadOnlyList<ITool> reviewTools = ReviewCommentTools.Create(git, workspace?.Reviews);
         var runtimeServices = new AgentRuntimeServices(
             providers.CreateProvider,
             host?.Client,
@@ -744,7 +735,7 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.IsModelHidden = model => preferences.Current.IsModelHidden(model);
         runtimeServices.SpawnModels = new SpawnModelResolver(() => providers.Catalog).Resolve;
         runtimeServices.ClaimsOfficialIdentity = () => providers.Catalog.ClaimsOfficialIdentity;
-        runtimeServices.PullRequestTools = pullRequestTools;
+        runtimeServices.ReviewTools = reviewTools;
         runtimeServices.Projects = projects;
         // Compaction thresholds follow each model's effective window: the same resolution chain the context gauge shows
         // (catalog snapshot → provider report → default context window → per-model override).
@@ -811,6 +802,10 @@ internal sealed class AppComposition : IAsyncDisposable
             StepReviewSettings.Live(preferences.Current),
             new StepReviewMessenger(
                 sessionId => created?.SessionMessageHost(sessionId),
+                DispatcherUiThread.Instance),
+            // The host's own re-review of a committed fix: no turn, no message, the same runner a person's press starts.
+            new StepReviewHostStarter(
+                (sessionId, stepId, ct) => created?.StepReviewStarter(sessionId, stepId, ct) ?? Task.FromResult(false),
                 DispatcherUiThread.Instance));
         runtimeServices.StepCommitter = stepCommitter;
         // Core has no git: the review change set is built here over the app's git layer and handed to the host. A session the
@@ -855,20 +850,32 @@ internal sealed class AppComposition : IAsyncDisposable
         };
         runtimeServices.ReviewCompleted = completion =>
         {
-            // One notice per finished step review, de-duplicated by step: the panel is where the findings are, this is how a
-            // person learns there are any without keeping it open.
-            var verdict = completion.Verdict switch
+            // One notice per finished review, de-duplicated by step and status: the panel is where the findings are, this is
+            // how a person learns there are any without keeping it open - and how they learn that a review ended without one.
+            var verdict = completion.Status switch
             {
-                Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
-                Forge.Core.Tools.ReviewVerdict.RequestChanges => Loc.Instance[InspectorStrings.Keys.ReviewCompletedChanges],
-                _ => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNone],
+                Forge.Core.Tools.ReviewCompletionStatus.Stopped => Loc.Instance[InspectorStrings.Keys.ReviewCompletedStopped],
+                Forge.Core.Tools.ReviewCompletionStatus.Failed => Loc.Instance[InspectorStrings.Keys.ReviewCompletedFailed],
+                Forge.Core.Tools.ReviewCompletionStatus.NothingToReview => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNothing],
+                _ => completion.Verdict switch
+                {
+                    Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
+                    Forge.Core.Tools.ReviewVerdict.RequestChanges => Loc.Instance[InspectorStrings.Keys.ReviewCompletedChanges],
+                    _ => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNone],
+                },
             };
-            // The key carries the verdict: a second round with a different answer must not fold into the first toast's text.
+            // A review of the branch rather than a step has no step id to name, so it says so instead of showing a blank.
+            var body = string.IsNullOrEmpty(completion.StepId)
+                ? Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBodyNoStep, verdict)
+                : Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBody, completion.StepId, verdict);
+            // The key carries the status: a second round with a different answer must not fold into the first toast's text.
             notifications.Notify(
-                NotificationLevel.Info,
+                completion.Status == Forge.Core.Tools.ReviewCompletionStatus.Finished
+                    ? NotificationLevel.Info
+                    : NotificationLevel.Warning,
                 LocText.Literal(Loc.Instance[InspectorStrings.Keys.ReviewCompletedTitle]),
-                LocText.Literal(Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBody, completion.StepId, verdict)),
-                key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Verdict}");
+                LocText.Literal(body),
+                key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Status}:{completion.Verdict}");
         };
         // The default orchestration is a prompt snapshot taken when a host is built, like the prompt templates above.
         runtimeServices.OrchestrationEnabled = () => preferences.Current.OrchestrationEnabled;
@@ -886,6 +893,7 @@ internal sealed class AppComposition : IAsyncDisposable
         var reviewFindings = new ReviewFindingSeam(reviewStore, sessions);
         runtimeServices.ReviewFindings = reviewFindings;
         runtimeServices.ReviewFindingWriter = reviewFindings;
+        runtimeServices.ReviewGuideWriter = reviewFindings;
         runtimeServices.TurnLedger = turnLedger;
         runtimeServices.Mcp = mcp;
         runtimeServices.ToolRouter = toolRouter;
@@ -989,7 +997,7 @@ internal sealed class AppComposition : IAsyncDisposable
             worktrees,
             providers.CreateProvider,
             () => providers.Catalog.DefaultModelSettings,
-            prPlatform,
+            gh,
             git,
             notifications,
             modelCatalogRefresh,
