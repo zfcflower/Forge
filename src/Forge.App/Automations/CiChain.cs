@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Forge.Abstractions;
+using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.Notifications;
 using Forge.Workspace;
@@ -51,7 +52,7 @@ internal sealed class GitCliCiGit : ICiGit
 
     public Task<string?> HeadAsync(string worktree, CancellationToken ct) => git.RevParseAsync(worktree, "HEAD", ct);
 
-    // A fork PR (PullRequestInfo.IsCrossRepository) never reaches this method: the runner stops before pushing. The guards
+    // A fork pull request (GhPullRequest.IsCrossRepository) never reaches this method: the runner stops before pushing. The guards
     // below still hold for any other case: the session branch must be or track the PR branch, HEAD must descend from the PR
     // head, and the push is never forced.
     public async Task<CiPushResult> PushAsync(string worktree, string branch, string baseBranch, string headOid, CancellationToken ct)
@@ -195,7 +196,7 @@ internal static class CiState
     public static string LastFixValue(string pushedCommit, string signature) => pushedCommit + "|" + signature;
 
     /// <summary>The failed checks as one sorted, comma-joined string; empty when none.</summary>
-    public static string Signature(IReadOnlyList<PrCheck> failed)
+    public static string Signature(IReadOnlyList<GhCheck> failed)
     {
         var names = new string[failed.Count];
         for (var i = 0; i < names.Length; i++)
@@ -208,12 +209,12 @@ internal static class CiState
     }
 
     /// <summary>Checks whose bucket is fail or cancel.</summary>
-    public static List<PrCheck> Failed(PrChecksSnapshot snapshot)
+    public static List<GhCheck> Failed(IReadOnlyList<GhCheck> checks)
     {
-        var failed = new List<PrCheck>();
-        foreach (var check in snapshot.Checks)
+        var failed = new List<GhCheck>();
+        foreach (var check in checks)
         {
-            if (check.Bucket is PrCheckBucket.Fail or PrCheckBucket.Cancel)
+            if (check.Bucket is GhCheckBucket.Fail or GhCheckBucket.Cancel)
             {
                 failed.Add(check);
             }
@@ -238,7 +239,7 @@ internal sealed class CiFailureWatcher
 
     private readonly IAutomationEngine engine;
     private readonly ISessionCatalog catalog;
-    private readonly IPrPlatform pr;
+    private readonly GhPullRequests pr;
     private readonly IAutomationRunStore state;
     private readonly TimeProvider time;
     private readonly Func<bool> enabled;
@@ -247,7 +248,7 @@ internal sealed class CiFailureWatcher
     public CiFailureWatcher(
         IAutomationEngine engine,
         ISessionCatalog catalog,
-        IPrPlatform pr,
+        GhPullRequests pr,
         IAutomationRunStore state,
         TimeProvider time,
         Func<bool> enabled,
@@ -327,14 +328,14 @@ internal sealed class CiFailureWatcher
 
     private async Task PollSessionAsync(SessionInfo session, string worktree, CancellationToken ct)
     {
-        var view = await pr.ViewPullRequestAsync(worktree, null, ct).ConfigureAwait(false);
-        if (!view.Success || view.Value is not { State: PrState.Open } info)
+        var view = await pr.ViewAsync(worktree, ct).ConfigureAwait(false);
+        if (!view.Success || view.Value is not { State: GhPullRequestState.Open } info)
         {
             return;
         }
 
-        var checks = await pr.GetChecksAsync(worktree, info.Number, ct).ConfigureAwait(false);
-        if (!checks.Success || checks.Value is not { } snapshot || snapshot.NoneReported)
+        var checks = await pr.ChecksAsync(worktree, info.Number, ct).ConfigureAwait(false);
+        if (!checks.Success || checks.Value is not { Count: > 0 } snapshot)
         {
             return;
         }
@@ -342,7 +343,7 @@ internal sealed class CiFailureWatcher
         var targetKey = $"ci:{session.Id}#{info.Number}";
         var seenKey = CiState.SeenKey(session.Id);
         var failed = CiState.Failed(snapshot);
-        var pending = snapshot.Count(PrCheckBucket.Pending);
+        var pending = snapshot.Count(static check => check.Bucket == GhCheckBucket.Pending);
         if (failed.Count == 0)
         {
             if (pending == 0)
@@ -418,7 +419,7 @@ internal sealed class CiChainRunner : IAutomationRunner
     internal const int MaxJobChars = 12_000;
     internal const int MaxTotalChars = 40_000;
 
-    private readonly IPrPlatform pr;
+    private readonly GhPullRequests pr;
     private readonly ICiGit git;
     private readonly ISessionStore sessions;
     private readonly ISessionMailbox mailbox;
@@ -429,7 +430,7 @@ internal sealed class CiChainRunner : IAutomationRunner
     private readonly Prompts.PromptTemplateService? templates;
 
     public CiChainRunner(
-        IPrPlatform pr,
+        GhPullRequests pr,
         ICiGit git,
         ISessionStore sessions,
         ISessionMailbox mailbox,
@@ -466,7 +467,7 @@ internal sealed class CiChainRunner : IAutomationRunner
         }
 
         var worktree = session.WorktreePath;
-        var checks = await pr.GetChecksAsync(worktree, detail.PrNumber, ct).ConfigureAwait(false);
+        var checks = await pr.ChecksAsync(worktree, detail.PrNumber, ct).ConfigureAwait(false);
         var failed = checks.Success && checks.Value is { } snapshot ? CiState.Failed(snapshot) : [];
         if (failed.Count == 0)
         {
@@ -615,7 +616,7 @@ internal sealed class CiChainRunner : IAutomationRunner
         return false;
     }
 
-    private async Task<string> BuildFailureReportAsync(string worktree, List<PrCheck> failed, CancellationToken ct)
+    private async Task<string> BuildFailureReportAsync(string worktree, List<GhCheck> failed, CancellationToken ct)
     {
         var report = new StringBuilder();
         foreach (var check in failed)
@@ -631,14 +632,14 @@ internal sealed class CiChainRunner : IAutomationRunner
             if (check.LogRef is { } logRef && report.Length < MaxTotalChars)
             {
                 string body;
-                var log = await pr.GetCheckLogAsync(worktree, logRef, ct).ConfigureAwait(false);
+                var log = await pr.CheckLogAsync(worktree, logRef, ct).ConfigureAwait(false);
                 if (log.Success && log.Value is { } logText)
                 {
                     body = Tail(logText.Text, MaxLogLines, MaxJobChars);
                 }
                 else
                 {
-                    body = AutomationStrings.AutomationsCiLogUnavailable(log.Status.Message);
+                    body = AutomationStrings.AutomationsCiLogUnavailable(log.Error);
                 }
 
                 var room = MaxTotalChars - report.Length;

@@ -43,8 +43,8 @@ each call is approval-checked exactly like a direct one.
 Callable inside a script: **only tools your own agent holds *and* that belong to the script surface** — the file and
 shell tools, web, the read-only git tools, MCP and plugin tools. A sub-agent holds less than the root, so the same
 script can see fewer tools there. Never callable, whatever the agent holds: `read_artifact`, `read_history`, `read_context`, `search_history`,
-`ask_user`, `todo`, `skill`, `spawn_agent` and the spec tools (call those directly), `git_diff`, `pr_create`, the git and
-pull-request write tools, the extension authoring tools. `Tools.List()` is the authority — a name outside it throws.
+`ask_user`, `todo`, `skill`, `spawn_agent` and the spec tools (call those directly), `git_diff`, the git write tools and
+the extension authoring tools. `Tools.List()` is the authority — a name outside it throws.
 Whatever the outcome, the result ends with a `[calls]` ledger: each call the script made and how it ended
 (`ok`/`failed`/`denied`/`refused`), so edits made before a failure are never hidden.
 

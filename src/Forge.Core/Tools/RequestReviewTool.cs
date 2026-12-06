@@ -31,7 +31,7 @@ public sealed class RequestReviewTool : ITool
         + "With step_id the change set is exactly that checklist step's own commit; without it the change set is base (default: the repository's default branch) plus the uncommitted tree, and intent is then required. "
         + "paths narrows the change set and focus says what to concentrate on. "
         + "The verdict of a step review (step_id) is what the step completion gate reads: that step cannot be marked done while the review runs or without an approve verdict covering the current content, and a request changes verdict must be acted on - fix the findings, commit, and call request_review again at the new HEAD. "
-        + "An approving review does not replace the session's own git_diff read before pr_create, and the reviewer is read-only: it never edits files.";
+        + "An approving review does not replace reading the diff yourself, and the reviewer is read-only: it never edits files.";
 
     private readonly ReviewRunner runner;
 

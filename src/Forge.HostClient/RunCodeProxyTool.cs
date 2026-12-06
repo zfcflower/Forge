@@ -393,7 +393,7 @@ internal static class RunCodeDescription
             .Append("called back into while it is already on the call chain.\n\n");
 
         text.Append("Callable tools: this description does not list them, because the set changes between requests. Call Tools.List() for the names available in this run, and Tools.Describe(\"name\") for one tool's description and argument schema.\n");
-        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: read_artifact, read_history, read_context, search_history, ask_user, todo, skill, spawn_agent and the spec tools (call those directly), git_diff, pr_create and the other git and pull-request write tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
+        text.Append("A script may call only tools its own agent holds **and** that belong to the script surface. Never callable, whatever the agent holds: read_artifact, read_history, read_context, search_history, ask_user, todo, skill, spawn_agent and the spec tools (call those directly), git_diff and the other git write tools, the extension authoring tools. Tools.List() is the authority; a name outside it throws.\n");
         return text.ToString();
     }
 

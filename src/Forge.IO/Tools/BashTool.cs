@@ -66,7 +66,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             "The network is open, sending included. " +
             "Prefer the built-in tool where one exists - listing (ls), reading (read), searching (grep, find), writing (write, edit), " +
             "copy/move/delete, git_status/git_log/git_diff, web_fetch: their output is bounded and their calls are what the harness " +
-            "records (a whole-file write needs the file read by read; pr_create counts only git_diff). The shell equivalents still run, " +
+            "records (a whole-file write needs the file read by read; only git_diff counts). The shell equivalents still run, " +
             "with a note; switching branches and pull/push/rebase/merge stay with git_branch/git_sync. " +
             "An empty stream is an answer, not a lost one: exit 0 with nothing under `--- stdout` means the program printed nothing " +
             "(`git status --porcelain` prints nothing on a clean tree), and only a command that could not start is an error result; a stream " +

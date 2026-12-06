@@ -10,7 +10,7 @@ namespace Forge.Workspace;
 /// </summary>
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
-    PrCommentTools.ReviewResolveName,
+    ReviewCommentResolveTool.Name,
     "Answer one local review comment, whether the user wrote it or a reviewer recorded it. verdict is apply (you changed the " +
     "code: the comment is resolved), push_back (you disagree: note is required and must give the reasons; the comment stays " +
     "open as disputed until the user decides whether the push back stands) or clarify (you cannot judge it yet: note is " +
@@ -19,12 +19,15 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
     "worktree is answered like an unknown id, and a draft (never sent) has nobody to answer and is refused. A comment the " +
     "user dismissed takes no answer, and a resolved one can be applied again (nothing to do) but not pushed back or " +
     "questioned. The verdict and note are stored with the comment and shown to the reviewer in the review panel; a later " +
-    "answer replaces an earlier one. Read pr_workflow (phase review-comments) first.",
+    "answer replaces an earlier one. Judge before you change code: the verdict is what the reviewer reads.",
     """
     {"type":"object","properties":{"id":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["id","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
+    /// <summary>The tool's name: the write half of the local review-comment flow.</summary>
+    public const string Name = "review_comment_resolve";
+
     protected override async ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,
         ToolContext context,
@@ -34,20 +37,20 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
 
         var id = ReadId(arguments);
         var verdictText = GitToolJson.RequiredString(arguments, "verdict");
-        if (!PrReplyLedger.TryParseVerdict(verdictText, out var verdict))
+        if (!TryParseVerdict(verdictText, out var verdict))
         {
             return new ToolResult($"Unknown verdict '{verdictText}'; use apply, push_back or clarify.", IsError: true);
         }
 
         var note = GitToolJson.String(arguments, "note")?.Trim();
-        if (verdict == PrReplyVerdict.PushBack && string.IsNullOrEmpty(note))
+        if (verdict == ReviewVerdict.PushBack && string.IsNullOrEmpty(note))
         {
             return new ToolResult(
                 "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
                 IsError: true);
         }
 
-        if (verdict == PrReplyVerdict.Clarify && string.IsNullOrEmpty(note))
+        if (verdict == ReviewVerdict.Clarify && string.IsNullOrEmpty(note))
         {
             return new ToolResult(
                 "clarify needs 'note' with your question: the reviewer reads it in the review panel, and without it there is nothing to answer.",
@@ -74,14 +77,14 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         {
             // Dismissed is the user's own decision, not an unresolved comment waiting for an answer: applying has nothing to
             // do, and a dispute or a question would put a comment the user already rejected back in the queue.
-            return verdict == PrReplyVerdict.Apply
+            return verdict == ReviewVerdict.Apply
                 ? new ToolResult($"Review comment {idText} was dismissed by the user: there is nothing to do.")
                 : new ToolResult($"Review comment {idText} was dismissed by the user; a dismissed comment takes no answer.", IsError: true);
         }
 
         if (comment.IsResolved)
         {
-            return verdict == PrReplyVerdict.Apply
+            return verdict == ReviewVerdict.Apply
                 ? new ToolResult($"Review comment {idText} is already resolved. Nothing to do.")
                 : new ToolResult(
                     $"Review comment {idText} is already resolved; a question on a resolved comment is not shown as open. Ask the user in your answer instead.",
@@ -108,8 +111,8 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
 
         // One write per answer: the reply and the state it implies (apply resolves and clears a dispute, push_back disputes,
         // clarify awaits), so the panel never reads half an answer and one tool call raises one change event.
-        var verdictName = PrReplyLedger.VerdictName(verdict);
-        var resolve = verdict == PrReplyVerdict.Apply;
+        var verdictName = VerdictName(verdict);
+        var resolve = verdict == ReviewVerdict.Apply;
         if (!await reviews.SetReplyAsync(id, verdictName, note, resolve, ct).ConfigureAwait(false))
         {
             return new ToolResult($"Review comment {idText} disappeared before it could be answered.", IsError: true);
@@ -118,12 +121,58 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         var place = $"({comment.FilePath}:{comment.NewLineStart.ToString(CultureInfo.InvariantCulture)})";
         var result = verdict switch
         {
-            PrReplyVerdict.Apply => $"Resolved review comment {idText} {place}, verdict {verdictName}.",
-            PrReplyVerdict.PushBack => $"Disputed review comment {idText} {place}; it stays open until the user decides whether the push back stands.",
+            ReviewVerdict.Apply => $"Resolved review comment {idText} {place}, verdict {verdictName}.",
+            ReviewVerdict.PushBack => $"Disputed review comment {idText} {place}; it stays open until the user decides whether the push back stands.",
             _ => $"Asked for clarification on review comment {idText} {place}; it stays open until the reviewer answers.",
         };
         return new ToolResult(string.IsNullOrEmpty(note) ? result : result + "\nNote: " + note);
     }
+
+    /// <summary>What the agent concluded about one local review comment. Decided before any code is touched.</summary>
+    private enum ReviewVerdict
+    {
+        /// <summary>The comment is right; the change was made.</summary>
+        Apply,
+
+        /// <summary>The comment is wrong or out of scope; the note says why and the comment stays open.</summary>
+        PushBack,
+
+        /// <summary>The comment cannot be judged yet; the note is the question and the comment stays open.</summary>
+        Clarify,
+    }
+
+    /// <summary>Parses a wire name exactly (lower case); anything else is not a verdict.</summary>
+    private static bool TryParseVerdict(ReadOnlySpan<char> text, out ReviewVerdict verdict)
+    {
+        if (text.SequenceEqual("apply"))
+        {
+            verdict = ReviewVerdict.Apply;
+            return true;
+        }
+
+        if (text.SequenceEqual("push_back"))
+        {
+            verdict = ReviewVerdict.PushBack;
+            return true;
+        }
+
+        if (text.SequenceEqual("clarify"))
+        {
+            verdict = ReviewVerdict.Clarify;
+            return true;
+        }
+
+        verdict = ReviewVerdict.Clarify;
+        return false;
+    }
+
+    /// <summary>The wire name of a verdict: <c>apply</c>, <c>push_back</c> or <c>clarify</c>.</summary>
+    private static string VerdictName(ReviewVerdict verdict) => verdict switch
+    {
+        ReviewVerdict.Apply => "apply",
+        ReviewVerdict.PushBack => "push_back",
+        _ => "clarify",
+    };
 
     private static long ReadId(JsonElement arguments)
     {

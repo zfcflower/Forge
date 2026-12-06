@@ -176,7 +176,7 @@ TextMate 安装(`Installation` 的公开构造只收 `IRegistryOptions`,拿不�
   - 已知限制:比较后写入成功与消息发出之间,Agent 恰好改了摘要,会多发一条"继续"、白起一个回合后在闸门处停下;每次点击至多一个回合,不会死锁。
 - **下一步**取计划顺序里第一个 `in_progress`,否则第一个 `pending`;全做完时写 `没有未完成的步骤了`,此时自然的下一步就是右栏的开 PR。
 - **修订历史**是 `plan_summary_revisions`(见 Core SPEC)的最近 50 条,新→旧:每行是 `MM-dd HH:mm` + 首行预览 + 复制按钮;点整行把该版本显示在左列摘要区(顶部一条 `正在看修订 · 该版本被替换于 …` 与`回到当前摘要`按钮),被存储裁掉的版本预览自行退出。顺序以存储为准(按记录先后,不按时间戳再排),历史没变的刷新不重建行。
-- **三个出口**:`复制 Markdown`(=`PrBodyRenderer.Render(摘要, 步骤, 分组)`,与 `pr_create` 默认正文、打开 PR 对话框的预填正文同一份文本)、`导出 Markdown…`(保存对话框,建议文件名 `<会话标题>-plan.md`,成功/失败都报一行)、`从计划开 PR…`(跑与 dock 的 `打开 PR…` 同一个 `GitSyncViewModel.ComposePullRequestCommand`,对话框与正文都由那条路径给出,可用性与该命令的 `CanExecute` 一致(含 git 行忙),面板打开期间随它的 `CanExecuteChanged` 刷新;禁用时 tooltip 说明条件)。
+- **三个出口**:`复制 Markdown`(=`PrBodyRenderer.Render(摘要, 步骤, 分组)`,与打开 PR 对话框的预填正文同一份文本)、`导出 Markdown…`(保存对话框,建议文件名 `<会话标题>-plan.md`,成功/失败都报一行)、`从计划开 PR…`(跑与 dock 的 `打开 PR…` 同一个 `GitSyncViewModel.ComposePullRequestCommand`,对话框与正文都由那条路径给出,可用性与该命令的 `CanExecute` 一致(含 git 行忙),面板打开期间随它的 `CanExecuteChanged` 刷新;禁用时 tooltip 说明条件)。
 - **线程与刷新**:一次刷新在后台线程读四条(摘要、条目、分组、修订),用 `BackgroundRead` + 世代号丢弃被顶掉的读;读进行中再来 `ITodoStore.Changed` 只排队一次补读,不并行开第二份;结果回 UI 线程应用。面板打开时创建、关闭时 `Dispose`(退订存储与语言表),所以关掉的面板不会被下一次存储变化唤醒。语言切换只重解文案,不重读存储。左列状态行一行:读取中、读失败(`读不到这个计划: …`)、交接结果、导出结果——失败用危险色;读失败在下一次读成功时撤掉,交接/导出的回执不被刷新冲掉。
 
 ### 交互终端

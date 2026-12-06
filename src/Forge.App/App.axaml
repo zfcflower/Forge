@@ -71,15 +71,9 @@
       <views:HomeView />
     </DataTemplate>
 
-    <!-- Window overlays (MainWindowViewModel.Palette/Checks/Comments/Plan/Inspector/Onboarding): one template per overlay. -->
+    <!-- Window overlays (MainWindowViewModel.Palette/Plan/Inspector/Onboarding): one template per overlay. -->
     <DataTemplate DataType="vm:PaletteViewModel" x:DataType="vm:PaletteViewModel">
       <views:PaletteView />
-    </DataTemplate>
-    <DataTemplate DataType="vm:ChecksPanelViewModel" x:DataType="vm:ChecksPanelViewModel">
-      <views:ChecksPanelView />
-    </DataTemplate>
-    <DataTemplate DataType="vm:PrCommentsViewModel" x:DataType="vm:PrCommentsViewModel">
-      <views:PrCommentsView />
     </DataTemplate>
     <DataTemplate DataType="vm:PlanPanelViewModel" x:DataType="vm:PlanPanelViewModel">
       <views:PlanPanelView />

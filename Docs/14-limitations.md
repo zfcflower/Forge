@@ -26,7 +26,7 @@
 | `codeAction` 的 `only` 过滤 / `disabledSupport` | 只防御性地读并禁用，不按 `only` 过滤；`context.diagnostics` 留空由服务器按范围自算 |
 | 全局 `core.excludesFile` / `.gitmodules` | 不参与忽略判定（需读 git config） |
 | 终端缩放重排行 / OSC 133 / 重启后恢复 / 图片协议 / 双向文本 | 未做；macOS 实机未验证 |
-| GitHub 以外的 PR 托管平台 | 只有 GitHub 适配器。PR 契约已与平台无关，新增平台 = 一个 `IPrPlatform` 适配器（含原值映射）+ 它的可用性/登录提示 + 绑定表一项，其余不改（见 forge-workspace「PR 托管平台契约」）；公共的其它平台主机不注册 PR 工具，自托管的非 GitHub 主机会被当作可能的 GitHub Enterprise，收到“需登录或不受支持”的如实提示，暂无手动指定平台的设置 |
+| GitHub 以外的托管平台 | Forge 只经 `gh` 说话,没有 PR 工具、也没有平台适配层:其它平台上的 PR 由用户自己在平台上做,或由 agent 经 `bash` 调用那个平台的命令行工具来做,Forge 不为它提供设置、绑定或提示 |
 | 项目配对时新建远端仓库 | 只能建在 GitHub 上（经 `gh`）；按 URL 配对不限平台 |
 | MCP 会话 id 跨重启持久化 | 未做 |
 | MCP `completions/complete` | 未做（按需） |
@@ -56,7 +56,7 @@
 | 无标签的投递回合没有工具计数 | Core 自驱的 `message_session` 回合会写 `turn_metrics`（token/流式时长/状态都真实），但工具调用次数未知，该行 `tool_calls` 写 NULL 而不是 0 |
 | 根终结路径不等待在飞回合 | 归档（以及移除工作区前的归档）会关闭 Agent 会话标签并直接释放根 runtime，可能打断其正在跑的一轮；当前未调用 `SessionMessenger.CancelPending`，因此已投递但尚未完成的任务可能收不到回执。正常关标签路径会保留 runtime 到回合结束；交接前有合并了 Agent 会话忙原因的守卫，不会在它们忙时拆除 |
 | Agent 会话的未读是文本前缀 | 标签与树行用 `● ` 前缀而非图形圆点（`TabModel`/`TabHeaderView`/`ProjectView` 未加未读状态） |
-| `pr_create` 第三道闸门 | 只强制“重读过完整 diff”，清理是否彻底是 Agent 的判断（工具描述诚实写明） |
+| 打开 PR 前的自检 | 打开 PR 是 App 的动作，它只检查分支已发布；diff 是否重读过、清理是否彻底、`## Testing` 是否属实，都是 Agent 与用户的判断 |
 | 评论队列 | 队列接受与数据库标记不是跨系统原子事务，不承诺 exactly-once 或崩溃恢复；接受后标记失败必须提示并在本次运行阻塞重复发送；应用退出时异步恢复可能尚未完成 |
 | 合并冲突快照 | 冲突在终端里解决后，标志要等下一次树刷新才解除（回合前校验按只读快照，不跑 git） |
 | 代码块 / 单行 Markdown | 超大**不封口**围栏每次 flush 重设整块文本；**不换行**的超长单行每次整行重解析（分片只按行切） |

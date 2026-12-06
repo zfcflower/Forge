@@ -510,9 +510,9 @@ internal sealed class StepCommitter : IStepCommitter
 
     /// <summary>
     /// The message that asks the session's agent for the step's review. Model input, not UI text, so it is English and lives
-    /// here beside the trigger (the same rule as <c>MermaidFixMessage</c> and <c>PrChecksFixMessage</c>): it names the step
-    /// id, because that is what makes <c>request_review</c> read exactly that step's own commit, and the one instruction that
-    /// must not get lost - a request changes verdict is not a finished step.
+    /// here beside the trigger (the same rule as <c>MermaidFixMessage</c>): it names the step id, because that is what makes
+    /// <c>request_review</c> read exactly that step's own commit, and the one instruction that must not get lost - a request
+    /// changes verdict is not a finished step.
     /// </summary>
     internal static string BuildReviewRequest(TodoItem item)
     {

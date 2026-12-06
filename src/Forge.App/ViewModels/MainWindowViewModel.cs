@@ -54,13 +54,6 @@ internal interface IDialogService
         Task.FromResult<Git.PullRequestDraft?>(null);
 
     /// <summary>
-    /// Asks which merge strategy to use and whether the head branch goes away on the platform; null means the user cancelled
-    /// and nothing is merged. A host that cannot show it answers null, so the menu row stays disabled.
-    /// </summary>
-    Task<Git.PullRequestMergeChoice?> ComposePullRequestMergeAsync(Git.PullRequestMergeRequest request, CancellationToken ct) =>
-        Task.FromResult<Git.PullRequestMergeChoice?>(null);
-
-    /// <summary>
     /// An information message with a single OK button. The host builds it itself: a notice is not a question, so it must not
     /// borrow the confirm dialog and end up with two buttons carrying the same label.
     /// </summary>
@@ -314,12 +307,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.GitPanelSettings,
             path => OpenFile(path, newTab: false),
             composition.Notifications,
-            composition.PullRequests,
+            composition.Gh.PullRequests,
             ComposePullRequestAsync,
-            ComposePullRequestMergeAsync,
             ConfirmGitRowActionAsync,
             DescribePullRequestAsync,
-            OpenChecksForPullRequest,
             (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
             SuggestCommitMessageAsync,
             composition.CommitScopes);
@@ -378,7 +369,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.Preferences,
             composition.Host?.Client,
             () => RevealBottomGroup(activeSession));
-        composition.GitSettings.AttachPlatform(composition.PullRequests, composition.Gh.ToolName, () => activeSession?.WorkDir, RunInNewTerminal);
+        composition.GitSettings.AttachPlatform(composition.Gh, () => activeSession?.WorkDir, RunInNewTerminal);
         if (ApprovalServices.Current is { } questionServices)
         {
             questionPanels = new QuestionWorkbench(Workbench, questionServices.Queue, () => RevealBottomGroup(activeSession));
@@ -533,7 +524,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                     }
                 }
 
-                CloseChecks();
                 SetTreesActiveSession(activeSession?.SessionId);
                 OnPropertyChanged(nameof(HasActiveSession));
                 OnPropertyChanged(nameof(ActiveSessionTitle));
@@ -3220,7 +3210,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// The description the 打开 PR dialog starts with: exactly what the agent's pr_create defaults to (the plan summary plus
+    /// The description the 打开 PR dialog starts with: the plan summary plus
     /// the generated plan), rendered from this session's plan. Nothing is sent until the dialog is confirmed.
     /// </summary>
     private async Task<string?> DescribePullRequestAsync()
@@ -3246,10 +3236,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return null;
         }
     }
-
-    /// <summary>The dock's merge dialog, same split: the view owns the window, the row gets the answer.</summary>
-    private Task<Git.PullRequestMergeChoice?> ComposePullRequestMergeAsync(Git.PullRequestMergeRequest request) =>
-        dialogs is null ? Task.FromResult<Git.PullRequestMergeChoice?>(null) : dialogs.ComposePullRequestMergeAsync(request, CancellationToken.None);
 
     /// <summary>
     /// The row's own confirmations (a merge commit, deleting the remote branch) go through the same shell dialog as every other
@@ -3989,7 +3975,6 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
 
         clock.Stop();
         layoutSaveTimer.Stop();
-        CloseChecks();
 
         // Terminals are ended before the final layout capture, so no terminal tab can end up in a snapshot, and before the
         // composition root tears the extension host down.

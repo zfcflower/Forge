@@ -416,19 +416,17 @@ internal static class BashPolicy
     }
 
     /// <summary>
-    /// <c>gh pr</c>, <c>gh run</c>, <c>gh workflow</c> and <c>gh api</c> (which reaches the same endpoints) are pull-request and CI
-    /// operations: an agent that holds no <c>pr_*</c> tool has no such capability, and bash is not a way around that. One that
-    /// does hold them may use <c>gh</c> freely (the tools do not cover all of it, and what it does is its own business).
-    /// <c>gh repo sync</c> is a git sync and follows the git rule. The command line is the GitHub adapter's; while it is the
-    /// only hosting platform adapter (Workspace SPEC "PR 托管平台契约") the rule names it here, and it becomes a rule the
-    /// adapter supplies when a second platform's tool needs the same treatment.
+    /// <c>gh pr</c>, <c>gh run</c>, <c>gh workflow</c> and <c>gh api</c> (which reaches the same endpoints) change things on a
+    /// hosting platform. Forge has no tool that does that — shipping is an app action and merging is a person's — so bash
+    /// does not become the way around it. Reading is open: the agent is meant to read a pull request and its checks with
+    /// <c>gh</c>. <c>gh repo sync</c> is a git sync and follows the git rule; every other <c>gh</c> command is unrestricted.
     /// </summary>
     private static readonly HashSet<string> GhRepositoryCommands = new(["pr", "run", "workflow", "api"], StringComparer.OrdinalIgnoreCase);
 
     private static string? CheckGh(IReadOnlyList<string> arguments, IToolRegistry? tools)
     {
         var words = arguments.Where(argument => !argument.StartsWith('-')).Take(2).ToArray();
-        if (words.Length == 0 || HoldsAnyPrTool(tools))
+        if (words.Length == 0)
         {
             return null;
         }
@@ -436,7 +434,8 @@ internal static class BashPolicy
         var subcommand = words[0];
         if (GhRepositoryCommands.Contains(subcommand) && !GhReads(subcommand, words.Length > 1 ? words[1] : string.Empty, arguments))
         {
-            return $"bash does not run 'gh {subcommand}' to change anything: this agent holds no pr_* tool, and bash is not a way around that. " +
+            return $"bash does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request or CI " +
+                "(shipping is the app's 打开 PR row and merging is a person's), and bash does not replace one. " +
                 "Reading (gh pr view/list/diff/checks, gh run list/view, gh workflow list/view, a GET through gh api) is open.";
         }
 
@@ -486,24 +485,6 @@ internal static class BashPolicy
         }
 
         return null;
-    }
-
-    private static bool HoldsAnyPrTool(IToolRegistry? tools)
-    {
-        if (tools is null)
-        {
-            return false;
-        }
-
-        foreach (var tool in tools.Tools)
-        {
-            if (tool.Definition.Name.StartsWith("pr_", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private const string WebFetchName = "web_fetch";

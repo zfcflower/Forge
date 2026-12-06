@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace Forge.Abstractions;
 
@@ -172,7 +172,6 @@ public static class ToolGroups
 {
     public const string Files = "files";
     public const string Git = "git";
-    public const string PullRequests = "pr";
     public const string Web = "web";
     public const string Session = "session";
     public const string Agents = "agents";

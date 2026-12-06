@@ -109,7 +109,7 @@ internal sealed record AgentRuntimeServices(
     public Func<bool>? StepReviewRequired { get; set; }
 
     /// <summary>
-    /// Whether a plan's steps and <c>pr_create</c> need the user's approval of the plan (<c>preferences.planApprovalRequired</c>),
+    /// Whether a plan's steps need the user's approval of the plan (<c>preferences.planApprovalRequired</c>),
     /// read on every attempt. Null = off.
     /// </summary>
     public Func<bool>? PlanApprovalRequired { get; set; }
@@ -208,12 +208,12 @@ internal sealed record AgentRuntimeServices(
     public Func<(int Threshold, int Preview)>? ArtifactLimits { get; set; }
 
     /// <summary>
-    /// The pull request tools (<c>pr_*</c>, <c>review_comments</c>, <c>review_comment_resolve</c>),
-    /// registered after the git tools. Stateless across sessions like <see cref="Git"/>; empty without the composition root. The
-    /// read-only ones pass through the policy's read-only rule, and the write ones name no path either, so the workspace
-    /// boundary counts them as inside and they need no card.
+    /// The local review-comment tools (<c>review_comments</c>, <c>review_comment_resolve</c>), registered after the git
+    /// tools for a repository session. Stateless across sessions like <see cref="Git"/>; empty without the composition root
+    /// or without a review store. The read-only one passes through the policy's read-only rule, and the write one names no
+    /// path, so the workspace boundary counts it as inside and neither needs a card.
     /// </summary>
-    public IReadOnlyList<ITool> PullRequestTools { get; set; } = [];
+    public IReadOnlyList<ITool> ReviewTools { get; set; } = [];
 
     /// <summary>
     /// The project registry, used once per host build to tell a general-area session (no git or PR tools) from a repository
@@ -407,12 +407,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>False for a general-area session: its folder lives inside the shared General repository, so git tools would show every general session's changes at once.</summary>
     private bool gitToolsOn = true;
 
-    /// <summary>True when the primary remote of the session's repository is bound to a hosting platform adapter; the PR tools are only offered then. Re-decided when FORGE's pairing action reports a remote (<see cref="remoteAdded"/>); a remote added from outside is not noticed.</summary>
-    private bool pullRequestToolsOn;
-
-    /// <summary>Set by <see cref="RepositoryRemotes.Added"/> for this session's repository; consumed at the next turn boundary.</summary>
-    private bool remoteAdded;
-
     /// <summary>The prompt layers of the host being built, kept so the resource window can size them.</summary>
     private PromptLayers? builtLayers;
 
@@ -541,7 +535,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             changes.Changed += OnCompactionChanged;
         }
 
-        RepositoryRemotes.Added += OnRemoteAdded;
     }
 
     public SessionInfo Session { get; }
@@ -2006,7 +1999,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             ApplyDisabledTools(host);
             ApplySubAgentLimits(host);
             RefreshWebTools(host);
-            RefreshPullRequestTools(host);
             RefreshMcpTools(host);
             RefreshPlacement(host);
             ApplyCompaction(host);
@@ -2375,48 +2367,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>
-    /// Whether the working directory's repository has a remote whose hosting platform has an adapter, read straight from the
-    /// git config (no git process): the PR tools are offered only then. A remote on another platform would get tools that
-    /// can only fail; whether the platform is signed in is not asked here, because a tool that stays is how the agent learns
-    /// what to fix.
-    /// </summary>
-    private bool ProbeRemote() => PrPlatformBinding.IsBound(RepositoryRemotes.PrimaryRemoteUrl(Session.WorkspacePath));
-
-    /// <summary>
-    /// FORGE's pairing action added a remote to a repository (the event is keyed by the repository's git config): when it is
-    /// this session's repository, the PR group is re-decided at the next turn boundary, never under a running turn.
-    /// </summary>
-    private void OnRemoteAdded(string configPath)
-    {
-        if (RepositoryRemotes.SameConfig(configPath, RepositoryRemotes.FindConfig(Session.WorkspacePath)))
-        {
-            Volatile.Write(ref remoteAdded, true);
-        }
-    }
-
-    /// <summary>
-    /// Adds the PR group when the pairing action gave the repository a remote since the last decision: replaces the external
-    /// tools only when the answer moved, so the prefix breaks from the PR group on, never before it. Caller holds <see cref="gate"/>.
-    /// </summary>
-    private void RefreshPullRequestTools(AgentHost target)
-    {
-        if (!gitToolsOn || !Volatile.Read(ref remoteAdded))
-        {
-            return;
-        }
-
-        remoteAdded = false;
-        var wanted = ProbeRemote();
-        if (wanted == pullRequestToolsOn)
-        {
-            return;
-        }
-
-        pullRequestToolsOn = wanted;
-        target.ReplaceExternalTools(CollectExternalTools());
-    }
-
     /// <summary>True when the workspace has at least one spec file with an id. Only asked when the orchestration is off.</summary>
     private static bool WorkspaceHasSpecs(string workspacePath)
     {
@@ -2507,9 +2457,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
         specToolsOn = orchestration.Length > 0 || WorkspaceHasSpecs(Session.WorkspacePath);
         gitToolsOn = !IsGeneralSession();
-        // Cleared before the probe: a pairing that finishes while it runs sets the flag again and is re-decided at the next boundary.
-        remoteAdded = false;
-        pullRequestToolsOn = gitToolsOn && ProbeRemote();
         var compaction = services.CurrentCompaction();
         var defaults = new AgentOptions();
         var artifactLimits = services.ArtifactLimits?.Invoke()
@@ -2953,9 +2900,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             conditional.AddRange(services.SpecTools.All);
         }
 
-        if (pullRequestToolsOn)
+        if (gitToolsOn)
         {
-            conditional.AddRange(services.PullRequestTools);
+            conditional.AddRange(services.ReviewTools);
         }
 
         if (services.WebTools is { } webTools)
@@ -3010,7 +2957,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        // The read-only git tools a script may call; git_diff is not one of them, because pr_create's gate counts the diff
+        // The read-only git tools a script may call; git_diff is not one of them, because reading the full diff at a HEAD
         // the conversation read, and a script could read it and hand back a summary.
         var gitReads = new List<ITool>();
         if (services.Git is { } gitTools && gitToolsOn)
@@ -3150,7 +3097,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         AddNames(reserved, services.FileTools);
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
-        AddNames(reserved, services.PullRequestTools);
+        AddNames(reserved, services.ReviewTools);
         AddNames(reserved, web);
         if (services.Git is { } git)
         {
@@ -3300,7 +3247,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         lock (gate)
         {
             disposed = true;
-            RepositoryRemotes.Added -= OnRemoteAdded;
             aliases = [.. childSessions.Values];
             childSessions.Clear();
             builtToRelease = builtHost;
