@@ -29,7 +29,7 @@ internal sealed class ConfiguredGh
         this.git = git;
         this.networkTimeout = networkTimeout;
         PullRequests = new GhPullRequests(this);
-        GitLab = new GlabCli(git: git) { NetworkTimeout = networkTimeout() };
+        GitLab = new GlabCli { NetworkTimeout = networkTimeout() };
     }
 
     /// <summary>The <see cref="GhCli"/> for the path configured right now (repository creation when pairing a project).</summary>

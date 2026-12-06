@@ -46,12 +46,16 @@ internal abstract class FilePreviewViewModel : ObservableObject
     /// <summary>Whether this preview offers region comments at all, which is what its view draws the surface from.</summary>
     public bool CanCommentOnRegion => RegionReview is { CanComment: true };
 
-    /// <summary>Points the region surface at the review store and the session that owns the comments.</summary>
+    /// <summary>
+    /// Points the region surface at the review store and the session that owns the comments, and re-reads the file's hash: a
+    /// comment written after an on-disk edit must be anchored to the bytes that are there now, not to the ones the preview was
+    /// built from - the second would be born outdated.
+    /// </summary>
     internal void ConfigureRegionReview(ReviewServices? services, ReviewOwner? owner)
     {
         if (RegionReview is { } region)
         {
-            region.Configure(services, owner, region.ContentHash);
+            region.Configure(services, owner, ContentHashOf(Path) ?? region.ContentHash);
             OnPropertyChanged(nameof(CanCommentOnRegion));
         }
     }

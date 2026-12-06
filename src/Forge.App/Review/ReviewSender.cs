@@ -161,7 +161,13 @@ internal sealed class ReviewSender
         var target = services is null
             ? owner.SessionId
             : await services.SessionForFileAsync(owner.SessionId, filePath, ct).ConfigureAwait(false);
-        if (!send(target, dispatch.Text, OnWithdrawn))
+
+        // The file's chat is a session like any other and can be unable to take a message (its tab was never opened, it was
+        // closed, or the window that opened it is gone). The comment is what matters: it falls back to the session that owns
+        // it, which is where it went before there were per-file chats, rather than becoming a draft nobody will send.
+        if (!send(target, dispatch.Text, OnWithdrawn)
+            && (string.Equals(target, owner.SessionId, StringComparison.Ordinal)
+                || !send(owner.SessionId, dispatch.Text, OnWithdrawn)))
         {
             return new ReviewSendFailure(filePath, ReviewSendProblem.SessionGone);
         }

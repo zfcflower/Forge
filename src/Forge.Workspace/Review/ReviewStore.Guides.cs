@@ -84,38 +84,4 @@ public sealed partial class ReviewStore
             reader.IsDBNull(2) ? null : reader.GetString(2),
             ParseTimestamp(reader.GetString(3)));
     }
-
-    /// <summary>Every guide of one session, newest first: what a panel showing "the last review" of several steps reads.</summary>
-    public async Task<IReadOnlyList<StoredReviewGuide>> GetGuidesAsync(string workspacePath, string sessionId, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT step_id, summary, reading_order_json, head_commit, at
-            FROM review_guides
-            WHERE workspace_path = $workspace AND session_id = $session
-            ORDER BY at DESC
-            """;
-        command.Parameters.AddWithValue("$workspace", workspacePath);
-        command.Parameters.AddWithValue("$session", sessionId);
-        var guides = new List<StoredReviewGuide>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var step = reader.GetString(0);
-            var summary = reader.IsDBNull(1) ? null : reader.GetString(1);
-            var order = JsonSerializer.Deserialize(reader.GetString(2), WorkspaceJsonContext.Default.IReadOnlyListReviewReadingStep) ?? [];
-            guides.Add(new StoredReviewGuide(
-                workspacePath,
-                sessionId,
-                step.Length == 0 ? null : step,
-                new ReviewGuideContent(summary, order),
-                reader.IsDBNull(3) ? null : reader.GetString(3),
-                ParseTimestamp(reader.GetString(4))));
-        }
-
-        return guides;
-    }
 }

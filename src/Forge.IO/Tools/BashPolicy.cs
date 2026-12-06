@@ -411,6 +411,9 @@ internal static class BashPolicy
         {
             "git" => CheckGit(command.Arguments, tools),
             "gh" => (CheckGh(command.Arguments, tools), null),
+            // GitLab's CLI is a hosting platform too, and the dock opens merge requests with it: the same rule has to cover it,
+            // or the rule holds for one platform and bash walks around it on the other.
+            "glab" => (CheckGlab(command.Arguments), null),
             _ => (null, null),
         };
     }
@@ -447,6 +450,50 @@ internal static class BashPolicy
 
         return null;
     }
+
+    /// <summary>
+    /// The <c>glab</c> subcommands that change something on a GitLab host: merge requests, issues, CI and the raw API (which
+    /// reaches the same endpoints). Reading is open, exactly like <c>gh</c>; a merge, a comment, a pipeline retry and an issue
+    /// edit are refused to every caller.
+    /// </summary>
+    private static readonly HashSet<string> GlabWritingCommands = new(["mr", "issue", "ci", "api"], StringComparer.OrdinalIgnoreCase);
+
+    private static string? CheckGlab(IReadOnlyList<string> arguments)
+    {
+        var words = arguments.Where(argument => !argument.StartsWith('-')).Take(2).ToArray();
+        if (words.Length == 0 || !GlabWritingCommands.Contains(words[0]))
+        {
+            return null;
+        }
+
+        if (words[0].Equals("api", StringComparison.OrdinalIgnoreCase))
+        {
+            // A GET through the raw API is a read; anything that sends a body or picks a method is not.
+            var writes = arguments.Any(static argument =>
+                argument is "-f" or "-F" or "--field" or "--raw-field" or "--input" or "-X" or "--method"
+                || argument.StartsWith("--field=", StringComparison.Ordinal)
+                || argument.StartsWith("--raw-field=", StringComparison.Ordinal)
+                || argument.StartsWith("--method=", StringComparison.Ordinal));
+            return writes
+                ? "bash does not run 'glab api' with a body or a method: that changes something on the hosting platform, and bash is not the way around Forge's own actions."
+                : null;
+        }
+
+        var verb = words.Length > 1 ? words[1] : string.Empty;
+        return GlabReads(words[0], verb)
+            ? null
+            : $"bash does not run 'glab {words[0]} {verb}' to change anything: shipping is the app's own row and merging is a person's, " +
+              "and bash does not replace one. Reading (glab mr view/list/diff, glab ci status/view, glab issue view/list) is open.";
+    }
+
+    /// <summary>The reading <c>glab</c> calls, open like any other read.</summary>
+    private static bool GlabReads(string command, string verb) => command.ToLowerInvariant() switch
+    {
+        "mr" => verb is "view" or "list" or "diff" or "show",
+        "issue" => verb is "view" or "list" or "show",
+        "ci" => verb is "status" or "view" or "list" or "trace",
+        _ => false,
+    };
 
     /// <summary>The reading <c>gh</c> calls: open to every caller, like any other read.</summary>
     private static bool GhReads(string subcommand, string verb, IReadOnlyList<string> arguments) =>

@@ -61,7 +61,7 @@ internal sealed partial class MainWindowViewModel
             return sessionId;
         }
 
-        return info is { ParentSessionId: { Length: > 0 } root } && string.Equals(info.ChildDriver, "user", StringComparison.Ordinal)
+        return info is { ParentSessionId: { Length: > 0 } root } && AgentSessionKinds.IsUserDriven(info.ChildDriver)
             ? root
             : sessionId;
     }

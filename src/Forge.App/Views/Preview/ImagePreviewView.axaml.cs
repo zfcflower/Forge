@@ -19,6 +19,9 @@ public partial class ImagePreviewView : UserControl
     {
         InitializeComponent();
         Zoom.ZoomChanged += () => ZoomText.Text = (Zoom.Zoom * 100).ToString("0", CultureInfo.CurrentCulture) + "%";
+        // The region layer only exists while its mode is on, so the picture keeps drag-to-pan, wheel zoom and double-click
+        // fit for every other moment.
+        RegionMode.IsCheckedChanged += (_, _) => RegionLayer.IsVisible = RegionMode.IsChecked == true;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -45,6 +48,12 @@ public partial class ImagePreviewView : UserControl
         Zoom.Show(model?.Image, model?.Vector);
         // Previous/next only for a picture of the reply that was last opened large.
         PreviousButton.IsVisible = NextButton.IsVisible = model is not null && PictureSet.Contains(model.Path);
+        // A picture that cannot be commented has no region mode; leaving it on would keep the layer over the next picture.
+        RegionMode.IsVisible = model?.CanCommentOnRegion == true;
+        if (RegionMode.IsVisible != true)
+        {
+            RegionMode.IsChecked = false;
+        }
     }
 
     private void OnPrevious(object? sender, RoutedEventArgs e) => Step(-1);
@@ -121,7 +130,6 @@ public partial class ImagePreviewView : UserControl
     private void OpenComposer(ImageFilePreviewViewModel model)
     {
         RegionComposer.DataContext = model.RegionReview;
-        RegionComposer.IsVisible = model.RegionReview.IsComposing;
     }
 
     private void EndDrag()
