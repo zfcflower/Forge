@@ -1084,8 +1084,10 @@ public sealed class SessionMessenger : IDisposable
         try
         {
             var bytes = Encoding.UTF8.GetBytes(report.Report);
+            // The report is stored under the session that will read it back, not the child's: the receipt naming this artifact
+            // arrives in the parent's transcript, and `read_artifact` refuses another session's id by design.
             var info = await artifacts.PutAsync(
-                    report.ChildSessionId.Length > 0 ? report.ChildSessionId : report.ParentSessionId,
+                    report.ParentSessionId,
                     "sub-agent-report.md",
                     bytes,
                     CancellationToken.None)

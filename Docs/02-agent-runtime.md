@@ -10,7 +10,7 @@
 - 工具调用按副作用分批：连续**只读**调用并发执行，**有副作用**的调用依序逐个执行；所有结果按调用顺序写成一条 Tool 消息。
 - 审批看**本次调用的边界**加设置页 `tools` 的全局档位（「工作区授权」默认 / 「全部授权」）：读一律免问（含工作区外）；网络收发都不限制；写与执行在工作区内免问——工作区的范围包括它的 git 远端、PR 平台与配置的 MCP 服务器，远程写入不弹卡——只有参数里点名了本机上工作区外的路径（绝对路径、`~`、`..` 逃逸）才弹一张卡，允许后工具才真的越过边界；插件、MCP 与网络类工具按同一规则（批准即授权），只剩插件审批与删除确认仍必问。档位每次求值现读，改完从下一次调用生效。一文件 C# 应用的运行（`dotnet run --file`）与其他程序一样按命令行判边界、读不出的不问，细则与后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。
 - 取消回合时，每个待决调用都补一条“已取消”结果，历史始终合法。
-- 不自限长度的工具（bash、web、git、MCP 等）的超长输出（>16,000 字符，设置页可调）转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数）。
+- 不自限长度的工具（bash、web、git、MCP 等）的超长输出（>16,000 字符，设置页可调 4,000–256,000）转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 32,000 字节，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
 - 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`bash` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表），模型能调的 `request_review` 也一样。**模型回合里不再有等子 Agent 的阻塞路径**：还在用阻塞的 `SubAgentScheduler.SpawnAsync` 的只有自动化（`AgentHost.SpawnChildAsync`，它要的正是孩子的结论，且不发生在模型回合里）。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
 - 事件通道无界、不丢事件；UI 合并由 `FrameCoalescer` 完成（`DispatcherPriority.Background`，单次 flush 上限 2048 项）。
 
@@ -41,11 +41,11 @@
 | | `subagent_stop` | 只读 | 只取消该子 Agent，待决工具补 `Cancelled.`，父收到非错误结果 |
 | | `request_review` | 只读 | 派生 Reviewer 评审变更集，**后台跑、立即返回**；结论行、`reviewed:` 行与 Reviewer 原文以回执消息回来；带 `step_id` 时报告到达前步骤门禁拒标 done；结论落 `reviews.db`（见 2.7） |
 | | `models` | 只读 | 列已连接提供商的模型与各自接受的思考档位（隐藏模型不列，`provider` 可收窄，单次上限 400 行） |
-| 检索 | `search_history` | 只读 | 全文检索历史消息（FTS5，缺失时回退表） |
-| | `read_context` | 只读 | 按轮区间取回**托管上下文的 entry 原文**（折叠块的 `retrieve:` 行即用法）；上限 50 轮/次 |
-| | `search_context` | 只读 | 全文检索历史轮的状态事实（task/结论/unresolved/next），命中给轮号与摘要 |
-| | `read_history` | 只读 | 按 seq 区间取回**原始消息**（entry 的 `seq:` 行或折叠块的 `originals:` 行即用法）；输出 200k 字符封顶，超出转 Artifact 分片读 |
-| | `read_artifact` | 只读 | 读回超长输出转存的 Artifact（不可关闭） |
+| 检索 | `search_history` | 只读 | 全文检索历史消息（FTS5，缺失时回退表）；命中行给 seq、score 与匹配片段 |
+| | `read_context` | 只读 | 按轮区间取回**托管上下文的 entry 原文**（任务 + 回复 + 收据，折叠块的 `retrieve:` 行即用法）；一次最多 50 轮，装不下时按条目边界分页并给可直接照抄的 `next` 指针 |
+| | `search_context` | 只读 | 全文检索历史轮的原文（任务与回复），命中给轮号、seq 范围与匹配片段 |
+| | `read_history` | 只读 | 按 seq 区间取回**原始消息**（entry 的 `seq:` 行或折叠块的 `originals:` 行即用法），头行回显轮号；按条目边界分页并给 `next` 指针，一次最多 200,000 字符，单条超 budget 转 Artifact 分片读 |
+| | `read_artifact` | 只读 | 读回超长输出转存的 Artifact（不可关闭）：`offset` 是 1-based 行号（负数从末尾数），一次最多 32,000 字节，单行超窗时用 `column` 续读；只能读本会话的 artifact |
 | Web | `web_fetch` | 只读 | 只取 http/https；默认拒绝回环/私网/链路本地；手动跟随最多 5 跳、每跳重查；正文上限 5 MB、30 秒超时；HTML 转纯文本 |
 | | `web_search` | 只读 | 后端 Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可用模型提供商的密钥）/ Brave / SearXNG；无可用后端时工具不注册；后端工厂每次调用现取 |
 | Git | `git_status` `git_log` `git_diff` `git_fetch` | 只读 | 仅仓库项目的会话提供（General 常规会话不提供：其目录在共享的 General 仓库内，git 工具会看到所有常规会话的改动）；远程失败以结构化结果返回而非抛异常；`git_diff` 支持 `base`、`paths`、`stat_only` |
@@ -100,7 +100,7 @@
 - 缓存:兼容/Responses 协议的请求默认带 `prompt_cache_key`(lineage 根)与 `prompt_cache_retention`;拒绝这两个字段的端点由适配器一次性降级记住,之后不再发。
 - 预算 `U = W − R`（窗口减输出预留）：回合首请求用触发线，回合内用回合内线（默认都是 85%，过线时的轮内收缩见 forge-core「轮内收缩」）。**没有目标线**——折一次就折到底。
 - 过线时把除最新 N 轮以外的**已结算**轮全部折进指针块（N 默认 3，设置里可调 1–10）。折叠不花模型调用，一次折到底与折一半代价相同，而折得越深下一次折叠越晚——所以不设“折到百分之几”。折叠 = 一次单调 `folded` 标记 + 一次重渲染，**零模型调用、零摘要**。
-- 指针块固定三行：`[compacted: turns a–b · seq x–y · n turns]` / `retrieve: read_context(from_turn, to_turn)` / `originals: read_history(from_seq, to_seq)`。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除。
+- 指针块固定三行：`[compacted: turns a–b · seq x–y · n turns · body not in context]` / `retrieve: read_context(from_turn, to_turn)` / `originals: read_history(from_seq, to_seq)`。`body not in context` 说明这些轮的正文已不在上下文里，两个 lookup 就是取回入口。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除；entry 也不承载“每轮记忆字段”，持久信息由回复本身与仓库（SPEC / TODO / `reports/`）承担。
 - 回合内撞窗口：折到只留最新 1 轮后重发一遍（普通折叠仍按配置的 N 轮）；仍不够（本回合自身超窗口）按原错误失败。没有第二级压缩。
 - 手动 `/compact`：折叠到只剩最新 N 轮，忽略阈值与开关，不再接受“关注点”（折叠是确定性的，没有可steer的余地）；命令词必须整词匹配，`/compact` 后跟任何文本（含 `/compactfoo`）都不算命令，按普通消息发出。
 - 找回：entry 的 `seq:` 与折叠块的 `originals:` 指向 `read_history`；不自限长度的工具的超长输出（>16k）仍在 artifact 里，用 `read_artifact`。`read_context` 取回被折叠轮的 entry，`search_context` 查 `turn_ledger` 的全文索引。
@@ -126,7 +126,7 @@
   - 无 probe、`NotApplicable` → 放行；`Unknown` → **失败关闭**并写出 git 的原因；`Clean` 且该步骤没有自己的 `CommitId`、也没有基线 → 放行；步骤基线（首次转 `in_progress` 时记下的工作树内容指纹）与当前相等 → 放行；其余要 approve + 有效 verification，且评审结论记录的工作树指纹必须等于当前指纹（评审后内容变过即过期，需重新评审；`Clean` 但内容与基线不同表示代码在步骤自己的提交之外被提交了，同样要评审）。
 - 门禁在写状态**之前**判定：拒绝时条目状态不变、不提交；只上抛取消，probe 其它异常按 `Unknown`。
 - 结论落 per-host `StepReviewLedger`（按 session + step），App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`：重启后恢复仍与当前工作树指纹匹配的结论；未配置 store 的宿主重启后需重新评审。步骤离开 done 时 `Forget` 并删除台账行。
-- 三个相互独立的开关（均在 `settings.json`）：`reviewToolEnabled`（默认开）——Agent 能否自行发起评审，即是否提供 `request_review`，建宿主时读取；关掉则没有证据来源，步骤门禁随之不存在；`stepReviewRequired`（默认开）——改了代码的步骤标 done 是否要过本节门禁，每次尝试读取；`reviewAutoFix`（默认开）+ `reviewAutoFixMaxRounds`（默认 3，1–10）——`request changes` 后 Agent 自己修复并再评审，同一步骤已完成的非 approve 评审达到上限时停止并用 `ask_user` 问用户，一次评审的发现要合并在一轮里全部修；关掉自动修复则只向用户汇报并等待。旧总开关 `workflowGatesEnabled` 已删除，仅在加载旧文件时把 `false` 迁移为 `stepReviewRequired=false`。`ledger.Rounds` 在 approve 或步骤离开 done 时清零。非空 verification 与 `pr_create` 的五道闸门是固定行为，不可关。**门禁还读未解决的评审意见**：App 经 `IReviewFindings`（`Git/ReviewFindingSeam.cs`）回答"这个步骤还有几条未解决的 blocking/major 意见"，非空时拒绝并点名（最多 5 条 `rc/<id> @ path:line`）；Reviewer 的结构化发现由 `request_review` 在写结论**之前**经 `IReviewFindingWriter` 落成 `review_comments` 里作者为 `reviewer` 的行，人在评审面板解决或驳回后门禁才放行。该 seam 存在但读失败时门禁失败关闭；宿主没有这个 seam 时这一条不生效（"没有评审工具就没有门禁"同一条规矩）。
+- 三个相互独立的开关（均在 `settings.json`）：`reviewToolEnabled`（默认开）——Agent 能否自行发起评审，即是否提供 `request_review`，建宿主时读取；关掉则没有证据来源，步骤门禁随之不存在；`stepReviewRequired`（默认开）——改了代码的步骤标 done 是否要过本节门禁，每次尝试读取；`reviewAutoFix`（默认开）+ `reviewAutoFixMaxRounds`（默认 3，1–10）——`request changes` 后 Agent 自己修复并再评审，同一步骤已完成的非 approve 评审达到上限时停止并用 `ask_user` 问用户，一次评审的发现要合并在一轮里全部修；关掉自动修复则只向用户汇报并等待。旧总开关 `workflowGatesEnabled` 已删除，仅在加载旧文件时把 `false` 迁移为 `stepReviewRequired=false`。`ledger.Rounds` 在 approve 或步骤离开 done 时清零。非空 verification 与 `pr_create` 的五道闸门是固定行为，不可关。**门禁还读未解决的评审意见**：App 经 `IReviewFindings`（`Git/ReviewFindingSeam.cs`）回答"这个步骤还有几条未解决的 blocking/major 意见"，非空时拒绝并点名（最多 5 条 `rc/<id> @ path:line`）；Reviewer 的结构化发现由 `request_review` 在写结论**之前**经 `IReviewFindingWriter` 落成 `review_comments` 里作者为 `reviewer` 的行，人在评审面板解决或驳回后门禁才放行。该 seam 存在但读失败时门禁失败关闭；宿主没有这个 seam 时这一条不生效（"没有评审工具就没有门禁"同一条规矩）。 **approve 也可以由人给**：评审面板的「完成本轮」按当前工作树指纹写同一条步骤台账（只对本会话进行中的步骤），并另写一行结论表记录「用户批准」；门禁不区分来源，区别只在结论表里。
 
 ### `request_review`
 

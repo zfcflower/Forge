@@ -1,3 +1,4 @@
+using Forge.Abstractions.Logging;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
@@ -137,6 +138,12 @@ public sealed record AgentHostOptions
     public Func<ModelSettings?>? ReviewModel { get; init; }
 
     /// <summary>
+    /// One finished step review, for the window: the notice a person sees without opening the panel. Null says nothing to
+    /// anybody, which is what a host without a shell wants.
+    /// </summary>
+    public Action<ReviewCompletion>? ReviewCompleted { get; init; }
+
+    /// <summary>
     /// Where the step review ledger keeps its verdicts across restarts; the app writes them into <c>reviews.db</c>. Null keeps
     /// them in memory only (a restarted host asks for new reviews).
     /// </summary>
@@ -227,6 +234,10 @@ public sealed class AgentHost : IDisposable
     /// <c>request_review</c> tool at all.
     /// </summary>
     private readonly ReviewStarter? reviewStarter;
+    private readonly StepReviewLedger? stepLedger;
+    private readonly IStepChangeProbe? stepChangeProbe;
+    private readonly ITodoStore? stepTodos;
+    private readonly IReviewConclusionStore? reviewConclusions;
 
     /// <summary>
     /// The turn completion section every prompt of this tree carries, resolved from the <c>turn.completion</c> slot; null
@@ -274,10 +285,13 @@ public sealed class AgentHost : IDisposable
         var builtIns = new List<ITool>();
         if (options.IncludeRetrievalTools)
         {
+            // Both read tools page by entry to the same budget the loop spills at, so their page stays in the context instead
+            // of coming back as a receipt for a second read. With spilling off, the absolute cap is the budget.
+            var readBudget = this.options.ArtifactThresholdChars > 0 ? this.options.ArtifactThresholdChars : 200_000;
             if (options.Store is { } store)
             {
                 builtIns.Add(new SearchHistoryTool(store));
-                builtIns.Add(new ReadHistoryTool(store));
+                builtIns.Add(new ReadHistoryTool(store, readBudget, turnLedger));
             }
 
             // The managed context's own two tools: what earlier turns concluded (the default way back to history), beside
@@ -285,7 +299,7 @@ public sealed class AgentHost : IDisposable
             if (turnLedger is { } ledger)
             {
                 builtIns.Add(new SearchContextTool(ledger));
-                builtIns.Add(new ReadContextTool(ledger));
+                builtIns.Add(new ReadContextTool(ledger, readBudget));
             }
 
             if (options.Artifacts is { } artifacts)
@@ -300,6 +314,10 @@ public sealed class AgentHost : IDisposable
             // One ledger per host: request_review writes a step's verdict into it and the gate reads it back, so both tools
             // must hold the same instance. Without a store it is in memory only, so a restarted host asks for new reviews.
             stepReviews = new StepReviewLedger(options.StepReviewStore);
+            stepLedger = stepReviews;
+            stepChangeProbe = options.StepChanges;
+            stepTodos = options.Todos;
+            reviewConclusions = options.ReviewConclusions;
             // The gate only exists where its own evidence can be obtained: without request_review there is no way to earn
             // an approving verdict, so gating there would make every code step impossible to finish rather than safer.
             var gate = options.Reviews is null
@@ -352,7 +370,7 @@ public sealed class AgentHost : IDisposable
             // One runner behind both ways in: the tool a model calls, and the starter the window uses to review a step without
             // running a turn. The package, the delta base, the ledger rule and the report text live there once.
             var runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewModel);
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewModel, options.ReviewCompleted);
             builtIns.Add(new RequestReviewTool(runner));
             reviewStarter = new ReviewStarter(runner, scheduler);
         }
@@ -523,6 +541,84 @@ public sealed class AgentHost : IDisposable
         reviewStarter is { } starter
             ? starter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct)
             : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review a step."));
+
+    /// <summary>
+    /// A person's own approval of a step review: no reviewer runs, the host records an approving verdict bound to the worktree
+    /// the probe reads now - exactly the coverage a reviewer's approve would carry - so the step's gate opens on the same
+    /// evidence. Refused when the probe cannot name the content (unknown state, no fingerprint, or a session with nothing to
+    /// commit): approving content nobody can describe is not evidence.
+    /// </summary>
+    public async Task<StepReviewApproval> ApproveStepReviewAsync(
+        string sessionId,
+        string workingDirectory,
+        string stepId,
+        CancellationToken ct = default)
+    {
+        if (stepLedger is null || stepChangeProbe is null || stepTodos is null)
+        {
+            return new StepReviewApproval(false, "This host has no step review ledger, so an approval cannot be recorded.");
+        }
+
+        // Only a step this session is actually working on can be approved: a stale id (another session's step, or one already
+        // done) would otherwise write a ledger row nobody reads and answer "approved" for work that was never looked at.
+        var plan = await stepTodos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        if (!plan.Any(item => string.Equals(item.Id, stepId, StringComparison.Ordinal) && item.Status == TodoStatus.InProgress))
+        {
+            return new StepReviewApproval(false, "That step is not in progress in this session, so there is nothing to approve.");
+        }
+
+        StepChangeProbe probe;
+        try
+        {
+            probe = await stepChangeProbe.ProbeAsync(sessionId, workingDirectory, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            return new StepReviewApproval(false, "The worktree could not be read: " + exception.Message);
+        }
+
+        if (probe.Tree is null)
+        {
+            return new StepReviewApproval(
+                false,
+                probe.State == StepChangeState.Unknown
+                    ? probe.Detail ?? "The worktree state is unknown."
+                    : "There is no content fingerprint to bind this approval to.");
+        }
+
+        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
+        stepLedger.Record(sessionId, stepId, ReviewVerdict.Approve, null, probe.Tree);
+        if (reviewConclusions is not null)
+        {
+            // The audit trail for a human approval: the ledger row alone cannot say who approved, this row can.
+            try
+            {
+                await reviewConclusions.AddAsync(
+                    new NewReviewConclusion
+                    {
+                        WorkspacePath = workingDirectory,
+                        SessionId = sessionId,
+                        StepId = stepId,
+                        HeadCommit = null,
+                        Base = null,
+                        Outcome = ReviewConclusionOutcome.Approve,
+                        Text = "Approved by the user in the review panel (no reviewer ran).",
+                    },
+                    ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                // The approval is what the gate reads; a failed audit row must not undo it.
+                ForgeLog.Warn("review", $"the human approval of step '{stepId}' was not recorded in the conclusion log: {exception.Message}");
+            }
+        }
+
+        return new StepReviewApproval(true);
+    }
 
     /// <summary>
     /// Host side of a new agent session: starts a user-driven child session under this host's root session and runs its
@@ -776,7 +872,17 @@ public sealed class AgentHost : IDisposable
             SubAgentTools.Names,
             depth == 0,
             depth == 0 || isUserSession,
-            isUserSession);
+            isUserSession,
+            leaf: IsLeafSubAgent(depth, options.MaxSubAgentDepth, isUserSession));
+
+    /// <summary>
+    /// Whether an agent at <paramref name="depth"/> is the deepest kind of sub-agent: it cannot spawn, its work is the one task
+    /// its parent handed it, and it therefore keeps the pointer tools without the searches. One place computes this, because the
+    /// resource window and the request that reaches the model have to agree (see <see cref="AgentLoop"/>).
+    /// A session the user drives is never one: it is interactive and keeps finding as its own work.
+    /// </summary>
+    public static bool IsLeafSubAgent(int depth, int maxSubAgentDepth, bool isUserSession) =>
+        depth > 0 && !isUserSession && depth >= maxSubAgentDepth;
 
     /// <summary>
     /// <c>prefix_fingerprint</c> of what <paramref name="instance"/>'s next request would send ahead of its messages: its
@@ -990,3 +1096,6 @@ public sealed class AgentHost : IDisposable
     /// <summary>The main session this host was built for; see <see cref="rootSession"/>.</summary>
     private sealed record RootSession(string SessionId, string WorkingDirectory);
 }
+
+/// <summary>The answer to a person's own step approval: recorded, or why not.</summary>
+public sealed record StepReviewApproval(bool Ok, string? Reason = null);

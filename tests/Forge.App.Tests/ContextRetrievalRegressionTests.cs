@@ -1,0 +1,411 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+using Forge.Abstractions;
+using Forge.Core.Agents;
+using Forge.Core.Prompts;
+using Forge.Core.Storage;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>Retrieval contracts that cross the loop, session store, turn ledger and artifact store.</summary>
+public sealed class ContextRetrievalRegressionTests : IDisposable
+{
+    private static readonly DateTimeOffset StartedAt = DateTimeOffset.UnixEpoch;
+
+    private readonly string directory = TempDirectories.Create("forge-context-retrieval-");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        TempDirectories.Delete(directory);
+    }
+
+    [Fact]
+    public async Task Read_context_returns_the_same_complete_entries_without_spilling_them()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var artifacts = NewArtifacts();
+        var session = await CreateSessionAsync(sessions, "read context");
+        await SeedTurnAsync(ledger, session.Id, 1, "first task", "first answer", 7, 9);
+        await SeedTurnAsync(ledger, session.Id, 2, "second task", "second answer", 10, 12);
+        var provider = new ScriptedProvider(index => index == 1
+            ? Calls("read-context", ReadContextTool.Name, """{"from_turn":1,"to_turn":2}""")
+            : Says("done"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = sessions,
+            TurnLedger = ledger,
+            Artifacts = artifacts,
+            Options = new AgentOptions { ArtifactThresholdChars = 4_000 },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read both turns");
+
+        var result = ToolResultFor(provider.Requests[1], "read-context");
+        Assert.Equal(
+            "first task\n\nfirst answer\n\n{\"turn\":1,\"seq\":\"7-9\"}\n\n"
+            + "second task\n\nsecond answer\n\n{\"turn\":2,\"seq\":\"10-12\"}\n\n",
+            result.Content);
+        Assert.False(SpillNote.TryParse(result.Content, out _, out _));
+    }
+
+    [Fact]
+    public async Task A_folded_turn_is_read_back_whole_once_the_block_stands_in_for_it()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var artifacts = NewArtifacts();
+        var session = await CreateSessionAsync(sessions, "folded read back");
+        await SeedTurnAsync(ledger, session.Id, 1, "folded task", "folded answer", 7, 9);
+        await SeedTurnAsync(ledger, session.Id, 2, "kept task", "kept answer", 10, 12);
+        await ledger.MarkFoldedAsync(session.Id, 1, TestContext.Current.CancellationToken);
+
+        var provider = new ScriptedProvider(index => index == 1
+            ? Calls("fold-read", ReadContextTool.Name, """{"from_turn":1,"to_turn":1}""")
+            : Says("done"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = sessions,
+            TurnLedger = ledger,
+            Artifacts = artifacts,
+            Options = new AgentOptions { ArtifactThresholdChars = 4_000 },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the folded turn back");
+
+        // The first request carries the block that stands in for turn 1, and says its body is gone: the pointer is the only way
+        // back, so a model that follows it has to reach the entry itself, not a second receipt.
+        var first = provider.Requests[0].Messages;
+        Assert.Contains(first, message => FlatText(message).Contains("[compacted: turns 1–1", StringComparison.Ordinal));
+        Assert.Contains(first, message => FlatText(message).Contains("body not in context", StringComparison.Ordinal));
+        var result = ToolResultFor(provider.Requests[1], "fold-read");
+        Assert.Equal("folded task\n\nfolded answer\n\n{\"turn\":1,\"seq\":\"7-9\"}\n\n", result.Content);
+        Assert.False(SpillNote.TryParse(result.Content, out _, out _));
+    }
+
+    [Fact]
+    public async Task Context_and_history_reads_stop_on_item_boundaries_and_point_forward()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var session = await CreateSessionAsync(sessions, "page reads");
+        var firstSeq = await AppendAsync(sessions, session.Id, MessageRole.User, "first history message");
+        var secondSeq = await AppendAsync(sessions, session.Id, MessageRole.Assistant, "second history message");
+        var thirdSeq = await AppendAsync(sessions, session.Id, MessageRole.User, "late-history-" + new string('h', 1_200));
+        await SeedTurnAsync(ledger, session.Id, 1, "task one", "answer one", firstSeq, firstSeq);
+        await SeedTurnAsync(ledger, session.Id, 2, "task two", "answer two", secondSeq, secondSeq);
+        await SeedTurnAsync(ledger, session.Id, 3, "late-context-task", new string('c', 1_200), thirdSeq, thirdSeq);
+
+        var context = await new ReadContextTool(ledger, budgetChars: 800).InvokeAsync(
+            new ToolCall("context-page", ReadContextTool.Name, """{"from_turn":1,"to_turn":3}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+        var history = await new ReadHistoryTool(sessions, budgetChars: 800, ledger).InvokeAsync(
+            new ToolCall("history-page", ReadHistoryTool.Name, """{"from_seq":1,"to_seq":3}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(context.IsError);
+        Assert.Equal(
+            "task one\n\nanswer one\n\n{\"turn\":1,\"seq\":\"1-1\"}\n\n"
+            + "task two\n\nanswer two\n\n{\"turn\":2,\"seq\":\"2-2\"}\n\n"
+            + "\n… more turns: next read_context {\"from_turn\":3,\"to_turn\":3}",
+            context.Content);
+        Assert.DoesNotContain("late-context-task", context.Content, StringComparison.Ordinal);
+
+        Assert.False(history.IsError);
+        Assert.Equal(
+            "#1 turn 1 user: first history message\n\n"
+            + "#2 turn 2 assistant: second history message\n\n"
+            + "\n… more messages: next read_history {\"from_seq\":3,\"to_seq\":3}",
+            history.Content);
+        Assert.DoesNotContain("late-history-", history.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_single_oversized_history_message_is_returned_whole_then_spilled_with_a_working_artifact_receipt()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var artifacts = NewArtifacts();
+        var session = await CreateSessionAsync(sessions, "oversized history");
+        var body = "whole-message-" + new string('x', 8_000);
+        var seq = await AppendAsync(sessions, session.Id, MessageRole.User, body);
+        await SeedTurnAsync(ledger, session.Id, 7, "stored task", "stored answer", seq, seq);
+        var fullHistoryResult = $"#1 turn 7 user: {body}\n\n";
+        var provider = new ScriptedProvider(index => index == 1
+            ? Calls("history-call", ReadHistoryTool.Name, """{"from_seq":1,"to_seq":1}""")
+            : Says("done"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = sessions,
+            TurnLedger = ledger,
+            Artifacts = artifacts,
+            Options = new AgentOptions { ArtifactThresholdChars = 4_000, ArtifactPreviewChars = 80 },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the oversized message");
+
+        var spill = ToolResultFor(provider.Requests[1], "history-call");
+        Assert.True(SpillNote.TryParse(spill.Content, out var artifactId, out var storedChars));
+        Assert.Equal(fullHistoryResult.Length, storedChars);
+        Assert.EndsWith(
+            $"next: read_artifact {{\"artifact_id\":\"{artifactId}\",\"offset\":1}}]",
+            spill.Content,
+            StringComparison.Ordinal);
+
+        var readback = await new ReadArtifactTool(artifacts).InvokeAsync(
+            new ToolCall("artifact-call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}"}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+        Assert.False(readback.IsError);
+        Assert.Equal(
+            $"artifact '{artifactId}' · 2 lines · {Encoding.UTF8.GetByteCount(fullHistoryResult).ToString("N0", CultureInfo.InvariantCulture)} bytes\n\n"
+            + $"1→{fullHistoryResult.TrimEnd('\n')}\n2→\n",
+            readback.Content);
+    }
+
+    [Fact]
+    public async Task An_artifact_from_another_session_is_indistinguishable_from_a_missing_artifact()
+    {
+        var artifacts = NewArtifacts();
+        var written = await artifacts.PutAsync(
+            "session-a",
+            "dump",
+            Encoding.UTF8.GetBytes("private session output"),
+            TestContext.Current.CancellationToken);
+
+        var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+            new ToolCall("foreign-artifact", ReadArtifactTool.Name, $$"""{"artifact_id":"{{written.Id}}"}"""),
+            new ToolContext("session-b", directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal($"No artifact '{written.Id}' exists.", result.Content);
+    }
+
+    [Fact]
+    public async Task Search_context_formats_the_Fts5_hit_with_its_turn_and_sequence_range()
+    {
+        var ledger = NewLedger();
+        await SeedTurnAsync(ledger, "search-session", 3, string.Empty, "the xylophone case is closed", 7, 9);
+        if (!await HasFtsIndexAsync(ledger))
+        {
+            Assert.Skip("This SQLite build has no FTS5 module; the LIKE fallback has its own test.");
+        }
+
+        var result = await new SearchContextTool(ledger).InvokeAsync(
+            new ToolCall("search-fts", SearchContextTool.Name, """{"query":"xylophone"}"""),
+            new ToolContext("search-session", directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError);
+        Assert.Equal("turn 3 · seq 7-9 · 0.00: the [xylophone] case is closed\n", result.Content);
+    }
+
+    [Fact]
+    public async Task Search_context_formats_the_Like_fallback_hit_with_its_turn_and_sequence_range()
+    {
+        var ledger = NewLedger();
+        await SeedTurnAsync(ledger, "search-session", 3, string.Empty, "the xylophone case is closed", 7, 9);
+        if (await HasFtsIndexAsync(ledger))
+        {
+            Assert.Skip("The LIKE fallback is selected only by SQLite builds without FTS5.");
+        }
+
+        var result = await new SearchContextTool(ledger).InvokeAsync(
+            new ToolCall("search-like", SearchContextTool.Name, """{"query":"xylophone"}"""),
+            new ToolContext("search-session", directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError);
+        Assert.Equal("turn 3 · seq 7-9 · 1.00: the xylophone case is closed\n", result.Content);
+    }
+
+    [Fact]
+    public async Task Read_history_includes_the_owning_turn_only_when_a_ledger_is_available()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var session = await CreateSessionAsync(sessions, "history turn label");
+        var seq = await AppendAsync(sessions, session.Id, MessageRole.User, "message in the ledger turn");
+        await SeedTurnAsync(ledger, session.Id, 42, "task", "answer", seq, seq);
+
+        var withLedger = await new ReadHistoryTool(sessions, budgetChars: 16_000, ledger).InvokeAsync(
+            new ToolCall("with-ledger", ReadHistoryTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+        var withoutLedger = await new ReadHistoryTool(sessions, budgetChars: 16_000).InvokeAsync(
+            new ToolCall("without-ledger", ReadHistoryTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(withLedger.IsError);
+        Assert.Equal($"#1 turn 42 user: message in the ledger turn\n\n", withLedger.Content);
+        Assert.False(withoutLedger.IsError);
+        Assert.Equal($"#1 user: message in the ledger turn\n\n", withoutLedger.Content);
+    }
+
+    [Fact]
+    public async Task A_sub_agent_keeps_every_retrieval_tool_its_allow_list_does_not_name()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var artifacts = NewArtifacts();
+        _ = await CreateSessionAsync(sessions, "scoped tools");
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new ScriptedProvider(_ => Says("done")),
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = sessions,
+            TurnLedger = ledger,
+            Artifacts = artifacts,
+        });
+
+        // A kind's list says what its work needs, not what reaching its own past needs: a resumable sub-agent has to find a turn
+        // or a message whose range it was never handed, so the search tools ride along with the three the loop points at.
+        var kind = new AgentDefinition("Scoped", "names one tool", string.Empty, new ModelSettings("test-model"), ["read"]);
+        var selected = host.SelectTools(kind, depth: 1, isUserSession: false).Definitions
+            .Select(static definition => definition.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains(ReadArtifactTool.Name, selected);
+        Assert.Contains(ReadHistoryTool.Name, selected);
+        Assert.Contains(ReadContextTool.Name, selected);
+        Assert.Contains(SearchContextTool.Name, selected);
+        Assert.Contains(SearchHistoryTool.Name, selected);
+
+        // The deepest sub-agent is a leaf: it keeps the pointers the loop writes and loses the discovery that would turn it into
+        // a second investigator of a task it was handed finished.
+        var leaf = host.SelectTools(kind, depth: 2, isUserSession: false).Definitions
+            .Select(static definition => definition.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains(ReadArtifactTool.Name, leaf);
+        Assert.Contains(ReadHistoryTool.Name, leaf);
+        Assert.Contains(ReadContextTool.Name, leaf);
+        Assert.DoesNotContain(SearchContextTool.Name, leaf);
+        Assert.DoesNotContain(SearchHistoryTool.Name, leaf);
+
+        // A kind that names a search tool itself does not out-vote the rule: a leaf's shape is the tree's, not the list's.
+        var naming = new AgentDefinition("Naming", "names a search", string.Empty, new ModelSettings("test-model"), ["read", SearchContextTool.Name]);
+        Assert.DoesNotContain(
+            SearchContextTool.Name,
+            host.SelectTools(naming, depth: 2, isUserSession: false).Definitions.Select(static definition => definition.Name));
+        Assert.Contains(
+            SearchContextTool.Name,
+            host.SelectTools(naming, depth: 1, isUserSession: false).Definitions.Select(static definition => definition.Name));
+
+        // The branch and the request that reaches the model share this one predicate, so its boundary is asserted here too.
+        Assert.False(AgentHost.IsLeafSubAgent(depth: 0, maxSubAgentDepth: 2, isUserSession: false));
+        Assert.False(AgentHost.IsLeafSubAgent(depth: 1, maxSubAgentDepth: 2, isUserSession: false));
+        Assert.True(AgentHost.IsLeafSubAgent(depth: 2, maxSubAgentDepth: 2, isUserSession: false));
+        Assert.False(AgentHost.IsLeafSubAgent(depth: 1, maxSubAgentDepth: 1, isUserSession: true));
+    }
+
+    private SqliteTurnLedgerStore NewLedger() =>
+        TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
+
+    private FileArtifactStore NewArtifacts() =>
+        TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+
+    private async Task<SessionInfo> CreateSessionAsync(SqliteSessionStore store, string title) =>
+        await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, title), TestContext.Current.CancellationToken);
+
+    private static Task<long> AppendAsync(SqliteSessionStore store, string sessionId, MessageRole role, string text) =>
+        store.AppendAsync(sessionId, new ChatMessage(role, [new TextBlock(text)]), null, TestContext.Current.CancellationToken);
+
+    private static async Task SeedTurnAsync(
+        ITurnLedgerStore ledger,
+        string sessionId,
+        long turn,
+        string task,
+        string answer,
+        long fromSeq,
+        long toSeq)
+    {
+        var opened = new TurnLedgerBegin(sessionId, turn, task, "test", "test-model", "Root", 0, fromSeq, StartedAt);
+        await ledger.BeginAsync(opened, TestContext.Current.CancellationToken);
+        await ledger.CompleteAsync(
+            new TurnLedgerCompletion(
+                sessionId,
+                turn,
+                TurnLedgerStatus.Settled,
+                answer,
+                new TurnEvidence([], [], [], [], fromSeq, toSeq),
+                toSeq,
+                StartedAt.AddSeconds(1)),
+            TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<bool> HasFtsIndexAsync(SqliteTurnLedgerStore store)
+    {
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = store.DatabasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+        }.ToString());
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'turn_ledger_fts')";
+        return Convert.ToInt32(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken), CultureInfo.InvariantCulture) == 1;
+    }
+
+    private static ChatMessage Calls(string id, string name, string arguments) =>
+        new(MessageRole.Assistant, [new ToolCallBlock(id, name, arguments)]);
+
+    private static string FlatText(ChatMessage message) =>
+        string.Join('\n', message.Content.OfType<TextBlock>().Select(static block => block.Text));
+
+    private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
+
+    private static ToolResultBlock ToolResultFor(ChatRequest request, string callId) =>
+        Assert.Single(
+            request.Messages.SelectMany(static message => message.Content.OfType<ToolResultBlock>()),
+            block => block.CallId == callId);
+
+    private static async Task RunTurnAsync(AgentHost host, AgentInstance root, string task)
+    {
+        await foreach (var _ in host.RunAsync(root, task, TestContext.Current.CancellationToken))
+        {
+        }
+    }
+
+    private sealed class ScriptedProvider(Func<int, ChatMessage> response) : IChatProvider
+    {
+        private int calls;
+
+        public List<ChatRequest> Requests { get; } = [];
+
+        public string Id => "scripted";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            Requests.Add(request);
+            var message = response(Interlocked.Increment(ref calls));
+            foreach (var text in message.Content.OfType<TextBlock>())
+            {
+                yield return new TextDelta(text.Text);
+            }
+
+            var stop = message.Content.OfType<ToolCallBlock>().Any() ? StopReason.ToolUse : StopReason.EndTurn;
+            yield return new MessageCompleted(message, TokenUsage.Empty, stop);
+        }
+    }
+}

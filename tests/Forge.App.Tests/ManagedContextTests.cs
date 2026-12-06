@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Xunit;
@@ -112,6 +112,9 @@ public sealed class ManagedContextTests : IDisposable
                 .ToArray();
             return Task.FromResult<IReadOnlyList<TurnLedgerHit>>(hits);
         }
+
+        public Task<IReadOnlyList<TurnRange>> ListRangesAsync(string sessionId, long fromSeq, long toSeq, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TurnRange>>([]);
 
         public Task MarkFoldedAsync(string sessionId, long throughTurn, CancellationToken ct)
         {
@@ -309,7 +312,7 @@ public sealed class ManagedContextTests : IDisposable
 
         Assert.Equal(
             """
-            [compacted: turns 1–2 · seq 1–20 · 2 turns]
+            [compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context]
             retrieve: read_context(from_turn=1, to_turn=2)
             originals: read_history(from_seq=1, to_seq=20)
             """,
@@ -374,6 +377,9 @@ public sealed class ManagedContextTests : IDisposable
         // Every managed request leads with the legend, the session's first turn included.
         Assert.Equal(ManagedContext.Legend, Flat(second.Messages[0]));
         Assert.Equal(ManagedContext.Legend, Flat(RequestOf(provider, 0).Messages[0]));
+        // And it says the one thing the block cannot: a replaced turn's text is gone from the request. Comparing the legend
+        // with its own constant would keep passing if that sentence were deleted.
+        Assert.Contains("body is no longer in the context", Flat(second.Messages[0]), StringComparison.Ordinal);
         var managed = second.Messages.TakeWhile(message => message.Role != MessageRole.User || Flat(message) != "second turn").ToArray();
         // The previous turn is two messages now: its task as the user's own words, then its report as the assistant's.
         Assert.Contains(managed, message => message.Role == MessageRole.User && Flat(message) == "first turn");
@@ -503,8 +509,14 @@ public sealed class ManagedContextTests : IDisposable
             Assert.Equal(Flat(first[index]), Flat(second[index]));
         }
 
-        // The folded block in particular: open items come out in row order, not in whatever order a set would hand back.
-        Assert.StartsWith("[compacted: turns 1–2 · seq 1–20 · 2 turns]", Flat(first[0]), StringComparison.Ordinal);
+        // The folded block in particular: its full range and lookup lines are deterministic, not just its prefix.
+        const string expectedFold = """
+            [compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context]
+            retrieve: read_context(from_turn=1, to_turn=2)
+            originals: read_history(from_seq=1, to_seq=20)
+            """;
+        Assert.Equal(expectedFold, Flat(first[0]));
+        Assert.Equal(expectedFold, Flat(second[0]));
     }
 
     [Fact]
@@ -1096,7 +1108,7 @@ public sealed class ManagedContextTests : IDisposable
     {
         var ledger = new SeededLedger();
         ledger.Seed("s1", 3, "third task", "third conclusion", 31, 40);
-        var tool = new ReadContextTool(ledger);
+        var tool = new ReadContextTool(ledger, 16_000);
 
         var result = await tool.InvokeAsync(
             new ToolCall("c1", ReadContextTool.Name, """{"from_turn":3,"to_turn":3}"""),
@@ -1141,7 +1153,7 @@ public sealed class ManagedContextTests : IDisposable
         Assert.Equal(MessageRole.Assistant, view[1].Role);
         Assert.Equal(reply, Flat(view[1]));
 
-        var read = await new ReadContextTool(ledger).InvokeAsync(
+        var read = await new ReadContextTool(ledger, 16_000).InvokeAsync(
             new ToolCall("c1", ReadContextTool.Name, """{"from_turn":1}"""),
             new ToolContext("s1", workspace, 0),
             CancellationToken.None);

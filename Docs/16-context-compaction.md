@@ -1,6 +1,6 @@
 # 托管上下文与确定性折叠（用户可读版）
 
-> 本文是 `src/Forge.Core/SPEC.md`「托管上下文与确定性折叠」的用户向说明：模型到底看到多少历史、为什么会被折叠、原始内容去哪了、怎么找回来。实现与本文同源（`ManagedContext` / `AgentLoop.FoldAsync` / `SqliteTurnLedgerStore`），代码改动时同步本文。
+> 本文是 `src/Forge.Core/Loop/SPEC.md`「托管上下文与确定性折叠」的用户向说明：模型到底看到多少历史、为什么会被折叠、原始内容去哪了、怎么找回来。实现与本文同源（`ManagedContext` / `AgentLoop.FoldAsync` / `SqliteTurnLedgerStore`），代码改动时同步本文。
 
 **一句话**：模型的历史区不是原始对话流水，而是**每轮一条 entry** 的累加；历史过长时，最旧的 entry 被换成一段**指针块**——全程零模型调用、零摘要，原文一条不删，随时能按指针查回来。
 
@@ -16,7 +16,7 @@
 [工具定义]  固定段 → 条件段 → 外部段（字节稳定）
 [图例]      [managed context] …turn: <n> is the ledger turn number…   ← 每请求一次，请求的第一条（不在视图里）
 [历史区]    ← 每回合开头由 turn_ledger 重建；下面这些块字节稳定
-    [compacted: turns 1–30 · seq 1–18640 · 30 turns]      ← 折叠块（若有）
+    [compacted: turns 1–30 · seq 1–18640 · 30 turns · body not in context]  ← 折叠块（若有）：正文不在上下文里
     retrieve: read_context(from_turn=1, to_turn=30)
     originals: read_history(from_seq=1, to_seq=18640)
 
@@ -34,6 +34,7 @@
 
 - **轮内基本不受影响**：本回合的每一次请求都带着本回合的真实交换（工具结果全在），不收据、不摘要；只有过回合内线时才收缩本轮（见第五节）。托管化只替换**已结束轮**的呈现。
 - **轮末吸收**：一轮结束，它的原始交换留在 `messages`（证据），进入累加上下文的只有那三条消息。
+- **折叠块固定三行**：第一行给轮区间、seq 区间与轮数，末尾写 `· body not in context`——**这些轮的正文已不在上下文里**，不要再凭印象复述；第二、三行（`retrieve:` 与 `originals:`）就是取回入口：前者按轮取回 entry 原文，后者按 seq 取回原始消息。
 - **一条 entry 是三条消息**：任务发 `user`、回复发 `assistant`、收据发 `tool`（一个 synthetic 的 `evidence_receipt` 调用加它的结果）。这样历史区在**消息边界**上一段段可复用，而不是被拼成一整块（网关按消息块比对缓存，相邻同 role 会合并；实测同一网关下把 entry 拆开，跨轮首请求的缓存读取从 0% 升到 84%）。收据走 `tool` 是因为那是模型在协议上写不出来的角色——写在 assistant 消息里会被它照抄（实测两轮）。唯一重写历史中段的是折叠。
 
 ---
@@ -58,10 +59,11 @@
 
 | 你要什么 | 用什么 | 参数从哪来 |
 |---|---|---|
-| 某几轮的 **entry 原文**（托管上下文本身） | `read_context` | 折叠块的 `retrieve:` 行直接给出 `from_turn`/`to_turn` |
-| 按关键词找哪一轮说过什么 | `search_context` | 查 `turn_ledger` 的 FTS 索引（task + 结论） |
-| 某轮的**原始消息与工具输出** | `read_history` | entry 的 `seq:` 行、或折叠块的 `originals:` 行 |
-| 单条超长工具输出（不自限长度的工具，>16k 被转存） | `read_artifact` | 工具结果末尾的收据（artifact id + 直接可抄的下一步） |
+| 某几轮的 **entry 原文**（托管上下文本身） | `read_context` | 折叠块的 `retrieve:` 行直接给出 `from_turn`/`to_turn`；一次最多 50 轮，装不下就按条目边界分页并在末尾给 `next` 指针 |
+| 按关键词找哪一轮说过什么 | `search_context` | 查 `turn_ledger` 的 FTS 索引（task + 回复）；命中行是 `turn 3 · seq 7-9 · 0.83: 片段`，拿到轮号与 seq 就能接上面两个工具 |
+| 某轮的**原始消息与工具输出** | `read_history` | entry 的 `seq:` 行、或折叠块的 `originals:` 行；头行回显轮号，按条目边界分页并给 `next` 指针，一次最多 200,000 字符 |
+| 按关键词找哪条原始消息 | `search_history` | 命中行给 seq、score 与片段，拿 seq 就能用 `read_history` 取回整条 |
+| 单条超长工具输出（不自限长度的工具，超过配置阈值即转存，默认 16,000 字符） | `read_artifact` | 工具结果末尾的收据（artifact id + 直接可抄的下一步）；`offset` 是 1-based 行号（负数从末尾数），一次最多 32,000 字节，单行超窗用 `column` 续读，只能读本会话的 artifact |
 
 链子连起来是这样：
 
@@ -72,6 +74,10 @@ entry   --seq-->       read_history(from_seq, to_seq)     -->  原始消息（us
 ```
 
 **为什么可以放心折**：折叠不删任何东西，只改变"这一次请求带多少历史"。折叠块里两样东西保证不失忆——轮区间（模型按轮思考，`retrieve:` 按它取回 entry）与 seq 区间（不可变指针，`originals:` 按它取回原始消息）。
+
+**分页与取回的边界**：两个读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next read_context {"from_turn":N}` / `next read_history {"from_seq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
+
+**三个量，三个单位**：转存阈值是用户可配的 4,000–256,000 **字符**（默认 16,000，设置页可调），也是两个读工具分页的 budget；`read_artifact` 一次最多 32,000 **字节**；`read_history` 一次最多 200,000 **字符**。三者量级相近但单位不同，数字不可互换。
 
 ---
 
@@ -96,4 +102,4 @@ entry   --seq-->       read_history(from_seq, to_seq)     -->  原始消息（us
 - **撞窗口时折得更狠**：回合内被 provider 判超长时，折叠降到**只留最新 1 轮**（普通折叠仍按设置的 N 轮），折完重发一次；折不动才以原错误失败。
 - **每轮一次重建**：回合开始时一次 `turn_ledger.ListLiveAsync` + 渲染（已折叠的行不读文本列；`Forge.Bench` 的 `turnledger.reload`，500 轮、490 轮已折叠：改前 p50 25.6 ms、3.79 MB/次，改后 5.7 ms、0.52 MB/次，同一台机器同一次会话内先后测；`agentloop.dynamic` 只覆盖请求构造路径）。换来的是"同进程与重开标签看到同一份历史"。
 - **旧会话**：功能上线前的库没有 ledger 行，继续走 `summaries` 摘要视图 + 原始尾部；新会话不再写摘要。
-- **规则**：折叠块不聚合任何内容，只留范围与两个指针——聚合"做完了什么"会变成变相摘要，是这条设计明确拒绝的东西。
+- **规则**：折叠块不聚合任何内容，只留范围与两个指针——聚合"做完了什么"会变成变相摘要，是这条设计明确拒绝的东西。entry 也不承载"每轮记忆字段"：折叠块不聚合、不摘要，要留下的持久信息由那一轮的回复本身与仓库（SPEC / TODO / `reports/`）承担。

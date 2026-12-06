@@ -131,6 +131,9 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public Func<ModelSettings?>? ReviewModel { get; set; }
 
+    /// <summary>One finished step review, for the shell's notice (null = nobody listens). Wired to the notification centre.</summary>
+    public Action<Forge.Core.Tools.ReviewCompletion>? ReviewCompleted { get; set; }
+
     /// <summary>
     /// Whether the default orchestration is injected into the root agent (<c>preferences.orchestrationEnabled</c>). Read
     /// when a host is built, like the prompt templates: a change applies to the next host, never to a cached prefix
@@ -1419,6 +1422,46 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// The host of this session, building it (and resuming the root) when it does not exist yet. Used before a user session
     /// starts, so the runtime is loaded without the root's tab being opened or brought to the front.
     /// </summary>
+    /// <summary>
+    /// A person's own approval of a step review: the same coverage a reviewer's approve leaves, recorded by the host without
+    /// running anybody. Refused when the host or the worktree cannot answer.
+    /// </summary>
+    public async Task<StepReviewApproval> ApproveStepReviewAsync(string stepId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(stepId))
+        {
+            return new StepReviewApproval(false, "No step to approve.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Session.WorkspacePath))
+        {
+            return new StepReviewApproval(false, "This session has no worktree, so there is nothing to approve.");
+        }
+
+        // Same guard as the review entry: a prompt reload may swap the host between resolving it and writing the ledger.
+        Interlocked.Increment(ref outsideChildren);
+        try
+        {
+            AgentHost host;
+            try
+            {
+                host = await ResolveHostAsync(ct).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                return new StepReviewApproval(false, "This session was closed, so its step cannot be approved.");
+            }
+
+            return await host
+                .ApproveStepReviewAsync(SessionId, Session.WorkspacePath, stepId, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref outsideChildren);
+        }
+    }
+
     private async Task<AgentHost> ResolveHostAsync(CancellationToken ct) =>
         (await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false)).Host;
 
@@ -2397,6 +2440,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,
                 ReviewModel = services.ReviewModel,
+                ReviewCompleted = gitToolsOn ? services.ReviewCompleted : null,
                 ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,
                 // Same rule as Reviews and StepChanges above: a General session shares its repository with every other

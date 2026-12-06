@@ -1,3 +1,4 @@
+using Forge.Core.Agents;
 using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Logging;
@@ -268,6 +269,28 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
         return runtime is null
             ? ReviewStartResult.Refused($"Session '{sessionId}' has no runtime in this window, so its steps cannot be reviewed.")
             : await runtime.StartStepReviewAsync(stepId, ct).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// The panel's "finish round": a person's own approval, recorded by the host against the worktree it reads now - the same
+    /// coverage a reviewer's approve leaves - so the panel can close a round nobody was going to re-review.
+    /// </summary>
+    private async Task<StepReviewApproval> ApproveStepReviewAsync(string? sessionId, string stepId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return new StepReviewApproval(false, "This window shows no session, so there is no step to approve.");
+        }
+
+        if (activeSession is { IsAgentSession: true } child && string.Equals(child.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            return new StepReviewApproval(false, "This is an agent session's plan: its steps are approved from its root session's plan.");
+        }
+
+        var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
+        return runtime is null
+            ? new StepReviewApproval(false, $"Session '{sessionId}' has no runtime in this window, so its steps cannot be approved.")
+            : await runtime.ApproveStepReviewAsync(stepId, ct).ConfigureAwait(true);
     }
 
     // ---------------------------------------------------------------- ITodoPanelHost

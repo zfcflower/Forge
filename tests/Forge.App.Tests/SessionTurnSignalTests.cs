@@ -1,11 +1,14 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.App.Agents;
 using Forge.App.Providers;
+using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -220,6 +223,85 @@ public sealed class SessionTurnSignalTests : IDisposable
             }
         });
 
+    [Fact]
+    public Task A_turn_tools_log_names_each_retrieval_count_and_the_requested_ranges() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var captured = new CapturingLoggerFactory();
+            using var logging = ForgeLog.Use(captured);
+            var store = TempDirectories.Sessions(directory);
+            var session = await ((ISessionCatalog)store).CreateAsync(
+                new SessionCreate(directory, "retrieval log"),
+                CancellationToken.None);
+            var seq = await store.AppendAsync(session.Id, ChatMessage.User("stored message"), null, CancellationToken.None);
+            var ledger = TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
+            var opened = new TurnLedgerBegin(
+                session.Id, 7, "stored task", "test", "test-model", "Root", 0, seq, DateTimeOffset.UnixEpoch);
+            await ledger.BeginAsync(opened, CancellationToken.None);
+            await ledger.CompleteAsync(
+                new TurnLedgerCompletion(
+                    session.Id,
+                    7,
+                    TurnLedgerStatus.Settled,
+                    "stored answer needle",
+                    new TurnEvidence([], [], [], [], seq, seq),
+                    seq,
+                    DateTimeOffset.UnixEpoch.AddSeconds(1)),
+                CancellationToken.None);
+
+            var provider = new RetrievalProvider(seq);
+            var metricsStore = new FakeTurnMetricsStore();
+            var recorder = new TurnMetricsRecorder(metricsStore);
+            await recorder.Probed;
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    HostClient: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model"))
+                {
+                    TurnLedger = ledger,
+                },
+                session);
+            using var http = new HttpClient();
+            var tab = new SessionWorkspaceViewModel(
+                session,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
+                instrumentSources: new RetrievalLogSources(recorder, metricsStore, ledger))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+
+            try
+            {
+                tab.Draft = "read the previous turn";
+                tab.SendCommand.Execute(null);
+                await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            }
+            finally
+            {
+                tab.Dispose();
+                runtime.Dispose();
+                await recorder.DisposeAsync();
+                store.Dispose();
+            }
+
+            var line = Assert.Single(captured.Records, record =>
+                record.Category == "usage" && record.Message.StartsWith("turn tools", StringComparison.Ordinal));
+            var fields = line.Message.IndexOf("context_reads=", StringComparison.Ordinal);
+            Assert.True(fields >= 0, line.Message);
+            Assert.Equal(
+                "context_reads=1 history_reads=1 search_reads=1 read_ranges=t:7-7,s:1-1",
+                line.Message[fields..]);
+        });
+
     /// <summary>One live tab on a gated provider: the shape the first test builds, shared by the busy-source cases.</summary>
     private async Task<(SqliteSessionStore Store, GatedProvider Provider, SessionWorkspaceViewModel Tab)> NewTabAsync()
     {
@@ -260,6 +342,103 @@ public sealed class SessionTurnSignalTests : IDisposable
         {
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         }
+    }
+
+    /// <summary>Requests each retrieval tool in its own batch so the logged read-range order is deterministic.</summary>
+    private sealed class RetrievalProvider(long seq) : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "scripted-retrieval";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            var message = Interlocked.Increment(ref calls) switch
+            {
+                1 => new ChatMessage(MessageRole.Assistant,
+                    [new ToolCallBlock("context-call", ReadContextTool.Name, """{"from_turn":7,"to_turn":7}""")]),
+                2 => new ChatMessage(MessageRole.Assistant,
+                    [new ToolCallBlock("history-call", ReadHistoryTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}""")]),
+                3 => new ChatMessage(MessageRole.Assistant,
+                    [new ToolCallBlock("search-call", SearchContextTool.Name, """{"query":"needle"}""")]),
+                _ => new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+            };
+            foreach (var text in message.Content.OfType<TextBlock>())
+            {
+                yield return new TextDelta(text.Text);
+            }
+
+            var stop = message.Content.OfType<ToolCallBlock>().Any() ? StopReason.ToolUse : StopReason.EndTurn;
+            yield return new MessageCompleted(message, TokenUsage.Empty, stop);
+        }
+    }
+
+    private sealed class CapturingLoggerFactory : ILoggerFactory
+    {
+        public List<(string Category, string Message)> Records { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CapturingLogger(CapturingLoggerFactory owner, string category) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                lock (owner.Records)
+                {
+                    owner.Records.Add((category, formatter(state, exception)));
+                }
+            }
+        }
+    }
+
+    private sealed class RetrievalLogSources(
+        TurnMetricsRecorder recorder,
+        ITurnMetricsStore metrics,
+        ITurnLedgerStore ledger) : ISessionInstrumentSources
+    {
+        private readonly EmptySessionInstrumentSources empty = EmptySessionInstrumentSources.Instance;
+
+        public bool McpFailed() => empty.McpFailed();
+
+        public event Action? McpStateChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public ModelMetadata ModelMetadata(string modelId, string? providerId = null) => empty.ModelMetadata(modelId, providerId);
+
+        public string? PromptCacheTtl(string? providerId) => empty.PromptCacheTtl(providerId);
+
+        public Task<SessionTurnHistory> TurnHistoryAsync(string sessionId, CancellationToken ct, int? maxTurnExclusive = null) =>
+            empty.TurnHistoryAsync(sessionId, ct, maxTurnExclusive);
+
+        public TurnMetricsRecorder? TurnMetricsRecorder => recorder;
+
+        public ITurnMetricsStore? TurnMetrics => metrics;
+
+        public ITurnLedgerStore? TurnLedger => ledger;
     }
 
     /// <summary>Answers the first request only when the test lets it go, so the turn is genuinely in flight while it runs.</summary>

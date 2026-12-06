@@ -88,6 +88,9 @@ public sealed class TurnLedgerLoopTests : IDisposable
 
         public Task<IReadOnlyList<TurnLedgerHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<TurnLedgerHit>>([]);
+
+        public Task<IReadOnlyList<TurnRange>> ListRangesAsync(string sessionId, long fromSeq, long toSeq, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TurnRange>>([]);
     }
 
     /// <summary>

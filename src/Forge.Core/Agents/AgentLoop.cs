@@ -198,7 +198,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // turn keeps it declared and refuses the call instead (see MessageSessionTool): dropping it from the array would
             // change the tools block - and with it the whole cached prefix - twice per exchange.
             (instance.Depth == 0 || instance.IsUserSession),
-            instance.IsUserSession);
+            instance.IsUserSession,
+            AgentHost.IsLeafSubAgent(instance.Depth, services.Options.MaxSubAgentDepth, instance.IsUserSession));
         var provider = services.Providers(instance.Definition.Model);
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
@@ -2376,7 +2377,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         IReadOnlyList<string> subAgentTools,
         bool isRoot,
         bool canMessage,
-        bool userSession)
+        bool userSession,
+        bool leaf)
     {
         private Selected? selected;
 
@@ -2408,7 +2410,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 return cached;
             }
 
-            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage, userSession));
+            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage, userSession, leaf));
             Volatile.Write(ref selected, fresh);
             return fresh;
         }

@@ -182,9 +182,9 @@ internal static class ManagedContext
     }
 
     /// <summary>
-    /// The folded block that stands in for a run of old turns: which turns it covers and the two lookup lines the model can
-    /// copy verbatim. Deterministic from the rows, never a summary - and it aggregates nothing, because an entry no longer
-    /// carries a field a summary could be rebuilt from.
+    /// The folded block that stands in for a run of old turns: which turns it covers, that their body is no longer in the
+    /// context, and the two lookup lines the model can copy verbatim. Deterministic from the rows, never a summary - and it
+    /// aggregates nothing, because an entry no longer carries a field a summary could be rebuilt from.
     /// </summary>
     public static string RenderFold(IReadOnlyList<TurnLedgerEntry> folded)
     {
@@ -207,7 +207,7 @@ internal static class ManagedContext
             last.ToSeq.ToString(CultureInfo.InvariantCulture),
             " · ",
             folded.Count.ToString(CultureInfo.InvariantCulture),
-            " turns]\n");
+            " turns · body not in context]\n");
         var tail = string.Concat(
             "retrieve: read_context(from_turn=",
             first.TurnSequence.ToString(CultureInfo.InvariantCulture),
@@ -339,8 +339,8 @@ internal static class ManagedContext
         + "reads are the files opened (readsMore: how many more), writes the files changed through the file tools "
         + "(read-and-changed counts as changed; what a bash command changed is not listed), specs the specs looked up, messages other user messages inside that turn "
         + "(a delivered report, a steer) as cut previews to read whole with read_history at their seq, more how many were left out. "
-        + "A [compacted: ...] block replaces older "
-        + "turns and names both lookups for them.";
+        + "A [compacted: ...] block replaces older turns: their body is no longer in the context, and the two lookups it names "
+        + "are the way back to it.";
 
     /// <summary>
     /// The managed history as the request carries it: the legend, the folded block (when anything is folded), then one entry per

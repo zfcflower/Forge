@@ -25,12 +25,15 @@ internal static class ToolCatalog
     public const string AskUser = "ask_user";
 
     /// <summary>
-    /// Core's own built-in tools in the order Core registers them, with the group each one is shown under.
+    /// Core's own built-in tools in the order Core registers them (<c>AgentHost</c>'s built-in list, the one that also decides
+    /// which of two same-named tools a session keeps), with the group each one is shown under.
     /// </summary>
     private static readonly (string Name, string Group)[] CoreTools =
     [
         (SearchHistoryTool.Name, ToolGroups.Retrieval),
         (ReadHistoryTool.Name, ToolGroups.Retrieval),
+        (SearchContextTool.Name, ToolGroups.Retrieval),
+        (ReadContextTool.Name, ToolGroups.Retrieval),
         (ReadArtifactTool.Name, ToolGroups.Retrieval),
         (TodoTool.Name, ToolGroups.Session),
         (AskUser, ToolGroups.Session),
@@ -45,16 +48,20 @@ internal static class ToolCatalog
 
     /// <summary>
     /// Tools another feature cannot run without: <c>read_artifact</c> is how the model reads back output the loop moved into
-    /// the artifact store, the sub-agent control tools are how a parent reaches the children it already spawned
+    /// the artifact store, <c>read_context</c> is what a folded block's <c>retrieve:</c> line names - a pointer the loop itself
+    /// wrote - so switching it off leaves the model pointing at a tool that answers "unknown tool", the sub-agent control
+    /// tools are how a parent reaches the children it already spawned
     /// (switching off <c>spawn_agent</c> here is the way to stop
     /// spawning), and <c>skill</c> is how the orchestration's skill index is made good on - the root prompt tells the model
     /// to load a skill by name, so leaving the tool switchable would point it at a tool that answers "unknown tool". A
-    /// stored switch for one of them is ignored.
+    /// stored switch for one of them is ignored. <c>search_context</c> stays switchable: it is a query, nothing the loop
+    /// writes into the context names it, and a model that has it off still reaches the same turns through the range pointers a
+    /// folded block prints.
     /// </summary>
     private static readonly FrozenSet<string> Required = FrozenSet.Create(
         StringComparer.Ordinal,
         [
-            ReadArtifactTool.Name, SubAgentSteerTool.Name, SubAgentFollowUpTool.Name, SubAgentStopTool.Name, SkillTool.Name,
+            ReadArtifactTool.Name, ReadContextTool.Name, SubAgentSteerTool.Name, SubAgentFollowUpTool.Name, SubAgentStopTool.Name, SkillTool.Name,
             // The one channel between a root and the sessions the user drove under it (forge-core "session messaging"): switching it
             // off would leave "the user @-mentioned the session" with no way to act on it.
             Forge.Abstractions.SessionReplies.ToolName,

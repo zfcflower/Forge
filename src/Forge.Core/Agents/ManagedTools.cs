@@ -8,7 +8,8 @@ namespace Forge.Core.Agents;
 /// <summary>
 /// Reads a range of the session's managed context back: the same per-turn entries the request carries, fetched on demand
 /// instead of being kept in every prompt. This is the counterpart of a folded block's <c>retrieve:</c> line - the model
-/// names the turn range and gets those turns' entries, not a summary of them.
+/// names the turn range and gets those turns' entries, not a summary of them. A call reads as many whole entries as the
+/// budget holds and ends with a pointer to the next turn, so a page is never cut mid-turn and never itself spilled.
 /// </summary>
 public sealed class ReadContextTool : ITool
 {
@@ -18,22 +19,34 @@ public sealed class ReadContextTool : ITool
 
     private const int MaxOutputChars = 200_000;
 
+    /// <summary>
+    /// Room one page keeps for its own continuation pointer: an entry is added only when it, the page so far and this
+    /// reserve fit the budget, so the pointer that names the next turn can never be what pushes the answer over. A page
+    /// over the spill threshold would come back as a receipt and cost exactly the second read this paging removes.
+    /// </summary>
+    private const int PointerReserve = 200;
+
     private const string SchemaJson =
-        """{"type":"object","properties":{"from_turn":{"type":"integer","description":"First turn to read: the number a turn's receipt line gives as turn=."},"to_turn":{"type":"integer","description":"Last turn to read; omit to read up to the newest finished turn. At most 50 turns per call."}},"required":["from_turn"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from_turn":{"type":"integer","description":"First turn to read: a receipt's \"turn\" value, or the first number of a compacted block's `turns a–b`."},"to_turn":{"type":"integer","description":"Last turn to read; omit to read up to the newest finished turn. At most 50 turns per call."}},"required":["from_turn"],"additionalProperties":false}""";
 
     private readonly ITurnLedgerStore store;
 
-    public ReadContextTool(ITurnLedgerStore store)
+    private readonly int budgetChars;
+
+    public ReadContextTool(ITurnLedgerStore store, int budgetChars)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
+        // The hard cap is a page's size too: a threshold the user raised past it must not lift the cap as well.
+        this.budgetChars = Math.Min(budgetChars, MaxOutputChars);
     }
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read a turn of this session back: its task and the answer it produced, in the same form the request gives a " +
-        "finished turn. The turn number is the turn= of the receipt line under an answer; a [compacted: …] block names " +
-        "the turns it stands in for.",
+        "Read a turn of this session back in the three parts the request carries for a finished turn: the task, the reply " +
+        "it produced, and the turn's receipt. The receipt gives that turn's seq range, the files it read (reads) and " +
+        "changed (writes), so the raw messages and the artifacts behind them are one call away. The turn number is the " +
+        "\"turn\" of the receipt line under an answer, or the range a [compacted: …] block names.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -75,18 +88,38 @@ public sealed class ReadContextTool : ITool
         var rows = await store.ListRangeAsync(context.SessionId, fromTurn, toTurn, MaxTurns + 1, ct).ConfigureAwait(false);
         var builder = new StringBuilder(4096);
         var count = 0;
+        long? next = null;
         foreach (var row in rows)
         {
-            if (count == MaxTurns || builder.Length >= MaxOutputChars)
+            // The same entry the request carries, which is what makes this the way back to a turn the fold replaced: one
+            // renderer, so a turn read here and a turn read in the request can never disagree.
+            var entry = ManagedContext.RenderEntry(row);
+            // Page on turn boundaries, never inside one. The first entry is written whatever its size: one turn too large
+            // for the budget is still readable - the loop spills it to an artifact and the model reads it back from there -
+            // while a cut one would be a past that never happened, and a refusal would be no past at all.
+            if (count > 0
+                && (count == MaxTurns || builder.Length + entry.Length + PointerReserve > budgetChars))
             {
-                builder.Append("\n[more turns in this range; narrow it]");
+                next = row.TurnSequence;
                 break;
             }
 
-            // The same entry the request carries, which is what makes this the way back to a turn the fold replaced: one
-            // renderer, so a turn read here and a turn read in the request can never disagree.
-            builder.Append(ManagedContext.RenderEntry(row)).Append("\n\n");
+            builder.Append(entry).Append("\n\n");
             count++;
+        }
+
+        if (next is { } continuation)
+        {
+            // An argument the model can copy as it stands, and the same bound it asked for: a pointer that dropped an explicit
+            // to_turn would read past it to the newest turn, turning a bounded read into a wider one.
+            builder.Append("\n… more turns: next read_context {\"from_turn\":")
+                .Append(continuation.ToString(CultureInfo.InvariantCulture));
+            if (toTurn is { } upper)
+            {
+                builder.Append(",\"to_turn\":").Append(upper.ToString(CultureInfo.InvariantCulture));
+            }
+
+            builder.Append('}');
         }
 
         return count == 0
@@ -250,8 +283,12 @@ public sealed class SearchContextTool : ITool
         var builder = new StringBuilder(hits.Count * 160);
         foreach (var hit in hits)
         {
+            // Both numbers on one line: the turn is what read_context takes, the seq range is what read_history takes, and
+            // printing only the turn is how a model ends up passing a turn number as from_seq.
             builder.Append("turn ").Append(hit.TurnSequence.ToString(CultureInfo.InvariantCulture))
-                .Append(" (").Append(hit.Score.ToString("0.00", CultureInfo.InvariantCulture)).Append("): ")
+                .Append(" · seq ").Append(hit.FromSeq.ToString(CultureInfo.InvariantCulture))
+                .Append('-').Append(hit.ToSeq.ToString(CultureInfo.InvariantCulture))
+                .Append(" · ").Append(hit.Score.ToString("0.00", CultureInfo.InvariantCulture)).Append(": ")
                 .Append(hit.Snippet).Append('\n');
         }
 
