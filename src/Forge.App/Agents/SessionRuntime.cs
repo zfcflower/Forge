@@ -2810,10 +2810,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// the loop before its next model request.
     /// <para>
     /// The <c>run_code</c> proxy gets its own registry, collected in the same pass (wave W14): the extension host's plugin
-    /// tools (whole, write and execute ones included, minus names the session already owns) plus every <b>read-only</b> tool
-    /// of the workspace, web and MCP families (see <see cref="CodeModeTools"/>). <c>write</c>, <c>edit</c>, <c>bash</c>, the
-    /// git and PR tools and the extension authoring tools stay out of that registry entirely, so the script cannot even name
-    /// them; an inner call still goes through the session's approval path. The MCP half is the per-server read-only allowlist
+    /// tools (whole, write and execute ones included, minus names the session already owns) plus the file and shell tools (the
+    /// writable ones included), the web tools, the read-only git tools (except <c>git_diff</c>) and the MCP adapters (see
+    /// <see cref="CodeModeTools"/>). The git write tools, every pull-request tool and the extension authoring tools stay out
+    /// of that registry entirely, so the script cannot even name them; an inner call still goes through the session's
+    /// approval path.
     /// (<c>readOnlyTools</c>) restricted to the adapters this turn offers; the MCP search tool is not an adapter and is left
     /// out (a script has no prompt budget to save). The registry also honours the user's tool switches live.
     /// </para>

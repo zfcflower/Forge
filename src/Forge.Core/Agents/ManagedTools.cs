@@ -17,7 +17,7 @@ public sealed class ReadContextTool : ITool
 
     private const int MaxTurns = 50;
 
-    private const int MaxOutputChars = 200_000;
+    internal const int MaxOutputChars = 200_000;
 
     /// <summary>
     /// Room one page keeps for its own continuation pointer: an entry is added only when it, the page so far and this
@@ -44,9 +44,11 @@ public sealed class ReadContextTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Read a turn of this session back in the three parts the request carries for a finished turn: the task, the reply " +
-        "it produced, and the turn's receipt. The receipt gives that turn's seq range, the files it read (reads) and " +
-        "changed (writes), so the raw messages and the artifacts behind them are one call away. The turn number is the " +
-        "\"turn\" of the receipt line under an answer, or the range a [compacted: …] block names.",
+        "it produced, and the turn's receipt. The receipt gives that turn's seq range, so read_history reads the raw " +
+        "messages back in one call; a result moved out of the context carries its artifact id there, for read_artifact. " +
+        "One entry larger than the page budget comes back whole; when artifact spilling is on, the loop spills it and read_artifact " +
+        "continues it by line. The turn number is the `turn` of the receipt that closes an answer, or the range a " +
+        "[compacted: …] block names.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -230,8 +232,8 @@ public sealed class SearchContextTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Search what earlier turns of this session concluded: each hit names a turn, its seq range and the matching text. " +
-        "Read the entry with read_context, the raw messages with read_history.",
+        "Search earlier turns' task and answer: each hit names a turn, its seq range and the matching text. Read the " +
+        "entry with read_context, the raw messages with read_history.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;

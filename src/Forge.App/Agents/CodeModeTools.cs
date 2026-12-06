@@ -11,8 +11,9 @@ namespace Forge.App.Agents;
 /// Built-in tools: the file and shell tools (reads, <c>write</c>, <c>edit</c>, <c>copy</c>/<c>move</c>/<c>delete</c>,
 /// <c>bash</c>), the web tools and the read-only git tools except <c>git_diff</c>. Every inner call goes through
 /// <c>SessionToolCallRouter.ApproveAsync</c> like a direct one, so the surface is no approval bypass. Not candidates: the git
-/// and PR write tools, the extension authoring tools, and the harness's own tools (retrieval, <c>ask_user</c>, <c>todo</c>,
-/// <c>skill</c>, <c>spawn_agent</c>, the spec tools), which stay direct calls.
+/// write tools, every pull-request tool, the extension authoring tools, and the harness's own tools (the retrieval tools,
+/// <c>ask_user</c>, <c>todo</c>, <c>set_title</c>, <c>skill</c>, <c>models</c>, <c>spawn_agent</c> and its controls,
+/// <c>message_session</c>, <c>request_review</c>, the spec tools), which stay direct calls.
 /// </para>
 /// <para>
 /// The plugin tools are taken wholesale, write and execute ones included, which is the behaviour scripts already had: a

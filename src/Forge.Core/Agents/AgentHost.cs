@@ -169,7 +169,11 @@ public sealed record AgentHostOptions
     /// </summary>
     public Func<string, string?>? DynamicContext { get; init; }
 
-    /// <summary>Registers read_artifact, search_history and read_history when their store is available.</summary>
+    /// <summary>
+    /// Registers the five retrieval tools whose backing store is available: <c>search_history</c> and <c>read_history</c>
+    /// need <see cref="Store"/>, <c>search_context</c> and <c>read_context</c> a <see cref="TurnLedger"/>, and
+    /// <c>read_artifact</c> an <see cref="Artifacts"/> store.
+    /// </summary>
     public bool IncludeRetrievalTools { get; init; } = true;
 
     /// <summary>

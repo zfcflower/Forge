@@ -34,7 +34,7 @@ public sealed class ReadArtifactTool : ITool
     private const int ScanWindowBytes = 1 << 20;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id reported by a truncated tool result."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000. The window is at most 32000 bytes and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`."},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id from a truncated tool result's note, or from a session receipt's \"完整报告:\" line."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000. The window is at most 32000 bytes and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`."},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
 
     private readonly IArtifactStore artifacts;
 
@@ -46,10 +46,11 @@ public sealed class ReadArtifactTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read part or all of a stored artifact by line range: the whole text a truncated tool result points at. `offset` is " +
+        "Read part or all of a stored artifact by line range: the whole text a truncated tool result points at, or the " +
+        "full report a session receipt's 完整报告 line names. `offset` is " +
         "a 1-based line; a negative offset counts from the end (-400 = the last 400 lines). `limit` is lines, default 2000. " +
         "The answer names the lines it shows and where to continue them; a single line longer than the window is continued " +
-        "with `offset` (that line) plus `column`, in characters.",
+        "with `offset` (that line) plus `column`, in characters; a negative `offset` cannot be combined with `column`.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -369,7 +370,7 @@ public sealed class SearchHistoryTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Search earlier conversation text and tool output by query; each hit gives its message seq, the match score and a " +
-        "snippet. Read a hit's range back whole with read_history.",
+        "snippet. Read a hit back whole with read_history {\"from_seq\":<seq>}.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -429,7 +430,7 @@ public sealed class SearchHistoryTool : ITool
 public sealed class ReadHistoryTool : ITool
 {
     public const string Name = "read_history";
-    private const int MaxOutputChars = 200_000;
+    internal const int MaxOutputChars = 200_000;
 
     /// <summary>
     /// Room one page keeps for its own continuation pointer (see <see cref="ReadContextTool"/>): a message joins the page
@@ -439,7 +440,7 @@ public sealed class ReadHistoryTool : ITool
     private const int PointerReserve = 200;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"from_seq":{"type":"integer","description":"First sequence number: the start of a receipt's \"seq\" range (\"9-14\"), a `read_history` pointer, or a `search_history` hit."},"to_seq":{"type":"integer","description":"Last sequence number to read; defaults to the newest message."}},"required":["from_seq"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from_seq":{"type":"integer","description":"First sequence number: the start of a receipt's \"seq\" range (\"9-14\"), the from_seq a note or pointer prints, a folded block's `originals:` line, or a `search_history` hit."},"to_seq":{"type":"integer","description":"Last sequence number to read; defaults to the newest message."}},"required":["from_seq"],"additionalProperties":false}""";
 
     private readonly ISessionStore store;
 
@@ -458,10 +459,11 @@ public sealed class ReadHistoryTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read earlier messages back by sequence range: the turns a [compacted: ...] block replaced, and the tool output that " +
-        "was moved out of the context. Sequence numbers come from a receipt line's \"seq\" range, from a read_history " +
-        "pointer when an answer stopped early, or from search_history. The recent conversation is already in the context - " +
-        "do not replay it.",
+        "Read earlier messages back by sequence range: the turns a [compacted: ...] block replaced, and whatever a note " +
+        "says was moved out of the context - a result, a moved tool call's input, or an earlier stretch of a turn. " +
+        "Sequence numbers come from a receipt's \"seq\" range, from a note or pointer that prints the read_history " +
+        "call, or from search_history. One message larger than the page budget comes back whole; when artifact spilling is on, the " +
+        "loop spills it and read_artifact continues it by line. What is still in the conversation needs no replay.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -494,6 +496,13 @@ public sealed class ReadHistoryTool : ITool
         if (fromSeq < 0)
         {
             return new ToolResult("read_history requires a non-negative 'from_seq'.", IsError: true);
+        }
+
+        // An inverted range is a typo, not an empty stretch of history: answering "no messages" hides the mistake
+        // behind the same words a legitimately empty range uses.
+        if (toSeq is { } end && end < fromSeq)
+        {
+            return new ToolResult("read_history needs a 'to_seq' at or after 'from_seq'.", IsError: true);
         }
 
         if (string.IsNullOrEmpty(context.SessionId))

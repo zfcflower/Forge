@@ -133,6 +133,31 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_history_refuses_an_inverted_range_instead_of_answering_empty()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var session = await CreateSessionAsync(sessions, "inverted range");
+        await AppendAsync(sessions, session.Id, MessageRole.User, "one");
+        await AppendAsync(sessions, session.Id, MessageRole.Assistant, "two");
+        var tool = new ReadHistoryTool(sessions, budgetChars: 16_000);
+        var context = new ToolContext(session.Id, directory);
+
+        var inverted = await tool.InvokeAsync(
+            new ToolCall("inverted", ReadHistoryTool.Name, """{"from_seq":2,"to_seq":1}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.True(inverted.IsError);
+        Assert.Equal("read_history needs a 'to_seq' at or after 'from_seq'.", inverted.Content);
+
+        // A negative to_seq is the same mistake, and it must not reach the store as an empty range either.
+        var negative = await tool.InvokeAsync(
+            new ToolCall("negative", ReadHistoryTool.Name, """{"from_seq":2,"to_seq":-1}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(inverted.Content, negative.Content);
+    }
+
+    [Fact]
     public async Task A_single_oversized_history_message_is_returned_whole_then_spilled_with_a_working_artifact_receipt()
     {
         var sessions = TempDirectories.Sessions(directory);
@@ -176,6 +201,72 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             $"artifact '{artifactId}' · 2 lines · {Encoding.UTF8.GetByteCount(fullHistoryResult).ToString("N0", CultureInfo.InvariantCulture)} bytes\n\n"
             + $"1→{fullHistoryResult.TrimEnd('\n')}\n2→\n",
             readback.Content);
+    }
+
+    [Fact]
+    public async Task An_entry_over_the_reader_cap_is_spilled_even_when_the_user_threshold_is_higher()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var artifacts = NewArtifacts();
+        var session = await CreateSessionAsync(sessions, "cap over threshold");
+        var answer = "whole-entry-" + new string('y', 210_000);
+        await SeedTurnAsync(ledger, session.Id, 1, "task", answer, 1, 1);
+        var provider = new ScriptedProvider(index => index == 1
+            ? Calls("context-call", ReadContextTool.Name, """{"from_turn":1,"to_turn":1}""")
+            : Says("done"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = sessions,
+            TurnLedger = ledger,
+            Artifacts = artifacts,
+            Options = new AgentOptions { ArtifactThresholdChars = 256_000, ArtifactPreviewChars = 80 },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the oversized entry");
+
+        // 210,000 characters is under the user's 256,000 threshold but over the reader's 200,000 hard cap: one entry that
+        // cannot be paged must still reach the artifact, or the hard cap is a lie at that setting.
+        var spill = ToolResultFor(provider.Requests[1], "context-call");
+        Assert.True(SpillNote.TryParse(spill.Content, out _, out var storedChars));
+        Assert.Equal(("task\n\n" + answer + "\n\n{\"turn\":1,\"seq\":\"1-1\"}\n\n").Length, storedChars);
+    }
+
+    [Fact]
+    public async Task A_preview_above_the_reader_cap_is_clamped_so_the_spill_still_shrinks()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var artifacts = NewArtifacts();
+        var session = await CreateSessionAsync(sessions, "cap over preview");
+        var answer = "whole-entry-" + new string('z', 210_000);
+        await SeedTurnAsync(ledger, session.Id, 1, "task", answer, 1, 1);
+        var provider = new ScriptedProvider(index => index == 1
+            ? Calls("context-call", ReadContextTool.Name, """{"from_turn":1,"to_turn":1}""")
+            : Says("done"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = sessions,
+            TurnLedger = ledger,
+            Artifacts = artifacts,
+            Options = new AgentOptions { ArtifactThresholdChars = 256_000, ArtifactPreviewChars = 220_000 },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the oversized entry");
+
+        // The user asked for a 220k preview; the 200k reader cap wins, so the spill keeps at most half of it inline and the
+        // answer shrinks instead of growing.
+        var spill = ToolResultFor(provider.Requests[1], "context-call");
+        Assert.True(SpillNote.TryParse(spill.Content, out _, out var storedChars));
+        var full = "task\n\n" + answer + "\n\n{\"turn\":1,\"seq\":\"1-1\"}\n\n";
+        Assert.Equal(full.Length, storedChars);
+        Assert.True(spill.Content.Length < full.Length / 2 + 1_000, $"the spilled answer was {spill.Content.Length} of {full.Length} characters");
     }
 
     [Fact]
