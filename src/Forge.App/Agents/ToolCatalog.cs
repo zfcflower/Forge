@@ -107,9 +107,11 @@ internal static class ToolCatalog
             }
         }
 
-        foreach (var tool in services.PullRequestTools)
+        // The local review-comment tools belong with the review workflow (request_review is in the same group): they
+        // answer the comments the review panel holds, not a hosting platform's threads.
+        foreach (var tool in services.ReviewTools)
         {
-            Add(tool.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.PullRequests);
+            Add(tool.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Agents);
         }
 
         // The web tools are an installation fact, not a session one: web_fetch is offered always and web_search joins it

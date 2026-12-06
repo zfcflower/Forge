@@ -18,18 +18,6 @@ internal static class GitToolPreferences
             NetworkTimeout = () => TimeSpan.FromSeconds(preferences.GitNetworkTimeoutSeconds),
         };
 
-    /// <summary>
-    /// The wait-mode timing, read per wait from the live preferences (the settings section's poll interval, longest wait
-    /// and no-checks confirmation count). Used by the <c>pr_checks</c> tool and the Git panel.
-    /// </summary>
-    public static PrChecksPollerOptions ChecksOptions(AppPreferences preferences) =>
-        new()
-        {
-            Interval = TimeSpan.FromSeconds(preferences.GitChecksPollSeconds),
-            MaxWait = TimeSpan.FromMinutes(preferences.GitChecksMaxWaitMinutes),
-            NoChecksConfirmations = preferences.GitChecksNoChecksConfirmations,
-        };
-
     /// <summary>How much of a change set a review package carries, read per review from the live preferences.</summary>
     public static ReviewPackageLimits ReviewLimits(AppPreferences preferences) =>
         new()

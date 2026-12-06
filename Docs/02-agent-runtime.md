@@ -30,7 +30,7 @@
 | | `ls` | 只读 | 单层列目录，最多 10000 条；显式目录不套忽略规则，链接以 `l` 标记 |
 | | `find` | 只读 | 遍历 + glob，最多 1000 条（上限 10000），深度上限 64，遵循完整 gitignore 语义 |
 | | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），默认 1000 条命中，单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
-| | `bash` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh pr|run|workflow|api` 对所有调用者开放，改动分别要求持有 `git_*` / `pr_*` 工具（持有任一 `pr_*` 则整个 `gh` 放行），切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时） |
+| | `bash` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh pr|run|workflow|api` 对所有调用者开放，改动要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时） |
 | 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `text` 写入 |
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
@@ -51,8 +51,8 @@
 | Git | `git_status` `git_log` `git_diff` `git_fetch` | 只读 | 仅仓库项目的会话提供（General 常规会话不提供：其目录在共享的 General 仓库内，git 工具会看到所有常规会话的改动）；远程失败以结构化结果返回而非抛异常；`git_diff` 支持 `base`、`paths`、`stat_only` |
 | | `git_branch` `git_sync` | 写 | 按工具名固定划分；推送只允许 `--force-with-lease`；拉取策略来自用户设置；只有根会话拿到 |
 | | `git_commit` | 写 | 只给用户手动开的 Agent 会话：提交它自己轮次改过的路径（`git commit --only` 语义），根会话用步骤提交与 Git dock，模型派生的子 Agent 不给 |
-| PR | `pr_view` `pr_workflow` `pr_checks` `pr_ci_log` `pr_comments` `review_comments` | 只读 | 12 个 PR 工具中的 6 个只读；仅当会话所在仓库的主远端绑定了托管平台适配器时提供（见 forge-app「托管平台绑定与设置」；会话启动时判定，之后只在项目树“配对远程仓库”成功时于下一回合边界重判，不监视外部变更）；见 04 |
-| | `pr_create` `pr_sync` `pr_edit` `pr_comment_reply` `pr_comment_resolve` `review_comment_resolve` | 写 | 五道闸门、verdict 门禁 |
+| 评审意见 | `review_comments` | 只读 | 只用本会话的本地评审意见（面板里的用户意见与 reviewer 发现），与 git 工具同一条件、且需要会话有评审库；见 04 |
+| | `review_comment_resolve` | 写 | `apply` 关闭、`push_back` 置待裁决、`clarify` 置等你回答；草稿不可答复 |
 | 规格 | `spec_get` `spec_graph` `spec_validate` | 只读 | 读单节点与链接、走图、校验悬挂链接与重复 id；仅当编排开启或工作区已有带 `id` 的规格时注册（会话启动时一次性决定）；规格的查找与修改用 `grep`/`edit` |
 | 扩展编写 | `extension_list` | 只读 | 列出已装与待决扩展 |
 | | `extension_create` `extension_update` | 写 | 同一 schema；暂存草稿并提交审批卡，阻塞到用户决定 |
@@ -126,7 +126,7 @@
   - 无 probe、`NotApplicable` → 放行；`Unknown` → **失败关闭**并写出 git 的原因；`Clean` 且该步骤没有自己的 `CommitId`、也没有基线 → 放行；步骤基线（首次转 `in_progress` 时记下的工作树内容指纹）与当前相等 → 放行；其余要 approve + 有效 verification，且评审结论记录的工作树指纹必须等于当前指纹（评审后内容变过即过期，需重新评审；`Clean` 但内容与基线不同表示代码在步骤自己的提交之外被提交了，同样要评审）。
 - 门禁在写状态**之前**判定：拒绝时条目状态不变、不提交；只上抛取消，probe 其它异常按 `Unknown`。
 - 结论落 per-host `StepReviewLedger`（按 session + step），App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`：重启后恢复仍与当前工作树指纹匹配的结论；未配置 store 的宿主重启后需重新评审。步骤离开 done 时 `Forget` 并删除台账行。
-- 三个相互独立的开关（均在 `settings.json`）：`reviewToolEnabled`（默认开）——Agent 能否自行发起评审，即是否提供 `request_review`，建宿主时读取；关掉则没有证据来源，步骤门禁随之不存在；`stepReviewRequired`（默认开）——改了代码的步骤标 done 是否要过本节门禁，每次尝试读取；`reviewAutoFix`（默认关）+ `reviewAutoFixMaxRounds`（默认 3，1–10）——`request changes` 后 Agent 自己修复并再评审，同一步骤已完成的非 approve 评审达到上限时停止并用 `ask_user` 问用户，一次评审的发现要合并在一轮里全部修；关掉自动修复则只向用户汇报并等待。旧总开关 `workflowGatesEnabled` 已删除，仅在加载旧文件时把 `false` 迁移为 `stepReviewRequired=false`。`ledger.Rounds` 在 approve 或步骤离开 done 时清零。非空 verification 与 `pr_create` 的五道闸门是固定行为，不可关。**门禁还读未解决的评审意见**：App 经 `IReviewFindings`（`Git/ReviewFindingSeam.cs`）回答"这个步骤还有几条未解决的 blocking/major 意见"，非空时拒绝并点名（最多 5 条 `rc/<id> @ path:line`）；Reviewer 的结构化发现由 `request_review` 在写结论**之前**经 `IReviewFindingWriter` 落成 `review_comments` 里作者为 `reviewer` 的行，人在评审面板解决或驳回后门禁才放行。该 seam 存在但读失败时门禁失败关闭；宿主没有这个 seam 时这一条不生效（"没有评审工具就没有门禁"同一条规矩）。 **approve 也可以由人给**：评审面板的「完成本轮」按当前工作树指纹写同一条步骤台账（只对本会话进行中的步骤），并另写一行结论表记录「用户批准」；门禁不区分来源，区别只在结论表里。
+- 三个相互独立的开关（均在 `settings.json`）：`reviewToolEnabled`（默认开）——Agent 能否自行发起评审，即是否提供 `request_review`，建宿主时读取；关掉则没有证据来源，步骤门禁随之不存在；`stepReviewRequired`（默认开）——改了代码的步骤标 done 是否要过本节门禁，每次尝试读取；`reviewAutoFix`（默认关）+ `reviewAutoFixMaxRounds`（默认 3，1–10）——`request changes` 后 Agent 自己修复并再评审，同一步骤已完成的非 approve 评审达到上限时停止并用 `ask_user` 问用户，一次评审的发现要合并在一轮里全部修；关掉自动修复则只向用户汇报并等待。旧总开关 `workflowGatesEnabled` 已删除，仅在加载旧文件时把 `false` 迁移为 `stepReviewRequired=false`。`ledger.Rounds` 在 approve 或步骤离开 done 时清零。非空 verification 是固定行为，不可关。**门禁还读未解决的评审意见**：App 经 `IReviewFindings`（`Git/ReviewFindingSeam.cs`）回答"这个步骤还有几条未解决的 blocking/major 意见"，非空时拒绝并点名（最多 5 条 `rc/<id> @ path:line`）；Reviewer 的结构化发现由 `request_review` 在写结论**之前**经 `IReviewFindingWriter` 落成 `review_comments` 里作者为 `reviewer` 的行，人在评审面板解决或驳回后门禁才放行。该 seam 存在但读失败时门禁失败关闭；宿主没有这个 seam 时这一条不生效（"没有评审工具就没有门禁"同一条规矩）。 **approve 也可以由人给**：评审面板的「完成本轮」按当前工作树指纹写同一条步骤台账（只对本会话进行中的步骤），并另写一行结论表记录「用户批准」；门禁不区分来源，区别只在结论表里。
 
 ### `request_review`
 
@@ -139,7 +139,7 @@
 - 结论到达时写入台账；App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`（见 2.7）。
 - 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`step_id` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态五值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，`Stopped` 与 `Failed` 都不是通过。
 - 评审方式可配置（`git` 分区）：`reviewMode` = `subagent`（默认）/ `manual`；`reviewAfterStepCommit`（默认关）在步骤提交成功且模式为 subagent 时，把一条带 `step_id` 的 `request_review` 请求交给该会话（空闲起一回合、忙则进草稿，绝不背着用户起第二回合）。
-- 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会让 `pr_create` 的闸门通过，也不会被当成作者自评。
+- 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会替作者满足任何门禁，也不会被当成作者自评。
 - 评审者与其他子 Agent 同规则复用：同一会话里上一次评审已结束（1 小时内）、类型相同且任务文本与它读过的变更集足够相似时，`request_review` 续跑同一个 Reviewer 而不是新开一个。它自己的提示词要求按本次 package 判断，所以上一次的 `verdict:` 行不是这一次的结论；不变量只剩“结论只认它本次最后一条 `verdict:` 行”。
 
 ## 2.8 提问卡（`ask_user`）

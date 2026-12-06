@@ -103,8 +103,8 @@ the plan and from the PR body.
 
 The user can require approval of the plan (`preferences.planApprovalRequired`, off by default). Then starting a step of a
 group - or reopening a done one - is refused **once per step**: the first attempt comes back with what is missing, and the
-same step tried again goes through. Loose items are not part of the plan and are never refused. `pr_create` is the hard
-one: it is refused every time until the user approves the summary and the steps as they are now.
+same step tried again goes through. Loose items are not part of the plan and are never refused. Opening the pull request
+from the app is the hard one: the row refuses until the user approves the summary and the steps as they are now.
 
 - Whenever the preference is on, `todo list` opens with one `plan approval is required …` line, whatever the state: no
   summary yet, waiting for approval, or approved and steps may start. It is there on an empty checklist too. Read it
@@ -117,7 +117,7 @@ one: it is refused every time until the user approves the summary and the steps 
   verification) do not. A step already in progress may still be finished.
 - When the user sends the plan back, revise the summary and the steps as their reason says, then wait for approval again.
 - The final summary below is a rewrite, so it withdraws the approval too: after writing it, tell the user it is the pull
-  request body and waits for approval, and end the turn; `pr_create` runs only after that approval.
+  request body and waits for approval, and end the turn; the pull request is opened from the app only after it.
 
 ## The plan summary
 

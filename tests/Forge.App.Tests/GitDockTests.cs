@@ -112,32 +112,26 @@ public sealed class GitDockTests : IDisposable
         window.GetVisualDescendants().OfType<T>().Single(control => AutomationProperties.GetAutomationId(control) == automationId);
 
     /// <summary>
-    /// forge-app 「托管平台绑定与设置」: a published branch whose remote is on a platform without an adapter. Nothing is asked of
-    /// the platform, and every pull request row stays in place, disabled, with the one reason.
+    /// A published branch in a row built without the <c>gh</c> surface: the 打开 PR row stays in place, disabled, with the one
+    /// reason — nothing is asked of anything, and the local git actions stay usable.
     /// </summary>
     [Fact]
-    public Task A_remote_without_an_adapter_disables_the_pull_request_rows_and_asks_no_platform() => SharedUi.RunAsync(async () =>
+    public Task A_row_without_the_gh_surface_disables_the_open_pull_request_row() => SharedUi.RunAsync(async () =>
     {
         var branch = (await git.RunAsync(repo, ["rev-parse", "--abbrev-ref", "HEAD"], TestContext.Current.CancellationToken)).StandardOutput.Trim();
-        Run("remote", "add", "origin", "https://gitlab.com/o/r.git");
+        Run("remote", "add", "origin", "https://example.test/o/r.git");
         Run("update-ref", "refs/remotes/origin/" + branch, "HEAD");
+        // The default branch is read from origin/HEAD, so the hint's "no default branch" case cannot shadow the real one.
+        Run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + branch);
         Run("branch", "--set-upstream-to=origin/" + branch);
-        var platform = new FakePrPlatform();
-        using var sync = new GitSyncViewModel(
-            git,
-            new GitPanelSettings(() => GitPullStrategy.FastForwardOnly, () => TimeSpan.FromSeconds(30)),
-            pullRequests: platform,
-            openChecks: _ => { });
+        using var sync = NewSync([]);
 
         sync.Attach(new PanelContext("session", repo, null));
-        await UntilAsync(sync, () => sync.PullRequestPhase == PullRequestPhase.Unavailable && !sync.IsBusy);
+        await UntilAsync(sync, () => sync.HasUpstream && !sync.IsBusy);
 
-        Assert.Equal(GitStrings.GitShipPlatformUnsupported, sync.PullRequestProblemText);
-        string[] pullRequestRows = ["compose", "compare", "merge-pr", "ready", "checks"];
-        Assert.Equal(
-            pullRequestRows.Select(static key => (key, false, GitStrings.GitShipPlatformUnsupported)),
-            pullRequestRows.Select(key => sync.ShipActions.Single(row => row.Key == key)).Select(static row => (row.Key, row.IsEnabled, row.DisabledReason)));
-        Assert.Empty(platform.Calls);
+        var compose = sync.ShipActions.Single(row => row.Key == "compose");
+        Assert.False(compose.IsEnabled);
+        Assert.Equal(GitStrings.GitShipNoPlatform, compose.DisabledReason);
     });
 
     [Fact]

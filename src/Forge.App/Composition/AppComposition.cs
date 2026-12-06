@@ -369,12 +369,6 @@ internal sealed class AppComposition : IAsyncDisposable
     internal PurgeCleanup PurgeCleanup { get; set; } = null!;
 
     /// <summary>
-    /// The pull-request platform as the files panel's dock sees it: read the branch's pull request and open one.
-    /// The same instance backs the agent's <c>pr_*</c> tools; gh is resolved from the live preferences on every call.
-    /// </summary>
-    public IPrPlatform PullRequests => Gh.Platform;
-
-    /// <summary>
     /// The startup environment report: runtime, git adoption, the extension-side components. Read by the settings section
     /// and the first-run step; refreshed there, never on a timer.
     /// </summary>
@@ -386,7 +380,11 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public EnvironmentSettingsSectionViewModel? EnvironmentSection { get; internal set; }
 
-    /// <summary>The hosting platform adapter as the settings configure it; the pairing dialog's repository creation uses its CLI.</summary>
+    /// <summary>
+    /// The <c>gh</c> command line tool as the settings configure it: the repository creation of the pairing dialog, the
+    /// settings rows that ask whether it is installed and logged in, the dock's 打开 PR row and the CI fix chain all go
+    /// through it, and it re-reads the configured path on every call.
+    /// </summary>
     internal ConfiguredGh Gh { get; private set; } = null!;
 
     /// <summary>The automation engine, runners and watchers; attached to the main window when it opens.</summary>
@@ -708,29 +706,15 @@ internal sealed class AppComposition : IAsyncDisposable
 
         // 8. The per-session agent runtimes. The git tools are built once for the whole app: they are stateless, take the
         //    session's worktree from each call's ToolContext, and read the live git preferences on every call.
-        //    The review ledger is shared: git_diff records the reviewed HEAD that pr_create's self-review gate checks.
+        //    The review ledger is shared: git_diff records the HEAD that was read, and the ledger answers what was read.
         var gitToolSettings = GitToolPreferences.ToolSettings(preferences.Current);
         var reviewLedger = new GitReviewLedger();
         var gitTools = new GitTools(git, gitToolSettings, reviewLedger, commitScopes);
         // The gh executable is a preference that is loaded after this graph is built and can change while the app runs, so
-        // gh, the platform and the poller timing are all resolved from the live preferences on each use.
+        // every gh call resolves the path from the live preferences on each use.
         var gh = new ConfiguredGh(() => preferences.Current.GitGhPath, git, gitToolSettings.NetworkTimeout);
-        var prPlatform = gh.Platform;
-        var prChecksPoller = new PrChecksPoller(prPlatform, TimeProvider.System);
-        Func<PrChecksPollerOptions> checksOptions = () => GitToolPreferences.ChecksOptions(preferences.Current);
-        IReadOnlyList<ITool> pullRequestTools =
-        [
-            .. new PrTools(
-                git,
-                prPlatform,
-                gitToolSettings,
-                reviewLedger,
-                todos,
-                (phase, directory) => promptTemplates.PrWorkflowOverride(phase, directory),
-                () => preferences.Current.PlanApprovalRequired).All,
-            .. new PrCheckTools(prPlatform, prChecksPoller, checksOptions).All,
-            .. new PrCommentTools(git, prPlatform, gitToolSettings, new PrReplyLedger(), workspace?.Reviews).All,
-        ];
+        // The local review-comment tools answer the review panel's comments; a session without a review store gets none.
+        IReadOnlyList<ITool> reviewTools = ReviewCommentTools.Create(git, workspace?.Reviews);
         var runtimeServices = new AgentRuntimeServices(
             providers.CreateProvider,
             host?.Client,
@@ -751,7 +735,7 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.IsModelHidden = model => preferences.Current.IsModelHidden(model);
         runtimeServices.SpawnModels = new SpawnModelResolver(() => providers.Catalog).Resolve;
         runtimeServices.ClaimsOfficialIdentity = () => providers.Catalog.ClaimsOfficialIdentity;
-        runtimeServices.PullRequestTools = pullRequestTools;
+        runtimeServices.ReviewTools = reviewTools;
         runtimeServices.Projects = projects;
         // Compaction thresholds follow each model's effective window: the same resolution chain the context gauge shows
         // (catalog snapshot → provider report → default context window → per-model override).
@@ -1013,7 +997,7 @@ internal sealed class AppComposition : IAsyncDisposable
             worktrees,
             providers.CreateProvider,
             () => providers.Catalog.DefaultModelSettings,
-            prPlatform,
+            gh,
             git,
             notifications,
             modelCatalogRefresh,

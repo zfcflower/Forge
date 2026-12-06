@@ -38,18 +38,8 @@
 | `git_fetch` | Git | R | * | 抓取 |
 | `git_branch` | Git | W | * | 分支操作 |
 | `git_sync` | Git | W | * | 拉取/推送（只 `--force-with-lease`） |
-| `pr_view` | PR | R | * | PR 概览 |
-| `pr_workflow` | PR | R | * | 五段 PR 流程文本 |
-| `pr_checks` | PR | R | * | 检查与判决 |
-| `pr_ci_log` | PR | R | * | 失败检查的日志尾（参数 `log_ref`） |
-| `pr_comments` | PR | R | * | PR 评审线程 |
-| `review_comments` | PR | R | * | 本地行评审 |
-| `pr_create` | PR | W | * | 五道闸门后创建 PR |
-| `pr_sync` | PR | W | * | 同步分支（rebase/merge） |
-| `pr_edit` | PR | W | * | 读-改-核对 |
-| `pr_comment_reply` | PR | W | * | 带 verdict 回复 |
-| `pr_comment_resolve` | PR | W | * | 解决 PR 线程 |
-| `review_comment_resolve` | PR | W | * | 解决本地评论 |
+| `review_comments` | 评审意见 | R | * | 本地行评审 |
+| `review_comment_resolve` | 评审意见 | W | * | 解决本地评论 |
 | `spec_get` | 规格 | R | * | 读单节点与链接 |
 | `spec_graph` | 规格 | R | * | 图遍历（depth ≤10） |
 | `spec_validate` | 规格 | R | * | 校验重复/缺失/悬挂/环 |
@@ -136,6 +126,6 @@
 | 首启向导 | 四步覆盖层（语言、环境自检、提供商、通知权限）；环境自检在无缺件时整步跳过，由 `ui_state` 决定向导是否显示 |
 | 资源窗口 | 一眼看全**当前这个 Agent**（根会话或 Agent 会话）的自动化子 Agent、起效的 MCP、真实持有的工具与真实收到的提示词 |
 | 编排（orchestration） | 五份内置技能 + 根 Agent 的 per-task 路由，开关 `orchestrationEnabled` |
-| 机械门禁 | 由代码强制（而非提示引导）的两个节点：步骤完成门禁与 `pr_create` 全步骤 done |
+| 机械门禁 | 由代码强制（而非提示引导）的节点：步骤完成门禁 |
 
 相关文档：[README.md](README.md)、[02-agent-runtime.md](02-agent-runtime.md)、[07-workbench-ui.md](07-workbench-ui.md)、[11-extensions-and-codemode.md](11-extensions-and-codemode.md)、[14-limitations.md](14-limitations.md)。

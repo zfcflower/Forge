@@ -50,7 +50,7 @@
     <value>Chat</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>A review has an independent reviewer session check what the agent changed. The four settings below are independent; the pr_create gates (approved review, non-empty verification) are fixed and not affected by them.</value>
+    <value>A review has an independent reviewer session check what the agent changed. The four settings below are independent; the step gate (an approved review and a non-empty verification before a step is done) is fixed and not affected by them.</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>Offer the review tool</value>
@@ -1111,188 +1111,11 @@
   <data name="chat.selection.selectAll" feature="chat" xml:space="preserve">
     <value>Select all</value>
   </data>
-  <data name="checks.title" feature="checks" xml:space="preserve">
-    <value>Pull request checks</value>
-  </data>
-  <data name="checks.number" feature="checks" xml:space="preserve">
-    <value>#{0}</value>
-  </data>
-  <data name="checks.button.refresh" feature="checks" xml:space="preserve">
-    <value>Refresh</value>
-  </data>
-  <data name="checks.button.markReady" feature="checks" xml:space="preserve">
-    <value>Mark ready</value>
-  </data>
-  <data name="checks.button.fix" feature="checks" xml:space="preserve">
-    <value>Have the agent fix it</value>
-  </data>
-  <data name="checks.button.openPullRequest" feature="checks" xml:space="preserve">
-    <value>Open in browser</value>
-  </data>
-  <data name="checks.button.log" feature="checks" xml:space="preserve">
-    <value>Failure log</value>
-  </data>
-  <data name="checks.button.hideLog" feature="checks" xml:space="preserve">
-    <value>Hide log</value>
-  </data>
-  <data name="checks.button.details" feature="checks" xml:space="preserve">
-    <value>Details</value>
-  </data>
-  <data name="checks.verdict.waiting" feature="checks" xml:space="preserve">
-    <value>Waiting for the checks</value>
-  </data>
-  <data name="checks.verdict.ready" feature="checks" xml:space="preserve">
-    <value>Everything passed; it can be merged</value>
-  </data>
-  <data name="checks.verdict.failed" feature="checks" xml:space="preserve">
-    <value>Some checks failed</value>
-  </data>
-  <data name="checks.verdict.behind" feature="checks" xml:space="preserve">
-    <value>The base branch moved ahead; sync first</value>
-  </data>
-  <data name="checks.verdict.conflicting" feature="checks" xml:space="preserve">
-    <value>It conflicts with the base branch</value>
-  </data>
-  <data name="checks.verdict.blocked" feature="checks" xml:space="preserve">
-    <value>A requirement is unmet (a required review, for example)</value>
-  </data>
-  <data name="checks.verdict.draft" feature="checks" xml:space="preserve">
-    <value>This is a draft; mark it ready to notify the reviewers</value>
-  </data>
-  <data name="checks.verdict.noCi" feature="checks" xml:space="preserve">
-    <value>This pull request has no checks</value>
-  </data>
-  <data name="checks.verdict.notOpen" feature="checks" xml:space="preserve">
-    <value>The pull request was merged or closed</value>
-  </data>
-  <data name="checks.verdict.unknown" feature="checks" xml:space="preserve">
-    <value>The state is not determined</value>
-  </data>
-  <data name="checks.count.passed" feature="checks" xml:space="preserve">
-    <value>passed {0}</value>
-  </data>
-  <data name="checks.count.failed" feature="checks" xml:space="preserve">
-    <value>failed {0}</value>
-  </data>
-  <data name="checks.count.pending" feature="checks" xml:space="preserve">
-    <value>running {0}</value>
-  </data>
-  <data name="checks.count.skipped" feature="checks" xml:space="preserve">
-    <value>skipped {0}</value>
-  </data>
-  <data name="checks.count.separator" feature="checks" xml:space="preserve">
-    <value> · </value>
-  </data>
-  <data name="checks.bucket.pass" feature="checks" xml:space="preserve">
-    <value>pass</value>
-  </data>
-  <data name="checks.bucket.fail" feature="checks" xml:space="preserve">
-    <value>failed</value>
-  </data>
-  <data name="checks.bucket.pending" feature="checks" xml:space="preserve">
-    <value>running</value>
-  </data>
-  <data name="checks.bucket.skipped" feature="checks" xml:space="preserve">
-    <value>skipped</value>
-  </data>
-  <data name="checks.bucket.cancelled" feature="checks" xml:space="preserve">
-    <value>cancelled</value>
-  </data>
-  <data name="checks.bucket.unknown" feature="checks" xml:space="preserve">
-    <value>unknown</value>
-  </data>
-  <data name="checks.detail.mergeState" feature="checks" xml:space="preserve">
-    <value>merge state {0}</value>
-  </data>
-  <data name="checks.detail.review" feature="checks" xml:space="preserve">
-    <value>review {0}</value>
-  </data>
-  <data name="checks.readiness.ready" feature="checks" xml:space="preserve">
-    <value>ready to merge</value>
-  </data>
-  <data name="checks.readiness.behind" feature="checks" xml:space="preserve">
-    <value>behind the base</value>
-  </data>
-  <data name="checks.readiness.conflicting" feature="checks" xml:space="preserve">
-    <value>conflicting</value>
-  </data>
-  <data name="checks.readiness.blocked" feature="checks" xml:space="preserve">
-    <value>blocked</value>
-  </data>
-  <data name="checks.readiness.unknown" feature="checks" xml:space="preserve">
-    <value>unknown</value>
-  </data>
-  <data name="checks.review.approved" feature="checks" xml:space="preserve">
-    <value>approved</value>
-  </data>
-  <data name="checks.review.changesRequested" feature="checks" xml:space="preserve">
-    <value>changes requested</value>
-  </data>
-  <data name="checks.review.reviewRequired" feature="checks" xml:space="preserve">
-    <value>review required</value>
-  </data>
-  <data name="checks.review.unknown" feature="checks" xml:space="preserve">
-    <value>unknown</value>
-  </data>
-  <data name="checks.empty.title" feature="checks" xml:space="preserve">
-    <value>This pull request has no checks yet</value>
-  </data>
-  <data name="checks.empty.body" feature="checks" xml:space="preserve">
-    <value>A fresh head may not have registered its workflows yet; every refresh reads again.</value>
-  </data>
-  <data name="checks.read.failed" feature="checks" xml:space="preserve">
-    <value>Read failed: {0}</value>
-  </data>
-  <data name="checks.read.at" feature="checks" xml:space="preserve">
-    <value>read at {0}</value>
-  </data>
-  <data name="checks.read.waiting" feature="checks" xml:space="preserve">
-    <value>Reading…</value>
-  </data>
-  <data name="checks.read.timeout" feature="checks" xml:space="preserve">
-    <value>Still running after {0} minutes; press Refresh to keep waiting.</value>
-  </data>
-  <data name="checks.log.loading" feature="checks" xml:space="preserve">
-    <value>Reading the log…</value>
-  </data>
-  <data name="checks.log.failed" feature="checks" xml:space="preserve">
-    <value>Could not read the log: {0}</value>
-  </data>
-  <data name="checks.log.tailKept" feature="checks" xml:space="preserve">
-    <value>The log is long; only its tail is shown</value>
-  </data>
-  <data name="checks.log.none" feature="checks" xml:space="preserve">
-    <value>This check has no job log to read</value>
-  </data>
-  <data name="checks.fix.sent" feature="checks" xml:space="preserve">
-    <value>Handed to the agent of the open session</value>
-  </data>
-  <data name="checks.fix.origin" feature="checks" xml:space="preserve">
-    <value>Pull request checks</value>
-  </data>
-  <data name="checks.fix.queued" feature="checks" xml:space="preserve">
-    <value>The session is busy; the prompt is in its composer</value>
-  </data>
-  <data name="checks.fix.noSession" feature="checks" xml:space="preserve">
-    <value>There is no open session to hand it to</value>
-  </data>
-  <data name="checks.fix.nothing" feature="checks" xml:space="preserve">
-    <value>No check failed</value>
-  </data>
-  <data name="checks.markReady.done" feature="checks" xml:space="preserve">
-    <value>Marked ready for review</value>
-  </data>
-  <data name="checks.markReady.failed" feature="checks" xml:space="preserve">
-    <value>Could not mark it ready: {0}</value>
-  </data>
-  <data name="checks.action.failed" feature="checks" xml:space="preserve">
-    <value>It did not work: {0}</value>
-  </data>
   <data name="codeMode.settings.heading" feature="codeMode" xml:space="preserve">
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, bash), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code is offered these tools only through scripts (read stays direct); git_diff, pr_create and the git and pull-request write tools are never in a script.</value>
+    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, bash), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code is offered these tools only through scripts (read stays direct); git_diff and the git write tools are never in a script.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -2159,21 +1982,6 @@ Try again once it is idle.</value>
   <data name="git.settings.stepCommitsHint" feature="git" xml:space="preserve">
     <value>When a TODO item is marked done, commit every uncommitted change in the worktree to the session branch; the message comes from the item's commit subject and summary. Turn off to stop committing automatically.</value>
   </data>
-  <data name="git.settings.checksPoll" feature="git" xml:space="preserve">
-    <value>Checks poll interval (seconds)</value>
-  </data>
-  <data name="git.settings.checksMaxWait" feature="git" xml:space="preserve">
-    <value>Checks maximum wait (minutes)</value>
-  </data>
-  <data name="git.settings.checksNoChecks" feature="git" xml:space="preserve">
-    <value>No-checks confirmations</value>
-  </data>
-  <data name="git.settings.checksLogTail" feature="git" xml:space="preserve">
-    <value>Failed log tail lines</value>
-  </data>
-  <data name="git.settings.checksHint" feature="git" xml:space="preserve">
-    <value>How often waiting for checks asks the hosting platform (10–300 seconds), the longest it keeps waiting (1–180 minutes), how many polls in a row must find no checks before it concludes there is no CI (1–10), and how many tail lines of a failed log the agent gets (20–2000); a change applies to the next wait.</value>
-  </data>
   <data name="git.settings.reviewDiffChars" feature="git" xml:space="preserve">
     <value>Review package diff characters</value>
   </data>
@@ -2227,9 +2035,6 @@ Try again once it is idle.</value>
   </data>
   <data name="git.settings.platformSignedIn" feature="git" xml:space="preserve">
     <value>Signed in</value>
-  </data>
-  <data name="git.settings.platformSignedInAs" feature="git" xml:space="preserve">
-    <value>Signed in as {0}</value>
   </data>
   <data name="git.settings.platformNotInstalled" feature="git" xml:space="preserve">
     <value>The command line tool was not found</value>
@@ -2396,11 +2201,20 @@ Try again once it is idle.</value>
   <data name="git.dock.resultDiscarded" feature="git" xml:space="preserve">
     <value>Changes discarded.</value>
   </data>
+  <data name="git.ship.ready" feature="git" xml:space="preserve">
+    <value>Mark ready for review</value>
+  </data>
+  <data name="git.ship.ready.done" feature="git" xml:space="preserve">
+    <value>PR #{0} is ready for review.</value>
+  </data>
+  <data name="git.ship.reopen" feature="git" xml:space="preserve">
+    <value>Reopen the pull request</value>
+  </data>
+  <data name="git.ship.reopen.done" feature="git" xml:space="preserve">
+    <value>PR #{0} is open again.</value>
+  </data>
   <data name="git.ship.compose" feature="git" xml:space="preserve">
     <value>Open a pull request…</value>
-  </data>
-  <data name="git.ship.browser" feature="git" xml:space="preserve">
-    <value>Open in browser</value>
   </data>
   <data name="git.ship.noRemote" feature="git" xml:space="preserve">
     <value>No remote is configured</value>
@@ -2408,50 +2222,20 @@ Try again once it is idle.</value>
   <data name="git.ship.noPlatform" feature="git" xml:space="preserve">
     <value>This build has no hosting platform connected</value>
   </data>
-  <data name="git.ship.platformUnsupported" feature="git" xml:space="preserve">
-    <value>The hosting platform of this remote is not supported yet; local git works as usual</value>
-  </data>
-  <data name="git.ship.platformUnavailable" feature="git" xml:space="preserve">
-    <value>The hosting platform cannot be used right now</value>
-  </data>
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>This window cannot show the dialog</value>
   </data>
   <data name="git.ship.publishFirst" feature="git" xml:space="preserve">
     <value>Publish the branch first (the first push sets the upstream)</value>
   </data>
-  <data name="git.ship.reading" feature="git" xml:space="preserve">
-    <value>Reading the pull request…</value>
-  </data>
-  <data name="git.ship.alreadyExists" feature="git" xml:space="preserve">
-    <value>This branch already has a pull request</value>
-  </data>
-  <data name="git.ship.noPullRequest" feature="git" xml:space="preserve">
-    <value>This branch has no pull request yet</value>
-  </data>
   <data name="git.ship.created" feature="git" xml:space="preserve">
     <value>Opened pull request #{0}.</value>
-  </data>
-  <data name="git.pr.state.open" feature="git" xml:space="preserve">
-    <value>Open</value>
-  </data>
-  <data name="git.pr.state.draft" feature="git" xml:space="preserve">
-    <value>Draft</value>
-  </data>
-  <data name="git.pr.state.merged" feature="git" xml:space="preserve">
-    <value>Merged</value>
-  </data>
-  <data name="git.pr.state.closed" feature="git" xml:space="preserve">
-    <value>Closed</value>
   </data>
   <data name="git.ship.publish" feature="git" xml:space="preserve">
     <value>Publish</value>
   </data>
   <data name="git.ship.mergeLocally" feature="git" xml:space="preserve">
     <value>Merge into {0} locally</value>
-  </data>
-  <data name="git.ship.mergePullRequest" feature="git" xml:space="preserve">
-    <value>Merge the pull request…</value>
   </data>
   <data name="git.ship.deleteRemote" feature="git" xml:space="preserve">
     <value>Delete the remote branch…</value>
@@ -2486,15 +2270,6 @@ Try again once it is idle.</value>
   <data name="git.ship.remote.notPublished" feature="git" xml:space="preserve">
     <value>Not published</value>
   </data>
-  <data name="git.ship.comparePage" feature="git" xml:space="preserve">
-    <value>Open the compare page in the browser</value>
-  </data>
-  <data name="git.ship.compare.unavailable" feature="git" xml:space="preserve">
-    <value>The hosting platform has no compare page for this remote</value>
-  </data>
-  <data name="git.ship.queuedNumber" feature="git" xml:space="preserve">
-    <value>PR #{0} is in the merge queue (the platform merges it once the queue's requirements pass).</value>
-  </data>
   <data name="git.ship.remote.toPush" feature="git" xml:space="preserve">
     <value>{0} to push</value>
   </data>
@@ -2521,81 +2296,6 @@ Try again once it is idle.</value>
   </data>
   <data name="git.ship.mergeCommitMessage" feature="git" xml:space="preserve">
     <value>{0} and {1} have diverged, so no fast-forward is possible: a merge commit will be created. Continue?</value>
-  </data>
-  <data name="git.ship.mergedNumber" feature="git" xml:space="preserve">
-    <value>Merged pull request #{0}.</value>
-  </data>
-  <data name="git.ship.mergeDialog.title" feature="git" xml:space="preserve">
-    <value>Merge the pull request into {0}?</value>
-  </data>
-  <data name="git.ship.mergeDialog.body" feature="git" xml:space="preserve">
-    <value>The hosting platform merges the pull request; this workspace keeps its local branch {0}.</value>
-  </data>
-  <data name="git.ship.mergeDialog.delete" feature="git" xml:space="preserve">
-    <value>Delete {0} on the remote</value>
-  </data>
-  <data name="git.ship.mergeDialog.go" feature="git" xml:space="preserve">
-    <value>Merge</value>
-  </data>
-  <data name="git.ship.mergeDialog.squash" feature="git" xml:space="preserve">
-    <value>Squash into one commit</value>
-  </data>
-  <data name="git.ship.mergeDialog.merge" feature="git" xml:space="preserve">
-    <value>Create a merge commit</value>
-  </data>
-  <data name="git.ship.mergeDialog.rebase" feature="git" xml:space="preserve">
-    <value>Rebase and merge</value>
-  </data>
-  <data name="git.ship.markReady" feature="git" xml:space="preserve">
-    <value>Mark ready for review</value>
-  </data>
-  <data name="git.ship.readyNumber" feature="git" xml:space="preserve">
-    <value>Pull request #{0} is ready for review</value>
-  </data>
-  <data name="git.ship.readyNotDraft" feature="git" xml:space="preserve">
-    <value>Only a draft pull request can be marked ready for review</value>
-  </data>
-  <data name="git.ship.checks" feature="git" xml:space="preserve">
-    <value>PR checks…</value>
-  </data>
-  <data name="git.ship.checksNoPullRequest" feature="git" xml:space="preserve">
-    <value>No pull request number was read, so the checks panel has nothing to open</value>
-  </data>
-  <data name="git.ship.mergedWithFinale" feature="git" xml:space="preserve">
-    <value>Merged pull request #{0}; {1}</value>
-  </data>
-  <data name="git.ship.mergedFinaleProblem" feature="git" xml:space="preserve">
-    <value>Merged pull request #{0}, but the follow-up failed: {1}</value>
-  </data>
-  <data name="git.ship.finaleUpdated" feature="git" xml:space="preserve">
-    <value>{0} is now at {1}</value>
-  </data>
-  <data name="git.ship.finaleSkipped" feature="git" xml:space="preserve">
-    <value>Fetched and pruned; the root checkout is not on {0} (it is on {1}), so the base branch was not pulled</value>
-  </data>
-  <data name="git.ship.finaleDirty" feature="git" xml:space="preserve">
-    <value>Fetched, but the root checkout has uncommitted changes, so the base branch {0} was not pulled</value>
-  </data>
-  <data name="git.ship.mergeDraft" feature="git" xml:space="preserve">
-    <value>A draft pull request cannot be merged</value>
-  </data>
-  <data name="git.ship.merged" feature="git" xml:space="preserve">
-    <value>This pull request is already merged</value>
-  </data>
-  <data name="git.ship.closed" feature="git" xml:space="preserve">
-    <value>This pull request is closed</value>
-  </data>
-  <data name="git.ship.mergeBehind" feature="git" xml:space="preserve">
-    <value>The pull request is behind its base: update it in the browser first</value>
-  </data>
-  <data name="git.ship.mergeConflicting" feature="git" xml:space="preserve">
-    <value>The pull request conflicts with its base: resolve it in the browser first</value>
-  </data>
-  <data name="git.ship.mergeBlocked" feature="git" xml:space="preserve">
-    <value>A merge requirement is unmet (for example a required review)</value>
-  </data>
-  <data name="git.ship.mergeUnknown" feature="git" xml:space="preserve">
-    <value>The platform has not computed mergeability yet</value>
   </data>
   <data name="git.ship.dialog.title" feature="git" xml:space="preserve">
     <value>Open a pull request</value>
@@ -3893,9 +3593,6 @@ Try again once it is idle.</value>
   </data>
   <data name="settings.tools.group.git" feature="instruments" xml:space="preserve">
     <value>Built-in · Git</value>
-  </data>
-  <data name="settings.tools.group.pr" feature="instruments" xml:space="preserve">
-    <value>Built-in · Pull requests &amp; review</value>
   </data>
   <data name="settings.tools.group.web" feature="instruments" xml:space="preserve">
     <value>Built-in · Web</value>
@@ -5447,120 +5144,6 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.review.open.other" feature="plan" xml:space="preserve">
     <value>{0} open findings</value>
-  </data>
-  <data name="prComments.title" feature="prComments" xml:space="preserve">
-    <value>Review comments</value>
-  </data>
-  <data name="prComments.number" feature="prComments" xml:space="preserve">
-    <value>#{0}</value>
-  </data>
-  <data name="prComments.button.refresh" feature="prComments" xml:space="preserve">
-    <value>Refresh</value>
-  </data>
-  <data name="prComments.button.openPullRequest" feature="prComments" xml:space="preserve">
-    <value>Open in browser</value>
-  </data>
-  <data name="prComments.read.reading" feature="prComments" xml:space="preserve">
-    <value>Reading…</value>
-  </data>
-  <data name="prComments.read.at" feature="prComments" xml:space="preserve">
-    <value>read at {0}</value>
-  </data>
-  <data name="prComments.filter.open" feature="prComments" xml:space="preserve">
-    <value>open {0}</value>
-  </data>
-  <data name="prComments.filter.resolved" feature="prComments" xml:space="preserve">
-    <value>resolved {0}</value>
-  </data>
-  <data name="prComments.filter.outdated" feature="prComments" xml:space="preserve">
-    <value>outdated {0}</value>
-  </data>
-  <data name="prComments.empty.open" feature="prComments" xml:space="preserve">
-    <value>No unresolved review threads</value>
-  </data>
-  <data name="prComments.empty.resolved" feature="prComments" xml:space="preserve">
-    <value>No resolved review threads</value>
-  </data>
-  <data name="prComments.empty.outdated" feature="prComments" xml:space="preserve">
-    <value>No outdated review threads</value>
-  </data>
-  <data name="prComments.empty.body" feature="prComments" xml:space="preserve">
-    <value>Refresh reads the platform's threads again.</value>
-  </data>
-  <data name="prComments.thread.location" feature="prComments" xml:space="preserve">
-    <value>{0}:{1}</value>
-  </data>
-  <data name="prComments.thread.location.original" feature="prComments" xml:space="preserve">
-    <value>{0}:{1} (original line)</value>
-  </data>
-  <data name="prComments.thread.location.unknown" feature="prComments" xml:space="preserve">
-    <value>Location unknown</value>
-  </data>
-  <data name="prComments.thread.resolved" feature="prComments" xml:space="preserve">
-    <value>resolved</value>
-  </data>
-  <data name="prComments.thread.outdated" feature="prComments" xml:space="preserve">
-    <value>outdated</value>
-  </data>
-  <data name="prComments.thread.resolvedBy" feature="prComments" xml:space="preserve">
-    <value>resolved by {0}</value>
-  </data>
-  <data name="prComments.thread.commentCount" feature="prComments" xml:space="preserve">
-    <value>{0} comments</value>
-  </data>
-  <data name="prComments.thread.anonymous" feature="prComments" xml:space="preserve">
-    <value>Anonymous</value>
-  </data>
-  <data name="prComments.button.reply" feature="prComments" xml:space="preserve">
-    <value>Reply</value>
-  </data>
-  <data name="prComments.button.resolve" feature="prComments" xml:space="preserve">
-    <value>Resolve</value>
-  </data>
-  <data name="prComments.button.reopen" feature="prComments" xml:space="preserve">
-    <value>Reopen</value>
-  </data>
-  <data name="prComments.reopen.unavailable" feature="prComments" xml:space="preserve">
-    <value>The platform API has no reopen; a thread can only be resolved here</value>
-  </data>
-  <data name="prComments.button.handOff" feature="prComments" xml:space="preserve">
-    <value>Have the agent handle it</value>
-  </data>
-  <data name="prComments.reply.placeholder" feature="prComments" xml:space="preserve">
-    <value>Write a reply…</value>
-  </data>
-  <data name="prComments.reply.empty" feature="prComments" xml:space="preserve">
-    <value>A reply cannot be empty</value>
-  </data>
-  <data name="prComments.reply.done" feature="prComments" xml:space="preserve">
-    <value>Replied</value>
-  </data>
-  <data name="prComments.reply.failed" feature="prComments" xml:space="preserve">
-    <value>Could not reply: {0}</value>
-  </data>
-  <data name="prComments.resolve.done" feature="prComments" xml:space="preserve">
-    <value>Resolved</value>
-  </data>
-  <data name="prComments.resolve.already" feature="prComments" xml:space="preserve">
-    <value>This thread is already resolved</value>
-  </data>
-  <data name="prComments.resolve.failed" feature="prComments" xml:space="preserve">
-    <value>Could not resolve it: {0}</value>
-  </data>
-  <data name="prComments.handoff.ran" feature="prComments" xml:space="preserve">
-    <value>Handed to the agent of the open session</value>
-  </data>
-  <data name="prComments.handoff.queued" feature="prComments" xml:space="preserve">
-    <value>The session is busy; the prompt is in its composer</value>
-  </data>
-  <data name="prComments.handoff.none" feature="prComments" xml:space="preserve">
-    <value>There is no open session to hand it to</value>
-  </data>
-  <data name="prComments.handoff.origin" feature="prComments" xml:space="preserve">
-    <value>Pull request comments</value>
-  </data>
-  <data name="prComments.action.failed" feature="prComments" xml:space="preserve">
-    <value>It did not work: {0}</value>
   </data>
   <data name="files.preview.region.title" feature="preview" xml:space="preserve">
     <value>Comment on a region</value>

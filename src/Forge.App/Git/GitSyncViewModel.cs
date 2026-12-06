@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.App.ViewModels;
 using Forge.Workspace;
+using ZLogger;
 
 namespace Forge.App.Git;
 
@@ -43,12 +45,17 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly GitCli git;
     private readonly GitPanelSettings settings;
     private readonly Action<string>? openFile;
-    private readonly IPrPlatform? pullRequests;
+    private readonly GhPullRequests? pullRequests;
+
+    /// <summary>
+    /// The pull request this branch has, read once per worktree refresh: the dock's ready/reopen rows need its number and its
+    /// draft flag, and reading it here keeps one `gh` call per refresh rather than one per row. Null while there is none, or
+    /// while the platform could not be asked - the rows are then not drawn.
+    /// </summary>
+    private GhPullRequest? pullRequest;
     private readonly Func<PullRequestDraft, Task<PullRequestDraft?>>? composePullRequest;
-    private readonly Func<PullRequestMergeRequest, Task<PullRequestMergeChoice?>>? composeMerge;
     private readonly Func<string, string, Task<bool>>? confirm;
     private readonly Func<Task<string?>>? describePullRequest;
-    private readonly Action<int>? openChecks;
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Func<string, Task<string?>>? suggestCommitMessage;
     private readonly ISessionCommitScopeSource? commitScopes;
@@ -97,12 +104,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private bool busy;
     private bool refreshQueued;
 
-    // The dock: what the platform last said about the branch's pull request.
-    private PullRequestPhase pullRequestPhase = PullRequestPhase.Unknown;
-    private int? pullRequestNumber;
-    private string? pullRequestUrl;
-    private string? pullRequestProblem;
-    private PrMergeReadiness pullRequestReadiness = PrMergeReadiness.Unknown;
     private string? defaultBranch;
 
     /// <summary>The read of the attached context; cancelled and cleared by every context change and by <see cref="Dispose"/>.</summary>
@@ -112,16 +113,12 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     /// <param name="openFile">Opens a conflicted file in the editor; null leaves the banner's rows inert.</param>
     /// <param name="pullRequests">
-    /// The pull-request platform behind the dock: reading the branch's pull request and opening one. Null (a row built on
-    /// its own) keeps the row local — nothing is asked and the menu offers only local actions.
+    /// The one-shot <c>gh</c> surface behind the dock's 打开 PR row. Null (a row built on its own) keeps the row local: the
+    /// menu offers only local actions.
     /// </param>
     /// <param name="composePullRequest">
     /// Asks the user for a title, a body and the draft flag; null when this host cannot show a dialog, in which case the
     /// menu row reports that instead of creating a pull request nobody described.
-    /// </param>
-    /// <param name="openChecks">
-    /// Opens the checks panel for a pull request's number. Null (a row built on its own, or a host without the panel) leaves
-    /// that row disabled and says why.
     /// </param>
     /// <param name="trash">
     /// Moves a path to the trash. Null leaves 丢弃全部改动 disabled: a new file cannot be thrown away without a way back.
@@ -135,12 +132,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         GitPanelSettings settings,
         Action<string>? openFile = null,
         INotifications? notifications = null,
-        IPrPlatform? pullRequests = null,
+        GhPullRequests? pullRequests = null,
         Func<PullRequestDraft, Task<PullRequestDraft?>>? composePullRequest = null,
-        Func<PullRequestMergeRequest, Task<PullRequestMergeChoice?>>? composeMerge = null,
         Func<string, string, Task<bool>>? confirm = null,
         Func<Task<string?>>? describePullRequest = null,
-        Action<int>? openChecks = null,
         Func<string, CancellationToken, Task>? trash = null,
         Func<string, Task<string?>>? suggestCommitMessage = null,
         ISessionCommitScopeSource? commitScopes = null)
@@ -154,10 +149,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.notifications = notifications;
         this.pullRequests = pullRequests;
         this.composePullRequest = composePullRequest;
-        this.composeMerge = composeMerge;
         this.confirm = confirm;
         this.describePullRequest = describePullRequest;
-        this.openChecks = openChecks;
         this.trash = trash;
         this.suggestCommitMessage = suggestCommitMessage;
         this.commitScopes = commitScopes;
@@ -170,24 +163,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         AbortOperationCommand = new RelayCommand(() => Launch(AbortOperationAsync, GitAction.Abort), CanOperate);
         ContinueOperationCommand = new RelayCommand(() => Launch(ContinueOperationAsync, GitAction.Continue), CanOperate);
         ComposePullRequestCommand = new RelayCommand(() => Launch(ComposePullRequestAsync), () => !busy && CanComposePullRequest);
-        OpenPullRequestCommand = new RelayCommand(OpenPullRequestInBrowser, () => PullRequestUrl.Length > 0);
-        OpenChecksCommand = new RelayCommand(
-            () =>
-            {
-                if (pullRequestNumber is { } number)
-                {
-                    openChecks?.Invoke(number);
-                }
-            },
-            () => pullRequestNumber is not null && openChecks is not null);
-        ComparePageCommand = new RelayCommand(
-            () => OpenUrl(CompareUrl),
-            () => HasCompareUrl);
+        ReadyForReviewCommand = new RelayCommand(() => Launch(() => ChangePullRequestStateAsync(markReady: true)), () => !busy);
+        ReopenPullRequestCommand = new RelayCommand(() => Launch(() => ChangePullRequestStateAsync(markReady: false)), () => !busy);
         MergeLocallyCommand = new RelayCommand(() => Launch(MergeLocallyAsync), () => !busy && CanMergeLocally());
-        MergePullRequestCommand = new RelayCommand(() => Launch(MergePullRequestAsync), () => !busy && CanMergePullRequest);
-        MarkPullRequestReadyCommand = new RelayCommand(
-            () => Launch(MarkPullRequestReadyAsync),
-            () => !busy && CanMarkPullRequestReady);
         DeleteRemoteBranchCommand = new RelayCommand(() => Launch(DeleteRemoteBranchAsync), () => !busy && CanDeleteRemoteBranch);
         CreateChangeCommands();
         commands =
@@ -199,11 +177,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             AbortOperationCommand,
             ContinueOperationCommand,
             ComposePullRequestCommand,
-            OpenPullRequestCommand,
-            OpenChecksCommand,
             MergeLocallyCommand,
-            MergePullRequestCommand,
-            MarkPullRequestReadyCommand,
             DeleteRemoteBranchCommand,
             .. ChangeCommands,
         ];
@@ -397,16 +371,15 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- the dock's pull-request state
 
-    /// <summary>What the platform last said about this branch's pull request.</summary>
-    public PullRequestPhase PullRequestPhase => pullRequestPhase;
-
-    /// <summary>True while the branch is published (it has an upstream) and the platform says it has no pull request.</summary>
+    /// <summary>
+    /// True while the branch is published (it has an upstream): that is the whole precondition for opening a pull request
+    /// from here — the row no longer asks the platform whether one already exists.
+    /// </summary>
     public bool CanComposePullRequest =>
         fullWrites
         && pullRequests is not null
         && composePullRequest is not null
         && HasUpstream
-        && pullRequestPhase == PullRequestPhase.None
         && defaultBranch is { Length: > 0 };
 
     /// <summary>
@@ -443,78 +416,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>The state of the branch's pull request; empty before one was read.</summary>
-    public string PullRequestLabel => pullRequestPhase switch
-    {
-        PullRequestPhase.Open => GitStrings.GitPrStateOpen,
-        PullRequestPhase.Draft => GitStrings.GitPrStateDraft,
-        PullRequestPhase.Merged => GitStrings.GitPrStateMerged,
-        PullRequestPhase.Closed => GitStrings.GitPrStateClosed,
-        _ => string.Empty,
-    };
-
-    /// <summary>"#2", or empty while no pull request was read.</summary>
-    public string PullRequestNumberText => pullRequestNumber is { } number
-        ? "#" + number.ToString(System.Globalization.CultureInfo.InvariantCulture)
-        : string.Empty;
-
-    /// <summary>True once the platform has reported a pull request in any state.</summary>
-    public bool HasPullRequestState => pullRequestPhase is PullRequestPhase.Open or PullRequestPhase.Draft
-        or PullRequestPhase.Merged or PullRequestPhase.Closed;
-
-    /// <summary>
-    /// The page that opens a pull request for this branch on its hosting platform, or empty when the platform cannot build
-    /// one for this remote. It is what a user can always fall back to when the platform's tool is missing: the page creates
-    /// the pull request with the branch already selected. A published branch needs it just as much as an unpublished one -
-    /// "the platform cannot answer" and "the branch is not pushed" are different situations, and only the second one has
-    /// another way to open a pull request.
-    /// </summary>
-    public string CompareUrl =>
-        pullRequests is not null
-        && snapshot.Status?.Branch is { Length: > 0 } branch
-        && defaultBranch is { Length: > 0 } baseBranch
-        && CompareRemote?.FetchUrl is { Length: > 0 } remoteUrl
-        && PrPlatformBinding.IsBound(remoteUrl)
-            ? pullRequests.GetCompareUrl(remoteUrl, baseBranch, branch) ?? string.Empty
-            : string.Empty;
-
-    public bool HasCompareUrl => CompareUrl.Length > 0;
-
-    /// <summary>The remote a pull request targets: <c>origin</c> when there is one, else the first.</summary>
-    private GitRemote? CompareRemote => PrimaryRemote(snapshot.Remotes);
-
-    private static GitRemote? PrimaryRemote(IReadOnlyList<GitRemote> remotes) =>
-        remotes.FirstOrDefault(remote => string.Equals(remote.Name, "origin", StringComparison.Ordinal))
-        ?? (remotes.Count > 0 ? remotes[0] : null);
-
-    /// <summary>The pull request's address; the pill opens it in the browser when it is not empty.</summary>
-    public string PullRequestUrl => pullRequestUrl ?? string.Empty;
-
-    /// <summary>
-    /// Why there is no pull-request state to show (the remote's platform has no adapter, its tool is missing or not signed
-    /// in, the read failed); empty when read fine.
-    /// </summary>
-    public string PullRequestProblemText => pullRequestProblem ?? string.Empty;
-
     /// <summary>The dock's ▲ menu: rows keep their place; an action that does not apply is disabled and says why.</summary>
     public ObservableCollection<ShipActionViewModel> ShipActions { get; } = [];
-
-    /// <summary>Opens the branch's pull request in the browser (the pill's own click).</summary>
-    public RelayCommand OpenPullRequestCommand { get; }
-
-    /// <summary>Opens the checks panel for the pull request the row read; a host without the panel leaves it disabled.</summary>
-    public RelayCommand OpenChecksCommand { get; }
 
     /// <summary>Merges the session branch into the repository's default branch, in the root checkout.</summary>
     public RelayCommand MergeLocallyCommand { get; }
 
-    /// <summary>Merges the open pull request with the strategy the user picks.</summary>
-    public RelayCommand MergePullRequestCommand { get; }
-
-    /// <summary>Takes a draft pull request out of draft; nothing is destroyed, so it runs without a question.</summary>
-    public RelayCommand MarkPullRequestReadyCommand { get; }
-
-    /// <summary>Deletes the branch on the platform; only after the commit landed there and only after a confirmation.</summary>
+    /// <summary>Deletes the branch on the remote; only after a confirmation.</summary>
     public RelayCommand DeleteRemoteBranchCommand { get; }
 
     /// <summary>The default branch this row merges into, without any remote prefix; empty when unknown.</summary>
@@ -525,38 +433,33 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         fullWrites && context.ProjectRoot is { Length: > 0 } && defaultBranch is { Length: > 0 }
         && !string.Equals(defaultBranch, snapshot.Status?.Branch, StringComparison.Ordinal);
 
-    /// <summary>A draft pull request can be marked ready; every other state has nothing to take out of draft.</summary>
-    public bool CanMarkPullRequestReady => fullWrites && pullRequests is not null && pullRequestPhase == PullRequestPhase.Draft;
-
-    /// <summary>A pull request can be merged when it is open, not a draft, and the platform says it is mergeable.</summary>
-    public bool CanMergePullRequest =>
-        fullWrites
-        && pullRequests is not null
-        && composeMerge is not null
-        && pullRequestPhase == PullRequestPhase.Open
-        && pullRequestReadiness == PrMergeReadiness.Ready;
-
-    /// <summary>The remote branch may be cleaned up once the work is in the base branch (merged or closed for good).</summary>
+    /// <summary>
+    /// The remote branch may be deleted when this branch is published and is not the default branch: the branch itself stays
+    /// local, and the confirmation says what disappears.
+    /// </summary>
     public bool CanDeleteRemoteBranch =>
         fullWrites
-        && pullRequestPhase is PullRequestPhase.Merged or PullRequestPhase.Closed
         && HasRemote
         && snapshot.Status?.Branch is { Length: > 0 } branch
-        && !string.Equals(branch, defaultBranch, StringComparison.Ordinal);
+        && !string.Equals(branch, defaultBranch, StringComparison.Ordinal)
+        && UpstreamBranchParts() is not null;
 
     /// <summary>Asks for a title, a body and the draft flag, then opens the pull request.</summary>
     public RelayCommand ComposePullRequestCommand { get; }
 
-    /// <summary>Opens the compare page — the creation path that needs no platform tool.</summary>
-    public RelayCommand ComparePageCommand { get; }
+    /// <summary>Marks the branch's draft pull request ready for review; needs the number the refresh read.</summary>
+    public RelayCommand ReadyForReviewCommand { get; }
+
+    /// <summary>Opens a closed pull request of this branch again.</summary>
+    public RelayCommand ReopenPullRequestCommand { get; }
 
     public RelayCommand RefreshCommand { get; }
 
     // ---------------------------------------------------------------- the dock's ▲ menu
 
     /// <summary>
-    /// Rebuilds the menu rows on every state change. Rows are fixed while they still have a way to become true; only the
-    /// ones that describe a pull request that does not exist disappear (they would have nothing to act on).
+    /// Rebuilds the menu rows on every state change. Rows keep their place: an action that does not apply right now is
+    /// disabled and says why, so the menu keeps its shape between states.
     /// </summary>
     private void RebuildShipActions()
     {
@@ -569,18 +472,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             () => GitStrings.GitShipCompose,
             () => ShipComposeHint()));
         ShipActions.Add(new ShipActionViewModel(
-            "browser",
-            OpenPullRequestCommand,
-            () => PullRequestUrl.Length > 0,
-            () => GitStrings.GitShipBrowser,
-            () => PullRequestUrl.Length > 0 ? PullRequestUrl : GitStrings.GitShipNoPullRequest));
-        ShipActions.Add(new ShipActionViewModel(
-            "compare",
-            ComparePageCommand,
-            () => HasCompareUrl && !HasPullRequestState,
-            () => GitStrings.GitShipComparePage,
-            () => HasCompareUrl ? CompareUrl : ShipCompareHint()));
-        ShipActions.Add(new ShipActionViewModel(
             "local",
             MergeLocallyCommand,
             CanMergeLocally,
@@ -588,30 +479,34 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             () => CanMergeLocally()
                 ? (confirm is null ? GitStrings.GitShipNoDialog : string.Empty)
                 : LocalMergeHint()));
-        ShipActions.Add(new ShipActionViewModel(
-            "merge-pr",
-            MergePullRequestCommand,
-            () => CanMergePullRequest && confirm is not null,
-            () => GitStrings.GitShipMergePullRequest,
-            () => PullRequestMergeHint()));
-        ShipActions.Add(new ShipActionViewModel(
-            "ready",
-            MarkPullRequestReadyCommand,
-            () => CanMarkPullRequestReady,
-            () => GitStrings.GitShipMarkReady,
-            () => PullRequestReadyHint()));
-        ShipActions.Add(new ShipActionViewModel(
-            "checks",
-            OpenChecksCommand,
-            () => pullRequestNumber is not null && openChecks is not null,
-            () => GitStrings.GitShipChecks,
-            () => ChecksHint()));
+        // The pull request's own two states: a draft becomes reviewable and a closed one opens again. Both need its number,
+        // which is what the refresh above read; without one neither row is drawn.
+        if (pullRequest is { State: GhPullRequestState.Open, IsDraft: true } draftRequest)
+        {
+            ShipActions.Add(new ShipActionViewModel(
+                "ready",
+                ReadyForReviewCommand,
+                () => CanChangePullRequestState(draftRequest),
+                () => GitStrings.GitShipReady,
+                () => CanChangePullRequestState(draftRequest) ? string.Empty : GitStrings.GitShipNoPlatform));
+        }
+
+        if (pullRequest is { State: GhPullRequestState.Closed } closedRequest)
+        {
+            ShipActions.Add(new ShipActionViewModel(
+                "reopen",
+                ReopenPullRequestCommand,
+                () => CanChangePullRequestState(closedRequest),
+                () => GitStrings.GitShipReopen,
+                () => CanChangePullRequestState(closedRequest) ? string.Empty : GitStrings.GitShipNoPlatform));
+        }
+
         ShipActions.Add(new ShipActionViewModel(
             "delete-remote",
             DeleteRemoteBranchCommand,
             () => CanDeleteRemoteBranch && confirm is not null,
             () => GitStrings.GitShipDeleteRemote,
-            () => PullRequestPhase is PullRequestPhase.Merged or PullRequestPhase.Closed
+            () => CanDeleteRemoteBranch
                 ? GitStrings.GitShipDeleteRemoteHint
                 : GitStrings.GitShipDeleteRemoteNotYet));
     }
@@ -632,83 +527,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         return GitStrings.GitShipAlreadyOnBranch(DefaultBranchLabel);
     }
 
-    /// <summary>
-    /// Why 在浏览器打开 compare 页面 is unavailable, in the order the user would hit the reasons. It never says "no remote"
-    /// when there is one: a remote whose platform has no adapter, or has no such page, is its own answer.
-    /// </summary>
-    private string ShipCompareHint()
-    {
-        if (HasPullRequestState)
-        {
-            return GitStrings.GitShipAlreadyExists;
-        }
-
-        if (!HasRemote)
-        {
-            return GitStrings.GitShipNoRemote;
-        }
-
-        if (!PrPlatformBinding.IsBound(CompareRemote?.FetchUrl))
-        {
-            return GitStrings.GitShipPlatformUnsupported;
-        }
-
-        if (defaultBranch is not { Length: > 0 })
-        {
-            return GitStrings.GitShipNoDefaultBranch;
-        }
-
-        return HasCompareUrl ? string.Empty : GitStrings.GitShipCompareUnavailable;
-    }
-
-    /// <summary>Why 合并 PR is unavailable: nothing open, a draft, or the platform's own mergeability says no.</summary>
-    private string PullRequestMergeHint() => pullRequestPhase switch
-    {
-        PullRequestPhase.Unknown => GitStrings.GitShipReading,
-        PullRequestPhase.None => GitStrings.GitShipNoPullRequest,
-        PullRequestPhase.Draft => GitStrings.GitShipMergeDraft,
-        PullRequestPhase.Merged => GitStrings.GitShipMerged,
-        PullRequestPhase.Closed => GitStrings.GitShipClosed,
-        PullRequestPhase.Unavailable => PullRequestProblemText,
-        _ => pullRequestReadiness switch
-        {
-            PrMergeReadiness.Ready => string.Empty,
-            PrMergeReadiness.Behind => GitStrings.GitShipMergeBehind,
-            PrMergeReadiness.Conflicting => GitStrings.GitShipMergeConflicting,
-            PrMergeReadiness.Blocked => GitStrings.GitShipMergeBlocked,
-            _ => GitStrings.GitShipMergeUnknown,
-        },
-    };
-
-    /// <summary>Why 标记为可评审 is unavailable: there is nothing read, no pull request, or it is not a draft.</summary>
-    private string PullRequestReadyHint() => pullRequestPhase switch
-    {
-        PullRequestPhase.Draft => string.Empty,
-        PullRequestPhase.None => GitStrings.GitShipNoPullRequest,
-        PullRequestPhase.Unknown => GitStrings.GitShipReading,
-        PullRequestPhase.Unavailable => PullRequestProblemText,
-        _ => GitStrings.GitShipReadyNotDraft,
-    };
-
-    /// <summary>
-    /// Why PR 检查… is unavailable: the platform could not be asked (unbound, its tool missing, not signed in), the pull request
-    /// number was never read, or the host has no checks panel.
-    /// </summary>
-    private string ChecksHint()
-    {
-        if (pullRequestNumber is null)
-        {
-            return pullRequestPhase == PullRequestPhase.Unavailable ? PullRequestProblemText : GitStrings.GitShipChecksNoPullRequest;
-        }
-
-        return openChecks is null ? GitStrings.GitShipNoDialog : string.Empty;
-    }
-
     /// <summary>Why 打开 PR is unavailable, in the order the user would hit the reasons.</summary>
     private string ShipComposeHint()
     {
-        // The world first, the host last: "this build has no platform" is a build detail, and answering it while the branch
-        // is not even published would point the user at the wrong thing.
         if (!HasRemote)
         {
             return GitStrings.GitShipNoRemote;
@@ -719,16 +540,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             return GitStrings.GitShipPublishFirst;
         }
 
-        var world = pullRequestPhase switch
+        if (defaultBranch is not { Length: > 0 })
         {
-            PullRequestPhase.Unknown => GitStrings.GitShipReading,
-            PullRequestPhase.Unavailable => PullRequestProblemText,
-            PullRequestPhase.None => string.Empty,
-            _ => GitStrings.GitShipAlreadyExists,
-        };
-        if (world.Length > 0)
-        {
-            return world;
+            return GitStrings.GitShipNoDefaultBranch;
         }
 
         if (pullRequests is null)
@@ -748,7 +562,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
         var directory = context.WorkingDirectory;
         var branch = BranchLabel;
-        // Prefilled the way pr_create defaults its body: the plan summary plus the generated plan. The user edits from there;
+        // Prefilled from the plan: the plan summary plus the generated plan. The user edits from there;
         // nothing is sent until the dialog is confirmed.
         var described = (describePullRequest is null ? null : await describePullRequest().ConfigureAwait(true)) ?? string.Empty;
         var draft = await composePullRequest(new PullRequestDraft(branch, described, false)).ConfigureAwait(true);
@@ -765,13 +579,46 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             var baseBranch = await Task.Run(() => git.GetDefaultBranchAsync(directory, lifetime.Token), lifetime.Token)
                 .ConfigureAwait(true) ?? "main";
             var created = await Task.Run(
-                    () => pullRequests.CreatePullRequestAsync(directory, draft.Title, draft.Body, baseBranch, branch, draft.Draft, lifetime.Token),
+                    () => pullRequests.CreateAsync(directory, draft.Title, draft.Body, baseBranch, branch, draft.Draft, lifetime.Token),
                     lifetime.Token)
                 .ConfigureAwait(true);
 
             Report(writing, created.Success && created.Value is not null
                 ? WriteOutcome.Success(GitStrings.GitShipCreated(created.Value.Number))
-                : OutcomeOf(created.Status));
+                : WriteOutcome.Failed(GitRemoteFailureKind.Other, created.Error));
+            await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
+        }).ConfigureAwait(true);
+    }
+
+    /// <summary>Whether a state change of that pull request is possible at all: a platform, a session that may write, no write in flight.</summary>
+    private bool CanChangePullRequestState(GhPullRequest request) =>
+        fullWrites && pullRequests is not null && !busy && request.Number > 0;
+
+    /// <summary>
+    /// Marks the branch's draft ready, or reopens a closed one. One `gh` command each, never a merge and never a change to what
+    /// the pull request says; the refresh afterwards is what redraws the rows, since the state they read just moved.
+    /// </summary>
+    private async Task ChangePullRequestStateAsync(bool markReady)
+    {
+        if (pullRequests is not { } gh || pullRequest is not { } request || !CanChangePullRequestState(request))
+        {
+            return;
+        }
+
+        var directory = context.WorkingDirectory;
+        await RunShipWriteAsync(async writing =>
+        {
+            var answer = markReady
+                ? await Task.Run(() => gh.SetDraftAsync(directory, request.Number, draft: false, lifetime.Token), lifetime.Token)
+                    .ConfigureAwait(true)
+                : await Task.Run(() => gh.ReopenAsync(directory, request.Number, lifetime.Token), lifetime.Token)
+                    .ConfigureAwait(true);
+
+            Report(writing, answer.Success
+                ? WriteOutcome.Success(markReady
+                    ? GitStrings.GitShipReadyDone(request.Number)
+                    : GitStrings.GitShipReopenDone(request.Number))
+                : WriteOutcome.Failed(GitRemoteFailureKind.Other, answer.Error));
             await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
         }).ConfigureAwait(true);
     }
@@ -976,168 +823,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         await ReadCoreAsync().ConfigureAwait(true);
     }
 
-    /// <summary>
-    /// 合并 PR: the strategy and the "delete the head branch on the platform" flag come from the dialog. The write itself,
-    /// including the follow-up on the root checkout, runs under <see cref="RunShipWriteAsync"/> like the sync verbs: the
-    /// worktree is marked writing (so a second click is a no-op and a refresh queues instead of reading a half-finished
-    /// merge), and everything it touches was captured before the first await.
-    /// </summary>
-    private async Task MergePullRequestAsync()
-    {
-        if (pullRequests is null || composeMerge is null || !CanMergePullRequest || pullRequestNumber is not { } number)
-        {
-            return;
-        }
-
-        // Captured before the dialog and before any await: the answer must act on the worktree and the repository root the
-        // user was looking at, not on whatever is attached by the time the platform answers.
-        var state = current;
-        var directory = context.WorkingDirectory;
-        var root = context.ProjectRoot;
-        var head = snapshot.Status?.Branch ?? string.Empty;
-
-        // The pull request's own base first: a release branch is a legitimate base while the repository's default is not
-        // where this pull request merges, and the finale below must follow the branch it actually merged into.
-        var baseBranch = PullRequestBaseBranch ?? defaultBranch ?? string.Empty;
-        var choice = await composeMerge(
-                new PullRequestMergeRequest(number, head, baseBranch))
-            .ConfigureAwait(true);
-        if (choice is null || disposed || !IsCurrent(state))
-        {
-            return;
-        }
-
-        await RunShipWriteAsync(async writing =>
-        {
-            var merged = await Task.Run(
-                    () => pullRequests.MergePullRequestAsync(directory, number, choice.Method, choice.DeleteBranch, lifetime.Token),
-                    lifetime.Token)
-                .ConfigureAwait(true);
-            Report(
-                writing,
-                merged.Success
-                    ? WriteOutcome.Success(GitStrings.GitShipMergedNumber(number))
-                    : OutcomeOf(merged.Status));
-
-            // 合并后收尾: the merged commits are on the platform, so the root checkout this merge was started from can follow
-            // its base branch. Only when there is such a root and the pull request named the base it merged into; a failure
-            // here is reported and never turned into a failed merge.
-            if (merged.Success && root is { Length: > 0 } projectRoot && baseBranch.Length > 0)
-            {
-                try
-                {
-                    var finale = await Task.Run(
-                            () => FinalizeMergeAsync(projectRoot, baseBranch, lifetime.Token),
-                            lifetime.Token)
-                        .ConfigureAwait(true);
-                    Report(writing, FinaleResult(number, finale));
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    Report(
-                        writing,
-                        WriteOutcome.Failed(
-                            GitRemoteFailureKind.Other,
-                            GitStrings.GitShipMergedFinaleProblem(number, exception.Message)));
-                }
-            }
-
-            await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
-
-            // A repository with a merge queue accepts the merge and merges later: the pull request is still open right after
-            // a successful call. Saying "merged" there would be a lie, so the row reports the queue instead.
-            if (merged.Success && IsCurrent(writing) && pullRequestPhase == PullRequestPhase.Open)
-            {
-                Report(
-                    writing,
-                    WriteOutcome.Success(GitStrings.GitShipQueuedNumber(number)));
-            }
-        }).ConfigureAwait(true);
-    }
-
-    /// <summary>
-    /// 合并后收尾: fetch with prune on the repository root, then fast-forward the base branch there when the root checkout is
-    /// on it and clean. Best effort: a failure is reported, never turned into a failed merge.
-    /// </summary>
-    private async Task<GitRemoteResult> FinalizeMergeAsync(string root, string baseBranch, CancellationToken ct)
-    {
-        // The same network budget the row's own fetch and pull use: the finale must not hang longer than a manual verb.
-        var network = NetworkOptions();
-        var fetched = await git.FetchAsync(root, null, network, ct).ConfigureAwait(false);
-        if (!fetched.Success)
-        {
-            return fetched;
-        }
-
-        // The pull below integrates the checkout's upstream; on any other branch it would move work the user did not merge
-        // into, so the mismatch is a skip and says where the checkout is instead.
-        var branch = await git.GetCurrentBranchAsync(root, ct).ConfigureAwait(false);
-        if (!string.Equals(branch, baseBranch, StringComparison.Ordinal))
-        {
-            return GitRemoteResult.Ok(GitStrings.GitShipFinaleSkipped(baseBranch, branch ?? "HEAD"));
-        }
-
-        if (await RootChangeCountAsync(root, ct).ConfigureAwait(false) is > 0)
-        {
-            return GitRemoteResult.Ok(GitStrings.GitShipFinaleDirty(baseBranch));
-        }
-
-        // Always a fast-forward, whatever the row's pull strategy says: this step runs without a question on a checkout the
-        // user did not ask to change, so a base branch with local commits of its own is left alone (and the refusal
-        // reported) rather than rebased or merged behind the user's back.
-        var pulled = await git.PullAsync(root, GitPullStrategy.FastForwardOnly, network, ct).ConfigureAwait(false);
-        if (!pulled.Success)
-        {
-            return pulled;
-        }
-
-        // Where the base branch landed: the short commit when git can name it, else the base branch itself.
-        var commit = await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false);
-        var updated = commit is { Length: > 0 } ? Shorten(commit) : baseBranch;
-        return GitRemoteResult.Ok(GitStrings.GitShipFinaleUpdated(baseBranch, updated));
-    }
-
-    /// <summary>The follow-up's outcome in the toast's words: still merged, plus what the fetch and pull did or why they failed.</summary>
-    private static WriteOutcome FinaleResult(int number, GitRemoteResult finale) =>
-        finale.Success
-            ? WriteOutcome.Success(GitStrings.GitShipMergedWithFinale(number, finale.Message))
-            : WriteOutcome.Failed(
-                finale.Failure,
-                GitStrings.GitShipMergedFinaleProblem(number, finale.Message));
-
-    /// <summary>
-    /// 标记为可评审: takes the draft out of draft on the platform. Nothing is destroyed and the pull request stays the same
-    /// otherwise, so it runs without a question. It is a ship write like the others: the row is busy for its duration (a
-    /// second click cannot ask twice) and is released afterwards. Only a success re-reads, because only a success changed
-    /// anything – a refusal keeps the platform's words instead of replacing them with a read problem.
-    /// </summary>
-    private async Task MarkPullRequestReadyAsync()
-    {
-        if (pullRequests is null || !CanMarkPullRequestReady || pullRequestNumber is not { } number)
-        {
-            return;
-        }
-
-        var directory = context.WorkingDirectory;
-        await RunShipWriteAsync(async writing =>
-        {
-            var ready = await Task.Run(
-                    () => pullRequests.MarkPullRequestReadyAsync(directory, number, lifetime.Token),
-                    lifetime.Token)
-                .ConfigureAwait(true);
-            Report(
-                writing,
-                ready.Success
-                    ? WriteOutcome.Success(GitStrings.GitShipReadyNumber(number))
-                    : OutcomeOf(ready.Status));
-            if (ready.Success)
-            {
-                await ReadAfterShipWriteAsync(writing, directory).ConfigureAwait(true);
-            }
-        }).ConfigureAwait(true);
-    }
-
-    /// <summary>删除远程分支: irreversible on the platform, so it exists only after the merge and only behind a question.</summary>
+    /// <summary>删除远程分支: irreversible on the remote, so it runs only behind a question.</summary>
     private async Task DeleteRemoteBranchAsync()
     {
         if (!CanDeleteRemoteBranch || confirm is null || UpstreamBranchParts() is not { } tracked)
@@ -1186,35 +872,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         return slash > 0 && slash + 1 < upstream.Length
             ? (upstream[..slash], upstream[(slash + 1)..])
             : null;
-    }
-
-    /// <summary>The base branch the platform reported for the pull request; used when git cannot name the default branch.</summary>
-    private string? PullRequestBaseBranch => pullRequestBaseBranch;
-
-    private string? pullRequestBaseBranch;
-
-    private void OpenPullRequestInBrowser() => OpenUrl(PullRequestUrl);
-
-    private void OpenUrl(string url)
-    {
-        if (url is not { Length: > 0 })
-        {
-            return;
-        }
-
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, GitStrings.GitErrorGitFailed(exception.Message)));
-            Announce(current, GitAction.None);
-        }
     }
 
     public RelayCommand FetchCommand { get; }
@@ -1422,9 +1079,13 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         {
             var read = await Task.Run(() => ReadSnapshotAsync(workingDirectory, source.Token), source.Token)
                 .ConfigureAwait(true);
+            var request = await Task.Run(() => ReadPullRequestAsync(workingDirectory, source.Token), source.Token)
+                .ConfigureAwait(true);
             if (IsCurrentRead(source))
             {
                 Apply(read);
+                pullRequest = request;
+                RebuildShipActions();
             }
         }
         catch (OperationCanceledException)
@@ -1448,6 +1109,30 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// The branch's pull request, or null when it has none (or the platform cannot be asked). One `gh pr view` per refresh, and
+    /// only when the branch is published: an unpublished branch cannot have one. A failure is not reported here - the dock's
+    /// rows simply are not drawn, and the row that creates a pull request still says what went wrong when it is used.
+    /// </summary>
+    private async Task<GhPullRequest?> ReadPullRequestAsync(string workingDirectory, CancellationToken ct)
+    {
+        if (pullRequests is null || !fullWrites)
+        {
+            return null;
+        }
+
+        try
+        {
+            var answer = await pullRequests.ViewAsync(workingDirectory, ct).ConfigureAwait(false);
+            return answer.Success ? answer.Value : null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            AppLogs.Changes.ZLogWarning($"could not read the branch's pull request: {exception.Message}");
+            return null;
+        }
+    }
+
     /// <summary>Reads branch state, remotes and the in-progress operation; runs on a pool thread.</summary>
     private async Task<GitSnapshot> ReadSnapshotAsync(string workingDirectory, CancellationToken ct)
     {
@@ -1459,10 +1144,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var status = await git.GetBranchStatusAsync(workingDirectory, ct).ConfigureAwait(false);
         var remotes = await git.GetRemotesAsync(workingDirectory, ct).ConfigureAwait(false);
         var conflicts = await git.GetConflictStateAsync(workingDirectory, ct).ConfigureAwait(false);
-        var pullRequest = await ReadPullRequestAsync(workingDirectory, status, PrimaryRemote(remotes), ct).ConfigureAwait(false);
         var defaultBranch = StripRemotePrefix(await git.GetDefaultBranchAsync(workingDirectory, ct).ConfigureAwait(false));
         var dirty = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
-        return new GitSnapshot(status, remotes, conflicts, pullRequest, defaultBranch, dirty);
+        return new GitSnapshot(status, remotes, conflicts, defaultBranch, dirty);
     }
 
     /// <summary>
@@ -1480,51 +1164,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         return slash > 0 && !string.Equals(branch, "origin/HEAD", StringComparison.Ordinal)
             ? branch[(slash + 1)..]
             : branch;
-    }
-
-    /// <summary>
-    /// The branch's pull request, read on the pool thread next to the local state. Only a branch that has been published can
-    /// have one, so an unpublished branch costs no platform call at all, and neither does a remote whose platform has no
-    /// adapter (<see cref="PrPlatformBinding"/>): that is <see cref="PullRequestPhase.Unavailable"/> with a fixed reason, while
-    /// local git stays fully usable. "No pull request" is a state, not a failure; the platform's tool being missing or not
-    /// signed in is <see cref="PullRequestPhase.Unavailable"/>, which must never be drawn as "none".
-    /// </summary>
-    private async Task<PrRead> ReadPullRequestAsync(string workingDirectory, GitBranchStatus status, GitRemote? remote, CancellationToken ct)
-    {
-        if (pullRequests is null || status.Branch is not { Length: > 0 } || status.Upstream is null)
-        {
-            return PrRead.None;
-        }
-
-        if (!PrPlatformBinding.IsBound(remote?.FetchUrl))
-        {
-            return PrRead.Unavailable(GitStrings.GitShipPlatformUnsupported);
-        }
-
-        var availability = await pullRequests.GetAvailabilityAsync(workingDirectory, ct).ConfigureAwait(false);
-        if (!availability.IsReady)
-        {
-            return PrRead.Unavailable(availability.Detail);
-        }
-
-        var result = await pullRequests.ViewPullRequestAsync(workingDirectory, null, ct).ConfigureAwait(false);
-        if (result.Value is { } info)
-        {
-            var phase = info.State switch
-            {
-                PrState.Merged => PullRequestPhase.Merged,
-                PrState.Closed => PullRequestPhase.Closed,
-                _ => info.IsDraft ? PullRequestPhase.Draft : PullRequestPhase.Open,
-            };
-            return new PrRead(phase, info.Number, info.Url, null, info.Readiness, info.BaseRefName);
-        }
-
-        if (result.PullRequestNotFound)
-        {
-            return PrRead.None;
-        }
-
-        return PrRead.Unavailable(result.Status.Message);
     }
 
     /// <summary>
@@ -1803,12 +1442,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private void Apply(GitSnapshot read)
     {
         snapshot = read;
-        pullRequestPhase = read.PullRequest.Phase;
-        pullRequestNumber = read.PullRequest.Number;
-        pullRequestUrl = read.PullRequest.Url;
-        pullRequestProblem = read.PullRequest.Problem;
-        pullRequestReadiness = read.PullRequest.Readiness;
-        pullRequestBaseBranch = read.PullRequest.BaseBranch;
         defaultBranch = read.DefaultBranch;
         changesGeneration++;
         changesSince = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1897,12 +1530,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         dockMode = DockMode.Idle;
         commitMessage = string.Empty;
         OnPropertyChanged(nameof(CommitMessage));
-        pullRequestPhase = PullRequestPhase.Unknown;
-        pullRequestNumber = null;
-        pullRequestUrl = null;
-        pullRequestProblem = null;
-        pullRequestReadiness = PrMergeReadiness.Unknown;
-        pullRequestBaseBranch = null;
         ConflictedFiles.Clear();
         RaiseTexts();
         RefreshBusy();
@@ -1935,20 +1562,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(BranchTooltip));
         OnPropertyChanged(nameof(RowAutomationName));
         OnPropertyChanged(nameof(StrategyText));
-        OnPropertyChanged(nameof(PullRequestPhase));
         OnPropertyChanged(nameof(ShowsWriteActions));
         OnPropertyChanged(nameof(CanComposePullRequest));
         OnPropertyChanged(nameof(RemoteStateText));
-        OnPropertyChanged(nameof(CompareUrl));
-        OnPropertyChanged(nameof(HasCompareUrl));
-        OnPropertyChanged(nameof(PullRequestLabel));
-        OnPropertyChanged(nameof(PullRequestNumberText));
-        OnPropertyChanged(nameof(HasPullRequestState));
-        OnPropertyChanged(nameof(PullRequestUrl));
-        OnPropertyChanged(nameof(PullRequestProblemText));
         OnPropertyChanged(nameof(DefaultBranchLabel));
-        OnPropertyChanged(nameof(CanMergePullRequest));
-        OnPropertyChanged(nameof(CanMarkPullRequestReady));
         OnPropertyChanged(nameof(CanDeleteRemoteBranch));
         OnPropertyChanged(nameof(ShipActions));
         RebuildShipActions();
@@ -2015,7 +1632,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         GitBranchStatus? Status,
         IReadOnlyList<GitRemote> Remotes,
         GitConflictState Conflicts,
-        PrRead PullRequest,
         string? DefaultBranch,
         IReadOnlyList<GitStatusEntry> Changes)
     {
@@ -2024,33 +1640,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             null,
             Array.Empty<GitRemote>(),
             new GitConflictState(GitOperationKind.None, Array.Empty<string>()),
-            PrRead.None,
             null,
             Array.Empty<GitStatusEntry>());
 
         public bool HasRepository => Status is not null;
-    }
-
-    /// <summary>One read of the branch's pull request: the phase, its number and address when it has one, or why there is none.</summary>
-    private readonly record struct PrRead(
-        PullRequestPhase Phase,
-        int? Number,
-        string? Url,
-        string? Problem,
-        PrMergeReadiness Readiness,
-        string? BaseBranch)
-    {
-        /// <summary>Read, and this branch has no pull request — the one state in which creating one is offered.</summary>
-        public static PrRead None { get; } = new(PullRequestPhase.None, null, null, null, PrMergeReadiness.Unknown, null);
-
-        public static PrRead Unavailable(string? problem) =>
-            new(
-                PullRequestPhase.Unavailable,
-                null,
-                null,
-                problem is { Length: > 0 } ? problem : GitStrings.GitShipPlatformUnavailable,
-                PrMergeReadiness.Unknown,
-                null);
     }
 
     /// <summary>

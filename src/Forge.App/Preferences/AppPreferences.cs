@@ -88,12 +88,6 @@ internal sealed class AppPreferences : ObservableObject
     public const int MaxGitNetworkTimeoutSeconds = 600;
     public const int DefaultGitNetworkTimeoutSeconds = 120;
     public const bool DefaultGitStepCommits = true;
-    public const int MinGitChecksPollSeconds = 10;
-    public const int MaxGitChecksPollSeconds = 300;
-    public const int DefaultGitChecksPollSeconds = 30;
-    public const int MinGitChecksMaxWaitMinutes = 1;
-    public const int MaxGitChecksMaxWaitMinutes = 180;
-    public const int DefaultGitChecksMaxWaitMinutes = 30;
 
     /// <summary>Whether any notification is shown at all (toast in the window, desktop notification in the background).</summary>
     public const bool DefaultNotifications = true;
@@ -186,12 +180,6 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinFilesImagePreviewMaxMegabytes = 1;
     public const int MaxFilesImagePreviewMaxMegabytes = 256;
     public const int DefaultFilesImagePreviewMaxMegabytes = 20;
-    public const int MinGitChecksNoChecksConfirmations = 1;
-    public const int MaxGitChecksNoChecksConfirmations = 10;
-    public const int DefaultGitChecksNoChecksConfirmations = 3;
-    public const int MinGitChecksFailureLogTailLines = 20;
-    public const int MaxGitChecksFailureLogTailLines = 2000;
-    public const int DefaultGitChecksFailureLogTailLines = 200;
     public const int MinGitReviewDiffMaxChars = 1000;
     public const int MaxGitReviewDiffMaxChars = 500000;
     public const int DefaultGitReviewDiffMaxChars = 48000;
@@ -294,8 +282,6 @@ internal sealed class AppPreferences : ObservableObject
     private string gitPullStrategy = DefaultGitPullStrategy;
     private int gitNetworkTimeoutSeconds = DefaultGitNetworkTimeoutSeconds;
     private bool gitStepCommits = DefaultGitStepCommits;
-    private int gitChecksPollSeconds = DefaultGitChecksPollSeconds;
-    private int gitChecksMaxWaitMinutes = DefaultGitChecksMaxWaitMinutes;
     private bool notifications = DefaultNotifications;
     private string gitGhPath = string.Empty;
     private string toolsShellPath = string.Empty;
@@ -345,8 +331,6 @@ internal sealed class AppPreferences : ObservableObject
     private int filesCsvMaxRows = DefaultFilesCsvMaxRows;
     private int filesNotebookOutputKilobytes = DefaultFilesNotebookOutputKilobytes;
     private int filesImagePreviewMaxMegabytes = DefaultFilesImagePreviewMaxMegabytes;
-    private int gitChecksNoChecksConfirmations = DefaultGitChecksNoChecksConfirmations;
-    private int gitChecksFailureLogTailLines = DefaultGitChecksFailureLogTailLines;
     private int gitReviewDiffMaxChars = DefaultGitReviewDiffMaxChars;
     private int gitReviewMaxCommits = DefaultGitReviewMaxCommits;
     private int gitReviewMaxFiles = DefaultGitReviewMaxFiles;
@@ -432,20 +416,6 @@ internal sealed class AppPreferences : ObservableObject
     /// every step commit, so a change applies to the next item that is marked done.
     /// </summary>
     public bool GitStepCommits { get => gitStepCommits; set => Set(ref gitStepCommits, value); }
-
-    /// <summary>Seconds between two polls of a pull request's checks in wait mode; clamped to [<see cref="MinGitChecksPollSeconds"/>, <see cref="MaxGitChecksPollSeconds"/>].</summary>
-    public int GitChecksPollSeconds
-    {
-        get => gitChecksPollSeconds;
-        set => Set(ref gitChecksPollSeconds, Math.Clamp(value, MinGitChecksPollSeconds, MaxGitChecksPollSeconds));
-    }
-
-    /// <summary>Longest wait mode keeps polling, in minutes; clamped to [<see cref="MinGitChecksMaxWaitMinutes"/>, <see cref="MaxGitChecksMaxWaitMinutes"/>].</summary>
-    public int GitChecksMaxWaitMinutes
-    {
-        get => gitChecksMaxWaitMinutes;
-        set => Set(ref gitChecksMaxWaitMinutes, Math.Clamp(value, MinGitChecksMaxWaitMinutes, MaxGitChecksMaxWaitMinutes));
-    }
 
     /// <summary>
     /// Whether the user wants to be told about things at all: off means neither a toast in the window nor a desktop
@@ -701,13 +671,13 @@ internal sealed class AppPreferences : ObservableObject
 
     /// <summary>
     /// Whether a checklist step that changed code needs an approving review and a real verification before it may be marked
-    /// done. Read on every attempt, so turning it off applies to the next one. (<c>pr_create</c>'s own five gates are not
-    /// configurable; <see cref="PlanApprovalRequired"/> only adds to the fifth.)
+    /// done. Read on every attempt, so turning it off applies to the next one. (The gate itself is not configurable;
+    /// <see cref="PlanApprovalRequired"/> only adds the user's plan approval to it.)
     /// </summary>
     public bool StepReviewRequired { get => stepReviewRequired; set => Set(ref stepReviewRequired, value); }
 
     /// <summary>
-    /// Whether a plan's steps (and <c>pr_create</c>) wait for the user's approval of the plan summary and its steps, given
+    /// Whether a plan's steps wait for the user's approval of the plan summary and its steps, given
     /// in the plan panel. Off by default; read on every update that starts or finishes a step, so a change applies to the next one.
     /// </summary>
     public bool PlanApprovalRequired { get => planApprovalRequired; set => Set(ref planApprovalRequired, value); }
@@ -840,20 +810,6 @@ internal sealed class AppPreferences : ObservableObject
     {
         get => filesImagePreviewMaxMegabytes;
         set => Set(ref filesImagePreviewMaxMegabytes, Math.Clamp(value, MinFilesImagePreviewMaxMegabytes, MaxFilesImagePreviewMaxMegabytes));
-    }
-
-    /// <summary>Polls in a row that must find no checks before wait mode concludes there are none (wave W5). Clamped to [<see cref="MinGitChecksNoChecksConfirmations"/>, <see cref="MaxGitChecksNoChecksConfirmations"/>].</summary>
-    public int GitChecksNoChecksConfirmations
-    {
-        get => gitChecksNoChecksConfirmations;
-        set => Set(ref gitChecksNoChecksConfirmations, Math.Clamp(value, MinGitChecksNoChecksConfirmations, MaxGitChecksNoChecksConfirmations));
-    }
-
-    /// <summary>Lines of a failed check log handed to the agent (wave W5). Clamped to [<see cref="MinGitChecksFailureLogTailLines"/>, <see cref="MaxGitChecksFailureLogTailLines"/>].</summary>
-    public int GitChecksFailureLogTailLines
-    {
-        get => gitChecksFailureLogTailLines;
-        set => Set(ref gitChecksFailureLogTailLines, Math.Clamp(value, MinGitChecksFailureLogTailLines, MaxGitChecksFailureLogTailLines));
     }
 
     /// <summary>Characters of diff a review package carries before it cuts and says so (request_review; read for each review). Clamped to [<see cref="MinGitReviewDiffMaxChars"/>, <see cref="MaxGitReviewDiffMaxChars"/>].</summary>
@@ -1138,12 +1094,6 @@ internal sealed class AppPreferences : ObservableObject
             ? Math.Clamp(seconds, MinGitNetworkTimeoutSeconds, MaxGitNetworkTimeoutSeconds)
             : DefaultGitNetworkTimeoutSeconds;
         gitStepCommits = section.GitStepCommits ?? DefaultGitStepCommits;
-        gitChecksPollSeconds = section.GitChecksPollSeconds is { } pollSeconds
-            ? Math.Clamp(pollSeconds, MinGitChecksPollSeconds, MaxGitChecksPollSeconds)
-            : DefaultGitChecksPollSeconds;
-        gitChecksMaxWaitMinutes = section.GitChecksMaxWaitMinutes is { } waitMinutes
-            ? Math.Clamp(waitMinutes, MinGitChecksMaxWaitMinutes, MaxGitChecksMaxWaitMinutes)
-            : DefaultGitChecksMaxWaitMinutes;
         notifications = section.Notifications ?? section.LegacyGitNotifications ?? DefaultNotifications;
         gitGhPath = (section.GitGhPath ?? string.Empty).Trim();
         toolsShellPath = (section.ToolsShellPath ?? string.Empty).Trim();
@@ -1180,7 +1130,7 @@ internal sealed class AppPreferences : ObservableObject
         orchestrationEnabled = section.OrchestrationEnabled ?? DefaultOrchestrationEnabled;
         reviewToolEnabled = section.ReviewToolEnabled ?? DefaultReviewToolEnabled;
         // The old master switch (workflowGatesEnabled) became three independent settings; an old file that turned it off keeps
-        // the step gate off (its pr_create half is now fixed behaviour).
+        // the step gate off (a reviewed, verified step is now fixed behaviour).
         stepReviewRequired = section.StepReviewRequired ?? section.WorkflowGatesEnabled ?? DefaultStepReviewRequired;
         planApprovalRequired = section.PlanApprovalRequired ?? DefaultPlanApprovalRequired;
         reviewAutoFix = section.ReviewAutoFix ?? DefaultReviewAutoFix;
@@ -1224,12 +1174,6 @@ internal sealed class AppPreferences : ObservableObject
         filesImagePreviewMaxMegabytes = section.FilesImagePreviewMaxMegabytes is { } filesImagePreviewMaxMegabytesLoaded
             ? Math.Clamp(filesImagePreviewMaxMegabytesLoaded, MinFilesImagePreviewMaxMegabytes, MaxFilesImagePreviewMaxMegabytes)
             : DefaultFilesImagePreviewMaxMegabytes;
-        gitChecksNoChecksConfirmations = section.GitChecksNoChecksConfirmations is { } gitChecksNoChecksConfirmationsLoaded
-            ? Math.Clamp(gitChecksNoChecksConfirmationsLoaded, MinGitChecksNoChecksConfirmations, MaxGitChecksNoChecksConfirmations)
-            : DefaultGitChecksNoChecksConfirmations;
-        gitChecksFailureLogTailLines = section.GitChecksFailureLogTailLines is { } gitChecksFailureLogTailLinesLoaded
-            ? Math.Clamp(gitChecksFailureLogTailLinesLoaded, MinGitChecksFailureLogTailLines, MaxGitChecksFailureLogTailLines)
-            : DefaultGitChecksFailureLogTailLines;
         gitReviewDiffMaxChars = section.GitReviewDiffMaxChars is { } gitReviewDiffMaxCharsLoaded
             ? Math.Clamp(gitReviewDiffMaxCharsLoaded, MinGitReviewDiffMaxChars, MaxGitReviewDiffMaxChars)
             : DefaultGitReviewDiffMaxChars;
@@ -1315,8 +1259,6 @@ internal sealed class AppPreferences : ObservableObject
             GitPullStrategy = gitPullStrategy,
             GitNetworkTimeoutSeconds = gitNetworkTimeoutSeconds,
             GitStepCommits = gitStepCommits,
-            GitChecksPollSeconds = gitChecksPollSeconds,
-            GitChecksMaxWaitMinutes = gitChecksMaxWaitMinutes,
             Notifications = notifications,
             GitGhPath = gitGhPath,
             ToolsShellPath = toolsShellPath,
@@ -1366,8 +1308,6 @@ internal sealed class AppPreferences : ObservableObject
             FilesCsvMaxRows = filesCsvMaxRows,
             FilesNotebookOutputKilobytes = filesNotebookOutputKilobytes,
             FilesImagePreviewMaxMegabytes = filesImagePreviewMaxMegabytes,
-            GitChecksNoChecksConfirmations = gitChecksNoChecksConfirmations,
-            GitChecksFailureLogTailLines = gitChecksFailureLogTailLines,
             GitReviewDiffMaxChars = gitReviewDiffMaxChars,
             GitReviewMaxCommits = gitReviewMaxCommits,
             GitReviewMaxFiles = gitReviewMaxFiles,
@@ -1691,12 +1631,6 @@ internal sealed class PreferencesSection
     [JsonPropertyName("gitStepCommits")]
     public bool? GitStepCommits { get; set; }
 
-    [JsonPropertyName("gitChecksPollSeconds")]
-    public int? GitChecksPollSeconds { get; set; }
-
-    [JsonPropertyName("gitChecksMaxWaitMinutes")]
-    public int? GitChecksMaxWaitMinutes { get; set; }
-
     [JsonPropertyName("notifications")]
     public bool? Notifications { get; set; }
 
@@ -1866,12 +1800,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("filesImagePreviewMaxMegabytes")]
     public int? FilesImagePreviewMaxMegabytes { get; set; }
-
-    [JsonPropertyName("gitChecksNoChecksConfirmations")]
-    public int? GitChecksNoChecksConfirmations { get; set; }
-
-    [JsonPropertyName("gitChecksFailureLogTailLines")]
-    public int? GitChecksFailureLogTailLines { get; set; }
 
     [JsonPropertyName("gitReviewDiffMaxChars")]
     public int? GitReviewDiffMaxChars { get; set; }

@@ -52,7 +52,7 @@ public sealed class BashPolicyTests : IDisposable
 
     private static readonly string[] WorkerTools = ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash"];
 
-    private static readonly string[] RootTools = [.. WorkerTools, "git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", "pr_view", "web_fetch"];
+    private static readonly string[] RootTools = [.. WorkerTools, "git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", "web_fetch"];
 
     private ToolContext Context(string[] tools, string? agentId = null) =>
         new("session", workspace) { Tools = new FakeRegistry(tools), AgentId = agentId, AgentName = agentId };
@@ -281,7 +281,7 @@ public sealed class BashPolicyTests : IDisposable
     }
 
     [Fact]
-    public async Task Changing_prs_and_ci_through_gh_needs_a_pr_tool_but_reading_them_does_not()
+    public async Task Reading_prs_and_ci_through_gh_is_open_but_changing_them_is_refused()
     {
         var (view, viewRunner) = await RunAsync("gh pr view 12", WorkerTools);
         var (runs, runsRunner) = await RunAsync("gh run list", WorkerTools);
@@ -300,8 +300,10 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Empty(workflowRunner.Requests);
         Assert.True(merge.IsError);
         Assert.Empty(mergeRunner.Requests);
-        Assert.False(mergeWithTools.IsError, mergeWithTools.Content);
-        Assert.Single(mergeWithToolsRunner.Requests);
+
+        // A root session holds the git write tools, and not even that opens `gh pr merge`: merging is a person's action.
+        Assert.True(mergeWithTools.IsError);
+        Assert.Empty(mergeWithToolsRunner.Requests);
     }
 
     [Fact]

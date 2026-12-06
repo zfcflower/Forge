@@ -3,7 +3,8 @@ name: choosing-a-workflow
 description: >-
   Use when a new piece of work arrives and it is not yet decided how it will be run: this routes it to exactly one
   workflow skill (brainstorming for any product behavior change, hardening-tests for work on the tests themselves,
-  shipping-a-pr for delivering or tending a pull request) or to no workflow when nothing changes. Do not use it to carry the work out, to re-route work that is
+  shipping-a-pr for delivering or tending a pull request, reviewing-a-pr for reviewing somebody else's) or to no
+  workflow when nothing changes. Do not use it to carry the work out, to re-route work that is
   already inside a workflow, or for a question, a read-only look or an edit that changes no behavior.
 ---
 
@@ -21,6 +22,7 @@ Decide once per piece of new work, by what the work changes rather than by how t
 | Product behavior: a feature, a behavior change, a bug, an output or UI difference, however small | `brainstorming` |
 | The tests themselves: hardening a critical module's tests, pinning behavior through an important refactor, or hardening test quality in an audit, one-off or on a schedule | `hardening-tests` |
 | Handing finished work to review as a pull request, or tending a pull request that already exists (CI, review comments, a base that moved) | `shipping-a-pr` |
+| Reviewing a pull request that is not yours: reading it and producing a review brief | `reviewing-a-pr` |
 | Only a proposal for a product change: a plan, a design or the options, for the user to decide before anything is built | `brainstorming`, stopping once the design is accepted |
 | Nothing user-visible changes: a question, an explanation, a read-only investigation, a typo, a prose-only doc edit, a rename that keeps every behavior | no route |
 
@@ -40,7 +42,7 @@ How to read that table:
   nothing is being pinned down.
 - One test someone suspects is hollow is a look, not a workflow. The sweep over a module's tests that follows is
   `hardening-tests`.
-- A pull request's review, its tests included, is `shipping-a-pr` while the work is about that pull request.
+- Tending a pull request you are shipping - its CI, its review comments, a base that moved - is `shipping-a-pr`, its tests included. Reviewing one that is not yours is `reviewing-a-pr`, and that skill posts nothing without the user's word.
 - Pinning an important refactor's behavior is `hardening-tests`: the behavior-preserving edits those tests must survive
   are in scope with it. A change a user or a caller can observe is a behavior change, so it belongs to `brainstorming`.
 - A defect someone already reports is a bug fix, so it goes to `brainstorming`; the failing reproduction test is that
@@ -51,7 +53,7 @@ How to read that table:
 ## How to route
 
 1. Load the workflow by name with the `skill` tool: `skill {"name": "brainstorming"}`,
-   `skill {"name": "hardening-tests"}` or `skill {"name": "shipping-a-pr"}`.
+   `skill {"name": "hardening-tests"}`, `skill {"name": "shipping-a-pr"}` or `skill {"name": "reviewing-a-pr"}`.
 2. Say in one line which workflow you follow and why, for example: "This changes what the tool returns, so I start
    with brainstorming." No plan, no file edit and no interview before that line.
 3. Follow the loaded skill. It starts with its own first step; come back here only when it hands off.
