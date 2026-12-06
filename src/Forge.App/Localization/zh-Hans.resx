@@ -2238,6 +2238,15 @@
   <data name="git.ship.reopen.done" feature="git" xml:space="preserve">
     <value>PR #{0} 已重新打开。</value>
   </data>
+  <data name="git.ship.composeMergeRequest" feature="git" xml:space="preserve">
+    <value>在 GitLab 创建 MR</value>
+  </data>
+  <data name="git.ship.createdMergeRequest" feature="git" xml:space="preserve">
+    <value>合并请求已创建。</value>
+  </data>
+  <data name="git.ship.createFailed" feature="git" xml:space="preserve">
+    <value>没能创建。</value>
+  </data>
   <data name="git.ship.compose" feature="git" xml:space="preserve">
     <value>打开 PR…</value>
   </data>

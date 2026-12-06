@@ -71,7 +71,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 
 **AOT 兼容。** 工具 JSON 输出走反射无关的 `JsonPayload`;持久化的 `DiffAnchor` 走 `WorkspaceJsonContext` 源生成。五个主程序项目 `IsAotCompatible=true`,分析器 0 警告。
 
-**`gh` 是一次性命令行,不是适配器。** 本模块只保留 `GhCli`(与 `GitCli` 同一套 `ArgumentList`/字节捕获/超时杀树纪律)与它的解析器 `GhParsers`/`GhJson`/`GhFailureClassifier`:每次调用起一个进程、参数逐个传入、JSON 经源生成上下文解析,不缓存、无会话状态。用它的是 App 侧四处:设置页问 `gh` 是否已安装并登录、项目树「配对远程仓库」建仓库、dock 的「打开 PR」建 PR、CI 修复链读 PR 与检查及失败作业日志。**没有 `pr_*` 工具,也没有平台接口**:Agent 侧的 PR 工作(读 diff、看检查、回评审意见)由内置技能经 `bash` 调 `gh` 完成,Forge 不为它再包一层。
+**`gh` 是一次性命令行,不是适配器。** 本模块只保留 `GhCli`(与 `GitCli` 同一套 `ArgumentList`/字节捕获/超时杀树纪律)与它的解析器 `GhParsers`/`GhJson`/`GhFailureClassifier`:每次调用起一个进程、参数逐个传入、JSON 经源生成上下文解析,不缓存、无会话状态。用它的是 App 侧四处:设置页问 `gh` 是否已安装并登录、项目树「配对远程仓库」建仓库、dock 的「打开 PR」建 PR、CI 修复链读 PR 与检查及失败作业日志。GitLab 的合并请求由 `GlabCli` 用同一套一次性纪律完成(`glab mr create`),只在 `glab` 回答得出来时 dock 才画那一行——Forge 不为第二个平台加适配层。**没有 `pr_*` 工具,也没有平台接口**:Agent 侧的 PR 工作(读 diff、看检查、回评审意见)由内置技能经 `bash` 调 `gh` 完成,Forge 不为它再包一层。
 
 **PR 正文的计划按分组渲染。** `PrBodyRenderer.Render(planSummary, steps, groups)` 是纯函数:用户(Agent)写的 `## Summary/Changes/Testing` 正文照原样保留,其后追一个生成的 `## Plan`。计划按分组组织:每个**有步骤**的分组一个小节 `### <分组标题>`(组内步骤按 `TodoItem.Order` 从 1 编号),不属于任何分组(或 `GroupId` 指向已不存在的分组)的散项收进末尾的 `### Other steps`(重新从 1 编号,无散项时不出现);**空分组不出小节**——刚 promote 出来的分组本来就可能一条步骤都没有,裸 `###` 是噪音。每步仍展示标题、7 位提交 sha、summary 与 `Verification:`;未完成的状态标记为 `_(pending)_`/`_(in progress)_`/`_(paused)_`,done 不带标记。分组标题与步骤标题走 `OneLine` 压平换行(正文是 markdown,不许注入标题层级);标题与 id 都空时用 `Group` 兜底。正文的预填与「打开 PR」对话框用的是同一份文本:App 读一次计划摘要、一次条目与一次分组,再调 `Render`。
 

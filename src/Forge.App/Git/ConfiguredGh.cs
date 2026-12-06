@@ -29,6 +29,7 @@ internal sealed class ConfiguredGh
         this.git = git;
         this.networkTimeout = networkTimeout;
         PullRequests = new GhPullRequests(this);
+        GitLab = new GlabCli(git: git) { NetworkTimeout = networkTimeout() };
     }
 
     /// <summary>The <see cref="GhCli"/> for the path configured right now (repository creation when pairing a project).</summary>
@@ -39,6 +40,12 @@ internal sealed class ConfiguredGh
 
     /// <summary>The pull request commands of the one-shot surface, over the path configured right now.</summary>
     public GhPullRequests PullRequests { get; }
+
+    /// <summary>
+    /// The <c>glab</c> one-shot surface, for the one action GitHub's CLI cannot do: opening a merge request on GitLab. It is
+    /// resolved once, from PATH, because a GitLab remote is the only thing that uses it and Forge does not bind a platform.
+    /// </summary>
+    public GlabCli GitLab { get; }
 
     /// <summary>
     /// Whether the tool is installed and logged in for the repository's host. Never throws except for cancellation; not being
