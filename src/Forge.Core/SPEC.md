@@ -27,12 +27,13 @@ Agent 循环、模型提供商、提示词合成、SubAgent 调度与会话存�
 - **R13** 出站 HTTP 只经 `NetworkStack`;`web_fetch` 默认拒绝回环、私网与链路本地地址。
 - **R14** 请求体的分块缓冲不从池中租借。
 
-
 ## 边界
 
-- 对外契约在 `Forge.Abstractions`;Core 的实现类通过这些接口被组合,审批弹窗、工具实现、工作区由上层提供。
-- 审批:Core 只做策略求值(`IApprovalPolicy`)并在需要时调用 `IApprovalHandler`;没有处理器时按拒绝处理。
-- 外部依赖仅 BCL 与 Microsoft.Data.Sqlite。
+- 对外契约在 `Forge.Abstractions`;Core 的实现类通过这些接口被组合,审批弹窗、工具实现、工作区与 git 侧由上层提供。
+- 审批:Core 只做策略求值(`IApprovalPolicy`)并在需要时调用 `IApprovalHandler`。
+- Agent 事件通道保持无界:`AgentHost.RunAsync` 的 `Channel.CreateUnbounded<AgentEvent>` 不加背压、不丢事件;UI 合并在 App 侧由 `FrameCoalescer` 实现(见 `forge-app`)。
+- 不响应取消的工具要等其返回才真正停止。
+- 文件追踪只认 `read`/`edit`/`write`/`delete`/`copy`/`move` 的工具参数;`grep`/`ls`/`find` 与插件工具不产生条目(见 `forge-core-loop`「证据由 harness 生成」)。
 
 ## 子规格
 
@@ -43,12 +44,9 @@ Agent 循环、模型提供商、提示词合成、SubAgent 调度与会话存�
 
 ## 未决
 
-- 请求的令牌估算用 `ApproximateTokenCounter`(按字符类别加权:拉丁/代码/空白每字符 2 单位、CJK 汉字/假名/谚文/全角每字符 5 单位,8 单位 = 1 token,即拉丁 4 字符/token、CJK 约 1.6 字符/token),与分批预算同一口径;真实用量在应答回来后经 `Settle` 校正,所以估算偏差只影响一两个请求的提前等待,不会累积。
-
-- 事件通道保持无界(决定):`AgentHost.RunAsync` 的 `Channel.CreateUnbounded<AgentEvent>` 不加背压、不丢事件;UI 合并在 App 侧由 `FrameCoalescer` 实现,见 forge-app。
-- 不响应取消的工具要等其返回才真正停止。
-- **一轮没有请求数上限。** 一轮一直跑到模型自己回答、用户停止、出错或无进展收尾;它自身的增长由「轮内收缩」约束,不靠按请求数截断。取舍依据:Claude Code/Codex 默认不设轮次上限、靠轮内压缩撑长任务,Cursor 去掉了 25 次调用上限;Gemini CLI(100)与 OpenHands(500)撞上限即停,但它们的停止同样另有循环检测兜底——真正该停的是“原地打转”,不是“做了很多步”,固定请求数会把长任务从中间切断。
-- **无进展收尾。** 连续 `NoEvidenceTurnLimit`(默认 3,0 关闭)个批次“没有新证据”时,先在该批最后一个工具结果末尾追加一行 harness 提示(说明原因、要求换方法或带着已有结果作答,写进存储的就是这条结果;该结果的 `AgentToolFinished` 已发出,所以另发 `AgentToolResultAmended`,实时卡片与重开后显示同一行,调用与结果计数不重复),下一个批次仍没有新证据就正常结束并返回已产出文本(尾部一行停止原因,同时作为一条 assistant 消息落盘并流式发给 UI,台账 `stalled`)。“没有新证据”只两种形状:批内每个调用连同结果(名字、参数、成败、结果逐块比较——图片按数据而非占位文本,同尺寸的不同截图不算重复)都与本轮前 4 个批次中的某个调用相同——抓住 A,A 与 A,B,A,B 这类周期 ≤4 的循环(4 是轮内收缩最多保留的批次数;阶梯降到更少时不随之缩短:收走后重读一次是取回原文,单独到不了上限,而连续重读刚被收走的内容说明这一轮要用的东西已装不进窗口,没有请求数上限,只能由提示与收尾结束它);或批内每个调用都是 `grep`/`find`/`ls` 且每个结果都是“没有命中”(`no matches…` 或 `(empty)`)。判第二种形状时 `run_code` 被它的内层调用替换(脚本里的搜索就是本批的搜索);一个没做任何内层调用的脚本只是计算,不算“搜索落空”。结果变了就是新证据:编辑后重跑构建、轮询到新输出都会清零,同一个失败原样重复才计入;steering 落地归零;到收尾那一刻若有排队的后续指令,先送达并继续。
+- 请求的令牌估算用 `ApproximateTokenCounter`(拉丁/代码/空白每字符 2 单位、CJK 每字符 5 单位,8 单位 = 1 token),与分批预算同一口径;真实用量在应答回来后经 `Settle` 校正,所以估算偏差只影响一两个请求的提前等待,不会累积。
+- **一轮没有请求数上限**;`NoEvidenceTurnLimit`(默认 3,0 关闭)连续无新证据时先提示、再正常收尾。取舍与"没有新证据"的两种形状见 `forge-core-loop`「一轮没有请求数上限」。不靠按请求数截断:该停的是"原地打转",不是"做了很多步"。
+- Artifact 阈值、keepRecent 默认值与摘要文件清单的两个字符预算(4000/8000)都未经使用验证(前两项现分别由 `preferences.chatArtifactSpillChars`/`ChatArtifactPreviewChars` 与 `compaction.keepRecentTurns` 覆盖);清单预算没有设置项,按长会话实测再调。
 - 内置 Agent 的工具白名单未含 `todo`(加入会改动其可缓存工具集),目前只有根 Agent 可用。
 - 评审方式已接线（`git` 分区）：`reviewMode` = `subagent`（默认）/ `manual`；`reviewAfterStepCommit`（默认关）在步骤提交成功且模式为 subagent 时，把一条带 `step_id` 的 `request_review` 请求交给该会话（空闲起一回合、忙则进草稿，绝不背着用户起第二回合）。评审结论被步骤完成门禁读取并持久化到 `step_review_verdicts`，计划面板按步骤只读显示它。
 - Artifact 转存阈值、keepRecent 默认值与摘要文件清单的两个字符预算(4000/8000)都未经使用验证(前两项现分别由 `preferences.chatArtifactSpillChars`/`ChatArtifactPreviewChars` 与 `compaction.keepRecentTurns` 覆盖);清单预算没有设置项,按长会话实测再调。

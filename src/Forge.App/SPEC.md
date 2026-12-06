@@ -7,7 +7,7 @@ parent: forge-architecture
 
 # Forge.App
 
-Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合根与停靠式工作台:把 `forge-core`(Agent 循环、存储)、`forge-workspace`、`forge-mcp`、`forge-editor`、`forge-host-client`(插件/CodeMode 代理)与 `forge-approval` 串成一个进程。
+Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合根与停靠式工作台:把 `forge-core`、`forge-workspace`、`forge-mcp`、`forge-editor`、`forge-host-client` 与 `forge-approval` 串成一个进程。
 
 ## Rules
 
@@ -25,10 +25,9 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 
 ## 边界
 
-- **Native AOT**(`IsAotCompatible` + `PublishAot`):依赖闭包不含 Roslyn、`AssemblyLoadContext`、`Forge.Scripting`/`Forge.ScriptExecutor`;只用源生成 JSON(`PreferencesJsonContext`、`ProvidersJsonContext`、`WorkbenchJsonContext` 等);无 DI 容器与 MVVM 包(手写 `INotifyPropertyChanged` + `ICommand`)。setter 还要通知派生属性(如 `X` 之于 `HasX`)时用 `ViewModels/NotifyingObject.SetAndNotify`:零分配(`nameof` 常量走 `ObservableObject` 的 args 缓存),不写回 `if (Set(...)) OnPropertyChanged(nameof(...))` 的旧形态。
-- **不实现存储与 Git 管道。** 只经 `ISessionStore`/`ISessionCatalog`/`IProjectRegistry`/`ITodoStore`/`IUiStateStore`/`ITurnCheckpointStore`、`GitCli`、`WorktreeManager`、`SpecGraph`、`ReviewStore` 组合;`src/Forge.App` 里不得出现 `SqliteConnection`、`CREATE TABLE`、`write-tree`、`GIT_INDEX_FILE`。审批数据库只读:哈希经 `plugins.status` 取,状态面用只读连接数 `plugin_approval` 的行数,进程里不持有可写审批连接、不建表、不迁移;文件不存在(不打开、不创建文件/`-wal`/`-shm`)或没有该表时返回 0,其余错误上抛,设置页的 `approvals` 分区与输入框上条显示“不可读”——损坏或锁住的库不显示成“没有插件”。
-- **UI 线程不碰存储。** Microsoft.Data.Sqlite 的 `*Async` 是同步执行的,所以存储/SQLite/文件调用(含归档、重命名、`ui_state` 写入、TODO 增删)一律经后台助手,不在调度器上 await;唯一例外是退出——最后一次布局保存在后台执行,UI 线程最多等 3 秒(超时只记日志)。
-- **无 P/Invoke**:进程归属是 `forge-extension-host` 的职责,App 只启动/重启 Host 子进程并保证退出时杀树等待。
+- **AOT 的具体形态。** `IsAotCompatible` + `PublishAot`;只用源生成 JSON(`PreferencesJsonContext`、`ProvidersJsonContext`、`WorkbenchJsonContext` 等);手写 `INotifyPropertyChanged` + `ICommand`。setter 还要通知派生属性(如 `X` 之于 `HasX`)时用 `ViewModels/NotifyingObject.SetAndNotify`:零分配(`nameof` 常量走 `ObservableObject` 的 args 缓存),不写回 `if (Set(...)) OnPropertyChanged(nameof(...))` 的旧形态。
+- **存储与 Git 只经接口组合**:`ISessionStore`/`ISessionCatalog`/`IProjectRegistry`/`ITodoStore`/`IUiStateStore`/`ITurnCheckpointStore`、`GitCli`、`WorktreeManager`、`SpecGraph`、`ReviewStore`。审批数据库只读:哈希经 `plugins.status` 取,状态面用只读连接数 `plugin_approval` 的行数,进程里不持有可写审批连接、不建表、不迁移;文件不存在(不打开、不创建 `-wal`/`-shm`)或没有该表时返回 0,其余错误上抛,设置页的 `approvals` 分区显示"不可读"——损坏或锁住的库不显示成"没有插件"。
+- **UI 线程不碰存储。** Microsoft.Data.Sqlite 的 `*Async` 是同步执行的,所以存储调用(含归档、重命名、`ui_state` 写入、TODO 增删)一律经后台助手;唯一的例外是退出时最后一次布局保存在后台执行,UI 线程最多等 3 秒(超时只记日志)。
 - **工作台布局自写**(`Workbench/`),不用停靠框架。
 
 ## 子规格
