@@ -48,9 +48,9 @@ public partial class ImagePreviewView : UserControl
         Zoom.Show(model?.Image, model?.Vector);
         // Previous/next only for a picture of the reply that was last opened large.
         PreviousButton.IsVisible = NextButton.IsVisible = model is not null && PictureSet.Contains(model.Path);
-        // A picture that cannot be commented has no region mode; leaving it on would keep the layer over the next picture.
-        RegionMode.IsVisible = model?.CanCommentOnRegion == true;
-        if (RegionMode.IsVisible != true)
+        // The toggle follows the surface's own answer (the binding owns its visibility); leaving it on would keep the layer
+        // over the next picture, which cannot be commented.
+        if (model?.CanCommentOnRegion != true)
         {
             RegionMode.IsChecked = false;
         }

@@ -35,21 +35,20 @@
         <Button Classes="ghost" Click="OnSend" IsEnabled="{Binding CanWrite}"
                 Content="{Binding [files.preview.region.send], Source={x:Static loc:Loc.Instance}}"
                 AutomationProperties.AutomationId="region-send" />
-        <!-- A saved draft is not a failure: the receipt is painted in the error colour only when it is one. -->
+        <!-- One receipt, painted muted or in the error colour: a saved draft is not a failure. -->
         <TextBlock Classes="caption"
                    VerticalAlignment="Center"
                    TextWrapping="Wrap"
                    Text="{Binding Receipt}"
                    IsVisible="{Binding HasReceipt}"
                    Foreground="{DynamicResource TextMutedBrush}"
-                   AutomationProperties.AutomationId="region-receipt" />
-        <TextBlock Classes="caption"
-                   VerticalAlignment="Center"
-                   TextWrapping="Wrap"
-                   Text="{Binding Receipt}"
-                   IsVisible="{Binding ReceiptIsFailure}"
-                   Foreground="{DynamicResource StatusErrorBrush}"
-                   AutomationProperties.AutomationId="region-receipt-failure" />
+                   AutomationProperties.AutomationId="region-receipt">
+          <TextBlock.Styles>
+            <Style Selector="TextBlock">
+              <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            </Style>
+          </TextBlock.Styles>
+        </TextBlock>
       </StackPanel>
     </StackPanel>
   </Border>

@@ -328,7 +328,9 @@ public sealed class ReviewRoundClosingTests : IDisposable
         // That review answers request changes, so the fix it reports is still worth its own review - and the claim was not spent
         // by the refusal above.
         reply.SetResult("verdict: request changes\n\nThe badge is still wrong.");
-        await Task.Yield();
+        // The notice is what says the report was shaped, the pending mark dropped and the ledger written; yielding instead
+        // would race the scheduler's own thread.
+        await settled.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         Assert.True(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
     }

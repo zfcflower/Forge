@@ -32,7 +32,11 @@ internal sealed class PreviewRegionReview : ObservableObject
         this.kind = kind;
     }
 
-    /// <summary>The file the regions belong to, as the review store keys it.</summary>
+    /// <summary>
+    /// The file as the review store keys it: workspace-relative with '/' separators, the same spelling every other review path
+    /// uses. An absolute path would form a group of its own in the panel, never match the changes view's fingerprint and never
+    /// join the file's own review chat.
+    /// </summary>
     public string Path => path;
 
     /// <summary>What the drag means on this preview; the surface the view draws is chosen from it.</summary>
@@ -43,6 +47,21 @@ internal sealed class PreviewRegionReview : ObservableObject
 
     /// <summary>The hash the region is anchored to, or null while the file cannot be read.</summary>
     public string? ContentHash { get; private set; }
+
+    /// <summary>The path the comment is stored under: workspace-relative, '/' separated, or the absolute one while no owner.</summary>
+    private string relative = string.Empty;
+
+    /// <summary>The workspace-relative spelling of <paramref name="fullPath"/>, which is what the review store expects.</summary>
+    private static string Relative(string fullPath, string? workspace)
+    {
+        if (string.IsNullOrWhiteSpace(workspace))
+        {
+            return fullPath;
+        }
+
+        var relative = System.IO.Path.GetRelativePath(workspace, fullPath).Replace(System.IO.Path.DirectorySeparatorChar, '/');
+        return relative.StartsWith("..", StringComparison.Ordinal) ? fullPath : relative;
+    }
 
     /// <summary>The selection being composed, or null when nothing is selected.</summary>
     public ReviewRegionAnchor? Pending => pending;
@@ -88,6 +107,7 @@ internal sealed class PreviewRegionReview : ObservableObject
     {
         services = reviewServices;
         owner = reviewOwner;
+        relative = Relative(path, reviewOwner?.WorkspacePath);
         ContentHash = string.IsNullOrWhiteSpace(contentHash) ? null : contentHash;
         OnPropertyChanged(nameof(CanComment));
         if (!CanComment)
@@ -179,7 +199,7 @@ internal sealed class PreviewRegionReview : ObservableObject
                     {
                         WorkspacePath = reviewOwner.WorkspacePath,
                         SessionId = reviewOwner.SessionId,
-                        FilePath = path,
+                        FilePath = relative.Length > 0 ? relative : path,
                         NewLineStart = 0,
                         Body = body.Trim(),
                         Region = region,
@@ -225,6 +245,14 @@ internal sealed class PreviewRegionReview : ObservableObject
 
     private void SetPending(ReviewRegionAnchor region)
     {
+        // The hash is re-read here, at the moment the selection is made: a file edited while its preview stayed open would
+        // otherwise produce a comment anchored to bytes that are already gone - born outdated.
+        if (FilePreviewViewModel.ContentHashOf(path) is { } current)
+        {
+            ContentHash = current;
+            region = region with { ContentHash = current };
+        }
+
         pending = region;
         OnPropertyChanged(nameof(Pending));
         OnPropertyChanged(nameof(IsComposing));
