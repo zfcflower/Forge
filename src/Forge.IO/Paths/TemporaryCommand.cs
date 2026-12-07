@@ -27,11 +27,9 @@ internal static class TemporaryCommand
     ];
 
     /// <summary>The POSIX convention, which needs no folder to exist and is often spelled without a trailing separator
-    /// (<c>tar -C /var/tmp</c>), so it is matched by component end rather than by prefix.</summary>
+    /// (<c>tar -C /var/tmp</c>), so it is matched with forward slashes only and on path boundaries (never as Windows
+    /// <c>\tmp</c> or inside relative paths like <c>src/tmp/x</c>).</summary>
     private static readonly string[] Conventional = ["/tmp", "/var/tmp"];
-
-    /// <summary>The separator forms one path is written in, so a mention matches whichever the command used.</summary>
-    private static readonly char[] Separators = ['/', '\\'];
 
     /// <summary>
     /// The offending path (or variable) the command names, or null when it names none. Mentions of the workspace root itself
@@ -52,36 +50,44 @@ internal static class TemporaryCommand
 
         foreach (var marker in Markers)
         {
-            var at = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (at < 0)
+            // `$temp` matches `$temporary` and `appdata/local/temp` matches `appdata/local/temporary`; a marker that ends
+            // in an identifier character must end the token, and earlier false hits must not shadow a real hit later in the
+            // same line (e.g. `echo $TEMPERATURE > $TEMP/x`).
+            var needsTokenEnd = IsNameCharacter(marker, marker.Length - 1);
+            for (var start = 0; start < text.Length;)
             {
-                continue;
-            }
-
-            // `$temp` matches `$temporary`; a marker that starts a variable name has to end the token to count.
-            if (marker[0] is '$' && IsNameCharacter(text, at + marker.Length))
-            {
-                continue;
-            }
-
-            return marker;
-        }
-
-        // The conventional folders and the roots themselves, for a temp folder the markers above do not spell (a custom
-        // TMPDIR, a profile path without AppData): matched only where the path component ends, so /tmpfoo or src/tmp/x
-        // does not count.
-        foreach (var literal in Conventional.Concat(TemporaryFolders.Current))
-        {
-            foreach (var form in Forms(literal))
-            {
-                var at = text.IndexOf(form, StringComparison.OrdinalIgnoreCase);
+                var at = text.IndexOf(marker, start, StringComparison.OrdinalIgnoreCase);
                 if (at < 0)
                 {
-                    continue;
+                    break;
                 }
 
-                var after = at + form.Length;
-                if (after == text.Length || text[after] is '/' or '\\' or '"' or '\'' or ' ' or '\t' or ';' or '&' or '|')
+                if (!needsTokenEnd || !IsNameCharacter(text, at + marker.Length))
+                {
+                    return marker;
+                }
+
+                start = at + 1;
+            }
+        }
+
+        // The conventional POSIX temp folders: matched on both start and end path boundaries, so `/tmpfoo`, `src/tmp/x`,
+        // `./tmp/x`, or `'*/tmp*'` do not count, while `/tmp`, `>/tmp/a`, or `echo /tmpfoo > /tmp/a` do.
+        foreach (var literal in Conventional)
+        {
+            if (ContainsPath(text, literal))
+            {
+                return literal;
+            }
+        }
+
+        // The platform's own temp roots, for a temp folder the markers above do not spell (a custom TMPDIR, a profile path
+        // without AppData): matched in both separator forms on path boundaries.
+        foreach (var root in TemporaryFolders.Current)
+        {
+            foreach (var form in Forms(root))
+            {
+                if (ContainsPath(text, form))
                 {
                     return form;
                 }
@@ -91,12 +97,46 @@ internal static class TemporaryCommand
         return null;
     }
 
+    private static bool ContainsPath(string text, string path)
+    {
+        for (var start = 0; start < text.Length;)
+        {
+            var at = text.IndexOf(path, start, StringComparison.OrdinalIgnoreCase);
+            if (at < 0)
+            {
+                return false;
+            }
+
+            if (IsPathStartBoundary(text, at) && IsPathEndBoundary(text, at + path.Length))
+            {
+                return true;
+            }
+
+            start = at + 1;
+        }
+
+        return false;
+    }
+
+    private static bool IsPathStartBoundary(string text, int at) =>
+        at == 0 || text[at - 1] is ' ' or '\t' or '\r' or '\n' or '"' or '\'' or '=' or ':' or '>' or '<' or ';' or '&' or '|' or '(' or '{' or ',';
+
+    private static bool IsPathEndBoundary(string text, int after) =>
+        after == text.Length || text[after] is '/' or '\\' or '"' or '\'' or ' ' or '\t' or '\r' or '\n' or ';' or '&' or '|' or ')' or '}' or ',';
+
     /// <summary>One path in both separator forms, so a command written with either matches.</summary>
     private static string[] Forms(string path)
     {
         var slashed = path.Replace('\\', '/');
         var backslashed = path.Replace('/', '\\');
-        return [path, slashed, backslashed];
+        if (slashed == backslashed)
+        {
+            return [path];
+        }
+
+        return path == slashed || path == backslashed
+            ? [slashed, backslashed]
+            : [path, slashed, backslashed];
     }
 
     private static bool IsNameCharacter(string command, int at) =>

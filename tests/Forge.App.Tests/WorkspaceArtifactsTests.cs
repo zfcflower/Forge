@@ -164,6 +164,10 @@ public sealed class WorkspaceArtifactsTests : IDisposable
     [InlineData("tar -C /var/tmp -xf a.tar")]
     [InlineData("code --user-data-dir $TMPDIR/x .")]
     [InlineData("${TMPDIR}/x")]
+    [InlineData("echo /tmpfoo > /tmp/a.txt")]
+    [InlineData("echo $TEMPERATURE > $TEMP/a.txt")]
+    [InlineData("echo hi >/tmp/a.txt")]
+    [InlineData("echo hi > /tmp\necho done")]
     public async Task A_shell_command_that_names_a_temporary_path_is_refused_before_it_runs(string command)
     {
         var runner = new RecordingRunner();
@@ -183,6 +187,11 @@ public sealed class WorkspaceArtifactsTests : IDisposable
     [InlineData("echo hi > report.txt")]
     [InlineData("echo $TEMPERATURE")]
     [InlineData(@"echo percent > %UNRELATED%\\x.txt")]
+    [InlineData("echo src/tmp/x")]
+    [InlineData("echo ./tmp/x")]
+    [InlineData(@"Get-ChildItem | Where-Object { -not $_.FullName.Contains('\tmp') }")]
+    [InlineData("Get-ChildItem | Where-Object { $_.FullName -notlike '*/tmp*' }")]
+    [InlineData("echo AppData/Local/Temporary/x")]
     public async Task A_shell_command_that_does_not_name_a_temporary_path_still_runs(string command)
     {
         var runner = new RecordingRunner();
