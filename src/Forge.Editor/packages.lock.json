@@ -51,7 +51,7 @@
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.1, )"
+          "Forge.Abstractions": "[0.0.2, )"
         }
       }
     }

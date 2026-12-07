@@ -19,7 +19,7 @@
          feeds the project-reference ranges recorded in every `packages.lock.json` (`"Forge.X": "[0.0.1, )"`), so a version
          change means re-locking: `dotnet restore Forge.slnx -p:RestoreForceEvaluate=true`, and commit the lock files with it.
          Forge.Plugin.Sdk keeps its own version on purpose: it versions the plugin contract, not the product. -->
-    <Version>0.0.1</Version>
+    <Version>0.0.2</Version>
     <!-- Floating versions (Microsoft.* 11.*, Roslyn 5.*) are allowed, so the resolved graph is pinned by the committed
          packages.lock.json instead: two machines restore the same bits, and an upgrade becomes a diff. CI restores in
          locked mode (see the restore step) so a stale lock fails the build instead of silently re-resolving.

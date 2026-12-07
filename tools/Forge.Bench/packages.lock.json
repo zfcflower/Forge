@@ -431,13 +431,13 @@
           "Avalonia.Desktop": "[12.2.1, )",
           "Avalonia.Themes.Fluent": "[12.2.1, )",
           "AvaloniaEdit.TextMate": "[12.0.0, )",
-          "Forge.Abstractions": "[0.0.1, )",
-          "Forge.Approval": "[0.0.1, )",
-          "Forge.Core": "[0.0.1, )",
-          "Forge.Editor": "[0.0.1, )",
-          "Forge.HostClient": "[0.0.1, )",
-          "Forge.Mcp": "[0.0.1, )",
-          "Forge.Workspace": "[0.0.1, )",
+          "Forge.Abstractions": "[0.0.2, )",
+          "Forge.Approval": "[0.0.2, )",
+          "Forge.Core": "[0.0.2, )",
+          "Forge.Editor": "[0.0.2, )",
+          "Forge.HostClient": "[0.0.2, )",
+          "Forge.Mcp": "[0.0.2, )",
+          "Forge.Workspace": "[0.0.2, )",
           "Mermaider": "[0.19.0, )",
           "Microsoft.Extensions.Logging": "[11.*, )",
           "SkiaSharp.NativeAssets.Linux": "[4.151.1, )",
@@ -455,29 +455,29 @@
       "forge.core": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.1, )",
+          "Forge.Abstractions": "[0.0.2, )",
           "Microsoft.Data.Sqlite": "[11.*, )"
         }
       },
       "forge.editor": {
         "type": "Project",
         "dependencies": {
-          "Forge.IO": "[0.0.1, )"
+          "Forge.IO": "[0.0.2, )"
         }
       },
       "forge.hostclient": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.1, )",
-          "Forge.Ipc": "[0.0.1, )",
-          "Forge.Ipc.Protocol": "[0.0.1, )",
+          "Forge.Abstractions": "[0.0.2, )",
+          "Forge.Ipc": "[0.0.2, )",
+          "Forge.Ipc.Protocol": "[0.0.2, )",
           "Forge.Plugin.Sdk": "[3.0.0, )"
         }
       },
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.1, )"
+          "Forge.Abstractions": "[0.0.2, )"
         }
       },
       "forge.ipc": {
@@ -489,7 +489,7 @@
       "forge.ipc.protocol": {
         "type": "Project",
         "dependencies": {
-          "Forge.Ipc": "[0.0.1, )",
+          "Forge.Ipc": "[0.0.2, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
           "MessagePack": "[4.0.0, )"
         }
@@ -497,7 +497,7 @@
       "forge.mcp": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.1, )"
+          "Forge.Abstractions": "[0.0.2, )"
         }
       },
       "forge.plugin.sdk": {
@@ -509,8 +509,8 @@
       "forge.workspace": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.1, )",
-          "Forge.IO": "[0.0.1, )",
+          "Forge.Abstractions": "[0.0.2, )",
+          "Forge.IO": "[0.0.2, )",
           "Microsoft.Data.Sqlite": "[11.*, )"
         }
       }
