@@ -588,14 +588,20 @@ public sealed class SqliteTodoStore : ITodoStore, IAsyncDisposable, IDisposable
                     return null;
                 }
 
-                var order = await CountGroupsAsync(connection, transaction, existing.SessionId, ct).ConfigureAwait(false);
-                var group = new TodoGroup(
-                    existing.Id,
-                    existing.SessionId,
-                    title?.Trim() ?? existing.Title,
-                    order,
-                    DateTimeOffset.UtcNow);
-                await InsertGroupAsync(connection, transaction, group, ct).ConfigureAwait(false);
+                var groupTitle = (title ?? existing.Title).Trim();
+                var group = await FindGroupByTitleAsync(connection, transaction, existing.SessionId, groupTitle, ct).ConfigureAwait(false);
+                if (group is null)
+                {
+                    var order = await CountGroupsAsync(connection, transaction, existing.SessionId, ct).ConfigureAwait(false);
+                    group = new TodoGroup(
+                        existing.Id,
+                        existing.SessionId,
+                        groupTitle,
+                        order,
+                        DateTimeOffset.UtcNow);
+                    await InsertGroupAsync(connection, transaction, group, ct).ConfigureAwait(false);
+                }
+
                 await ExecuteAsync(
                     connection,
                     transaction,

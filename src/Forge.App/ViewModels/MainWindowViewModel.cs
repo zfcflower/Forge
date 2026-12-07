@@ -314,7 +314,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             DescribePullRequestAsync,
             (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
             SuggestCommitMessageAsync,
-            composition.CommitScopes);
+            composition.CommitScopes,
+            CheckPullRequestPlanApprovalAsync);
         // One clipboard for both inspector trees: a report copied in the artifacts page pastes beside a source file.
         fileClipboard = new FileClipboard();
         Files = new FilesPanelViewModel(
@@ -2428,6 +2429,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         GitSync.NotifyTurnCompleted(session.SessionId);
+        Todos.NotifyTurnCompleted(session.SessionId);
         _ = RefreshAfterTurnAsync(session);
     }
 
@@ -3403,8 +3405,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // not the active tab's, because the problem list opens files from other sessions.
             CurrentStepAsync)
         {
-            // One review chat per file: the comments about a file are one conversation, and its mapping outlives this window.
-            FileSession = (ownerSessionId, filePath, ct) => ReviewFileSessionAsync(ownerSessionId, filePath, ct),
+            // Unified review comment routing: active root / user-driven Agent session -> itself,
+            // model-spawned child -> parent Agent session, archived/removed -> active root session.
+            ResolveTargetSession = ResolveReviewTargetSessionAsync,
         };
 
     /// <summary>

@@ -48,6 +48,7 @@ public sealed partial class ReviewStore
         command.Parameters.AddWithValue("$head", (object?)headCommit ?? DBNull.Value);
         command.Parameters.AddWithValue("$at", FormatTimestamp(DateTimeOffset.UtcNow));
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        RaiseChanged(workspacePath, sessionId);
     }
 
     /// <summary>
@@ -83,5 +84,42 @@ public sealed partial class ReviewStore
             new ReviewGuideContent(summary, order),
             reader.IsDBNull(2) ? null : reader.GetString(2),
             ParseTimestamp(reader.GetString(3)));
+    }
+
+    /// <summary>
+    /// The most recently recorded guide for a session in <paramref name="workspacePath"/>, whether from a step review or a
+    /// branch review. Null when no review of this session has left a guide yet.
+    /// </summary>
+    public async Task<StoredReviewGuide?> GetLatestGuideAsync(string workspacePath, string sessionId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT step_id, summary, reading_order_json, head_commit, at
+            FROM review_guides
+            WHERE workspace_path = $workspace AND session_id = $session
+            ORDER BY at DESC
+            LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$workspace", workspacePath);
+        command.Parameters.AddWithValue("$session", sessionId);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var stepKey = reader.GetString(0);
+        var summary = reader.IsDBNull(1) ? null : reader.GetString(1);
+        var order = JsonSerializer.Deserialize(reader.GetString(2), WorkspaceJsonContext.Default.IReadOnlyListReviewReadingStep) ?? [];
+        return new StoredReviewGuide(
+            workspacePath,
+            sessionId,
+            string.IsNullOrWhiteSpace(stepKey) ? null : stepKey,
+            new ReviewGuideContent(summary, order),
+            reader.IsDBNull(3) ? null : reader.GetString(3),
+            ParseTimestamp(reader.GetString(4)));
     }
 }

@@ -2,8 +2,10 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using AvaloniaEdit.Document;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.ViewModels;
 using Forge.Workspace;
+using ZLogger;
 
 namespace Forge.App.Review;
 
@@ -35,20 +37,71 @@ internal sealed record ReviewServices(
     Func<string, CancellationToken, Task<string?>>? CurrentStepId = null)
 {
     /// <summary>
-    /// Which session a file's review comments go to, when this build opens one chat per file. Null keeps the old answer (the
-    /// session that wrote them) and is what a window without the feature, and a test, gets.
+    /// Resolves which active session receives review comments owned by a given session id:
+    /// active root or user-driven agent session -> itself; model-spawned sub-agent -> its parent agent session;
+    /// archived/removed/unavailable -> active root session of that worktree.
+    /// Null keeps the owner session (used in tests without a window).
     /// </summary>
-    public Func<string, string, CancellationToken, Task<string?>>? FileSession { get; init; }
+    public Func<string, CancellationToken, Task<string?>>? ResolveTargetSession { get; init; }
 
-    /// <summary>The session one file's comments belong to: the file's own chat when there is one, else the owner session.</summary>
-    public async Task<string> SessionForFileAsync(string ownerSessionId, string filePath, CancellationToken ct)
+    /// <summary>Resolves the active target session id for comments owned by <paramref name="ownerSessionId"/>.</summary>
+    public async Task<string?> ResolveTargetAsync(string ownerSessionId, CancellationToken ct) =>
+        ResolveTargetSession is null
+            ? ownerSessionId
+            : await ResolveTargetSession(ownerSessionId, ct).ConfigureAwait(true);
+
+    /// <summary>
+    /// Routes and delivers a formatted review message for <paramref name="commentIds"/> owned by
+    /// <paramref name="ownerSessionId"/>. When routing redirects comments away from their original owner
+    /// (for example a model sub-agent or an archived session falling back to the active root), reassigns
+    /// their <c>session_id</c> to the target session before handing the message to the queue so the
+    /// receiving agent can list and resolve them via <c>review_comments</c>/<c>review_comment_resolve</c>.
+    /// </summary>
+    public async Task<bool> DeliverAsync(
+        string ownerSessionId,
+        IReadOnlyList<long> commentIds,
+        string text,
+        Action onWithdrawn,
+        CancellationToken ct)
     {
-        if (FileSession is null || filePath.Length == 0)
+        var target = await ResolveTargetAsync(ownerSessionId, ct).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(target))
         {
-            return ownerSessionId;
+            return false;
         }
 
-        return await FileSession(ownerSessionId, filePath, ct).ConfigureAwait(false) ?? ownerSessionId;
+        var reassigned = !string.Equals(target, ownerSessionId, StringComparison.Ordinal);
+        if (reassigned)
+        {
+            try
+            {
+                await Store.ReassignSessionAsync(commentIds, target, CancellationToken.None).ConfigureAwait(true);
+            }
+            catch (Exception exception) when (ReviewSurfaceCore.IsStoreFailure(exception))
+            {
+                AppLogs.Review.ZLogWarning($"review send: reassigning comments from '{ownerSessionId}' to '{target}' failed: {exception.Message}");
+                return false;
+            }
+        }
+
+        if (Send(target, text, onWithdrawn))
+        {
+            return true;
+        }
+
+        if (reassigned)
+        {
+            try
+            {
+                await Store.ReassignSessionAsync(commentIds, ownerSessionId, CancellationToken.None).ConfigureAwait(true);
+            }
+            catch (Exception exception) when (ReviewSurfaceCore.IsStoreFailure(exception))
+            {
+                AppLogs.Review.ZLogWarning($"review send: rolling back comment ownership to '{ownerSessionId}' failed: {exception.Message}");
+            }
+        }
+
+        return false;
     }
 }
 
@@ -333,7 +386,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                     _ = Fire(() => RestoreAsync(svc, ids));
                 }
             }
-            if (!svc.Send(scope.SessionId, dispatch.Text, OnWithdrawn))
+            if (!await svc.DeliverAsync(scope.SessionId, dispatch.CommentIds, dispatch.Text, OnWithdrawn, CancellationToken.None).ConfigureAwait(true))
             {
                 SetMessage(ReviewStrings.ReviewEditorSessionGoneText());
                 return false;

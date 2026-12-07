@@ -247,7 +247,6 @@ internal sealed class AppPreferences : ObservableObject
     public const string DefaultExtensionRepositoryUrl = "";
     public const string DefaultReviewMode = "subagent";
     private static readonly string[] ReviewModeTokens = ["subagent", "manual"];
-    public const bool DefaultReviewAfterStepCommit = false;
     public const string DefaultTerminalFontFamily = "";
     public const double DefaultTerminalFontSize = 0;
     public const double MinTerminalFontSize = 8;
@@ -354,7 +353,6 @@ internal sealed class AppPreferences : ObservableObject
     private string extensionRepositoryUrl = DefaultExtensionRepositoryUrl;
     private IReadOnlyList<string> keymapOverrides = [];
     private string reviewMode = DefaultReviewMode;
-    private bool reviewAfterStepCommit = DefaultReviewAfterStepCommit;
     private string terminalFontFamily = DefaultTerminalFontFamily;
     private double terminalFontSize = DefaultTerminalFontSize;
     private string paletteExcludeDirectories = DefaultPaletteExcludeDirectories;
@@ -998,11 +996,8 @@ internal sealed class AppPreferences : ObservableObject
         }
     }
 
-    /// <summary>How a plan step is reviewed (wave W17b): <c>subagent</c> (one Reviewer pass) or <c>manual</c>. An unknown token means the default.</summary>
+    /// <summary>How a plan step is reviewed: <c>subagent</c> (one Reviewer pass) or <c>manual</c>. An unknown token means the default.</summary>
     public string ReviewMode { get => reviewMode; set => Set(ref reviewMode, Token(value, ReviewModeTokens, DefaultReviewMode)); }
-
-    /// <summary>Whether a step commit automatically starts a review (wave W17b); off by default.</summary>
-    public bool ReviewAfterStepCommit { get => reviewAfterStepCommit; set => Set(ref reviewAfterStepCommit, value); }
 
     /// <summary>Terminal font family override (wave W17a); empty follows <see cref="CodeFontFamily"/>.</summary>
     public string TerminalFontFamily { get => terminalFontFamily; set => Set(ref terminalFontFamily, Text(value, DefaultTerminalFontFamily)); }
@@ -1225,7 +1220,6 @@ internal sealed class AppPreferences : ObservableObject
         extensionRepositoryUrl = Text(section.ExtensionRepositoryUrl, DefaultExtensionRepositoryUrl);
         keymapOverrides = NormalizeKeymapOverrides(section.KeymapOverrides);
         reviewMode = Token(section.ReviewMode, ReviewModeTokens, DefaultReviewMode);
-        reviewAfterStepCommit = section.ReviewAfterStepCommit ?? DefaultReviewAfterStepCommit;
         terminalFontFamily = Text(section.TerminalFontFamily, DefaultTerminalFontFamily);
         terminalFontSize = section.TerminalFontSize is { } terminalFontSizeLoaded && !double.IsNaN(terminalFontSizeLoaded)
             ? (terminalFontSizeLoaded <= 0 ? 0 : Math.Clamp(terminalFontSizeLoaded, MinTerminalFontSize, MaxTerminalFontSize))
@@ -1331,7 +1325,6 @@ internal sealed class AppPreferences : ObservableObject
             ExtensionRepositoryUrl = extensionRepositoryUrl,
             KeymapOverrides = keymapOverrides.Count == 0 ? null : [.. keymapOverrides],
             ReviewMode = reviewMode,
-            ReviewAfterStepCommit = reviewAfterStepCommit,
             TerminalFontFamily = terminalFontFamily,
             TerminalFontSize = terminalFontSize,
             PaletteExcludeDirectories = paletteExcludeDirectories,
@@ -1873,9 +1866,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("reviewMode")]
     public string? ReviewMode { get; set; }
-
-    [JsonPropertyName("reviewAfterStepCommit")]
-    public bool? ReviewAfterStepCommit { get; set; }
 
     [JsonPropertyName("terminalFontFamily")]
     public string? TerminalFontFamily { get; set; }

@@ -1,240 +1,217 @@
 using Forge.Abstractions;
-using Forge.App.Agents;
 using Forge.App.Logging;
-using Forge.Core.Agents;
-using Forge.Core.Prompts;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
 
-internal sealed partial class MainWindowViewModel
+/// <summary>
+/// Pure routing policy for where a review comment batch is delivered:
+/// <list type="bullet">
+///   <item>Root session or user-driven Agent session (<c>child_driver='user'</c>) that is <see cref="SessionStatus.Active"/> -&gt; itself.</item>
+///   <item>Model-spawned sub-agent (<c>parent_session_id != null</c> and <c>child_driver == null</c>) -&gt; nearest parent Agent session (user-driven or root).</item>
+///   <item>Archived, deleted, missing or unopenable target -&gt; active root session of the same workspace.</item>
+/// </list>
+/// </summary>
+internal static class ReviewTargetRouter
 {
-    /// <summary>The agent kind a file's review chat runs as; one kind, so its prompt and tool list are one place.</summary>
-    private const string ReviewChatKind = "ReviewChat";
+    private const int MaxLineageDepth = 8;
 
-    /// <summary>
-    /// The definition of a review chat: it reads the change, may edit the files it is about, and holds no other tool. Commit,
-    /// pull-request, plan and question tools are deliberately absent - a comment thread about one file is not the place that
-    /// finishes steps or ships a branch, and the one thing it must be able to do is act on what the review found.
-    /// </summary>
-    private static readonly string[] ReviewChatTools =
-        ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash", "git_status", "git_diff", "spec_get", "spec_graph"];
-
-    /// <summary>
-    /// The review chat of one file: the session its comments are sent to. One chat per file, stored in <c>reviews.db</c>, so a
-    /// reopened review finds the conversation it already had; a session whose row is gone (archived, removed, or a database
-    /// restored from another machine) is rebuilt and the mapping replaced, with one log line saying so - a silently new
-    /// conversation would look like the old one lost its history.
-    /// <para>The chat is opened under the root session that owns the comments, with its own <c>child_driver</c>: archiving that
-    /// root promotes its user-driven children, and a review chat promoted to root would put a whole workspace behind a comment
-    /// thread about one file.</para>
-    /// </summary>
-    private async Task<string?> ReviewFileSessionAsync(string ownerSessionId, string filePath, CancellationToken ct)
+    public static async Task<string?> ResolveAsync(
+        string ownerSessionId,
+        Func<string, CancellationToken, Task<SessionInfo?>> getSession,
+        Func<string, CancellationToken, Task<SessionInfo?>> findActiveRootByWorkspace,
+        Func<SessionInfo, CancellationToken, Task<bool>> ensureOpenWritableTab,
+        CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(ownerSessionId) || string.IsNullOrWhiteSpace(filePath))
+        if (string.IsNullOrWhiteSpace(ownerSessionId))
         {
             return null;
         }
 
-        var owner = await OwnerSessionOfAsync(ownerSessionId, ct).ConfigureAwait(true);
-        var workspace = OwnerWorkspaceOf(owner) ?? ActiveReviewOwner()?.WorkspacePath;
-        if (string.IsNullOrWhiteSpace(workspace))
+        var owner = await getSession(ownerSessionId, ct).ConfigureAwait(true);
+        if (owner is null)
         {
             return null;
         }
 
-        var mapped = await ReadFileSessionAsync(workspace, owner, filePath, ct).ConfigureAwait(true);
-        if (mapped is { } existing && await OpenChatAsync(existing, filePath, ct).ConfigureAwait(true))
+        var preferred = await ResolveOwningAgentSessionAsync(owner, getSession, ct).ConfigureAwait(true);
+        if (preferred is { Status: SessionStatus.Active }
+            && await ensureOpenWritableTab(preferred, ct).ConfigureAwait(true))
         {
-            return existing;
+            return preferred.Id;
         }
 
-        return await CreateReviewFileSessionAsync(owner, workspace, filePath, ct).ConfigureAwait(true);
-    }
-
-    /// <summary>
-    /// The stored chat of that file, when its session is still usable. A row whose session is no longer Active - archived with
-    /// its root, removed, or simply missing - is not a conversation anything can be delivered to, so it is reported as lost and
-    /// the caller opens a new one.
-    /// </summary>
-    private async Task<string?> ReadFileSessionAsync(string workspace, string ownerSessionId, string filePath, CancellationToken ct)
-    {
-        string? id;
-        try
+        // Target is archived/deleted/unopenable: fall back to the active root session of this lineage/workspace.
+        var root = await FindActiveRootAsync(preferred ?? owner, getSession, findActiveRootByWorkspace, ct).ConfigureAwait(true);
+        if (root is { Status: SessionStatus.Active }
+            && await ensureOpenWritableTab(root, ct).ConfigureAwait(true))
         {
-            id = await BackgroundRead
-                .RunAsync(token => reviews.GetFileSessionAsync(workspace, ownerSessionId, filePath, token), ct)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Review.ZLogWarning($"review chat of '{filePath}' not read: {exception.Message}");
-            return null;
+            return root.Id;
         }
 
-        if (id is null)
-        {
-            return null;
-        }
-
-        SessionInfo? session;
-        try
-        {
-            session = await BackgroundRead.RunAsync(token => composition.Sessions.GetSessionAsync(id, token), ct)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Review.ZLogWarning($"review chat session '{id}' of '{filePath}' not read: {exception.Message}");
-            return null;
-        }
-
-        if (session is { Status: SessionStatus.Active })
-        {
-            return session.Id;
-        }
-
-        // Deliberate: the conversation is gone and a new one is opened, which a person has to be able to find in the log - the
-        // alternative (an error in the panel) would leave the file with no chat for the rest of the workspace's life.
-        AppLogs.Review.ZLogInformation(
-            $"review chat '{id}' of '{filePath}' is no longer active; opening a new one for session '{ownerSessionId}'");
         return null;
     }
 
-    /// <summary>
-    /// Opens the file's review chat and records the mapping. A session that cannot be created - no runtime for the owner, a
-    /// closing window - answers null, and the send falls back to the owner session rather than losing the comment.
-    /// </summary>
-    private async Task<string?> CreateReviewFileSessionAsync(string ownerSessionId, string workspace, string filePath, CancellationToken ct)
+    private static async Task<SessionInfo?> ResolveOwningAgentSessionAsync(
+        SessionInfo current,
+        Func<string, CancellationToken, Task<SessionInfo?>> getSession,
+        CancellationToken ct)
     {
-        SessionRuntime? runtime;
+        var cursor = current;
+        for (var depth = 0; depth < MaxLineageDepth; depth++)
+        {
+            if (cursor.ParentSessionId is null || AgentSessionKinds.IsUserDriven(cursor.ChildDriver))
+            {
+                return cursor;
+            }
+
+            var parent = await getSession(cursor.ParentSessionId, ct).ConfigureAwait(true);
+            if (parent is null)
+            {
+                return cursor;
+            }
+
+            cursor = parent;
+        }
+
+        return cursor;
+    }
+
+    private static async Task<SessionInfo?> FindActiveRootAsync(
+        SessionInfo start,
+        Func<string, CancellationToken, Task<SessionInfo?>> getSession,
+        Func<string, CancellationToken, Task<SessionInfo?>> findActiveRootByWorkspace,
+        CancellationToken ct)
+    {
+        var cursor = start;
+        for (var depth = 0; depth < MaxLineageDepth && cursor.ParentSessionId is { Length: > 0 } parentId; depth++)
+        {
+            var parent = await getSession(parentId, ct).ConfigureAwait(true);
+            if (parent is null)
+            {
+                break;
+            }
+
+            cursor = parent;
+            if (cursor.ParentSessionId is null && cursor.Status == SessionStatus.Active)
+            {
+                return cursor;
+            }
+        }
+
+        if (cursor.ParentSessionId is null && cursor.Status == SessionStatus.Active)
+        {
+            return cursor;
+        }
+
+        return string.IsNullOrWhiteSpace(start.WorkspacePath)
+            ? null
+            : await findActiveRootByWorkspace(start.WorkspacePath, ct).ConfigureAwait(true);
+    }
+}
+
+internal sealed partial class MainWindowViewModel
+{
+    /// <summary>
+    /// Resolves which live session tab receives review comments owned by <paramref name="ownerSessionId"/>, opening
+    /// that tab in the background when it is active but not currently open.
+    /// </summary>
+    private Task<string?> ResolveReviewTargetSessionAsync(string ownerSessionId, CancellationToken ct) =>
+        ReviewTargetRouter.ResolveAsync(
+            ownerSessionId,
+            GetReviewSessionInfoAsync,
+            FindActiveRootForWorkspaceAsync,
+            EnsureReviewTargetTabOpenAsync,
+            ct);
+
+    private async Task<SessionInfo?> GetReviewSessionInfoAsync(string sessionId, CancellationToken ct)
+    {
         try
         {
-            runtime = await RuntimeOfAsync(ownerSessionId).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Review.ZLogWarning($"review chat of '{filePath}' not opened: {exception.Message}");
-            return null;
-        }
-
-        if (runtime is null)
-        {
-            return null;
-        }
-
-        var definition = ReviewChatDefinition(ReviewChatModel());
-
-        string? created;
-        try
-        {
-            var start = await runtime.StartReviewChatAsync(
-                definition,
-                ReviewChatPrompt(filePath),
-                TitleOf(filePath),
-                ct).ConfigureAwait(true);
-            created = start.SessionId;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
-        {
-            AppLogs.Review.ZLogWarning($"review chat of '{filePath}' not opened: {exception.Message}");
-            return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(created))
-        {
-            return null;
-        }
-
-        if (!await OpenChatAsync(created, filePath, ct).ConfigureAwait(true))
-        {
-            // The chat exists but the window cannot hold it (the root is no longer active, the window is closing). The comments
-            // fall back to the owner session, so this is a warning and not a failed send.
-            AppLogs.Review.ZLogWarning($"review chat '{created}' of '{filePath}' could not be opened; comments go to the owner session");
-        }
-
-        try
-        {
-            await reviews.SetFileSessionAsync(workspace, ownerSessionId, filePath, created, CancellationToken.None)
+            return await BackgroundRead
+                .RunAsync(token => composition.Sessions.GetSessionAsync(sessionId, token), ct)
                 .ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
-            // The chat exists, so the comments go there for this round; the mapping is what a later round needs. Losing it means
-            // one more conversation next time, which the log names.
-            AppLogs.Review.ZLogWarning($"review chat '{created}' of '{filePath}' not recorded: {exception.Message}");
+            AppLogs.Review.ZLogWarning($"review target session '{sessionId}' could not be read: {exception.Message}");
+            return null;
         }
-
-        return created;
     }
 
-    /// <summary>
-    /// Opens a file's review chat as a live tab, which is what makes it able to take a message: the send goes through the
-    /// window's own sessions, and a session no tab holds cannot receive one. False when the window cannot hold it (the chat's
-    /// root is no longer active, its tab is read-only, the window is closing) - the caller then treats the chat as lost and
-    /// opens a new one, so a stored mapping never outlives the conversation it points at.
-    /// </summary>
-    private async Task<bool> OpenChatAsync(string chatSessionId, string filePath, CancellationToken ct)
+    private async Task<SessionInfo?> FindActiveRootForWorkspaceAsync(string workspacePath, CancellationToken ct)
     {
+        if (activeSession is { IsAgentSession: false, IsReadOnlyView: false } active
+            && SameWorkspacePath(active.Info.WorkspacePath, workspacePath))
+        {
+            return active.Info;
+        }
+
         try
         {
-            await OpenAgentSessionByIdAsync(chatSessionId, activate: false, ct).ConfigureAwait(true);
+            if (composition.Sessions is not ISessionCatalog catalog)
+            {
+                return null;
+            }
+
+            var activeSessions = await BackgroundRead
+                .RunAsync(token => catalog.QueryAsync(new SessionQuery { Status = SessionStatus.Active }, token), ct)
+                .ConfigureAwait(true);
+            foreach (var session in activeSessions)
+            {
+                if (session.ParentSessionId is null && SameWorkspacePath(session.WorkspacePath, workspacePath))
+                {
+                    return session;
+                }
+            }
+
+            return null;
         }
-        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
-            AppLogs.Review.ZLogWarning($"review chat '{chatSessionId}' of '{filePath}' could not be opened: {exception.Message}");
+            AppLogs.Review.ZLogWarning($"active root for review workspace '{workspacePath}' could not be queried: {exception.Message}");
+            return null;
+        }
+    }
+
+    private static bool SameWorkspacePath(string a, string b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
+        {
             return false;
         }
 
-        return sessions.TryGetValue(chatSessionId, out var tab) && !tab.IsReadOnlyView;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+            comparison);
     }
 
-    /// <summary>
-    /// The kind a file's review chat runs as. It is not in the agent catalogue, because it is not a kind the user picks: the
-    /// window names it when it opens the chat, and <see cref="MainWindowViewModel.ResolveAgentKind"/> names it again when the
-    /// chat's tab is reopened. Without that second half a reopened chat would run the default kind - a Worker, with `run_code`,
-    /// the web tools and the write tools a review chat deliberately does not hold.
-    /// </summary>
-    internal static AgentDefinition ReviewChatDefinition(ModelSettings model) => new(
-        ReviewChatKind,
-        "Answers review comments about one file.",
-        """
-        You answer the review comments about one file of this workspace. You are given the comments a person or a reviewer
-        left on it, with what each one asks for.
-
-        Judge every comment before you change anything: act on the ones that are right, say why when one is wrong, and ask
-        when you cannot tell. Change only what the comments are about - the rest of the workspace is not your business, and
-        you do not commit, ship or finish checklist steps.
-        """,
-        model,
-        ReviewChatTools)
+    private async Task<bool> EnsureReviewTargetTabOpenAsync(SessionInfo target, CancellationToken ct)
     {
-        // No `todo`, `ask_user`, `set_title` or `git_commit`: a comment thread about one file changes what the comment reported
-        // and finishes no checklist step.
-        HoldsUserSessionTools = false,
-    };
+        if (sessions.TryGetValue(target.Id, out var existing))
+        {
+            return !existing.IsReadOnlyView;
+        }
 
-    /// <summary>The model a review chat runs on: the same one the tab on screen runs, so it costs what the workspace costs.</summary>
-    private ModelSettings ReviewChatModel()
-    {
-        return activeSession?.Composer.SelectedModel ?? Forge.Core.Prompts.BuiltInAgents.Worker.Model;
+        try
+        {
+            if (target.ParentSessionId is not null)
+            {
+                await OpenAgentSessionByIdAsync(target.Id, activate: false, ct).ConfigureAwait(true);
+            }
+            else
+            {
+                await OpenSessionAsync(target, activate: false, ct).ConfigureAwait(true);
+            }
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
+        {
+            AppLogs.Review.ZLogWarning($"review target session '{target.Id}' could not be opened: {exception.Message}");
+            return false;
+        }
+
+        return sessions.TryGetValue(target.Id, out var opened) && !opened.IsReadOnlyView;
     }
-
-    /// <summary>The file's name, which is what a review chat's session row is labelled with.</summary>
-    private static string TitleOf(string filePath) =>
-        System.IO.Path.GetFileName(filePath) is { Length: > 0 } name ? "Review: " + name : "Review";
-
-    /// <summary>
-    /// What the chat's first turn is: which file it is about and that it answers the comments arriving after it. The comments
-    /// themselves are sent as later messages, so a chat that was opened once keeps the conversation when another round of
-    /// comments arrives.
-    /// </summary>
-    private static ChatMessage ReviewChatPrompt(string filePath) =>
-        ChatMessage.User("You are the review chat of " + filePath + ": the review comments about this file are sent to you, one round at a time.");
-
-    /// <summary>The worktree a session's review comments belong to, read from the row the store holds; null when it has none.</summary>
-    private string? OwnerWorkspaceOf(string sessionId) =>
-        ActiveReviewOwner() is { } owner && string.Equals(owner.SessionId, sessionId, StringComparison.Ordinal)
-            ? owner.WorkspacePath
-            : null;
 }

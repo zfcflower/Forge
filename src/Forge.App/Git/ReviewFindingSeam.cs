@@ -95,14 +95,14 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
     /// the changes view can show it when somebody reopens the review. The step it belongs to is Core's <c>step_id</c>, and a
     /// branch review passes none - the store keys both the same way.
     /// </summary>
-    public Task RecordAsync(string sessionId, string? stepId, string workedDirectory, CoreGuide guide, CancellationToken ct)
+    public Task RecordAsync(string sessionId, string? stepId, string workedDirectory, CoreGuide guide, string? headCommit, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(guide);
         ArgumentException.ThrowIfNullOrWhiteSpace(workedDirectory);
         var stored = new ReviewGuideContent(
             guide.Summary,
             guide.ReadingOrder.Select(static step => new Forge.Workspace.ReviewReadingStep(step.Path, step.Why)).ToArray());
-        return reviews.SaveGuideAsync(workedDirectory, sessionId, stepId, stored, null, ct);
+        return reviews.SaveGuideAsync(workedDirectory, sessionId, stepId, stored, headCommit, ct);
     }
 
     /// <summary>

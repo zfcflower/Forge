@@ -30,6 +30,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     protected int generation;
     protected bool disposed;
     private bool busy;
+    private int batchDepth;
     private bool loading;
     private bool reloadPending;
 
@@ -126,7 +127,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         finally
         {
             busy = false;
-            if (reloadPending && !disposed)
+            if (batchDepth == 0 && reloadPending && !disposed)
             {
                 reloadPending = false;
                 _ = Fire(ReloadAsync);
@@ -137,22 +138,45 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
     }
 
     /// <summary>
+    /// Runs a multi-step surface batch (such as sending drafts across multiple files in a diff view) while deferring
+    /// <see cref="ReloadAsync"/> triggered by intermediate store writes until the whole batch completes.
+    /// </summary>
+    protected async Task<bool> RunBatchAsync(Func<Task<bool>> body)
+    {
+        batchDepth++;
+        try
+        {
+            return await body().ConfigureAwait(true);
+        }
+        finally
+        {
+            batchDepth--;
+            if (batchDepth == 0 && !busy && reloadPending && !disposed)
+            {
+                reloadPending = false;
+                _ = Fire(ReloadAsync);
+            }
+        }
+    }
+
+    /// <summary>
     /// Reloads the stored drafts: releases the current ones, then fills them again through <see cref="LoadAsync"/>. A
-    /// reload that lands while an operation is in flight is deferred until it ends.
+    /// reload that lands while an operation or multi-file batch is in flight is deferred without touching the current
+    /// generation or releasing in-flight drafts.
     /// </summary>
     protected async Task ReloadAsync()
     {
+        if (busy || batchDepth > 0)
+        {
+            reloadPending = true;
+            return;
+        }
+
         var current = ++generation;
         var doc = Document;
         OnReloadBegin(doc);
         ReleaseAll();
         DocumentReset?.Invoke(this, EventArgs.Empty);
-        if (busy)
-        {
-            reloadPending = true;
-            Raise();
-            return;
-        }
 
         loading = true;
         Raise();

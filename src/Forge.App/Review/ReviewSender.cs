@@ -99,7 +99,7 @@ internal sealed class ReviewSender
         var wanted = new HashSet<long>(ids);
         // One read of the scope's drafts: the file groups come from the rows themselves, so a file whose lines all went away
         // between the panel's read and this one simply has no group.
-        var drafts = await store.GetDraftsAsync(owner.WorkspacePath, owner.SessionId, ct).ConfigureAwait(false);
+        var drafts = await store.GetDraftsAsync(owner.WorkspacePath, owner.SessionId, ct).ConfigureAwait(true);
         // A draft the overlay sent but could not mark (a store failure there) lives in the surface's unmarked ledger: the agent
         // already has that message, so sending it again from the panel would deliver the same comment twice.
         var unmarked = ReviewSurfaceCore.UnmarkedOf(store);
@@ -117,7 +117,7 @@ internal sealed class ReviewSender
         foreach (var group in groups)
         {
             var fileIds = group.Select(static draft => draft.Id).ToArray();
-            if (await SendFileAsync(group.Key.FilePath, fileIds, ct).ConfigureAwait(false) is { } failure)
+            if (await SendFileAsync(group.Key.FilePath, fileIds, ct).ConfigureAwait(true) is { } failure)
             {
                 failures.Add(failure);
             }
@@ -139,8 +139,10 @@ internal sealed class ReviewSender
     private async Task<ReviewSendFailure?> SendFileAsync(string filePath, long[] ids, CancellationToken ct)
     {
         var dispatcher = new ReviewDispatcher(store);
+        var fileLines = ReadWorktreeLines(owner.WorkspacePath, filePath);
+        string? Quote(ReviewComment comment) => QuoteLines(fileLines, comment);
         // Built from this file's ticked drafts only: the message the agent reads is exactly what the panel says it sent.
-    var dispatch = await dispatcher.BuildSelectedAsync(ids, ct: ct).ConfigureAwait(false);
+        var dispatch = await dispatcher.BuildSelectedAsync(ids, liveQuote: fileLines is null ? null : Quote, ct: ct).ConfigureAwait(true);
         if (dispatch is null)
         {
             return new ReviewSendFailure(filePath, ReviewSendProblem.NoDrafts);
@@ -156,18 +158,10 @@ internal sealed class ReviewSender
             _ = RestoreQuietlyAsync(filePath, ids);
         }
 
-        // One chat per file when the window opens one: the comments about a file are one conversation, and a message that went
-        // to the session that wrote them instead would leave that conversation without the remarks it is about.
-        var target = services is null
-            ? owner.SessionId
-            : await services.SessionForFileAsync(owner.SessionId, filePath, ct).ConfigureAwait(false);
-
-        // The file's chat is a session like any other and can be unable to take a message (its tab was never opened, it was
-        // closed, or the window that opened it is gone). The comment is what matters: it falls back to the session that owns
-        // it, which is where it went before there were per-file chats, rather than becoming a draft nobody will send.
-        if (!send(target, dispatch.Text, OnWithdrawn)
-            && (string.Equals(target, owner.SessionId, StringComparison.Ordinal)
-                || !send(owner.SessionId, dispatch.Text, OnWithdrawn)))
+        var delivered = services is not null
+            ? await services.DeliverAsync(owner.SessionId, dispatch.CommentIds, dispatch.Text, OnWithdrawn, ct).ConfigureAwait(true)
+            : send(owner.SessionId, dispatch.Text, OnWithdrawn);
+        if (!delivered)
         {
             return new ReviewSendFailure(filePath, ReviewSendProblem.SessionGone);
         }
@@ -177,7 +171,7 @@ internal sealed class ReviewSender
         {
             // No cancellation token: the message is already in the queue, so the marking has to finish - a cancelled mark
             // would leave rows the agent has seen (and may answer) looking like drafts.
-            marked = await store.MarkSentAsync(dispatch.CommentIds, CancellationToken.None).ConfigureAwait(false);
+            marked = await store.MarkSentAsync(dispatch.CommentIds, CancellationToken.None).ConfigureAwait(true);
         }
         catch (Exception exception) when (ReviewSurfaceCore.IsStoreFailure(exception))
         {
@@ -187,12 +181,52 @@ internal sealed class ReviewSender
 
         if (Volatile.Read(ref withdrawn) != 0)
         {
-            return await RestoreAsync(filePath, ids).ConfigureAwait(false);
+            return await RestoreAsync(filePath, ids).ConfigureAwait(true);
         }
 
         // A draft deleted between the read above and the mark is simply not in the batch any more; the message quoted it as
         // it was, and every id that is still a draft went back to sent.
         return marked.Count == dispatch.CommentIds.Count ? null : new ReviewSendFailure(filePath, ReviewSendProblem.NotMarked);
+    }
+
+    private const long MaxQuoteFileBytes = 2 * 1024 * 1024;
+    private const int QuoteContextLines = 2;
+
+    private static string[]? ReadWorktreeLines(string workspacePath, string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || string.IsNullOrWhiteSpace(filePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var fullPath = Path.Combine(workspacePath, filePath);
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length > MaxQuoteFileBytes)
+            {
+                return null;
+            }
+
+            return File.ReadAllLines(fullPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static string? QuoteLines(string[]? lines, ReviewComment comment)
+    {
+        if (lines is null || lines.Length == 0 || comment.Region is not null || comment.Side != ReviewCommentSide.Worktree
+            || comment.NewLineStart < 1)
+        {
+            return null;
+        }
+
+        var start = Math.Clamp(comment.NewLineStart - QuoteContextLines, 1, lines.Length);
+        var end = Math.Clamp(Math.Max(comment.NewLineStart, comment.NewLineEnd) + QuoteContextLines, start, lines.Length);
+        return string.Join('\n', lines[(start - 1)..end]);
     }
 
     /// <summary>Puts a withdrawn file's drafts back and names what happened, so the caller can put it in its status line.</summary>

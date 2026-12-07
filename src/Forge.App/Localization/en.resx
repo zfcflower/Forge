@@ -2006,11 +2006,8 @@ Try again once it is idle.</value>
   <data name="git.settings.reviewMode.manual" feature="git" xml:space="preserve">
     <value>Manual</value>
   </data>
-  <data name="git.settings.reviewAfterStepCommit" feature="git" xml:space="preserve">
-    <value>Review after each step commit</value>
-  </data>
   <data name="git.settings.reviewModeHint" feature="git" xml:space="preserve">
-    <value>The review mode decides who reviews: sub-agent review starts the read-only Reviewer for one request_review pass, manual leaves the check to you. With the switch above on, every committed step asks its own session's agent to review that step's commit; the manual mode never triggers one. A change applies to the next commit.</value>
+    <value>The review mode decides who reviews: sub-agent review starts the read-only Reviewer for one request_review pass, manual leaves the check to you. A change applies to the next review.</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>Hosting platform</value>
@@ -2234,6 +2231,9 @@ Try again once it is idle.</value>
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>This window cannot show the dialog</value>
   </data>
+  <data name="git.ship.planApprovalRequired" feature="git" xml:space="preserve">
+    <value>Approve the plan in the plan panel before opening a pull request.</value>
+  </data>
   <data name="git.ship.publishFirst" feature="git" xml:space="preserve">
     <value>Publish the branch first (the first push sets the upstream)</value>
   </data>
@@ -2377,12 +2377,6 @@ Try again once it is idle.</value>
   </data>
   <data name="git.hint.unclassified" feature="git" xml:space="preserve">
     <value>Not a known failure class: git's own words below say why.</value>
-  </data>
-  <data name="git.handOff.reviewOrigin" feature="git" xml:space="preserve">
-    <value>Automatic review after a step commit</value>
-  </data>
-  <data name="git.title.reviewHandOffFailed" feature="git" xml:space="preserve">
-    <value>The automatic review could not be handed to the session</value>
   </data>
   <data name="lifecycle.handover.title" feature="handover" xml:space="preserve">
     <value>Take over</value>
@@ -3284,7 +3278,7 @@ Try again once it is idle.</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
   </data>
   <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
-    <value>Has a reviewer read every done or in-progress step of this session's plan, one at a time, without a turn</value>
+    <value>Has a reviewer read the next unapproved done or in-progress step of this session's plan without a turn</value>
   </data>
   <data name="review.panel.reviewAll.done.one" feature="inspector" xml:space="preserve">
     <value>Started {0} step review</value>

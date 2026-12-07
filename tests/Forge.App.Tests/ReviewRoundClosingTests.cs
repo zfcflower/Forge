@@ -335,53 +335,142 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.True(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
     }
 
-    // forge-workspace — one file, one review chat: the mapping is what makes a reopened review find the conversation it already
-    // had instead of starting a second one about the same file.
+    // forge-workspace/R14 — reassigning comments to the active fallback session moves their ownership and notifies each affected scope once.
     [Fact]
-    public async Task A_files_review_chat_is_remembered_and_replaced_when_the_chat_changes()
+    public async Task Reassigning_comments_moves_them_to_the_target_session_and_notifies_both_scopes()
     {
         var ct = TestContext.Current.CancellationToken;
         var reviews = new ReviewStore(dir);
+        var added = await reviews.AddAsync(
+            new NewReviewComment
+            {
+                WorkspacePath = Workspace,
+                SessionId = "child-archived",
+                FilePath = "src/A.cs",
+                NewLineStart = 4,
+                Body = "Check null guard",
+            },
+            ct);
 
-        Assert.Null(await reviews.GetFileSessionAsync(Workspace, Session, "src/A.cs", ct));
+        var notified = new List<(string Workspace, string Session)>();
+        reviews.Changed += (_, e) => notified.Add((e.WorkspacePath, e.SessionId));
 
-        await reviews.SetFileSessionAsync(Workspace, Session, "src/A.cs", "session-1", ct);
-        await reviews.SetFileSessionAsync(Workspace, Session, "src/B.cs", "session-2", ct);
+        var moved = await reviews.ReassignSessionAsync([added.Id], Session, ct);
 
-        Assert.Equal("session-1", await reviews.GetFileSessionAsync(Workspace, Session, "src/A.cs", ct));
-        Assert.Equal("session-2", await reviews.GetFileSessionAsync(Workspace, Session, "src/B.cs", ct));
-        // A chat rebuilt after its row was lost replaces the mapping rather than adding a second one.
-        await reviews.SetFileSessionAsync(Workspace, Session, "src/A.cs", "session-3", ct);
-        Assert.Equal("session-3", await reviews.GetFileSessionAsync(Workspace, Session, "src/A.cs", ct));
+        Assert.Equal(1, moved);
+        Assert.Empty(await reviews.GetDraftsAsync(Workspace, "child-archived", ct));
+        var movedDraft = Assert.Single(await reviews.GetDraftsAsync(Workspace, Session, ct));
+        Assert.Equal(added.Id, movedDraft.Id);
+        // Exactly one notification for the old scope and one for the new scope.
+        Assert.Equal(2, notified.Count);
+        Assert.Contains((Workspace, "child-archived"), notified);
+        Assert.Contains((Workspace, Session), notified);
     }
 
-    // forge-core-sessions — a review chat is a child with its own driver, so archiving the root never promotes it: a comment
-    // thread about one file must not become the session the whole workspace runs on.
+    // forge-core-sessions — only null (model-spawned) and "user" (user-driven Agent session) are valid child_driver values.
     [Fact]
-    public async Task A_review_chat_session_is_stored_with_its_own_driver()
+    public async Task Only_null_and_user_child_driver_are_accepted()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var store = new Forge.Core.Storage.SqliteSessionStore(Path.Combine(dir, "sessions"));
         var root = await store.CreateAsync(
             new SessionCreate(Workspace, "the workspace") { WorktreePath = Workspace },
             ct);
-        var chat = await store.CreateAsync(
-            new SessionCreate(Workspace, "Review: A.cs")
+
+        var modelChild = await store.CreateAsync(
+            new SessionCreate(Workspace, "Scout") { ParentSessionId = root.Id, WorktreePath = Workspace, ChildDriver = null },
+            ct);
+        var userChild = await store.CreateAsync(
+            new SessionCreate(Workspace, "Worker")
             {
                 ParentSessionId = root.Id,
                 WorktreePath = Workspace,
-                ChildDriver = Forge.Core.Storage.StorageSchema.ChildDriverReviewFile,
+                ChildDriver = Forge.Core.Storage.StorageSchema.ChildDriverUser,
+            },
+            ct);
+        Assert.Null(modelChild.ChildDriver);
+        Assert.Equal(Forge.Core.Storage.StorageSchema.ChildDriverUser, userChild.ChildDriver);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateAsync(
+            new SessionCreate(Workspace, "Legacy review chat")
+            {
+                ParentSessionId = root.Id,
+                WorktreePath = Workspace,
+                ChildDriver = "review-file",
+            },
+            ct));
+    }
+
+    // forge-workspace/R14 — saving a guide raises Changed once, GetLatestGuideAsync returns the latest of step/branch guides,
+    // empty guides do not overwrite, and copy/delete keep guides & regions intact.
+    [Fact]
+    public async Task Guide_writes_notify_latest_lookup_copy_and_delete()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reviews = new ReviewStore(dir);
+        var notified = new List<(string Workspace, string Session)>();
+        reviews.Changed += (_, e) => notified.Add((e.WorkspacePath, e.SessionId));
+
+        await reviews.SaveGuideAsync(
+            Workspace,
+            Session,
+            "step-1",
+            new ReviewGuideContent("Step 1 summary", [new Forge.Workspace.ReviewReadingStep("src/A.cs", "Entry point")]),
+            "abc1234",
+            ct);
+
+        var firstNotice = Assert.Single(notified);
+        Assert.Equal((Workspace, Session), firstNotice);
+        var latest = await reviews.GetLatestGuideAsync(Workspace, Session, ct);
+        Assert.NotNull(latest);
+        Assert.Equal("step-1", latest!.StepId);
+        Assert.Equal("Step 1 summary", latest.Guide.Summary);
+        Assert.Equal("abc1234", latest.HeadCommit);
+
+        // An empty guide writes nothing and raises no notification, leaving the previous guide intact.
+        notified.Clear();
+        await reviews.SaveGuideAsync(Workspace, Session, "step-1", ReviewGuideContent.Empty, "abc1234", ct);
+        Assert.Empty(notified);
+        Assert.Equal("Step 1 summary", (await reviews.GetLatestGuideAsync(Workspace, Session, ct))!.Guide.Summary);
+
+        // A later branch guide supersedes the earlier step guide in GetLatestGuideAsync while step-1 remains addressable.
+        await reviews.SaveGuideAsync(
+            Workspace,
+            Session,
+            stepId: null,
+            new ReviewGuideContent("Branch summary", [new Forge.Workspace.ReviewReadingStep("src/B.cs", "Branch change")]),
+            "def5678",
+            ct);
+        Assert.Single(notified);
+        var latestAfterBranch = await reviews.GetLatestGuideAsync(Workspace, Session, ct);
+        Assert.NotNull(latestAfterBranch);
+        Assert.Null(latestAfterBranch!.StepId);
+        Assert.Equal("Branch summary", latestAfterBranch.Guide.Summary);
+        Assert.Equal("def5678", latestAfterBranch.HeadCommit);
+        Assert.Equal("Step 1 summary", (await reviews.GetGuideAsync(Workspace, Session, "step-1", ct))!.Guide.Summary);
+
+        var region = ReviewRegionAnchor.Image(0.1, 0.2, 0.3, 0.4, "deadbeef");
+        await reviews.AddAsync(
+            new NewReviewComment
+            {
+                WorkspacePath = Workspace,
+                SessionId = Session,
+                FilePath = "docs/diagram.png",
+                NewLineStart = 0,
+                Body = "Check label",
+                Region = region,
             },
             ct);
 
-        Assert.Equal(Forge.Core.Storage.StorageSchema.ChildDriverReviewFile, chat.ChildDriver);
-        // Archiving the root leaves the chat a plain child: the mapping still points at it, and it is not the new root.
-        var promoted = await store.ArchiveAndPromoteAsync(root.Id, null, ct);
-        Assert.Null(promoted);
-        var reloaded = await store.GetSessionAsync(chat.Id, ct);
-        Assert.Equal(chat.Id, reloaded!.Id);
-        Assert.Equal(root.Id, reloaded.ParentSessionId);
-        Assert.Equal(Forge.Core.Storage.StorageSchema.ChildDriverReviewFile, reloaded.ChildDriver);
+        await reviews.CopySessionAsync(Workspace, Session, "s2", ct);
+        var copiedGuide = await reviews.GetLatestGuideAsync(Workspace, "s2", ct);
+        Assert.NotNull(copiedGuide);
+        Assert.Equal("Branch summary", copiedGuide!.Guide.Summary);
+        var copiedComments = await reviews.QueryAsync(new ReviewQuery { WorkspacePath = Workspace, SessionId = "s2" }, ct);
+        Assert.Equal(region, Assert.Single(copiedComments).Region);
+
+        await reviews.DeleteSessionAsync(Session, ct);
+        Assert.Null(await reviews.GetLatestGuideAsync(Workspace, Session, ct));
     }
 
     // forge-core-sessions/R6 — an approval given by hand is refused while a reviewer is still reading the step: the two write

@@ -156,13 +156,32 @@ public sealed class ReviewRunner
         var ended = Once(request.OnEnded);
         var context = request.Context;
         var running = false;
+        string? token = null;
         try
         {
+            // Atomically reserve the pending slot before any async work (delta lookup, tree probe, git diff) so two
+            // concurrent calls for the same (session, step) cannot both slip past a check-then-act window.
+            if (request.Step is { } pendingStep && ledger is not null)
+            {
+                token = Guid.NewGuid().ToString("n");
+                if (!ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token))
+                {
+                    token = null;
+                    return new ReviewRunResult(
+                        ReviewRunStatus.Failed,
+                        $"Step '{pendingStep.Id}' already has a review in flight. Wait for its session-reply report before starting another review.");
+                }
+            }
+
             var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
 
             // The fingerprint covers what the session may commit and is taken before the change set is read, so an edit
             // landing in between is never inside the fingerprint without being in the diff.
             var tree = request.BindToTree ? await TakeTreeAsync(context, ct).ConfigureAwait(false) : null;
+            if (token is not null)
+            {
+                ledger!.UpdateReviewPendingTree(context.SessionId, request.Step!.Id, token, tree);
+            }
 
             var result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
             if (result.ChangeSet is null && deltaFrom is not null)
@@ -172,6 +191,20 @@ public sealed class ReviewRunner
                 // one answer that still lets this step be reviewed, and the package says the cut-off no longer applies.
                 brief = brief with { Focus = BaseLostFocus(brief.Focus, deltaFrom) };
                 wanted = request.ChangeSet;
+                deltaFrom = null;
+                result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
+            }
+            else if (result.ChangeSet is { } deltaSet
+                     && deltaFrom is not null
+                     && request.Step is { CommitId: null }
+                     && string.Equals(deltaSet.HeadCommit, deltaFrom, StringComparison.Ordinal))
+            {
+                // An uncommitted step whose HEAD has not moved since the last review has no commit boundary between round 1
+                // and round 2: diffing against HEAD would drop earlier branch commits and falsely claim only post-HEAD edits
+                // are new. Fall back to the full step change set instead.
+                brief = request.Brief with { Focus = UncommittedRereviewFocus(request.Brief.Focus) };
+                wanted = request.ChangeSet;
+                deltaFrom = null;
                 result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
             }
 
@@ -207,14 +240,6 @@ public sealed class ReviewRunner
             }
 
             var package = ReviewPackageText.Render(brief, changeSet, limits?.Invoke());
-
-            // The token ties this spawn to the mark the gate reads and to the report that drops it, so two reviews of one step can
-            // never clear each other's state. Only a step review has a gate to answer.
-            var token = request.Step is not null && ledger is not null ? Guid.NewGuid().ToString("n") : null;
-            if (token is not null)
-            {
-                ledger!.MarkReviewPending(context.SessionId, request.Step!.Id, token, tree);
-            }
 
             SubAgentScheduler.BackgroundSpawn started;
             try
@@ -270,10 +295,11 @@ public sealed class ReviewRunner
         }
         finally
         {
-            // A review that never got a reviewer running owes its caller the release right here; one that did releases it from
-            // the report hook, which every started run reaches - including the one stopped between its start and its first turn.
+            // A review that never got a reviewer running owes its caller both the pending-mark and slot release right here;
+            // one that did releases them from the report hook, which every started run reaches.
             if (!running)
             {
+                ClearReviewPending(ledger, context, request.Step, token);
                 ended();
             }
         }
@@ -370,6 +396,13 @@ public sealed class ReviewRunner
         return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
     }
 
+    /// <summary>Honest focus note when re-reviewing an uncommitted step whose HEAD has not advanced since the prior round.</summary>
+    private static string UncommittedRereviewFocus(string? focus)
+    {
+        const string line = "RE-REVIEW: the working tree was updated without a new commit since the last review; reviewing the full change set. Earlier findings that are already resolved stay closed.";
+        return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
+    }
+
     /// <summary>
     /// What the parent session reads when the reviewer ends, and the one place a review leaves its traces: the pending mark is
     /// dropped, the step ledger (what the gate reads) and the conclusion store are written - all before the report lands - so a
@@ -413,6 +446,7 @@ public sealed class ReviewRunner
                 var failed = "The review ended without a verdict: " + outcome.Text;
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed)
                     .ConfigureAwait(false);
+                ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
                 return new ShapedReport(label, "The review could not be run to a verdict: " + outcome.Text);
             }
@@ -422,6 +456,7 @@ public sealed class ReviewRunner
                 // A stopped reviewer's partial text can already hold a verdict line it wrote before it read everything (or one
                 // quoted from its instructions); reading it would turn an unfinished review into an approval.
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
+                ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
                 return new ShapedReport(
                     label,
@@ -438,6 +473,7 @@ public sealed class ReviewRunner
                 const string empty = "The reviewer returned no text; nothing was reviewed.";
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, empty)
                     .ConfigureAwait(false);
+                ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, empty);
                 return new ShapedReport(label, empty);
             }
@@ -466,6 +502,9 @@ public sealed class ReviewRunner
 
             if (ownsStep && step is not null)
             {
+                // Release the worktree slot before announcing completion so any listener (such as an auto re-review or UI
+                // action reacting to completion) never races the slot release. `ended` is once-only.
+                ended();
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
                 // notice that arrives before the verdict would be reporting the wrong round.
                 NotifyCompleted(context, step, ReviewCompletionStatus.Finished, verdict);
@@ -527,7 +566,7 @@ public sealed class ReviewRunner
     /// <returns>The sentence the report ends with, or null when there is nothing to say.</returns>
     private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem? step, ReviewChangeSet changeSet, string text)
     {
-        if (step is null || (findingWriter is null && guideWriter is null))
+        if (findingWriter is null && guideWriter is null)
         {
             return null;
         }
@@ -537,7 +576,7 @@ public sealed class ReviewRunner
         var readable = ReviewFindings.TryParseReport(text, out var report, out var error);
         var findings = readable ? report.Findings : [];
         var guideNote = await RecordGuideAsync(context, step, changeSet, readable ? report.Guide : ReviewGuide.Empty).ConfigureAwait(false);
-        if (findingWriter is null)
+        if (step is null || findingWriter is null)
         {
             return guideNote;
         }
@@ -614,7 +653,7 @@ public sealed class ReviewRunner
         try
         {
             await guideWriter
-                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, guide, CancellationToken.None)
+                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, guide, changeSet.HeadCommit, CancellationToken.None)
                 .ConfigureAwait(false);
             return null;
         }

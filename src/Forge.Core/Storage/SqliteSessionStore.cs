@@ -584,25 +584,25 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     };
 
     /// <summary>
-    /// <c>sessions.child_driver</c> for a create request; null, <c>"user"</c> and <c>"review-file"</c> are the only legal values.
+    /// <c>sessions.child_driver</c> for a create request; null and <c>"user"</c> are the only legal values.
     /// </summary>
     private static string? ChildDriverName(string? childDriver) => childDriver switch
     {
-        null or StorageSchema.ChildDriverUser or StorageSchema.ChildDriverReviewFile => childDriver,
+        null or StorageSchema.ChildDriverUser => childDriver,
         _ => throw new ArgumentException(
-            $"Unknown child driver '{childDriver}': only null (a child the model spawned), '{StorageSchema.ChildDriverUser}' and '{StorageSchema.ChildDriverReviewFile}' are allowed.",
+            $"Unknown child driver '{childDriver}': only null (a child the model spawned) and '{StorageSchema.ChildDriverUser}' are allowed.",
             nameof(childDriver)),
     };
 
-    /// <summary>NULL reads as null (a child the model spawned, or a root session); any other text than the two drivers is malformed.</summary>
+    /// <summary>NULL reads as null (a child the model spawned, or a root session); any other text than <c>"user"</c> is malformed.</summary>
     private static string? ParseChildDriver(string? value, string databasePath, string row) => value switch
     {
-        null or StorageSchema.ChildDriverUser or StorageSchema.ChildDriverReviewFile => value,
+        null or StorageSchema.ChildDriverUser => value,
         _ => throw StorageDb.Malformed(
             databasePath,
             "child_driver",
             row,
-            $"'{value}' is none of NULL, '{StorageSchema.ChildDriverUser}' and '{StorageSchema.ChildDriverReviewFile}'",
+            $"'{value}' is neither NULL nor '{StorageSchema.ChildDriverUser}'",
             null),
     };
 

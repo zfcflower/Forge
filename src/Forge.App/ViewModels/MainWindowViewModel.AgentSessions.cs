@@ -213,7 +213,7 @@ internal sealed partial class MainWindowViewModel
                 }
             }
 
-            ReopenAgentSessionTab(running);
+            ReopenAgentSessionTab(running, activate);
             return;
         }
 
@@ -275,13 +275,6 @@ internal sealed partial class MainWindowViewModel
     private AgentDefinition? ResolveAgentKind(string workspacePath, string? storedName, out string? missing)
     {
         missing = null;
-        // A file's review chat is a kind this window names itself: it is not in the catalogue, and falling back to the default
-        // kind would hand it the Worker's tools - the very ones a comment thread about one file must not hold.
-        if (string.Equals(storedName, ReviewChatKind, StringComparison.Ordinal))
-        {
-            return ReviewChatDefinition(ReviewChatModel());
-        }
-
         var kinds = AgentCatalogue.Resolve(composition.PromptTemplates.Resolve(workspacePath), composition.AgentDefaults);
         if (AgentCatalogue.Find(kinds, storedName) is { } stored && AgentCatalogue.CanDriveUserSession(stored))
         {
@@ -439,11 +432,11 @@ internal sealed partial class MainWindowViewModel
     /// release it), gets the shell's subscriptions back and files itself under its tab again - no replay, because the run it
     /// shows is the one still in flight.
     /// </summary>
-    private void ReopenAgentSessionTab(SessionWorkspaceViewModel session)
+    private void ReopenAgentSessionTab(SessionWorkspaceViewModel session, bool activate = true)
     {
         agentViewsClosing.Remove(session);
         AttachAgentSessionView(session);
-        OpenAgentSessionTab(session, activate: true);
+        OpenAgentSessionTab(session, activate);
     }
 
     /// <summary>Puts the view in a main-group tab; a draft tab is not written to the layout until it has a session id.</summary>
@@ -654,7 +647,11 @@ internal sealed partial class MainWindowViewModel
         SetTreeRunning(session.SessionId, true);
 
     /// <summary>The end of any turn of this tab: a view whose tab was closed while it ran goes here.</summary>
-    private void OnAgentSessionViewTurnCompleted(SessionWorkspaceViewModel session) => ReleaseClosedAgentSession(session);
+    private void OnAgentSessionViewTurnCompleted(SessionWorkspaceViewModel session)
+    {
+        Todos.NotifyTurnCompleted(session.SessionId);
+        ReleaseClosedAgentSession(session);
+    }
 
     /// <summary>
     /// A turn of a tab that is already closed ended: the view has nothing left to show, so it unsubscribes and goes - and the

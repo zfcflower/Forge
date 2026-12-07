@@ -190,6 +190,19 @@ internal sealed class PreviewRegionReview : ObservableObject
             return false;
         }
 
+        string? stepId = null;
+        if (reviewServices.CurrentStepId is { } readStep)
+        {
+            try
+            {
+                stepId = await readStep(reviewOwner.SessionId, ct).ConfigureAwait(true);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                AppLogs.Review.ZLogWarning($"reading current step for region comment on '{path}' failed: {exception.Message}");
+            }
+        }
+
         ReviewComment added;
         try
         {
@@ -203,6 +216,7 @@ internal sealed class PreviewRegionReview : ObservableObject
                         NewLineStart = 0,
                         Body = body.Trim(),
                         Region = region,
+                        StepId = stepId,
                     },
                     ct)
                 .ConfigureAwait(true);

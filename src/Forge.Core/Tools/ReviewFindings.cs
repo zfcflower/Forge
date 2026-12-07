@@ -539,8 +539,9 @@ public interface IReviewGuideWriter
     /// <summary>Stores one review's guide under the step it covers, replacing an earlier one for the same step.</summary>
     /// <param name="sessionId">The session whose review wrote it.</param>
     /// <param name="stepId">The checklist step the review covered, or null for a review of the branch.</param>
-    /// <param name="guide">What the reviewer said; an <see cref="ReviewGuide.IsEmpty"/> guide stores nothing.</param>
     /// <param name="workedDirectory">The worktree the review read, which is the workspace the guide belongs to.</param>
+    /// <param name="guide">What the reviewer said; an <see cref="ReviewGuide.IsEmpty"/> guide stores nothing.</param>
+    /// <param name="headCommit">The HEAD commit the review inspected, when known.</param>
     /// <param name="ct">Cancels the write.</param>
-    Task RecordAsync(string sessionId, string? stepId, string workedDirectory, ReviewGuide guide, CancellationToken ct);
+    Task RecordAsync(string sessionId, string? stepId, string workedDirectory, ReviewGuide guide, string? headCommit, CancellationToken ct);
 }

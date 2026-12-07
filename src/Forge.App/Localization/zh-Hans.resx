@@ -1997,11 +1997,8 @@
   <data name="git.settings.reviewMode.manual" feature="git" xml:space="preserve">
     <value>人工</value>
   </data>
-  <data name="git.settings.reviewAfterStepCommit" feature="git" xml:space="preserve">
-    <value>步骤提交后自动评审</value>
-  </data>
   <data name="git.settings.reviewModeHint" feature="git" xml:space="preserve">
-    <value>评审方式决定谁来评审：子 Agent 评审每次起一个只读的 Reviewer 跑一遍 request_review，人工则由自己检查。打开上面的开关后，每次步骤提交成功都会请该会话的 Agent 自动评审这一步的提交；人工模式不自动触发。改动对下一次提交生效。</value>
+    <value>评审方式决定谁来评审：子 Agent 评审每次起一个只读的 Reviewer 跑一遍 request_review，人工则由自己检查。改动对下一次评审生效。</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>托管平台</value>
@@ -2259,6 +2256,9 @@
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>这个窗口无法弹出对话框</value>
   </data>
+  <data name="git.ship.planApprovalRequired" feature="git" xml:space="preserve">
+    <value>打开拉取请求前，请先在计划面板中批准计划。</value>
+  </data>
   <data name="git.ship.publishFirst" feature="git" xml:space="preserve">
     <value>先发布这个分支（首次推送顺便设上游）</value>
   </data>
@@ -2402,12 +2402,6 @@
   </data>
   <data name="git.hint.unclassified" feature="git" xml:space="preserve">
     <value>不是已知的错误类别：原因看下面的 git 原文。</value>
-  </data>
-  <data name="git.handOff.reviewOrigin" feature="git" xml:space="preserve">
-    <value>步骤提交后自动评审</value>
-  </data>
-  <data name="git.title.reviewHandOffFailed" feature="git" xml:space="preserve">
-    <value>自动评审未能交给会话</value>
   </data>
   <data name="lifecycle.handover.title" feature="handover" xml:space="preserve">
     <value>接手</value>

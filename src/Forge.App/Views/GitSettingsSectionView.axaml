@@ -67,15 +67,6 @@
         </ComboBox.ItemTemplate>
       </ComboBox>
     </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.reviewAfterStepCommit], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox Grid.Column="1"
-                IsChecked="{Binding ReviewAfterStepCommit, Mode=TwoWay}"
-                AutomationProperties.AutomationId="git-review-after-step"
-                AutomationProperties.Name="{Binding [git.settings.reviewAfterStepCommit], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
     <TextBlock Classes="caption"
                TextWrapping="Wrap"
                Text="{Binding [git.settings.reviewModeHint], Source={x:Static loc:Loc.Instance}}" />

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Avalonia.Threading;
 using Forge.App.Changes;
 using Forge.App.Localization;
 using Forge.App.ViewModels.Preview;
@@ -175,24 +176,75 @@ internal sealed partial class ChangesViewModel
         }
     }
 
+    private ReviewStore? subscribedGuideStore;
+    private int guideLoadGeneration;
+
     /// <summary>The chevron the toggle draws for the current state.</summary>
     public string ReviewGuideChevron => reviewGuideExpanded ? "" : "";
 
-    /// <summary>
-    /// Reads the guide of this session's review, if any. Called on configure and whenever the store announces a write: a review
-    /// finishing is the only thing that writes one, and its guide is what the next read of this document should show.
-    /// </summary>
-    private async Task LoadReviewGuideAsync()
+    private void OnReviewStoreChanged(object? sender, ReviewChangedEventArgs e)
     {
-        if (reviewServices is not { } services || !context.HasSession)
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!context.HasSession)
+            {
+                return;
+            }
+
+            if (string.Equals(e.SessionId, context.SessionId, StringComparison.Ordinal)
+                && string.Equals(
+                    e.WorkspacePath,
+                    context.WorkingDirectory,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                _ = LoadReviewGuideAsync();
+            }
+        });
+    }
+
+    private void ClearReviewGuide()
+    {
+        Interlocked.Increment(ref guideLoadGeneration);
+        if (reviewGuide is null && ReviewGuideSteps.Count == 0)
         {
             return;
         }
 
+        reviewGuide = null;
+        ReviewGuideSteps = [];
+        OnPropertyChanged(nameof(ReviewGuideSummary));
+        OnPropertyChanged(nameof(ReviewGuideSteps));
+        OnPropertyChanged(nameof(HasReviewGuide));
+    }
+
+    private void DisposeReviewGuideSubscription()
+    {
+        if (subscribedGuideStore is { } store)
+        {
+            store.Changed -= OnReviewStoreChanged;
+            subscribedGuideStore = null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the guide of this session's review, if any. Called on configure, session attach, and whenever the store
+    /// announces a write for the active workspace/session.
+    /// </summary>
+    internal async Task LoadReviewGuideAsync()
+    {
+        var loadId = Interlocked.Increment(ref guideLoadGeneration);
+        if (reviewServices is not { } services || !context.HasSession)
+        {
+            ClearReviewGuide();
+            return;
+        }
+
+        var workingDirectory = context.WorkingDirectory;
+        var sessionId = context.SessionId;
         StoredReviewGuide? read;
         try
         {
-            read = await Task.Run(() => services.Store.GetGuideAsync(context.WorkingDirectory, context.SessionId, stepId: null))
+            read = await Task.Run(() => services.Store.GetLatestGuideAsync(workingDirectory, sessionId))
                 .ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
@@ -201,9 +253,20 @@ internal sealed partial class ChangesViewModel
             return;
         }
 
+        if (loadId != Volatile.Read(ref guideLoadGeneration)
+            || !string.Equals(context.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         var summary = read?.Guide.Summary ?? string.Empty;
         var steps = read?.Guide.ReadingOrder ?? [];
-        if (string.Equals(summary, ReviewGuideSummary, StringComparison.Ordinal) && steps.Count == ReviewGuideSteps.Count)
+        if (reviewGuide?.At == read?.At
+            && string.Equals(summary, ReviewGuideSummary, StringComparison.Ordinal)
+            && steps.Count == ReviewGuideSteps.Count
+            && !steps.Where((step, i) =>
+                !string.Equals(step.Path, ReviewGuideSteps[i].Path, StringComparison.Ordinal)
+                || !string.Equals(step.Why, ReviewGuideSteps[i].Why, StringComparison.Ordinal)).Any())
         {
             return;
         }
@@ -228,8 +291,15 @@ internal sealed partial class ChangesViewModel
     /// <summary>Wires the review store and the confirmation dialog; called once by the composition root.</summary>
     public void ConfigureReview(ReviewServices? services, Func<string, string, string, string, Task<bool>>? confirmAsync)
     {
+        DisposeReviewGuideSubscription();
         reviewServices = services;
         confirm = confirmAsync;
+        if (services?.Store is { } store)
+        {
+            subscribedGuideStore = store;
+            store.Changed += OnReviewStoreChanged;
+        }
+
         UpdateReviewContext();
         if (files.Count > 0)
         {

@@ -47,14 +47,6 @@ internal static class StorageSchema
     public const string ChildDriverUser = "user";
 
     /// <summary>
-    /// The other text <c>sessions.child_driver</c> may store: a review chat opened for one file, which the user drives but
-    /// which must never take over the workspace. It is a separate value from <see cref="ChildDriverUser"/> for exactly that
-    /// reason - archiving a root promotes a <c>"user"</c> child, and a review chat promoted to root would become the session
-    /// the whole workspace runs on. Such a session therefore stays a plain child of its root for its whole life.
-    /// </summary>
-    public const string ChildDriverReviewFile = "review-file";
-
-    /// <summary>
     /// Step 0's schema, which the V1 step creates a new file from. <c>sessions.child_driver</c> rides this create script
     /// instead of getting a ladder step: <c>CREATE TABLE IF NOT EXISTS</c> leaves an existing table untouched, so a file
     /// written before the column existed keeps failing when it is read (deliberate - the product is unreleased, so an old

@@ -404,15 +404,9 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return NotInSession(id);
         }
 
-        // The summary is written before the item and before the gate: rewriting it withdraws the approval (its text hash
-        // changed), so the gate judges the plan this same call would leave behind.
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
-        }
-
-        // The approval gate runs first: an unapproved plan refuses before any review or git evidence is looked at.
-        if (await CheckPlanApprovalAsync(sessionId, before, parsed, title, agentDepth, ct).ConfigureAwait(false) is { } unapproved)
+        // The approval gate runs first (evaluating against any summary text this call would write, without persisting yet):
+        // an unapproved plan refuses before any write, review, or git evidence is looked at.
+        if (await CheckPlanApprovalAsync(sessionId, before, parsed, title, text, agentDepth, ct).ConfigureAwait(false) is { } unapproved)
         {
             return unapproved;
         }
@@ -420,8 +414,9 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         var finishes = parsed == TodoStatus.Done
                        && (before.Status != TodoStatus.Done || before.CommitError is not null);
 
-        // The gate runs before the write: a refusal leaves the item exactly as it was, with no status change and no commit.
-        // The verification it judges is the one the step will hold, so an update that sets none is judged on the stored one.
+        // The gate runs before any write: a refusal leaves both the plan summary and the item exactly as they were, with no
+        // status change and no commit. The verification it judges is the one the step will hold, so an update that sets none
+        // is judged on the stored one.
         if (gate is not null && finishes)
         {
             var decision = await gate.CheckAsync(before, verification ?? before.Verification, workingDirectory, ct).ConfigureAwait(false);
@@ -429,6 +424,12 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             {
                 return new ToolResult(GateRefusal(decision), IsError: true);
             }
+        }
+
+        // Both gates passed: persist the plan summary update (if supplied) before writing the item.
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 
         // A step that starts gets the fingerprint of the worktree it starts from, once: the gate later tells "nothing changed"
@@ -502,6 +503,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         TodoItem before,
         TodoStatus? target,
         string? newTitle,
+        string? newSummaryText,
         int agentDepth,
         CancellationToken ct)
     {
@@ -514,6 +516,15 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
 
         var summary = await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(newSummaryText))
+        {
+            // Match SqliteTodoStore.SetPlanSummaryAsync verbatim (no Trim): the simulated hash must equal the exact text that
+            // will be persisted so trailing whitespace cannot silently invalidate or mismatch an existing approval.
+            summary = summary is null
+                ? new PlanSummary(sessionId, newSummaryText, DateTimeOffset.UtcNow)
+                : summary with { Text = newSummaryText };
+        }
+
         var items = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
         var state = PlanApproval.Evaluate(
             summary,

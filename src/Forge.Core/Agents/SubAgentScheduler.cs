@@ -1109,8 +1109,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string workingDirectory,
         IAgentEventSink sink,
         CancellationToken ct,
-        string? turnNote = null,
-        string? childDriver = null)
+        string? turnNote = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(message);
@@ -1122,7 +1121,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var watch = Stopwatch.StartNew();
         var context = new ToolContext(rootSessionId, workingDirectory, 0);
         var sessionId = await CreateSessionAsync(
-                definition, task, context, ct, sessionTitle, childDriver ?? StorageSchema.ChildDriverUser)
+                definition, task, context, ct, sessionTitle, StorageSchema.ChildDriverUser)
             .ConfigureAwait(false);
         var instance = NewInstance(definition, sessionId, context.WorkingDirectory, UserSessionDepth, AgentOwner.User, sessionId);
         instance.TurnNote = turnNote;

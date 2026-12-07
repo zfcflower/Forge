@@ -193,7 +193,10 @@ public sealed class ReviewDispatcher
                 builder.Append((index + 1).ToString(CultureInfo.InvariantCulture)).Append(". ");
             }
 
-            builder.Append(LineRange(comment)).Append('\n');
+            builder.Append(LineRange(comment))
+                .Append(" [rc/")
+                .Append(comment.Id.ToString(CultureInfo.InvariantCulture))
+                .Append("]\n");
             if (!string.IsNullOrWhiteSpace(comment.BaseCommit))
             {
                 builder.Append("base: `").Append(comment.BaseCommit).Append("`\n");

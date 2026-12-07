@@ -945,10 +945,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // Counted before the host is resolved, exactly like SpawnChildAsync: the reviewer asks for approvals in the background,
         // so a prompt reload must not swap the host (and dispose its approval handlers) while it is being started. Once it is
         // running, the host's own live-sub-agent count keeps the reload off for as long as it reads.
-        lock (gate)
-        {
-            outsideChildren++;
-        }
+        Interlocked.Increment(ref outsideChildren);
 
         try
         {
@@ -968,10 +965,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
         finally
         {
-            lock (gate)
-            {
-                outsideChildren--;
-            }
+            Interlocked.Decrement(ref outsideChildren);
         }
     }
 
@@ -986,10 +980,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         ArgumentNullException.ThrowIfNull(sink);
 
         // Counted before the host is resolved, so a reload can never swap the host (and dispose its approval handlers) in between.
-        lock (gate)
-        {
-            outsideChildren++;
-        }
+        Interlocked.Increment(ref outsideChildren);
 
         try
         {
@@ -1007,10 +998,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
         finally
         {
-            lock (gate)
-            {
-                outsideChildren--;
-            }
+            Interlocked.Decrement(ref outsideChildren);
         }
     }
 
@@ -1040,10 +1028,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         ArgumentNullException.ThrowIfNull(sink);
         // Counted before the host is resolved, exactly like SpawnChildAsync: a prompt reload must not swap the host (and
         // dispose its approval handlers) in between.
-        lock (gate)
-        {
-            outsideChildren++;
-        }
+        Interlocked.Increment(ref outsideChildren);
 
         // The run carries its session: the row and the id only exist once the run announced itself, so the holder starts empty
         // and the sink fills it in before any tool of this run can ask for approval. It is set right before the run starts, so
@@ -1079,65 +1064,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
         finally
         {
-            lock (gate)
-            {
-                outsideChildren--;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Opens the review chat of one file under this host's root and runs its first turn: the same lifecycle a user-driven
-    /// session has (row, run slot, approval path, cancellation table), with <c>child_driver='review-file'</c> so that archiving
-    /// the root never promotes it. The definition comes from the window, which is what keeps commit, pull-request and plan tools
-    /// out of a chat that is about one file.
-    /// </summary>
-    internal async Task<ReviewChatStart> StartReviewChatAsync(
-        AgentDefinition definition,
-        ChatMessage message,
-        string? sessionTitle,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(definition);
-        ArgumentNullException.ThrowIfNull(message);
-        lock (gate)
-        {
-            outsideChildren++;
-        }
-
-        try
-        {
-            var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
-            if (Volatile.Read(ref skillSnapshot) is { } skills)
-            {
-                definition = skills.Decorate(definition);
-            }
-
-            var run = new UserChildRun();
-            var forward = new ForwardingSink(value =>
-            {
-                TrackUserChildRun(value, run, sessionTitle, static _ => { });
-            });
-            var outer = currentUserChild.Value;
-            currentUserChild.Value = run;
-            try
-            {
-                return await Task.Run(
-                        () => agentHost.StartReviewFileChatAsync(definition, message, sessionTitle, forward, ct),
-                        CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                currentUserChild.Value = outer;
-            }
-        }
-        finally
-        {
-            lock (gate)
-            {
-                outsideChildren--;
-            }
+            Interlocked.Decrement(ref outsideChildren);
         }
     }
 
@@ -2587,7 +2514,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // reload can be applied once the turn has ended. A background child counts as running until it has reported, not until
             // its last request: it outlives the turn that spawned it, and disposing the host under it would deny it approvals and
             // leave the new host's step-review state without the verdict it is about to write.
-            if (disposed || host is null || activeRoot is not null || outsideChildren > 0 || host.HasLiveSubAgents)
+            if (disposed || host is null || activeRoot is not null || Volatile.Read(ref outsideChildren) > 0 || host.HasLiveSubAgents)
             {
                 return false;
             }
@@ -2620,7 +2547,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         {
             lock (gate)
             {
-                return !disposed && host is not null && activeRoot is null && outsideChildren == 0 && !host.HasLiveSubAgents;
+                return !disposed && host is not null && activeRoot is null && Volatile.Read(ref outsideChildren) == 0 && !host.HasLiveSubAgents;
             }
         }
     }
