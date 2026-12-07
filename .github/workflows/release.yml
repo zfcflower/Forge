@@ -31,6 +31,8 @@ jobs:
       # The snapshot is what lets a fresh install download prerequisites before any manifest tag exists; it is generated
       # here so every release carries the payload versions current on that day.
       - name: Generate the dependency snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: ./scripts/make-deps-snapshot.ps1 -OutputPath deps.snapshot.json
       - uses: actions/upload-artifact@v7
