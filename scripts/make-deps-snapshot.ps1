@@ -71,9 +71,19 @@ try {
         Write-Host "$rid runtime $runtimeVersion"
     }
 
+    # Authenticate GitHub API calls when a token is available (CI runners share egress IPs and hit the 60/hr unauthenticated cap).
+    $githubHeaders = @{
+        "Accept"     = "application/vnd.github+json"
+        "User-Agent" = "Forge-Release"
+    }
+    $githubToken = if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) { $env:GH_TOKEN } else { $env:GITHUB_TOKEN }
+    if (-not [string]::IsNullOrWhiteSpace($githubToken)) {
+        $githubHeaders["Authorization"] = "Bearer $githubToken"
+    }
+
     # MinGit is the embedding distribution of Git for Windows (the busybox variant swaps the POSIX tools and is not it).
     # The release publishes its hashes only in the notes, so the archive is hashed here like the runtimes.
-    $gitRelease = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest"
+    $gitRelease = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers $githubHeaders
     $minGit = $gitRelease.assets |
         Where-Object { $_.name -like "MinGit-*-64-bit.zip" -and $_.name -notlike "*busybox*" } |
         Select-Object -First 1
@@ -94,7 +104,7 @@ try {
     # unpacks this extra into MinGit's exec path (mingw64/libexec/git-core) and selects it with credential.helper=manager.
     # The project moved to the git-ecosystem org, and 3.x publishes x64 and arm64 only: the archive has to match MinGit's
     # architecture (both are the 64-bit Windows build), and a symbols zip must never be picked as the payload.
-    $gcmRelease = Invoke-RestMethod "https://api.github.com/repos/git-ecosystem/git-credential-manager/releases/latest"
+    $gcmRelease = Invoke-RestMethod "https://api.github.com/repos/git-ecosystem/git-credential-manager/releases/latest" -Headers $githubHeaders
     $gcmVersion = $gcmRelease.tag_name.TrimStart('v')
     $gcm = $gcmRelease.assets |
         Where-Object { $_.name -eq "gcm-win-x64-$gcmVersion.zip" } |
