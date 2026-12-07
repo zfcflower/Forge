@@ -134,6 +134,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// <summary>Withdraws the approval and sends the plan back to the agent with <see cref="RejectReason"/>.</summary>
     public AsyncRelayCommand RejectCommand { get; }
 
+    /// <summary>Re-evaluates approval visibility and commands after the user toggles <c>planApprovalRequired</c> while the panel is open.</summary>
+    internal void RefreshApprovalPreference() => RaiseApproval();
+
     /// <summary>True when the user asked for plan approval (the preference); the approval block is only drawn then.</summary>
     public bool ShowApproval => host.PlanApprovalRequired && session is not null;
 

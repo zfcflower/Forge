@@ -1555,10 +1555,12 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             OnPropertyChanged(nameof(HasNoTurns));
             ClearBranchChoices();
             ClearCommitChoices();
+            ClearReviewGuide();
             Volatile.Write(ref uncommittedFingerprint, null);
         }
 
         _ = LoadAsync(CancellationToken.None);
+        _ = LoadReviewGuideAsync();
     }
 
     /// <summary>Opens (and scrolls to) one file of the current change set.</summary>
@@ -1773,6 +1775,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     {
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         picker.PropertyChanged -= OnPickerPropertyChanged;
+        DisposeReviewGuideSubscription();
         Interlocked.Increment(ref generation);
         try
         {
@@ -2436,6 +2439,17 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
     public void RefreshPlanBadge() => OnPropertyChanged(nameof(PlanAwaitsApproval));
 
     /// <summary>
+    /// Clears the tracked work item when that session's turn ends so deleting an old loose item later cannot stop an unrelated turn.
+    /// </summary>
+    public void NotifyTurnCompleted(string completedSessionId)
+    {
+        if (string.Equals(sessionId, completedSessionId, StringComparison.Ordinal))
+        {
+            workItemId = null;
+        }
+    }
+
+    /// <summary>
     /// The "Retry commit" button: reads the item again (the agent may have changed its summary or committed meanwhile),
     /// and commits it if it is still done. Runs on the thread pool; the awaiting command stays disabled until it ends.
     /// </summary>
@@ -2642,6 +2656,13 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
             {
                 loose.Add(item);
             }
+        }
+
+        // Once the handed-off loose item is promoted, completed, or removed, it is no longer the active loose work item.
+        if (workItemId is not null
+            && !loose.Any(item => item.Status != TodoStatus.Done && string.Equals(item.Id, workItemId, StringComparison.Ordinal)))
+        {
+            workItemId = null;
         }
 
         var openGroups = new List<TodoGroupViewModel>();
@@ -3040,10 +3061,11 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>
     /// A note or minor comment can be raised to blocking: the user's explicit "this one has to gate the step". A new comment
     /// starts as a note (writing a remark must not lock a step by accident), so this is the only way a person makes their own
-    /// finding block.
+    /// finding block — including overall, region, or comments created before a step started (<c>BlockAsync</c> binds the
+    /// current in-progress step before raising severity).
     /// </summary>
     public bool CanBlock =>
-        IsPlain && comment.StepId is not null && comment.Severity is ReviewSeverity.Note or ReviewSeverity.Minor;
+        IsPlain && comment.Severity is ReviewSeverity.Note or ReviewSeverity.Minor;
 
 
     /// <summary>The agent pushed back and the user has to say whether the push back stands.</summary>
@@ -3608,10 +3630,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                         var blocking = await store
                             .OpenBlockingByFileAsync(workingDirectory, sessionId, token)
                             .ConfigureAwait(false);
-                        // The reviewer's guide is guidance, not a comment: it is read with the rows so the panel can show what
-                        // the change does and where to start reading it, and it changes when a review finishes, never per comment.
+                        // The reviewer's guide is guidance, not a comment: read the most recent guide (step or branch) so the panel
+                        // shows what the change does and where to start reading it.
                         var guide = await store
-                            .GetGuideAsync(workingDirectory, sessionId, stepId: null, token)
+                            .GetLatestGuideAsync(workingDirectory, sessionId, token)
                             .ConfigureAwait(false);
                         return new ReviewRead(comments, blocking, guide);
                     },
@@ -3828,6 +3850,16 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            string? stepId = null;
+            if (svc?.CurrentStepId is { } readStep)
+            {
+                stepId = await readStep(context.SessionId, ct).ConfigureAwait(true);
+            }
+            else if (stepReviews is { } seam)
+            {
+                stepId = await seam.CurrentStepIdAsync(context.SessionId, ct).ConfigureAwait(true);
+            }
+
             var added = await store.AddAsync(
                 new NewReviewComment
                 {
@@ -3840,6 +3872,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                     Body = body,
                     Kind = ReviewCommentKind.Review,
                     Severity = ReviewSeverity.Note,
+                    StepId = stepId,
                 },
                 ct).ConfigureAwait(true);
             CloseOverallComment();
@@ -3933,12 +3966,20 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
             var sessionId = context.SessionId;
             IReadOnlyList<TodoItem> plan;
+            IReadOnlyList<TodoGroup> groups;
+            IReadOnlyList<StepVerdictRow> verdicts;
             try
             {
                 // The store reads run on the thread pool: forge.db is busy with the session store's writes, and the UI thread
                 // must not wait for it.
                 plan = await BackgroundRead
                     .RunAsync(token => seam.Todos.ListAsync(sessionId, token), ct)
+                    .ConfigureAwait(true);
+                groups = await BackgroundRead
+                    .RunAsync(token => seam.Todos.ListGroupsAsync(sessionId, token), ct)
+                    .ConfigureAwait(true);
+                verdicts = await BackgroundRead
+                    .RunAsync(token => store.GetStepVerdictsAsync(sessionId, token), ct)
                     .ConfigureAwait(true);
             }
             catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
@@ -3948,9 +3989,26 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            // The steps a reviewer has something to read: the done ones and the one being worked on. A pending step has no change
-            // set yet, so a review of it could only be refused.
-            var steps = plan.Where(static item => item.Status is TodoStatus.Done or TodoStatus.InProgress).ToArray();
+            // Order steps by plan group order first, then by step order within each group (ungrouped items last), so multiple
+            // groups whose per-group order_index values each start at 0 are never interleaved.
+            var groupOrder = groups
+                .OrderBy(static group => group.Order)
+                .ThenBy(static group => group.Id, StringComparer.Ordinal)
+                .Select((group, index) => (group.Id, Index: index))
+                .ToDictionary(static entry => entry.Id, static entry => entry.Index, StringComparer.Ordinal);
+
+            // Skip steps whose last recorded verdict is already Approve so pressing "Review next step" advances through the plan
+            // instead of repeating step #1 forever.
+            var approved = verdicts
+                .Where(static row => row.Verdict == (int)Forge.Core.Tools.ReviewVerdict.Approve)
+                .Select(static row => row.StepId)
+                .ToHashSet(StringComparer.Ordinal);
+            var steps = plan
+                .Where(item => item.Status is TodoStatus.Done or TodoStatus.InProgress && !approved.Contains(item.Id))
+                .OrderBy(item => item.GroupId is { Length: > 0 } gid && groupOrder.TryGetValue(gid, out var idx) ? idx : int.MaxValue)
+                .ThenBy(static item => item.Order)
+                .ThenBy(static item => item.Id, StringComparer.Ordinal)
+                .ToArray();
             if (steps.Length == 0)
             {
                 SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
@@ -3958,6 +4016,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             }
 
             var started = 0;
+            var skipped = 0;
             var busy = false;
             var refused = default(LocText);
             foreach (var step in steps)
@@ -3965,13 +4024,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 var result = await seam.Start(sessionId, step.Id, ct).ConfigureAwait(true);
                 if (result.Status == ReviewStartStatus.Started)
                 {
+                    // Core keeps one starter review in flight per working directory, so stop after starting the next eligible step.
                     started++;
-                    continue;
+                    break;
                 }
 
-                // "Busy" is about the working directory, not about this step: nothing more can start here, so the walk ends
-                // and the status line says to wait. A refusal is about the step - a done step whose commit never landed has
-                // nothing to read - so it is remembered and the next step is still tried.
+                // "Busy" is about the working directory, not about this step: nothing more can start here, so stop and say to wait.
                 if (result.Status == ReviewStartStatus.Busy)
                 {
                     busy = true;
@@ -3980,6 +4038,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
                 if (result.Status == ReviewStartStatus.NothingToReview)
                 {
+                    skipped++;
                     continue;
                 }
 
@@ -3991,18 +4050,26 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 }
             }
 
-            var left = steps.Length - started;
-            if (busy)
+            if (started > 0)
             {
-                SetReceipt(InspectorStrings.ReviewPanelReviewAllBusyText(started, left), failure: true);
+                SetReceipt(InspectorStrings.ReviewPanelReviewAllDoneText(started));
                 return;
             }
 
-            SetReceipt(
-                refused.IsEmpty
-                    ? InspectorStrings.ReviewPanelReviewAllDoneText(started)
-                    : InspectorStrings.ReviewPanelReviewAllStoppedText(started, left, refused),
-                failure: !refused.IsEmpty);
+            var left = steps.Length - skipped;
+            if (busy)
+            {
+                SetReceipt(InspectorStrings.ReviewPanelReviewAllBusyText(0, left), failure: true);
+                return;
+            }
+
+            if (!refused.IsEmpty)
+            {
+                SetReceipt(InspectorStrings.ReviewPanelReviewAllStoppedText(0, left, refused), failure: true);
+                return;
+            }
+
+            SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
         });
 
     /// <summary>

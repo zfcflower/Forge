@@ -15,9 +15,7 @@ namespace Forge.App.Git;
 /// <c>gitReviewDiffMaxChars</c> = integer clamped to [1000, 500000], default 48000, <c>gitReviewMaxCommits</c> = [5, 500],
 /// default 50, <c>gitReviewMaxFiles</c> = [20, 2000], default 200 and <c>gitReviewFieldMaxChars</c> = [200, 20000],
 /// default 2000 (how much of a change set the review package for <c>request_review</c> carries, read for each review);
-/// <c>reviewMode</c> = <c>"subagent"</c> (default) | <c>"manual"</c>, the review mode of wave W17b (who reviews a step), and
-/// <c>reviewAfterStepCommit</c> = boolean, default <c>false</c> (whether a committed step asks its session's agent for a
-/// review automatically, read at each commit);
+/// <c>reviewMode</c> = <c>"subagent"</c> (default) | <c>"manual"</c> (who reviews a step);
 /// <c>gitGhPath</c> = string, default empty meaning <c>gh</c> from PATH, trimmed (the command line tool the GitHub surface
 /// runs, edited as the "command line tool path" row of the hosting platform block).
 /// <para>The "hosting platform" rows show, for the active session's project, whether the command line tool is found and
@@ -344,17 +342,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
             preferences.ReviewMode = value.Token;
 
             // The preference normalizes an unknown token to the default, so the picker re-reads what it settled on.
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Whether a committed TODO step asks its session's agent for a review automatically (off by default).</summary>
-    public bool ReviewAfterStepCommit
-    {
-        get => preferences.ReviewAfterStepCommit;
-        set
-        {
-            preferences.ReviewAfterStepCommit = value;
             OnPropertyChanged();
         }
     }

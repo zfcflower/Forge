@@ -67,6 +67,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Func<string, Task<string?>>? suggestCommitMessage;
     private readonly ISessionCommitScopeSource? commitScopes;
+    private readonly Func<string, CancellationToken, Task<string?>>? checkPullRequestGate;
+    private bool composingPullRequest;
     private readonly RelayCommand[] commands;
 
     /// <summary>The thread the row was built on (the UI thread); a language notification from another one is not ours.</summary>
@@ -147,7 +149,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         Func<Task<string?>>? describePullRequest = null,
         Func<string, CancellationToken, Task>? trash = null,
         Func<string, Task<string?>>? suggestCommitMessage = null,
-        ISessionCommitScopeSource? commitScopes = null)
+        ISessionCommitScopeSource? commitScopes = null,
+        Func<string, CancellationToken, Task<string?>>? checkPullRequestGate = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -164,6 +167,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.trash = trash;
         this.suggestCommitMessage = suggestCommitMessage;
         this.commitScopes = commitScopes;
+        this.checkPullRequestGate = checkPullRequestGate;
         current = emptyState;
 
         RefreshCommand = new RelayCommand(() => Launch(ReadOnlyAsync), CanRead);
@@ -581,20 +585,47 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     private async Task ComposePullRequestAsync()
     {
-        if (composePullRequest is null || pullRequests is null || !CanComposePullRequest)
+        if (composingPullRequest || composePullRequest is null || pullRequests is null || !CanComposePullRequest)
         {
             return;
         }
 
+        // Snapshot the session/directory/branch BEFORE any await so switching sessions while the gate or dialog runs cannot
+        // approve against session A and open a pull request for session B.
+        var sessionId = context.SessionId;
         var directory = context.WorkingDirectory;
         var branch = BranchLabel;
-        // Prefilled from the plan: the plan summary plus the generated plan. The user edits from there;
-        // nothing is sent until the dialog is confirmed.
-        var described = (describePullRequest is null ? null : await describePullRequest().ConfigureAwait(true)) ?? string.Empty;
-        var draft = await composePullRequest(new PullRequestDraft(branch, described, false)).ConfigureAwait(true);
-        if (draft is null || disposed || !string.Equals(context.WorkingDirectory, directory, StringComparison.Ordinal))
+        PullRequestDraft? draft;
+        composingPullRequest = true;
+        try
         {
-            return;
+            if (await IsPullRequestBlockedAsync(sessionId).ConfigureAwait(true))
+            {
+                return;
+            }
+
+            if (disposed || !IsSameContext(sessionId, directory))
+            {
+                return;
+            }
+
+            // Prefilled from the plan: the plan summary plus the generated plan. The user edits from there;
+            // nothing is sent until the dialog is confirmed.
+            var described = (describePullRequest is null ? null : await describePullRequest().ConfigureAwait(true)) ?? string.Empty;
+            if (disposed || !IsSameContext(sessionId, directory))
+            {
+                return;
+            }
+
+            draft = await composePullRequest(new PullRequestDraft(branch, described, false)).ConfigureAwait(true);
+            if (draft is null || disposed || !IsSameContext(sessionId, directory))
+            {
+                return;
+            }
+        }
+        finally
+        {
+            composingPullRequest = false;
         }
 
         // The platform call and its trailing re-read are a ship write like the others: the row is busy while the platform
@@ -616,6 +647,32 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }).ConfigureAwait(true);
     }
 
+    private async Task<bool> IsPullRequestBlockedAsync(string sessionId)
+    {
+        if (checkPullRequestGate is null)
+        {
+            return false;
+        }
+
+        var refusal = await checkPullRequestGate(sessionId, lifetime.Token).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(refusal))
+        {
+            return false;
+        }
+
+        Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, refusal));
+        notifications.Notify(
+            NotificationLevel.Warning,
+            GitStrings.GitShipComposeText(),
+            LocText.Literal(refusal),
+            "git-ship-plan-approval");
+        return true;
+    }
+
+    private bool IsSameContext(string sessionId, string directory) =>
+        string.Equals(context.SessionId, sessionId, StringComparison.Ordinal)
+        && string.Equals(context.WorkingDirectory, directory, StringComparison.Ordinal);
+
     /// <summary>Whether a state change of that pull request is possible at all: a platform, a session that may write, no write in flight.</summary>
     private bool CanChangePullRequestState(GhPullRequest request) =>
         fullWrites && pullRequests is not null && !busy && request.Number > 0;
@@ -626,18 +683,43 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     /// </summary>
     private async Task ComposeMergeRequestAsync()
     {
-        if (composePullRequest is null || gitLab is null || !CanComposePullRequest)
+        if (composingPullRequest || composePullRequest is null || gitLab is null || !CanComposePullRequest)
         {
             return;
         }
 
+        var sessionId = context.SessionId;
         var directory = context.WorkingDirectory;
         var branch = BranchLabel;
-        var described = (describePullRequest is null ? null : await describePullRequest().ConfigureAwait(true)) ?? string.Empty;
-        var draft = await composePullRequest(new PullRequestDraft(branch, described, false)).ConfigureAwait(true);
-        if (draft is null || disposed || !string.Equals(context.WorkingDirectory, directory, StringComparison.Ordinal))
+        PullRequestDraft? draft;
+        composingPullRequest = true;
+        try
         {
-            return;
+            if (await IsPullRequestBlockedAsync(sessionId).ConfigureAwait(true))
+            {
+                return;
+            }
+
+            if (disposed || !IsSameContext(sessionId, directory))
+            {
+                return;
+            }
+
+            var described = (describePullRequest is null ? null : await describePullRequest().ConfigureAwait(true)) ?? string.Empty;
+            if (disposed || !IsSameContext(sessionId, directory))
+            {
+                return;
+            }
+
+            draft = await composePullRequest(new PullRequestDraft(branch, described, false)).ConfigureAwait(true);
+            if (draft is null || disposed || !IsSameContext(sessionId, directory))
+            {
+                return;
+            }
+        }
+        finally
+        {
+            composingPullRequest = false;
         }
 
         await RunShipWriteAsync(async writing =>

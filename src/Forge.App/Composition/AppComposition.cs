@@ -196,16 +196,9 @@ internal sealed class AppComposition : IAsyncDisposable
     public Func<string?> ActiveSessionWorkspace { get; set; } = static () => null;
 
     /// <summary>
-    /// The live view of one session, or null when it is not open. The window installs this when it is constructed (it owns
-    /// the session view models); a step commit hands its automatic review request through it, so the hand-off lands in the
-    /// session's own composer and never starts a second turn behind the user's back.
-    /// </summary>
-    public Func<string, IAgentMessageHost?> SessionMessageHost { get; set; } = static _ => null;
-
-    /// <summary>
     /// Starts the host's own re-review of a step whose fix was just committed, or answers false when that session cannot review
-    /// (its tab is closed). Installed by the window like <see cref="SessionMessageHost"/>: the runtime a step's review belongs to
-    /// lives there, and a step commit only knows the session id.
+    /// (its tab is closed). Installed by the window: the runtime a step's review belongs to lives there, and a step commit only
+    /// knows the session id.
     /// </summary>
     public Func<string, string, CancellationToken, Task<bool>> StepReviewStarter { get; set; } = static (_, _, _) => Task.FromResult(false);
 
@@ -790,7 +783,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // description and every later script without rebuilding a session host.
         runtimeServices.CodeMode = () => CodeModeSettings.From(preferences.Current);
         runtimeServices.WebTools = webServices.CreateTools; // web tools
-        // Late-bound: the window installs SessionMessageHost on the composition it receives, and the composition is only
+        // Late-bound: the window installs StepReviewStarter on the composition it receives, and the composition is only
         // created further down. A step commit reads the hook at the moment it needs a session, long after that.
         AppComposition? created = null;
         var stepCommitter = new StepCommitter(
@@ -800,9 +793,6 @@ internal sealed class AppComposition : IAsyncDisposable
             () => preferences.Current.GitStepCommits,
             notifications,
             StepReviewSettings.Live(preferences.Current),
-            new StepReviewMessenger(
-                sessionId => created?.SessionMessageHost(sessionId),
-                DispatcherUiThread.Instance),
             // The host's own re-review of a committed fix: no turn, no message, the same runner a person's press starts.
             new StepReviewHostStarter(
                 (sessionId, stepId, ct) => created?.StepReviewStarter(sessionId, stepId, ct) ?? Task.FromResult(false),

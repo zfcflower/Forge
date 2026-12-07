@@ -43,7 +43,7 @@ If the commit fails, the step remains `done`; fix the cause and call `update` wi
 
 ## Step completion gate (code-enforced)
 
-When enabled (`preferences.stepReviewRequired`, on by default), a step that changed code (dirty worktree, its own commit, or tree differing from baseline) passes `done` **only when all three hold**:
+When `request_review` is available (`preferences.reviewToolEnabled`) and step review is enabled (`preferences.stepReviewRequired`, on by default), a step that changed code (dirty worktree, its own commit, or tree differing from baseline) passes `done` **only when all three hold**:
 
 1. **Approving review on current content**: `request_review {"step_id": "<id>"}` (without `paths` — path-filtered reviews do not bind to the worktree fingerprint) returned `verdict: approve` matching the current worktree state. Reviews run in the background and arrive as a session-reply message — wait for it rather than starting a second review.
 2. **Real verification**: `verification` is non-empty and not `not verified`.
@@ -51,7 +51,9 @@ When enabled (`preferences.stepReviewRequired`, on by default), a step that chan
 
 Steps with no code changes pass without review.
 
-On `verdict: request changes`: fix all findings together in the working tree (do **not** manually commit — `done` commits the step), resolve fixed findings via `review_comment_resolve`, and call `request_review {"step_id": "<id>"}` again. If the review reports the round limit was reached, stop and ask the user.
+On `verdict: request changes`: follow the review report's **Next step** instruction:
+- When auto-fix is enabled and under the round limit: fix all findings together in the working tree (do **not** manually commit — `done` commits the step), resolve fixed findings via `review_comment_resolve`, and call `request_review {"step_id": "<id>"}` again.
+- When auto-fix is disabled or the round limit is reached: report the findings to the user and wait for their decision.
 
 ## Reopening for fixes
 

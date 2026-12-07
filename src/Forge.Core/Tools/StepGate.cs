@@ -290,6 +290,52 @@ public sealed class StepReviewLedger
     }
 
     /// <summary>
+    /// Atomically reserves the pending review slot for <paramref name="sessionId"/> / <paramref name="stepId"/> before any
+    /// async git work runs, preventing concurrent reviews of the same step from passing a racy check-then-act window.
+    /// Returns false when another review of that step is already pending.
+    /// </summary>
+    public bool TryReserveReviewPending(string sessionId, string stepId, string token)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return false;
+        }
+
+        lock (chainLock)
+        {
+            foreach (var key in pending.Keys)
+            {
+                if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal)
+                    && string.Equals(key.StepId, stepId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            pending[(sessionId, stepId, token)] = new StepReviewPending(null);
+            return true;
+        }
+    }
+
+    /// <summary>Binds the captured worktree fingerprint onto an already-reserved pending review token.</summary>
+    public void UpdateReviewPendingTree(string sessionId, string stepId, string token, string? tree)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
+        {
+            return;
+        }
+
+        lock (chainLock)
+        {
+            var key = (sessionId, stepId, token);
+            if (pending.ContainsKey(key))
+            {
+                pending[key] = new StepReviewPending(string.IsNullOrWhiteSpace(tree) ? null : tree);
+            }
+        }
+    }
+
+    /// <summary>
     /// The mark-drop a finished review uses: it removes the mark and says whether it was still there. A review whose mark is
     /// gone has lost the right to record its verdict - the step was forgotten (it left done, was reopened or removed) while the
     /// review was still reading, and the work has to be reviewed again. Without this a late report puts an approve back under a

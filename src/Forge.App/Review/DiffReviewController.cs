@@ -246,15 +246,18 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
             return false;
         }
 
-        foreach (var group in targets.GroupBy(PathOf))
+        return await RunBatchAsync(async () =>
         {
-            if (!await SendBatchAsync([.. group], null, null, single: false, group.Key).ConfigureAwait(true))
+            foreach (var group in targets.GroupBy(PathOf))
             {
-                return false;
+                if (!await SendBatchAsync([.. group], null, null, single: false, group.Key).ConfigureAwait(true))
+                {
+                    return false;
+                }
             }
-        }
 
-        return true;
+            return true;
+        }).ConfigureAwait(true);
     }
 
     public void Dispose()
@@ -438,7 +441,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 }
             }
 
-            if (!svc.Send(scope.SessionId, dispatch.Text, OnWithdrawn))
+            if (!await svc.DeliverAsync(scope.SessionId, dispatch.CommentIds, dispatch.Text, OnWithdrawn, CancellationToken.None).ConfigureAwait(true))
             {
                 SetMessage(ReviewStrings.ReviewEditorSessionGoneText());
                 return false;

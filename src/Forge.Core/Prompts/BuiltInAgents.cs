@@ -73,8 +73,8 @@ public static class BuiltInAgents
 
         Required output format:
         1. Exactly one fenced ```json block before the verdict line (no comments, no prose inside, no second ```json block):
-           {"findings":[{"severity":"blocking|major|minor|note","path":"src/File.cs","startLine":12,"endLine":14,"body":"Problem, failure scenario, and concrete fix in 1-2 sentences."}]}
-           Always include `path` (findings without `path` cannot be stored as review comments or gate the step). When clean, output {"findings":[]}.
+           {"summary":"1-2 sentence overview of what the change does.","readingOrder":[{"path":"src/File.cs","why":"Start here because ..."}],"findings":[{"severity":"blocking|major|minor|note","path":"src/File.cs","startLine":12,"endLine":14,"body":"Problem, failure scenario, and concrete fix in 1-2 sentences."}]}
+           Include `summary` and up to 12 `readingOrder` entries for changed files when helpful (both optional; omit empty arrays). Always include `path` on each finding (findings without `path` cannot be stored as review comments or gate the step). When clean, output {"summary":"...","findings":[]}.
         2. End with exactly one verdict line: `verdict: request changes` if any `blocking` or `major` finding exists, otherwise `verdict: approve`.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),

@@ -248,9 +248,21 @@ public sealed class ToolRegistry : IToolRegistry
 
     /// <summary>
     /// What a session the user drives keeps on top of its kind's allow-list: a kind's whitelist is about its work in a
-    /// sub-agent row, not about a conversation the user opened, typed into and sees as a tab.
+    /// sub-agent row, not about a conversation the user opened, typed into and sees as a tab. Review comment tools ride along
+    /// too so a user-driven agent session can inspect and resolve review comments routed to it.
     /// </summary>
-    private static readonly string[] UserSessionTools = [AskUserTool.Name, TodoTool.Name, SetTitleTool.Name, GitToolNames.Commit];
+    private const string ReviewCommentsToolName = "review_comments";
+    private const string ReviewCommentResolveToolName = "review_comment_resolve";
+
+    private static readonly string[] UserSessionTools =
+    [
+        AskUserTool.Name,
+        TodoTool.Name,
+        SetTitleTool.Name,
+        GitToolNames.Commit,
+        ReviewCommentsToolName,
+        ReviewCommentResolveToolName,
+    ];
 
     /// <summary>
     /// Tools only a session the user drives may be offered: <c>git_commit</c> commits the session's own turns' paths, and a

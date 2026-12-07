@@ -57,12 +57,56 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
         OpenPlanCommand = new RelayCommand(TogglePlan, () => activeSession is not null);
         PropertyChanged += OnPlanActiveSessionChanged;
         composition.Todos.Changed += OnPlanTodosChanged;
+        composition.Preferences.PropertyChanged += OnPlanPreferencesChanged;
     }
 
     private void DisposePlan()
     {
         composition.Todos.Changed -= OnPlanTodosChanged;
+        composition.Preferences.PropertyChanged -= OnPlanPreferencesChanged;
         planDisposed = true;
+    }
+
+    private void OnPlanPreferencesChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!planDisposed && e.PropertyName == nameof(Preferences.AppPreferences.PlanApprovalRequired))
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!planDisposed)
+                {
+                    _ = RefreshPlanBadgeAsync();
+                    plan?.RefreshApprovalPreference();
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// Hard gate before opening a PR/MR from the app: when <c>planApprovalRequired</c> is on, the snapshotted session's plan
+    /// must be approved (even if no summary or steps exist yet). Returns a localized refusal message when blocked, or null.
+    /// </summary>
+    private Task<string?> CheckPullRequestPlanApprovalAsync(string sessionId, CancellationToken ct) =>
+        EvaluatePullRequestPlanApprovalAsync(composition.Preferences, composition.Todos, sessionId, ct);
+
+    internal static async Task<string?> EvaluatePullRequestPlanApprovalAsync(
+        Preferences.AppPreferences preferences,
+        ITodoStore todos,
+        string? sessionId,
+        CancellationToken ct)
+    {
+        if (!preferences.PlanApprovalRequired || string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        var state = await BackgroundRead.RunAsync(
+            async token => PlanApproval.Evaluate(
+                await todos.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false),
+                await todos.ListAsync(sessionId, token).ConfigureAwait(false)),
+            ct).ConfigureAwait(true);
+
+        return state == PlanApprovalState.Approved ? null : Localization.GitStrings.GitShipPlanApprovalRequired;
     }
 
     private void OnPlanTodosChanged(string changedSessionId)

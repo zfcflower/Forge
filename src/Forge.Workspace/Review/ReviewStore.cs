@@ -112,14 +112,6 @@ public sealed partial class ReviewStore : IDisposable
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_conclusions_session ON review_conclusions (session_id, created_at);
-        CREATE TABLE IF NOT EXISTS review_file_sessions (
-            workspace_path TEXT NOT NULL,
-            session_id TEXT NOT NULL,
-            file_path TEXT NOT NULL,
-            child_session_id TEXT NOT NULL,
-            at TEXT NOT NULL,
-            PRIMARY KEY (workspace_path, session_id, file_path)
-        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS review_guides (
             workspace_path TEXT NOT NULL,
             session_id TEXT NOT NULL,
@@ -659,10 +651,10 @@ public sealed partial class ReviewStore : IDisposable
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
                  created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
-                 author, severity, step_id, state, resolved_by, kind, side, archived_at)
+                 author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json)
             SELECT workspace_path, $to, file_path, new_line_start, new_line_end, body, status, is_resolved,
                    created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
-                   author, severity, step_id, state, resolved_by, kind, side, archived_at
+                   author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json
             FROM review_comments WHERE workspace_path = $workspace AND session_id = $from ORDER BY id;
             """;
         command.Parameters.AddWithValue("$workspace", workspacePath);
@@ -676,23 +668,97 @@ public sealed partial class ReviewStore : IDisposable
             FROM review_marks WHERE workspace_path = $workspace AND session_id = $from;
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        command.CommandText = """
+            INSERT OR REPLACE INTO review_guides (workspace_path, session_id, step_id, summary, reading_order_json, head_commit, at)
+            SELECT workspace_path, $to, step_id, summary, reading_order_json, head_commit, at
+            FROM review_guides WHERE workspace_path = $workspace AND session_id = $from;
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await CopyConclusionsAsync(connection, transaction, fromSessionId, toSessionId, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         RaiseChanged(workspacePath, toSessionId);
         return copied;
     }
 
-    /// <summary>Deletes every comment, mark and conclusion of a session across all workspaces; returns the number of comments removed.</summary>
+    /// <summary>
+    /// Reassigns a batch of comments to <paramref name="targetSessionId"/> in one transaction. Used when a comment's original
+    /// owning session is a model sub-agent or has been archived/removed and the send falls back to the active parent/root
+    /// session, so the receiving agent can list and resolve those comments within its own session scope.
+    /// </summary>
+    public async Task<int> ReassignSessionAsync(IReadOnlyList<long> ids, string targetSessionId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetSessionId);
+        if (ids.Count == 0)
+        {
+            return 0;
+        }
+
+        var unique = ids.Distinct().ToArray();
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var scopes = new HashSet<CommentScope>();
+        var updated = 0;
+        await using (var select = connection.CreateCommand())
+        {
+            select.Transaction = transaction;
+            select.CommandText = "SELECT workspace_path, session_id FROM review_comments WHERE id = $id";
+            var idParam = select.Parameters.Add("$id", SqliteType.Integer);
+            foreach (var id in unique)
+            {
+                idParam.Value = id;
+                await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var workspace = reader.GetString(0);
+                    var previousSession = reader.GetString(1);
+                    if (!string.Equals(previousSession, targetSessionId, StringComparison.Ordinal))
+                    {
+                        scopes.Add(new CommentScope(workspace, previousSession));
+                        scopes.Add(new CommentScope(workspace, targetSessionId));
+                    }
+                }
+            }
+        }
+
+        if (scopes.Count > 0)
+        {
+            await using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE review_comments SET session_id = $target WHERE id = $id AND session_id <> $target";
+            update.Parameters.AddWithValue("$target", targetSessionId);
+            var idParam = update.Parameters.Add("$id", SqliteType.Integer);
+            foreach (var id in unique)
+            {
+                idParam.Value = id;
+                updated += await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        if (updated > 0)
+        {
+            RaiseChanged(scopes);
+        }
+
+        return updated;
+    }
+
+    /// <summary>Deletes every comment, mark, guide, verdict and conclusion of a session across all workspaces; returns the number of comments removed.</summary>
     public async Task<int> DeleteSessionAsync(string sessionId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction(deferred: false);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$session", sessionId);
-        var workspaces = new List<string>();
-        command.CommandText = "SELECT DISTINCT workspace_path FROM review_comments WHERE session_id = $session";
+        var workspaces = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        command.CommandText = """
+            SELECT DISTINCT workspace_path FROM review_comments WHERE session_id = $session
+            UNION
+            SELECT DISTINCT workspace_path FROM review_guides WHERE session_id = $session
+            """;
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -704,6 +770,8 @@ public sealed partial class ReviewStore : IDisposable
         command.CommandText = "DELETE FROM review_comments WHERE session_id = $session";
         var removed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         command.CommandText = "DELETE FROM review_marks WHERE session_id = $session";
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        command.CommandText = "DELETE FROM review_guides WHERE session_id = $session";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         command.CommandText = "DELETE FROM review_conclusions WHERE session_id = $session";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
