@@ -82,7 +82,7 @@ internal static class TemporaryCommand
         }
 
         // The platform's own temp roots, for a temp folder the markers above do not spell (a custom TMPDIR, a profile path
-        // without AppData): matched in both separator forms on path boundaries.
+        // without AppData): matched on path boundaries using the separator forms the current OS accepts.
         foreach (var root in TemporaryFolders.Current)
         {
             foreach (var form in Forms(root))
@@ -124,9 +124,14 @@ internal static class TemporaryCommand
     private static bool IsPathEndBoundary(string text, int after) =>
         after == text.Length || text[after] is '/' or '\\' or '"' or '\'' or ' ' or '\t' or '\r' or '\n' or ';' or '&' or '|' or ')' or '}' or ',';
 
-    /// <summary>One path in both separator forms, so a command written with either matches.</summary>
+    /// <summary>One path in every separator form the current OS accepts; on POSIX backslash is an escape, not a separator.</summary>
     private static string[] Forms(string path)
     {
+        if (Path.DirectorySeparatorChar == Path.AltDirectorySeparatorChar)
+        {
+            return [path];
+        }
+
         var slashed = path.Replace('\\', '/');
         var backslashed = path.Replace('/', '\\');
         if (slashed == backslashed)
