@@ -60,8 +60,9 @@ internal sealed class EditorServices : IAsyncDisposable
             // A user grammar directory that cannot be read contributes no grammars; the editor still opens on the built-in ones.
         }
 
-        // LoadAsync reads the user and workspace languages.json; a broken file lands in LoadErrors, not in an exception.
-        var languages = LanguageRegistry.LoadAsync(paths.WorkspaceDirectory).AsTask().GetAwaiter().GetResult();
+        // LoadAsync with null workspace reads only global defaults + user languages.json; each workspace resolves its own
+        // <workspace>/.forge/languages.json lazily through RegistryForWorkspace so configs never leak across workspaces.
+        var languages = LanguageRegistry.LoadAsync(workspacePath: null).AsTask().GetAwaiter().GetResult();
         var problem = languages.LoadErrors.Count == 0 ? null : languages.LoadErrors[0];
 
         // Servers already installed (PATH, VS Code/Cursor extensions and installations) are used as they are; a language
@@ -77,11 +78,33 @@ internal sealed class EditorServices : IAsyncDisposable
             AppLogs.Editor.ZLogWarning($"language server discovery failed: {exception.Message}");
         }
 
+        var discoveredSnapshot = discovered;
+        var globalErrors = new HashSet<string>(languages.LoadErrors, StringComparer.Ordinal);
+
         // Server state, window/logMessage and stderr land in the app log: without them a server that never loads a project
         // or exits during the handshake leaves the editor silently without diagnostics and nothing to diagnose it from.
         var pool = new LanguageSessionPool(languages, new LanguageSessionPoolOptions
         {
             Log = static message => AppLogs.Editor.ZLogInformation($"lsp {message}"),
+            RegistryForWorkspace = async (workspace, ct) =>
+            {
+                var loaded = await LanguageRegistry.LoadAsync(workspace, ct: ct).ConfigureAwait(false);
+                var workspaceOnlyErrors = loaded.LoadErrors.Where(err => !globalErrors.Contains(err)).ToArray();
+                if (workspaceOnlyErrors.Length > 0)
+                {
+                    var workspaceErrors = string.Join(Environment.NewLine, workspaceOnlyErrors);
+                    var key = "lsp-config:" + workspace;
+                    Dispatcher.UIThread.Post(
+                        () => NotificationCenter.Current?.Notify(
+                            NotificationLevel.Warning,
+                            InspectorStrings.FilesLspConfigTitleText(),
+                            LocText.Literal(workspaceErrors),
+                            key),
+                        DispatcherPriority.Background);
+                }
+
+                return loaded.WithDiscoveredServers(discoveredSnapshot);
+            },
         });
         // A configured server that cannot start is replaced by the discovered one; that is news the user did not ask for, so a
         // toast tells them once (a repeat of the same sentence collapses into one toast).

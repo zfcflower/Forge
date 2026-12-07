@@ -213,6 +213,61 @@ public sealed class LspClient : IAsyncDisposable
         return DidChangeFullAsync(document, ct);
     }
 
+    /// <summary>Sends an ordered batch of incremental changes in one <c>didChange</c> notification, or the final snapshot when the server only supports full sync.</summary>
+    public ValueTask DidChangeBatchAsync(TextDocument document, IReadOnlyList<TextChangedEventArgs> changes, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        if (changes.Count == 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        if (changes.Count == 1)
+        {
+            return DidChangeAsync(document, changes[0], ct);
+        }
+
+        var finalSnapshot = changes[^1].New;
+        if (!Capabilities.SupportsIncrementalSync)
+        {
+            return DidChangeFullAsync(document, finalSnapshot, ct);
+        }
+
+        var uri = UriFor(document);
+        var mapped = new (LspRange Range, string Text)[changes.Count];
+        for (var i = 0; i < changes.Count; i++)
+        {
+            var change = changes[i];
+            var minimal = change.MinimalChange;
+            var start = change.Old.OffsetToPosition(minimal.Offset, PositionEncoding);
+            var end = change.Old.OffsetToPosition(minimal.End, PositionEncoding);
+            mapped[i] = (new LspRange(ToLsp(start), ToLsp(end)), minimal.Text);
+        }
+
+        return _connection.SendNotificationAsync("textDocument/didChange", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("textDocument");
+            writer.WriteStartObject();
+            writer.WriteString("uri", uri);
+            writer.WriteNumber("version", finalSnapshot.Version);
+            writer.WriteEndObject();
+            writer.WritePropertyName("contentChanges");
+            writer.WriteStartArray();
+            foreach (var (range, text) in mapped)
+            {
+                writer.WriteStartObject();
+                writer.WritePropertyName("range");
+                WriteRange(writer, range);
+                writer.WriteString("text", text);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }, ct);
+    }
+
     /// <summary>Sends the complete document text; used when the server only supports full sync.</summary>
     public ValueTask DidChangeFullAsync(TextDocument document, CancellationToken ct = default) =>
         DidChangeFullAsync(document, document.Snapshot, ct);
@@ -264,7 +319,6 @@ public sealed class LspClient : IAsyncDisposable
     {
         var uri = UriFor(document);
         _semanticTokens.TryRemove(uri, out _);
-        Diagnostics.Remove(Diagnostics.GetForPath(document.Path!)?.Uri ?? uri);
         return _connection.SendNotificationAsync("textDocument/didClose", writer =>
         {
             writer.WriteStartObject();
@@ -1651,9 +1705,10 @@ public sealed class LspClient : IAsyncDisposable
             incomplete.ValueKind == JsonValueKind.True;
 
         var limit = Math.Max(1, _options.MaxCompletionItems);
-        // Items with defaults cannot be applied safely without the advertised itemDefaults capability.
+        // Items with defaults that change edit/format/data cannot be applied safely without the advertised itemDefaults capability;
+        // an empty object `{}` or non-editing defaults (like commitCharacters) are harmless and allowed through.
         if (result.ValueKind == JsonValueKind.Object &&
-            result.TryGetProperty("itemDefaults", out var itemDefaults) && itemDefaults.ValueKind != JsonValueKind.Null)
+            result.TryGetProperty("itemDefaults", out var itemDefaults) && HasUnsupportedItemDefaults(itemDefaults))
         {
             return new CompletionResult([], isIncomplete, itemsElement.GetArrayLength());
         }
@@ -2300,17 +2355,44 @@ public sealed class LspClient : IAsyncDisposable
         var kind = result.TryGetProperty("kind", out var kindElement) && kindElement.ValueKind == JsonValueKind.String
             ? kindElement.GetString()
             : null;
+        var resultId = result.TryGetProperty("resultId", out var idElement) && idElement.ValueKind == JsonValueKind.String
+            ? idElement.GetString()
+            : null;
         if (string.Equals(kind, "unchanged", StringComparison.Ordinal))
         {
-            return new PulledDiagnostics(true, [], 0);
+            return new PulledDiagnostics(true, [], 0, resultId);
         }
 
         if (result.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
         {
-            return new PulledDiagnostics(false, ParseDiagnostics(items), 0);
+            return new PulledDiagnostics(false, ParseDiagnostics(items), 0, resultId);
         }
 
         return PulledDiagnostics.None;
+    }
+
+    private static bool HasUnsupportedItemDefaults(JsonElement itemDefaults)
+    {
+        if (itemDefaults.ValueKind == JsonValueKind.Null || itemDefaults.ValueKind == JsonValueKind.Undefined)
+        {
+            return false;
+        }
+
+        if (itemDefaults.ValueKind != JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        foreach (var property in itemDefaults.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Null &&
+                property.Name is "editRange" or "insertTextFormat" or "insertTextMode" or "data")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IReadOnlyList<DocumentSymbol> ParseSymbols(JsonElement result)

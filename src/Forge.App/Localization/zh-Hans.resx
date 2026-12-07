@@ -2913,6 +2913,12 @@
   <data name="files.lsp.banner.dismiss" feature="inspector" xml:space="preserve">
     <value>知道了</value>
   </data>
+  <data name="files.externalChange.banner" feature="inspector" xml:space="preserve">
+    <value>此文件已在磁盘上被外部修改，当前包含未保存的编辑。</value>
+  </data>
+  <data name="files.externalChange.reload" feature="inspector" xml:space="preserve">
+    <value>重新加载</value>
+  </data>
   <data name="files.lsp.fallback.title" feature="inspector" xml:space="preserve">
     <value>已改用发现的语言服务器</value>
   </data>

@@ -117,6 +117,8 @@ internal sealed class InlayHintLineIndex
 
     public bool IsEmpty => HintCount == 0;
 
+    public int LineCount => lines.Length;
+
     /// <summary>The hints of one 0-based line, sorted by offset; empty for a line outside the document.</summary>
     public ReadOnlySpan<EditorInlayHint> GetLine(int line) => (uint)line < (uint)lines.Length ? lines[line] : NoHints;
 

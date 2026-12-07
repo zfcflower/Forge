@@ -64,7 +64,10 @@ public sealed class LanguageSession : IAsyncDisposable
     private readonly Dictionary<TextDocument, byte> _documents = new();
     private readonly List<IDisposable> _subscriptions = [];
 
+    private const int MaxIncrementalBatch = 32;
+
     private LspClient? _client;
+    private LspClient? _staleClient;
     private WorkspaceWatcher? _watcher;
     private Task? _syncPump;
     private LanguageSessionState _state = LanguageSessionState.Stopped;
@@ -311,8 +314,17 @@ public sealed class LanguageSession : IAsyncDisposable
 
         try
         {
+            if (Client is not { IsAlive: true } &&
+                (State is LanguageSessionState.Unavailable or LanguageSessionState.Disposed ||
+                 (State == LanguageSessionState.Stopped && !_crashed)))
+            {
+                return;
+            }
+
+            // Ensure queued didChange edits (and any in-flight/pending crash recovery) reach the server before textDocument/didSave.
+            await SyncDocumentAsync(document, ct).ConfigureAwait(false);
             var client = Client;
-            if (client is null)
+            if (client is not { IsAlive: true })
             {
                 return;
             }
@@ -355,6 +367,58 @@ public sealed class LanguageSession : IAsyncDisposable
 
     public async Task<SemanticTokensResult?> RequestSemanticTokensAsync(TextDocument document, CancellationToken ct = default) =>
         await InvokeAsync(document, client => client.RequestSemanticTokensAsync(document, ct), ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Requests semantic tokens together with the exact snapshot synced to the server before the request went out, so the
+    /// caller maps tokens against the matching document version instead of a pre-sync snapshot.
+    /// </summary>
+    public async Task<(SemanticTokensResult Result, TextSnapshot Snapshot)?> RequestSemanticTokensWithSnapshotAsync(
+        TextDocument document,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        Touch();
+        if (!TryLease())
+        {
+            return null;
+        }
+
+        try
+        {
+            var client = await EnsureClientAsync(ct).ConfigureAwait(false);
+            if (client is null)
+            {
+                return null;
+            }
+
+            var synced = await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            client = Client;
+            if (client is not { IsAlive: true })
+            {
+                return null;
+            }
+
+            try
+            {
+                var result = await client.RequestSemanticTokensAsync(document, ct).ConfigureAwait(false);
+                return (result, synced);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is LspProtocolException or LanguageServerCrashedException or IOException or InvalidOperationException)
+            {
+                LastError = ex.Message;
+                _options.Log?.Invoke($"Language server request failed: {ex.Message}");
+                return null;
+            }
+        }
+        finally
+        {
+            ReleaseLease();
+        }
+    }
 
     public async Task<CompletionResult?> RequestCompletionAsync(
         TextDocument document,
@@ -668,11 +732,16 @@ public sealed class LanguageSession : IAsyncDisposable
             _subscriptions.Clear();
         }
 
-        var activeClient = Client;
+        var activeClient = Interlocked.Exchange(ref _client, null);
         if (activeClient is not null)
         {
             await activeClient.DisposeAsync().ConfigureAwait(false);
-            Volatile.Write(ref _client, null);
+        }
+
+        var staleClient = Interlocked.Exchange(ref _staleClient, null);
+        if (staleClient is not null && !ReferenceEquals(staleClient, activeClient))
+        {
+            await staleClient.DisposeAsync().ConfigureAwait(false);
         }
 
         await _process.DisposeAsync().ConfigureAwait(false);
@@ -713,6 +782,12 @@ public sealed class LanguageSession : IAsyncDisposable
             }
 
             await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            client = Client;
+            if (client is not { IsAlive: true })
+            {
+                return null;
+            }
+
             try
             {
                 return await action(client).ConfigureAwait(false);
@@ -753,6 +828,12 @@ public sealed class LanguageSession : IAsyncDisposable
             }
 
             await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            client = Client;
+            if (client is not { IsAlive: true })
+            {
+                return null;
+            }
+
             try
             {
                 return await action(client).ConfigureAwait(false);
@@ -800,6 +881,12 @@ public sealed class LanguageSession : IAsyncDisposable
             {
                 await existing.DisposeAsync().ConfigureAwait(false);
                 Volatile.Write(ref _client, null);
+            }
+
+            var stale = Interlocked.Exchange(ref _staleClient, null);
+            if (stale is not null && !ReferenceEquals(stale, existing))
+            {
+                await stale.DisposeAsync().ConfigureAwait(false);
             }
 
             SetState(LanguageSessionState.Starting);
@@ -879,20 +966,30 @@ public sealed class LanguageSession : IAsyncDisposable
         }
 
         Volatile.Write(ref _handshakeCompleted, 1);
-        Volatile.Write(ref _client, client);
         _crashed = false;
         LastError = null;
         client.Diagnostics.Changed += OnClientDiagnostics;
         client.RefreshRequested += OnClientRefreshRequested;
         client.BusyChanged += OnClientBusyChanged;
+
+        // Open the Roslyn workspace and reopen previously tracked documents before publishing _client / Running so
+        // listeners (such as ResumeLspLoopsAfterRecovery) never race ahead of textDocument/didOpen or solution/open.
+        await OpenRoslynWorkspaceAsync(client).ConfigureAwait(false);
+        await ReopenDocumentsAsync(client, _lifetime.Token).ConfigureAwait(false);
+
+        Volatile.Write(ref _client, client);
         client.Closed += OnClientClosed;
+        if (client.IsClosed)
+        {
+            OnClientClosed(client, new LspClientClosedEventArgs(null));
+            return null;
+        }
+
         // None is explicit: the pump belongs to the session's own lifetime token, not to the request that started
         // the server - a cancelled init request must not kill the pump of a session that is already running.
         _syncPump ??= Task.Run(() => SyncLoopAsync(_lifetime.Token), CancellationToken.None);
 
         SetState(LanguageSessionState.Running);
-        await OpenRoslynWorkspaceAsync(client).ConfigureAwait(false);
-        await ReopenDocumentsAsync(client, ct).ConfigureAwait(false);
         return client;
     }
 
@@ -969,7 +1066,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 pending.ServerVersion = snapshot.Version;
                 pending.Client = client;
                 pending.Count = 0;
-                pending.Single = null;
+                pending.Changes.Clear();
                 pending.ForceFull = false;
                 pending.Latest = snapshot;
             }
@@ -1064,7 +1161,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
 
             pending.ForceFull = true;
-            pending.Single = null;
+            pending.Changes.Clear();
         }
 
         _syncQueue.Writer.TryWrite(document);
@@ -1088,7 +1185,17 @@ public sealed class LanguageSession : IAsyncDisposable
             {
                 pending.Count++;
                 pending.Latest = change.New;
-                pending.Single = pending.Count == 1 ? change : null;
+                if (!pending.ForceFull &&
+                    pending.Changes.Count < MaxIncrementalBatch &&
+                    (pending.Changes.Count == 0 || pending.Changes[^1].New.Version == change.Old.Version))
+                {
+                    pending.Changes.Add(change);
+                }
+                else
+                {
+                    pending.ForceFull = true;
+                    pending.Changes.Clear();
+                }
             }
         }
 
@@ -1096,27 +1203,37 @@ public sealed class LanguageSession : IAsyncDisposable
         _syncQueue.Writer.TryWrite(document);
     }
 
-    private async ValueTask SyncDocumentAsync(TextDocument document, CancellationToken ct)
+    private async ValueTask<TextSnapshot> SyncDocumentAsync(TextDocument document, CancellationToken ct)
     {
         if (!_pending.TryGetValue(document, out var pending))
         {
-            return;
+            return document.Snapshot;
         }
 
         var client = Client;
-        if (client is null)
+        if (client is not { IsAlive: true })
         {
-            return;
+            if (State is LanguageSessionState.Unavailable or LanguageSessionState.Disposed ||
+                (State == LanguageSessionState.Stopped && !_crashed))
+            {
+                return document.Snapshot;
+            }
+
+            client = await EnsureClientAsync(ct).ConfigureAwait(false);
+            if (client is not { IsAlive: true })
+            {
+                return document.Snapshot;
+            }
         }
 
         if (!TryLease())
         {
-            return;
+            return document.Snapshot;
         }
 
         try
         {
-            await SendPendingAsync(document, pending, client, ct).ConfigureAwait(false);
+            return await SendPendingAsync(document, pending, client, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1125,6 +1242,7 @@ public sealed class LanguageSession : IAsyncDisposable
         catch (Exception ex) when (ex is LspProtocolException or IOException or InvalidOperationException)
         {
             _options.Log?.Invoke($"Language server sync failed: {ex.Message}");
+            return document.Snapshot;
         }
         finally
         {
@@ -1132,46 +1250,50 @@ public sealed class LanguageSession : IAsyncDisposable
         }
     }
 
-    /// <summary>Sends one immutable cutoff batch: exactly one delta when it still applies, otherwise the cutoff snapshot's full text.</summary>
-    private async ValueTask SendPendingAsync(TextDocument document, PendingSync pending, LspClient client, CancellationToken ct)
+    /// <summary>Sends one immutable cutoff batch: contiguous incremental deltas when they still align, otherwise the cutoff snapshot's full text.</summary>
+    private async ValueTask<TextSnapshot> SendPendingAsync(TextDocument document, PendingSync pending, LspClient client, CancellationToken ct)
     {
         await pending.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (!_pending.TryGetValue(document, out var current) || !ReferenceEquals(current, pending))
             {
-                return;
+                return document.Snapshot;
             }
 
-            TextChangedEventArgs? single;
+            TextChangedEventArgs[]? batch;
             TextSnapshot snapshot;
             lock (pending)
             {
                 if (pending.Count == 0 || !ReferenceEquals(pending.Client, client))
                 {
-                    return;
+                    return pending.Latest;
                 }
 
-                single = pending.Count == 1 && !pending.ForceFull && pending.Single is { } candidate &&
-                    candidate.Old.Version == pending.ServerVersion
-                    ? candidate
+                batch = !pending.ForceFull &&
+                    pending.Changes.Count > 0 &&
+                    pending.Changes[0].Old.Version == pending.ServerVersion
+                    ? [.. pending.Changes]
                     : null;
                 snapshot = pending.Latest;
                 pending.Count = 0;
-                pending.Single = null;
+                pending.Changes.Clear();
                 pending.ForceFull = false;
             }
 
             Touch();
             try
             {
-                if (single is not null && client.Capabilities.SupportsIncrementalSync)
+                if (batch is not null && client.Capabilities.SupportsIncrementalSync)
                 {
-                    await client.DidChangeAsync(document, single, ct).ConfigureAwait(false);
+                    await client.DidChangeBatchAsync(document, batch, ct).ConfigureAwait(false);
+                    var finalSnapshot = batch[^1].New;
                     lock (pending)
                     {
-                        pending.ServerVersion = single.New.Version;
+                        pending.ServerVersion = finalSnapshot.Version;
                     }
+
+                    return finalSnapshot;
                 }
                 else
                 {
@@ -1180,6 +1302,8 @@ public sealed class LanguageSession : IAsyncDisposable
                     {
                         pending.ServerVersion = snapshot.Version;
                     }
+
+                    return snapshot;
                 }
             }
             catch
@@ -1187,6 +1311,12 @@ public sealed class LanguageSession : IAsyncDisposable
                 lock (pending)
                 {
                     pending.ForceFull = true;
+                    pending.Changes.Clear();
+                    if (pending.Count == 0)
+                    {
+                        pending.Count = 1;
+                        pending.Latest = document.Snapshot;
+                    }
                 }
 
                 throw;
@@ -1226,7 +1356,15 @@ public sealed class LanguageSession : IAsyncDisposable
 
     private void OnClientDiagnostics(object? sender, DiagnosticsChangedEventArgs e)
     {
-        Diagnostics.Update(e.Snapshot.Uri, e.Snapshot.Version, e.Snapshot.Diagnostics);
+        if (e.Removed)
+        {
+            Diagnostics.Remove(e.Snapshot.Uri);
+        }
+        else
+        {
+            Diagnostics.Update(e.Snapshot.Uri, e.Snapshot.Version, e.Snapshot.Diagnostics);
+        }
+
         DiagnosticsChanged?.Invoke(this, e);
     }
 
@@ -1259,13 +1397,17 @@ public sealed class LanguageSession : IAsyncDisposable
             return;
         }
 
-        if (e.Reason is not null)
+        // LspClient.DisposeAsync unsubscribes before closing, so any Closed event reaching here while the session is alive
+        // — including a clean stdout EOF where e.Reason is null — means the server exited unexpectedly.
+        if (sender is LspClient closed && ReferenceEquals(Interlocked.CompareExchange(ref _client, null, closed), closed))
         {
-            _crashed = true;
-            Interlocked.Increment(ref _restartCount);
-            _options.Log?.Invoke($"Language server '{Launch.Command}' stopped: {e.Reason.Message}");
-            SetState(LanguageSessionState.Stopped);
+            Interlocked.Exchange(ref _staleClient, closed);
         }
+
+        _crashed = true;
+        Interlocked.Increment(ref _restartCount);
+        _options.Log?.Invoke($"Language server '{Launch.Command}' stopped: {e.Reason?.Message ?? "connection closed"}");
+        SetState(LanguageSessionState.Stopped);
     }
 
     private void OnServerLog(string message) => _options.Log?.Invoke($"[{_options.LanguageId}] {message}");
@@ -1324,8 +1466,8 @@ public sealed class LanguageSession : IAsyncDisposable
         /// <summary>The latest snapshot observed for the document; the cutoff of the next batch.</summary>
         public TextSnapshot Latest { get; set; } = TextSnapshot.Empty;
 
-        /// <summary>Set only while exactly one change is queued; the delta that can follow <see cref="ServerVersion"/>.</summary>
-        public TextChangedEventArgs? Single { get; set; }
+        /// <summary>Ordered contiguous deltas since <see cref="ServerVersion"/>; flushed as one incremental batch when aligned.</summary>
+        public List<TextChangedEventArgs> Changes { get; } = [];
 
         /// <summary>Version of the snapshot the server currently has for this document; -1 when unknown.</summary>
         public int ServerVersion { get; set; } = -1;

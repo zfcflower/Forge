@@ -45,6 +45,13 @@ internal sealed partial class FileDocumentViewModel
     private FilePreviewViewModel? preview;
     private FilePreviewSettings? previewSettings;
     private Func<byte[], Bitmap?>? imageDecoder;
+    private (DateTime LastWriteUtc, long Length)? diskStamp;
+    private FileSystemWatcher? externalWatcher;
+    private CancellationTokenSource? externalCheckCts;
+    private int externalCheckVersion;
+    private bool hasExternalChange;
+    private AsyncRelayCommand? reloadExternalCommand;
+    private RelayCommand? dismissExternalChangeCommand;
 
     public string? Workspace { get; set; }
 
@@ -118,6 +125,17 @@ internal sealed partial class FileDocumentViewModel
     public bool HasEditorActionNotice => !actionNotice.IsEmpty;
     public string? CopyError => copyError.IsEmpty ? null : copyError.Resolve();
     public bool HasCopyError => !copyError.IsEmpty;
+    public bool HasExternalChange => hasExternalChange;
+    public string ExternalChangeBanner => InspectorStrings.FilesExternalChangeBanner;
+    public AsyncRelayCommand ReloadExternalCommand => reloadExternalCommand ??= new AsyncRelayCommand(
+        ReloadFromDiskAsync,
+        () => document is not null && !isSaving,
+        exception => AppLogs.File.ZLogWarning($"reloading externally changed file failed: {exception.Message}"));
+    public RelayCommand DismissExternalChangeCommand => dismissExternalChangeCommand ??= new RelayCommand(() =>
+    {
+        diskStamp = ReadDiskStamp(path);
+        SetExternalChange(false);
+    });
     public RelayCommand ToggleWrapCommand => toggleWrapCommand ??= new RelayCommand(() => WrapLines = !WrapLines);
     public RelayCommand ToggleEditCommand => toggleEditCommand ??= new RelayCommand(() => IsEditing = !IsEditing);
     public AsyncRelayCommand SaveCommand => saveCommand ??= new AsyncRelayCommand(
@@ -255,6 +273,11 @@ internal sealed partial class FileDocumentViewModel
 
     private async Task ReleaseCoreAsync()
     {
+        externalCheckVersion++;
+        StopExternalWatcher();
+        SetExternalChange(false);
+        diskStamp = null;
+        EndEditorLsp(clearCache: true);
         CancelLsp();
         var oldPreview = preview;
         if (oldPreview is not null)
@@ -426,6 +449,7 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         OnPropertyChanged(nameof(FoldingNotice));
         OnPropertyChanged(nameof(EditorActionNotice));
         OnPropertyChanged(nameof(CopyError));
+        OnPropertyChanged(nameof(ExternalChangeBanner));
         preview?.RefreshText();
     }
 
@@ -524,6 +548,10 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         ReportFoldingNotice(default);
         editorMirror?.Dispose();
         editorMirror = new ForgeEditorMirror(this, doc);
+        externalCheckVersion++;
+        diskStamp = ReadDiskStamp(doc.Path ?? path);
+        SetExternalChange(false);
+        StartExternalWatcher(doc.Path ?? path, doc);
         OnPropertyChanged(nameof(IsEditorFaulted));
         OnPropertyChanged(nameof(EditText));
         OnPropertyChanged(nameof(IsEditing));
@@ -569,10 +597,14 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
     private void OnSessionStateChanged(object? sender, EventArgs e) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            if (ReferenceEquals(session, sender))
+            if (session is { } active && ReferenceEquals(active, sender))
             {
-                SetLspStatus(StatusFor(session));
-                UpdateLspBanner(session);
+                SetLspStatus(StatusFor(active));
+                UpdateLspBanner(active);
+                if (active.State == LanguageSessionState.Running)
+                {
+                    ResumeLspLoopsAfterRecovery(active);
+                }
             }
         });
 
@@ -722,6 +754,9 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
             try
             {
                 await Task.Run(() => doc.SaveAsync(null, ct).AsTask(), ct).ConfigureAwait(true);
+                externalCheckVersion++;
+                diskStamp = ReadDiskStamp(doc.Path ?? path);
+                SetExternalChange(false);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -783,6 +818,289 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
     }
 
     internal void NotifyDocumentEdited() => NotifyDirty();
+
+    /// <summary>Stops watching the file on disk (e.g. before trashing/removing its workspace directory on Windows).</summary>
+    internal void SuspendExternalWatcher() => StopExternalWatcher();
+
+    /// <summary>
+    /// Checks whether the open file changed on disk outside Forge (for example via an Agent <c>edit</c>/<c>write</c> tool or
+    /// git). Clean buffers update in place (preserving the bridge and sending <c>didChange</c> to LSP); dirty buffers keep
+    /// local edits and surface a reload banner.
+    /// </summary>
+    internal async Task CheckExternalChangeAsync(CancellationToken ct = default)
+    {
+        if (document is not { } doc || editorMirror is not { IsFaulted: false } mirror || isSaving || string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        var full = doc.Path ?? path;
+        var currentStamp = ReadDiskStamp(full);
+        if (currentStamp is null || currentStamp == diskStamp)
+        {
+            return;
+        }
+
+        if (currentStamp.Value.Length > MaxFileBytes)
+        {
+            diskStamp = currentStamp;
+            if (IsDirty)
+            {
+                SetExternalChange(true);
+            }
+
+            return;
+        }
+
+        var checkVersion = ++externalCheckVersion;
+        TextFileData read;
+        try
+        {
+            read = await Task.Run(() => TextFileCodec.ReadAsync(full, ct).AsTask(), ct).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            AppLogs.File.ZLogWarning($"reading external change for '{full}' failed: {exception.Message}");
+            return;
+        }
+
+        if (checkVersion != externalCheckVersion || !ReferenceEquals(document, doc) || !ReferenceEquals(editorMirror, mirror) ||
+            isSaving || IsEditorFaulted || read.IsBinary)
+        {
+            return;
+        }
+
+        var latestStamp = ReadDiskStamp(full) ?? currentStamp;
+        var existing = doc.Snapshot.GetText();
+        if (string.Equals(existing, read.Text, StringComparison.Ordinal))
+        {
+            diskStamp = latestStamp;
+            SetExternalChange(false);
+            return;
+        }
+
+        if (IsDirty)
+        {
+            SetExternalChange(true);
+            return;
+        }
+
+        ApplyExternalText(doc, mirror, read.Text, read.Format, latestStamp);
+    }
+
+    private async Task ReloadFromDiskAsync(CancellationToken ct)
+    {
+        if (document is not { } doc || editorMirror is not { IsFaulted: false } mirror || isSaving || string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        var full = doc.Path ?? path;
+        var stamp = ReadDiskStamp(full);
+        if (stamp is { Length: > MaxFileBytes } oversized)
+        {
+            ReportEditorActionNotice(InspectorStrings.FileTooLarge(oversized.Length));
+            return;
+        }
+
+        var checkVersion = ++externalCheckVersion;
+        TextFileData read;
+        try
+        {
+            read = await Task.Run(() => TextFileCodec.ReadAsync(full, ct).AsTask(), ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            ReportEditorActionNotice(LocText.Literal(exception.Message));
+            return;
+        }
+
+        if (checkVersion != externalCheckVersion || !ReferenceEquals(document, doc) || !ReferenceEquals(editorMirror, mirror) || isSaving)
+        {
+            return;
+        }
+
+        if (read.IsBinary)
+        {
+            await LoadAsync(full, ct, discardEdits: true).ConfigureAwait(true);
+            return;
+        }
+
+        ApplyExternalText(doc, mirror, read.Text, read.Format, ReadDiskStamp(full) ?? stamp);
+    }
+
+    private void ApplyExternalText(
+        TextDocument doc,
+        ForgeEditorMirror mirror,
+        string newText,
+        TextFileFormat format,
+        (DateTime LastWriteUtc, long Length)? newStamp)
+    {
+        var oldText = doc.Snapshot.GetText();
+        var (prefix, removed, inserted) = DiffMinimalRange(oldText, newText);
+        if (removed > 0 || inserted.Length > 0)
+        {
+            mirror.Document.Replace(prefix, removed, inserted);
+        }
+
+        doc.FileFormat = format;
+        doc.MarkSaved();
+        editText = newText;
+        diskStamp = newStamp;
+        SetExternalChange(false);
+        OnPropertyChanged(nameof(NewLineText));
+        OnPropertyChanged(nameof(EditText));
+        OnPropertyChanged(nameof(MarkdownText));
+        NotifyDirty();
+    }
+
+    private static (int Offset, int Removed, string Inserted) DiffMinimalRange(string oldText, string newText)
+    {
+        var max = Math.Min(oldText.Length, newText.Length);
+        var prefix = 0;
+        while (prefix < max && oldText[prefix] == newText[prefix])
+        {
+            prefix++;
+        }
+
+        if (prefix > 0 && char.IsHighSurrogate(oldText[prefix - 1]))
+        {
+            prefix--;
+        }
+
+        var suffix = 0;
+        var limit = max - prefix;
+        while (suffix < limit && oldText[oldText.Length - 1 - suffix] == newText[newText.Length - 1 - suffix])
+        {
+            suffix++;
+        }
+
+        if (suffix > 0 && char.IsLowSurrogate(oldText[oldText.Length - suffix]))
+        {
+            suffix--;
+        }
+
+        return (prefix, oldText.Length - prefix - suffix, newText.Substring(prefix, newText.Length - prefix - suffix));
+    }
+
+    private void StartExternalWatcher(string filePath, TextDocument doc)
+    {
+        StopExternalWatcher();
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        var directory = System.IO.Path.GetDirectoryName(filePath);
+        var name = System.IO.Path.GetFileName(filePath);
+        if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(name) || !Directory.Exists(directory))
+        {
+            return;
+        }
+
+        try
+        {
+            var watcher = new FileSystemWatcher(directory, name)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                IncludeSubdirectories = false,
+            };
+            void Schedule() => Avalonia.Threading.Dispatcher.UIThread.Post(() => ScheduleExternalCheck(doc));
+            watcher.Changed += (_, _) => Schedule();
+            watcher.Created += (_, _) => Schedule();
+            watcher.Renamed += (_, _) => Schedule();
+            watcher.EnableRaisingEvents = true;
+            externalWatcher = watcher;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
+        {
+            // Watching is a best-effort accelerator; re-attaching the tab still runs CheckExternalChangeAsync.
+            AppLogs.File.ZLogWarning($"watching '{filePath}' for external changes failed: {exception.Message}");
+        }
+    }
+
+    private void ScheduleExternalCheck(TextDocument doc)
+    {
+        if (!ReferenceEquals(document, doc) || isSaving)
+        {
+            return;
+        }
+
+        var previous = externalCheckCts;
+        var next = new CancellationTokenSource();
+        externalCheckCts = next;
+        previous?.Cancel();
+        _ = RunExternalCheckAfterDelayAsync(doc, next);
+    }
+
+    private async Task RunExternalCheckAfterDelayAsync(TextDocument doc, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(200, cts.Token).ConfigureAwait(true);
+            if (!cts.IsCancellationRequested && ReferenceEquals(document, doc))
+            {
+                await CheckExternalChangeAsync(cts.Token).ConfigureAwait(true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(externalCheckCts, cts))
+            {
+                externalCheckCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void StopExternalWatcher()
+    {
+        var watcher = externalWatcher;
+        externalWatcher = null;
+        if (watcher is not null)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Dispose();
+        }
+
+        var cts = externalCheckCts;
+        externalCheckCts = null;
+        cts?.Cancel();
+    }
+
+    private void SetExternalChange(bool value)
+    {
+        if (Set(ref hasExternalChange, value, nameof(HasExternalChange)))
+        {
+            reloadExternalCommand?.NotifyCanExecuteChanged();
+        }
+    }
+
+    private static (DateTime LastWriteUtc, long Length)? ReadDiskStamp(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var info = new FileInfo(filePath);
+            return info.Exists ? (info.LastWriteTimeUtc, info.Length) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     internal void ReportEditorFault(LocText notice)
     {

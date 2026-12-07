@@ -36,7 +36,7 @@ public partial class FileDocumentView
     private CancellationTokenSource? codeActionCts;
     private MenuFlyout? codeActionFlyout;
     private IReadOnlyList<LspCodeAction> codeActions = [];
-    private int codeActionOffset = -1;
+    private (int Start, int End) codeActionRange = (-1, -1);
     private int codeActionVersion = -1;
     private CancellationTokenSource? renameCts;
     private Popup? renamePopup;
@@ -75,6 +75,12 @@ public partial class FileDocumentView
         var textView = Editor.TextArea.TextView;
         diagnosticRenderer = new EditorLspDiagnosticRenderer(document);
         textView.BackgroundRenderers.Add(diagnosticRenderer);
+        var currentVersion = viewModel.EditorDocument?.Version;
+        if (viewModel.EditorDiagnostics.Items.Count > 0 && viewModel.EditorDiagnostics.Version == currentVersion)
+        {
+            diagnosticRenderer.SetDiagnostics(viewModel.EditorDiagnostics);
+            bridge?.Diagnostics.SetDiagnostics(viewModel.EditorDiagnostics.Items);
+        }
 
         // The semantic layer is a line transformer, not a renderer: it recolours existing text runs, and the library only
         // calls it for lines it is about to draw.
@@ -86,6 +92,7 @@ public partial class FileDocumentView
             attached.HighlightingInstalled += OnHighlightingInstalled;
         }
         AttachLspExtras(document);
+        viewModel.VisibleLineRange = GetVisibleLineRange;
         viewModel.EditorDiagnosticsChanged += OnEditorDiagnosticsChanged;
         viewModel.SemanticTokensChanged += OnSemanticTokensChanged;
         viewModel.InlayHintsChanged += OnInlayHintsChanged;
@@ -94,8 +101,12 @@ public partial class FileDocumentView
 
         inlayHints = new EditorInlayHints(Editor, document);
         inlayHints.SetEnabled(EditorSettings.Current.ShowInlayHints);
-        inlayHints.SetIndex(viewModel.EditorInlayHints);
+        if (viewModel.EditorInlayHints.Version == currentVersion)
+        {
+            inlayHints.SetIndex(viewModel.EditorInlayHints);
+        }
         textView.ElementGenerators.Add(inlayHints);
+        textView.ScrollOffsetChanged += OnEditorScrollForInlayHints;
         EditorSettings.Current.PropertyChanged += OnEditorSettingsChangedForInlayHints;
 
         // The light bulb lives in the left margin, next to the line number and folding margins; it measures zero width
@@ -105,6 +116,7 @@ public partial class FileDocumentView
         codeActionMargin.Requested += OnCodeActionsRequested;
         Editor.TextArea.LeftMargins.Add(codeActionMargin);
         Editor.TextArea.Caret.PositionChanged += OnEditorCaretMoved;
+        Editor.TextArea.SelectionChanged += OnEditorSelectionChanged;
         Editor.TextArea.TextEntered += OnEditorLspTextEntered;
         textView.PointerHover += OnEditorHover;
         textView.PointerHoverStopped += OnEditorHoverStopped;
@@ -120,23 +132,26 @@ public partial class FileDocumentView
         CancelEditorLspWork();
         DetachLspExtras();
         var textView = Editor.TextArea.TextView;
+        textView.ScrollOffsetChanged -= OnEditorScrollForInlayHints;
         Editor.TextArea.TextEntered -= OnEditorLspTextEntered;
         textView.PointerHover -= OnEditorHover;
         textView.PointerHoverStopped -= OnEditorHoverStopped;
         Editor.PointerExited -= OnEditorPointerExited;
         if (lspModel is { } viewModel)
         {
+            viewModel.VisibleLineRange = null;
             viewModel.EditorDiagnosticsChanged -= OnEditorDiagnosticsChanged;
             viewModel.SemanticTokensChanged -= OnSemanticTokensChanged;
             viewModel.InlayHintsChanged -= OnInlayHintsChanged;
             viewModel.CodeActionsRefreshRequested -= OnCodeActionsRefreshRequested;
             viewModel.RevealRequested -= OnEditorRevealRequested;
-            viewModel.EndEditorLsp();
+            viewModel.EndEditorLsp(clearCache: false);
             lspModel = null;
         }
 
         EditorSettings.Current.PropertyChanged -= OnEditorSettingsChangedForInlayHints;
         Editor.TextArea.Caret.PositionChanged -= OnEditorCaretMoved;
+        Editor.TextArea.SelectionChanged -= OnEditorSelectionChanged;
         if (codeActionMargin is { } margin)
         {
             margin.Requested -= OnCodeActionsRequested;
@@ -372,7 +387,7 @@ public partial class FileDocumentView
         }
 
         // Typing invalidates the code action answer: the offsets the server computed no longer describe this text.
-        codeActionOffset = -1;
+        codeActionRange = (-1, -1);
         codeActionVersion = -1;
         codeActionMargin?.SetActions(false);
 
@@ -918,12 +933,26 @@ public partial class FileDocumentView
 
     private void OnInlayHintsChanged(object? sender, EditorLspInlayHintsEventArgs e) => inlayHints?.SetIndex(e.Index);
 
+    private (int StartLine, int EndLine)? GetVisibleLineRange()
+    {
+        var textView = Editor.TextArea.TextView;
+        if (!textView.VisualLinesValid || textView.VisualLines.Count == 0)
+        {
+            return null;
+        }
+
+        var lines = textView.VisualLines;
+        return (lines[0].FirstDocumentLine.LineNumber - 1, lines[^1].LastDocumentLine.LineNumber - 1);
+    }
+
+    private void OnEditorScrollForInlayHints(object? sender, EventArgs e) => lspModel?.NotifyInlayViewportChanged();
+
     private void OnCodeActionsRefreshRequested(object? sender, EventArgs e)
     {
         // A server refresh means the cached answer is stale even when the caret has not moved (Roslyn diagnostics arriving
-        // after the first request is the common case): drop the cached offset/version so the schedule actually re-asks
-        // instead of being eaten by the same-offset guard below.
-        codeActionOffset = -1;
+        // after the first request is the common case): drop the cached range/version so the schedule actually re-asks
+        // instead of being eaten by the same-range guard below.
+        codeActionRange = (-1, -1);
         codeActionVersion = -1;
         ScheduleCodeActionRefresh();
     }
@@ -935,8 +964,15 @@ public partial class FileDocumentView
         OnCaretMovedForExtras();
     }
 
+    private void OnEditorSelectionChanged(object? sender, EventArgs e) => ScheduleCodeActionRefresh();
+
+    private (int Start, int End) CurrentCodeActionRange() =>
+        Editor.SelectionLength > 0
+            ? (Editor.SelectionStart, Editor.SelectionStart + Editor.SelectionLength)
+            : (Editor.CaretOffset, Editor.CaretOffset);
+
     /// <summary>
-    /// Asks for the actions at the caret after a quiet period, so moving through a file with the arrow keys does not fire one
+    /// Asks for the actions at the caret/selection after a quiet period, so moving through a file with the arrow keys does not fire one
     /// request per key. A server without <c>codeActionProvider</c> never gets asked and the bulb stays hidden.
     /// </summary>
     private void ScheduleCodeActionRefresh()
@@ -947,9 +983,7 @@ public partial class FileDocumentView
             return;
         }
 
-        // The action list is per caret offset: a selection change that does not move the caret must not ask again. Typing
-        // invalidates the list, so the next caret move (or Ctrl+.) asks for the new text.
-        if (Editor.CaretOffset == codeActionOffset)
+        if (CurrentCodeActionRange() == codeActionRange)
         {
             return;
         }
@@ -963,17 +997,24 @@ public partial class FileDocumentView
         try
         {
             await Task.Delay(CodeActionDebounceMilliseconds, cts.Token).ConfigureAwait(true);
+            await RefreshCodeActionsAsync(cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
-            return;
         }
+        finally
+        {
+            if (ReferenceEquals(codeActionCts, cts))
+            {
+                codeActionCts = null;
+            }
 
-        await RefreshCodeActionsAsync(cts.Token).ConfigureAwait(true);
+            cts.Dispose();
+        }
     }
 
     /// <summary>
-    /// One "<c>textDocument/codeAction</c> at the caret" round: remembers the list, the offset and the document version it was
+    /// One "<c>textDocument/codeAction</c> at the caret or selection" round: remembers the list, the range and the document version it was
     /// computed against, and shows or hides the bulb. False means there is nothing to open.
     /// </summary>
     private async Task<bool> RefreshCodeActionsAsync(CancellationToken ct)
@@ -984,11 +1025,11 @@ public partial class FileDocumentView
         }
 
         var generation = lspGeneration;
-        var offset = Editor.CaretOffset;
+        var range = CurrentCodeActionRange();
         FileDocumentViewModel.EditorLspCodeActionList? answer;
         try
         {
-            answer = await viewModel.RequestCodeActionsAsync(offset, ct).ConfigureAwait(true);
+            answer = await viewModel.RequestCodeActionsAsync(range.Start, range.End, ct).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -1000,7 +1041,7 @@ public partial class FileDocumentView
             return false;
         }
 
-        if (ct.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || Editor.CaretOffset != offset)
+        if (ct.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || CurrentCodeActionRange() != range)
         {
             return false;
         }
@@ -1008,7 +1049,7 @@ public partial class FileDocumentView
         if (answer is null)
         {
             codeActions = [];
-            codeActionOffset = offset;
+            codeActionRange = range;
             codeActionVersion = -1;
             CloseCodeActionMenu();
             codeActionMargin?.SetActions(false);
@@ -1016,7 +1057,7 @@ public partial class FileDocumentView
         }
 
         codeActions = answer.Value.Result.Items;
-        codeActionOffset = offset;
+        codeActionRange = range;
         codeActionVersion = answer.Value.Version;
         CloseCodeActionMenu();
         codeActionMargin?.SetActions(codeActions.Count > 0);
@@ -1026,7 +1067,7 @@ public partial class FileDocumentView
     private void OnCodeActionsRequested(object? sender, EventArgs e) => _ = ShowCodeActionsAsync();
 
     /// <summary>
-    /// Ctrl+. and the bulb: open the list the caret already has, or ask once when there is none. An empty answer says so on the
+    /// Ctrl+. and the bulb: open the list the caret/selection already has, or ask once when there is none. An empty answer says so on the
     /// status line instead of opening an empty menu.
     /// </summary>
     private async Task ShowCodeActionsAsync()
@@ -1037,27 +1078,39 @@ public partial class FileDocumentView
         }
 
         CloseHover();
-        var offset = Editor.CaretOffset;
+        var range = CurrentCodeActionRange();
         var cts = ReplaceCts(ref codeActionCts);
-        if (codeActionOffset != offset || codeActions.Count == 0)
+        try
         {
-            if (!await RefreshCodeActionsAsync(cts.Token).ConfigureAwait(true))
+            if (codeActionRange != range || codeActions.Count == 0)
             {
-                if (!cts.IsCancellationRequested && IsLspCurrent(viewModel, lspGeneration) && Editor.CaretOffset == offset)
+                if (!await RefreshCodeActionsAsync(cts.Token).ConfigureAwait(true))
                 {
-                    viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspCodeActionNoneText());
-                }
+                    if (!cts.IsCancellationRequested && IsLspCurrent(viewModel, lspGeneration) && CurrentCodeActionRange() == range)
+                    {
+                        viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspCodeActionNoneText());
+                    }
 
+                    return;
+                }
+            }
+
+            if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, lspGeneration) || CurrentCodeActionRange() != range)
+            {
                 return;
             }
-        }
 
-        if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, lspGeneration) || Editor.CaretOffset != offset)
+            OpenCodeActionMenu(codeActions);
+        }
+        finally
         {
-            return;
-        }
+            if (ReferenceEquals(codeActionCts, cts))
+            {
+                codeActionCts = null;
+            }
 
-        OpenCodeActionMenu(codeActions);
+            cts.Dispose();
+        }
     }
 
     private void OpenCodeActionMenu(IReadOnlyList<LspCodeAction> actions)
@@ -1125,7 +1178,7 @@ public partial class FileDocumentView
         var version = codeActionVersion;
         // The edit is about to change the text, so the answer this list came from no longer describes it; the captured
         // version above is what the view model checks the edit against.
-        codeActionOffset = -1;
+        codeActionRange = (-1, -1);
         codeActionVersion = -1;
         var cts = ReplaceCts(ref codeActionCts);
         try
@@ -1135,7 +1188,7 @@ public partial class FileDocumentView
                 .ConfigureAwait(true);
             if (result.Error is null && IsLspCurrent(viewModel, generation))
             {
-                codeActionOffset = -1;
+                codeActionRange = (-1, -1);
                 codeActionVersion = -1;
                 ScheduleCodeActionRefresh();
             }
@@ -1146,6 +1199,15 @@ public partial class FileDocumentView
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             ReportLspViewError(viewModel, generation, exception);
+        }
+        finally
+        {
+            if (ReferenceEquals(codeActionCts, cts))
+            {
+                codeActionCts = null;
+            }
+
+            cts.Dispose();
         }
     }
 
@@ -1188,33 +1250,39 @@ public partial class FileDocumentView
         try
         {
             preparation = await viewModel.PrepareRenameAsync(offset, cts.Token).ConfigureAwait(true);
+            if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || Editor.CaretOffset != offset)
+            {
+                return;
+            }
+
+            if (preparation is not { Allowed: true })
+            {
+                if (preparation is not null)
+                {
+                    viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspRenameNoneText());
+                }
+
+                return;
+            }
+
+            ShowRenamePrompt(offset, preparation.Placeholder ?? viewModel.SymbolAt(offset));
         }
         catch (OperationCanceledException)
         {
-            return;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             ReportLspViewError(viewModel, generation, exception);
-            return;
         }
-
-        if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || Editor.CaretOffset != offset)
+        finally
         {
-            return;
-        }
-
-        if (preparation is not { Allowed: true })
-        {
-            if (preparation is not null)
+            if (ReferenceEquals(renameCts, cts))
             {
-                viewModel.ReportEditorLspStatus(InspectorStrings.FilesEditorLspRenameNoneText());
+                renameCts = null;
             }
 
-            return;
+            cts.Dispose();
         }
-
-        ShowRenamePrompt(offset, preparation.Placeholder ?? viewModel.SymbolAt(offset));
     }
 
     private void ShowRenamePrompt(int offset, string seed)
@@ -1337,7 +1405,7 @@ public partial class FileDocumentView
             if (result.Error is null && IsLspCurrent(viewModel, generation))
             {
                 // The rename changed the text: the action list at this caret no longer describes it.
-                codeActionOffset = -1;
+                codeActionRange = (-1, -1);
                 codeActionVersion = -1;
                 ScheduleCodeActionRefresh();
             }
@@ -1348,6 +1416,15 @@ public partial class FileDocumentView
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             ReportLspViewError(viewModel, generation, exception);
+        }
+        finally
+        {
+            if (ReferenceEquals(renameCts, cts))
+            {
+                renameCts = null;
+            }
+
+            cts.Dispose();
         }
     }
 

@@ -1,0 +1,696 @@
+using System.Collections.Concurrent;
+using System.IO.Pipelines;
+using System.Text;
+using System.Text.Json;
+using AvaloniaEdit;
+using Forge.App.Editing;
+using Forge.App.ViewModels;
+using Forge.App.Views;
+using Forge.Editor.Languages;
+using Forge.Editor.Lsp;
+using Forge.Editor.Text;
+using Xunit;
+using EditorDocument = AvaloniaEdit.Document.TextDocument;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// Regression tests for editor ↔ LSP integration: incremental batching &amp; didSave barrier, pull diagnostic resultId and
+/// didClose workspace retention, empty itemDefaults, per-workspace language registries, multi-tab WorkspaceEdit with
+/// target line endings, selection + diagnostic codeAction context, cross-thread server refresh dispatch, external disk
+/// reload, and edit-tracking adornments.
+/// </summary>
+[Collection("forge-app-ui")]
+public sealed class EditorLspIntegrationRegressionTests : IDisposable
+{
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(20);
+    private readonly string root = Directory.CreateTempSubdirectory("forge-editor-lsp-reg-").FullName;
+
+    public void Dispose()
+    {
+        if (Directory.Exists(root))
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Multiple_edits_stay_incremental_and_didSave_waits_for_sync_barrier()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var server = new FlexibleLspServer();
+        var file = Path.Combine(root, "sample.cs");
+        var document = new TextDocument("alpha\nbeta\ngamma", file, version: 0);
+
+        await using var session = new LanguageSession(
+            new LanguageServerLaunch("scripted"),
+            new LanguageSessionOptions
+            {
+                WorkspacePath = root,
+                LanguageId = "csharp",
+                ProcessFactory = (_, _) => new FlexibleProcess(server),
+            });
+
+        await session.OpenAsync(document, ct);
+        await server.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
+
+        document.Insert(0, "// ");
+        document.Insert(document.Snapshot.Length, "\n// end");
+        await session.SaveAsync(document, ct);
+
+        await server.WaitForMethodAsync("textDocument/didSave").WaitAsync(HangGuard, ct);
+        var sequence = server.SnapshotMessages();
+        var lastChangeIndex = -1;
+        var saveIndex = -1;
+        var sawRangedChange = false;
+        for (var i = 0; i < sequence.Count; i++)
+        {
+            if (sequence[i].Method == "textDocument/didChange")
+            {
+                lastChangeIndex = i;
+                foreach (var change in sequence[i].Params.GetProperty("contentChanges").EnumerateArray())
+                {
+                    Assert.True(change.TryGetProperty("range", out _), "Coalesced edits should remain incremental with range.");
+                    sawRangedChange = true;
+                }
+            }
+            else if (sequence[i].Method == "textDocument/didSave")
+            {
+                saveIndex = i;
+            }
+        }
+
+        Assert.True(sawRangedChange);
+        Assert.True(lastChangeIndex >= 0 && saveIndex > lastChangeIndex, "textDocument/didChange must precede textDocument/didSave.");
+    }
+
+    [Fact]
+    public async Task Pulled_diagnostics_propagate_resultId_and_didClose_preserves_workspace_diagnostics()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var server = new FlexibleLspServer
+        {
+            DiagnosticHandler = parameters =>
+            {
+                if (parameters.TryGetProperty("previousResultId", out var prev) && prev.GetString() == "diag-r1")
+                {
+                    return """{"kind":"unchanged","resultId":"diag-r1"}""";
+                }
+
+                return """{"kind":"full","resultId":"diag-r1","items":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},"severity":1,"code":"CS0001","message":"broken"}]}""";
+            },
+        };
+
+        var file = Path.Combine(root, "diag.cs");
+        var document = new TextDocument("foo", file);
+        var registry = LanguageRegistry.Default;
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+        using var workspaceDiagnostics = new WorkspaceDiagnostics(pool);
+
+        var session = await pool.OpenDocumentAsync(root, document, ct);
+        Assert.NotNull(session);
+
+        var first = await session!.RequestDiagnosticsAsync(document, null, ct);
+        Assert.NotNull(first);
+        Assert.False(first!.Unchanged);
+        Assert.Equal("diag-r1", first.ResultId);
+        Assert.Single(first.Items);
+
+        session.PublishDiagnostics(LspUri.FromPath(file), document.Version, first.Items);
+
+        var second = await session.RequestDiagnosticsAsync(document, first.ResultId, ct);
+        Assert.NotNull(second);
+        Assert.True(second!.Unchanged);
+        Assert.Equal("diag-r1", second.ResultId);
+
+        await session.CloseAsync(document, ct);
+        await server.WaitForMethodAsync("textDocument/didClose").WaitAsync(HangGuard, ct);
+
+        var remaining = workspaceDiagnostics.Snapshot();
+        var item = Assert.Single(remaining);
+        Assert.Equal("CS0001", item.Code);
+        Assert.Equal("broken", item.Message);
+    }
+
+    [Fact]
+    public async Task Completion_accepts_empty_itemDefaults_object()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var server = new FlexibleLspServer
+        {
+            CompletionResult = """{"isIncomplete":false,"itemDefaults":{},"items":[{"label":"Alpha","kind":3}]}""",
+        };
+
+        await using var client = await LspClient.ConnectAsync(new FlexibleProcess(server), ct: ct);
+        var document = new TextDocument("Al", Path.Combine(root, "a.ts"));
+
+        var result = await client.RequestCompletionAsync(document, 2, null, ct);
+
+        Assert.Equal(0, result.MalformedItems);
+        var item = Assert.Single(result.Items);
+        Assert.Equal("Alpha", item.Label);
+    }
+
+    [Fact]
+    public async Task Session_pool_isolates_workspace_language_registries_and_clears_cache_on_close()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var wsA = Path.Combine(root, "ws-a");
+        var wsB = Path.Combine(root, "ws-b");
+        Directory.CreateDirectory(wsA);
+        Directory.CreateDirectory(wsB);
+
+        var servers = new ConcurrentBag<FlexibleLspServer>();
+        var resolverCalls = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) =>
+            {
+                var created = new FlexibleLspServer();
+                servers.Add(created);
+                return new FlexibleProcess(created);
+            },
+            RegistryForWorkspace = (workspace, _) =>
+            {
+                resolverCalls.AddOrUpdate(workspace, 1, static (_, c) => c + 1);
+                var command = string.Equals(workspace, Path.GetFullPath(wsA), StringComparison.OrdinalIgnoreCase)
+                    ? "server-a"
+                    : "server-b";
+                return ValueTask.FromResult(LanguageRegistry.Default.WithDiscoveredServers(
+                [
+                    new DiscoveredLanguageServer("custom", [".cst"], [], LanguageServerConfig.Create(command), "test"),
+                ]));
+            },
+        });
+
+        try
+        {
+            var sessionA = await pool.GetSessionAsync("custom", wsA, ct);
+            var sessionB = await pool.GetSessionAsync("custom", wsB, ct);
+
+            Assert.NotNull(sessionA);
+            Assert.NotNull(sessionB);
+            Assert.Equal("server-a", sessionA!.Launch.Command);
+            Assert.Equal("server-b", sessionB!.Launch.Command);
+            Assert.Equal(1, resolverCalls[Path.GetFullPath(wsA)]);
+            Assert.Equal(1, resolverCalls[Path.GetFullPath(wsB)]);
+
+            await pool.CloseWorkspaceAsync(wsA);
+            Assert.Equal(LanguageSessionState.Disposed, sessionA.State);
+            Assert.Equal(LanguageSessionState.Running, sessionB.State);
+
+            // Re-opening wsA resolves its registry fresh after CloseWorkspaceAsync cleared the cache.
+            var reopenedA = await pool.GetSessionAsync("custom", wsA, ct);
+            Assert.NotNull(reopenedA);
+            Assert.Equal(2, resolverCalls[Path.GetFullPath(wsA)]);
+        }
+        finally
+        {
+            await pool.DisposeAsync();
+            foreach (var created in servers)
+            {
+                created.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public Task WorkspaceEdit_applies_to_other_open_tabs_and_preserves_disk_file_line_endings() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fileA = Path.Combine(root, "a.cs");
+        var fileB = Path.Combine(root, "b.cs");
+        var fileC = Path.Combine(root, "c.cs");
+        await File.WriteAllTextAsync(fileA, "var oldName = 1;\n", ct);
+        await File.WriteAllTextAsync(fileB, "var x = oldName;\n", ct);
+        await File.WriteAllTextAsync(fileC, "var y = oldName;\r\nvar z = 2;\r\n", ct);
+
+        using var server = new FlexibleLspServer();
+        var registry = LanguageRegistry.Default;
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vmA = FileDocumentViewModel.Create(sessions: pool);
+        var vmB = FileDocumentViewModel.Create(sessions: pool);
+        try
+        {
+            vmA.Workspace = root;
+            vmB.Workspace = root;
+            vmA.FindOpenDocument = candidate => string.Equals(Path.GetFullPath(candidate), Path.GetFullPath(fileB), StringComparison.OrdinalIgnoreCase) ? vmB : null;
+
+            await vmA.LoadAsync(fileA, ct);
+            await vmB.LoadAsync(fileB, ct);
+            await vmA.LspOpening.WaitAsync(HangGuard, ct);
+            await vmB.LspOpening.WaitAsync(HangGuard, ct);
+
+            var edit = new WorkspaceEdit(
+            [
+                new LspFileEdit(LspUri.FromPath(fileA), [new LspTextEdit(new LspRange(new LspPosition(0, 4), new LspPosition(0, 11)), "newName")]),
+                new LspFileEdit(LspUri.FromPath(fileB), [new LspTextEdit(new LspRange(new LspPosition(0, 8), new LspPosition(0, 15)), "newName")]),
+                new LspFileEdit(LspUri.FromPath(fileC), [new LspTextEdit(new LspRange(new LspPosition(0, 8), new LspPosition(0, 15)), "newName\n// added")]),
+            ]);
+
+            var result = await vmA.ApplyWorkspaceEditAsync(
+                edit,
+                vmA.EditorDocument!.Snapshot.Version,
+                edits => Assert.True(EditorWorkspaceEditApplier.TryApply(vmA.EditorMirror!.Document, edits)),
+                ct);
+
+            Assert.Null(result.Error);
+            Assert.Equal(0, result.Dropped);
+            Assert.Equal(3, result.Files);
+            Assert.Equal(3, result.Edits);
+            Assert.Equal("var newName = 1;\n", vmA.EditorDocument!.Snapshot.GetText());
+            Assert.Equal("var x = newName;\n", vmB.EditorDocument!.Snapshot.GetText());
+            Assert.True(vmB.IsDirty);
+
+            var diskC = await File.ReadAllTextAsync(fileC, ct);
+            Assert.Equal("var y = newName\r\n// added;\r\nvar z = 2;\r\n", diskC);
+        }
+        finally
+        {
+            await vmA.ReleaseDocumentAsync();
+            await vmB.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task CodeAction_request_includes_selection_range_and_overlapping_diagnostics() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "actions.cs");
+        await File.WriteAllTextAsync(file, "int a = 1;\nint b = 2;\n", ct);
+
+        using var server = new FlexibleLspServer();
+        var registry = LanguageRegistry.Default;
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        try
+        {
+            vm.Workspace = root;
+            await vm.LoadAsync(file, ct);
+            await vm.LspOpening.WaitAsync(HangGuard, ct);
+            vm.BeginEditorLsp();
+
+            var session = await pool.GetSessionAsync("csharp", root, ct);
+            Assert.NotNull(session);
+            session!.PublishDiagnostics(
+                LspUri.FromPath(file),
+                vm.EditorDocument!.Version,
+                [
+                    new LspDiagnostic(new LspRange(new LspPosition(0, 4), new LspPosition(0, 5)), DiagnosticSeverity.Warning, "IDE0059", "roslyn", "unused a"),
+                    new LspDiagnostic(new LspRange(new LspPosition(1, 4), new LspPosition(1, 5)), DiagnosticSeverity.Error, "CS0103", "roslyn", "error on line 2"),
+                ]);
+
+            // Request actions for the selection covering "a = 1" on line 0 (offsets 4..9).
+            await vm.RequestCodeActionsAsync(4, 9, ct);
+
+            var sent = await server.WaitForMethodAsync("textDocument/codeAction").WaitAsync(HangGuard, ct);
+            var range = sent.GetProperty("range");
+            Assert.Equal(0, range.GetProperty("start").GetProperty("line").GetInt32());
+            Assert.Equal(4, range.GetProperty("start").GetProperty("character").GetInt32());
+            Assert.Equal(0, range.GetProperty("end").GetProperty("line").GetInt32());
+            Assert.Equal(9, range.GetProperty("end").GetProperty("character").GetInt32());
+
+            var diags = sent.GetProperty("context").GetProperty("diagnostics").EnumerateArray().ToArray();
+            var only = Assert.Single(diags);
+            Assert.Equal("IDE0059", only.GetProperty("code").GetString());
+            Assert.Equal("unused a", only.GetProperty("message").GetString());
+        }
+        finally
+        {
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Server_refresh_requests_dispatch_safely_onto_UI_thread() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "refresh.cs");
+        await File.WriteAllTextAsync(file, "class C { }\n", ct);
+
+        using var server = new FlexibleLspServer();
+        var registry = LanguageRegistry.Default;
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+
+            // Both server-initiated refresh requests run on JsonRpcConnection's background ThreadPool thread;
+            // previously codeAction/refresh touched Avalonia UI controls on the pool thread and replied with -32603.
+            var codeActionReply = await server.SendServerRequestAsync(9100, "workspace/codeAction/refresh").WaitAsync(HangGuard, ct);
+            var diagReply = await server.SendServerRequestAsync(9101, "workspace/diagnostic/refresh").WaitAsync(HangGuard, ct);
+
+            Assert.False(codeActionReply.TryGetProperty("error", out _), $"codeAction/refresh failed: {codeActionReply.GetRawText()}");
+            Assert.False(diagReply.TryGetProperty("error", out _), $"diagnostic/refresh failed: {diagReply.GetRawText()}");
+            SharedUi.Settle(window);
+        }
+        finally
+        {
+            window.Close();
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task External_file_change_reloads_clean_buffer_in_place_and_warns_dirty_buffer() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "external.txt");
+        await File.WriteAllTextAsync(file, "v1\n", ct);
+
+        var vm = FileDocumentViewModel.Create();
+        try
+        {
+            vm.Workspace = root;
+            await vm.LoadAsync(file, ct);
+            var originalMirror = vm.EditorMirror;
+            Assert.NotNull(originalMirror);
+
+            // External write while buffer is clean -> updates in place, stays clean, keeps same mirror.
+            await File.WriteAllTextAsync(file, "v2 from agent\n", ct);
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(5));
+            await vm.CheckExternalChangeAsync(ct);
+
+            Assert.Same(originalMirror, vm.EditorMirror);
+            Assert.Equal("v2 from agent\n", vm.EditorDocument!.Snapshot.GetText());
+            Assert.False(vm.IsDirty);
+            Assert.False(vm.HasExternalChange);
+
+            // Make buffer dirty, then modify on disk -> local edits stay intact and banner warns.
+            vm.EditorMirror!.Document.Insert(0, "local ");
+            Assert.True(vm.IsDirty);
+            await File.WriteAllTextAsync(file, "v3 from agent\n", ct);
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(10));
+            await vm.CheckExternalChangeAsync(ct);
+
+            Assert.Equal("local v2 from agent\n", vm.EditorDocument!.Snapshot.GetText());
+            Assert.True(vm.IsDirty);
+            Assert.True(vm.HasExternalChange);
+        }
+        finally
+        {
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Inlay_hints_and_diagnostic_adornments_track_edits_without_drifting_mid_line() => SharedUi.RunAsync(() =>
+    {
+        var doc = new EditorDocument("line1\nfoo(1)\n");
+        var editor = new TextEditor { Document = doc };
+        using var inlays = new EditorInlayHints(editor, doc);
+        using var diagDots = new EditorDiagnosticAdornments(editor, doc);
+
+        // Place an inlay hint at '1' (line 2, offset 10) and a diagnostic dot on line 2 (offsets 6..12).
+        var hintIndex = InlayHintLineIndex.Build(
+            [new EditorInlayHint(Line: 1, Offset: 10, Label: "x:", Kind: InlayHintKind.Parameter, PaddingLeft: false, PaddingRight: true)],
+            lineCount: 3,
+            version: 0);
+        inlays.SetIndex(hintIndex);
+        diagDots.SetDiagnostics([new EditorLspDiagnostic(6, 12, DiagnosticSeverity.Error, "bad", "E1", "test")]);
+
+        // Insert a new line at offset 0 (length 6: "added\n") -> line 2 shifts to line 3, hint offset shifts 10 -> 16.
+        doc.Insert(0, "added\n");
+
+        var line3 = doc.GetLineByNumber(3);
+        Assert.Equal(16, inlays.GetFirstInterestedOffset(line3.Offset));
+        Assert.Equal(line3.EndOffset, diagDots.GetFirstInterestedOffset(line3.Offset));
+        Assert.True(diagDots.LineHasDiagnostics(line3.EndOffset));
+        Assert.False(diagDots.LineHasDiagnostics(doc.GetLineByNumber(2).EndOffset));
+
+        // Shorten line 3 so the hint is deleted -> never returns an offset past line.EndOffset.
+        doc.Remove(line3.Offset + 3, line3.Length - 3);
+        Assert.Equal(-1, inlays.GetFirstInterestedOffset(line3.Offset));
+
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task Clean_EOF_server_crash_clears_client_and_restarts_with_reopened_document_before_Running()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var firstServer = new FlexibleLspServer();
+        using var secondServer = new FlexibleLspServer();
+        var serverIndex = 0;
+
+        var file = Path.Combine(root, "crash.cs");
+        var document = new TextDocument("int x = 1;", file, version: 0);
+
+        var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<PulledDiagnostics?>? pullOnRunning = null;
+
+        await using var session = new LanguageSession(
+            new LanguageServerLaunch("scripted"),
+            new LanguageSessionOptions
+            {
+                WorkspacePath = root,
+                LanguageId = "csharp",
+                ProcessFactory = (_, _) => new FlexibleProcess(() => Interlocked.Increment(ref serverIndex) == 1 ? firstServer : secondServer),
+            });
+
+        session.StateChanged += (_, _) =>
+        {
+            if (session.State == LanguageSessionState.Stopped)
+            {
+                stopped.TrySetResult(true);
+            }
+            else if (session.State == LanguageSessionState.Running && Volatile.Read(ref serverIndex) >= 2)
+            {
+                // Fire a diagnostic pull immediately upon Running (like ResumeLspLoopsAfterRecovery does) to verify
+                // textDocument/didOpen was already written on the FIFO wire before State became Running.
+                pullOnRunning ??= session.RequestDiagnosticsAsync(document, null, ct);
+            }
+        };
+
+        await session.OpenAsync(document, ct);
+        await firstServer.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
+
+        // Simulate a clean stdout EOF crash (JsonRpcConnection.Close(null)).
+        firstServer.DisconnectCleanly();
+        await stopped.Task.WaitAsync(HangGuard, ct);
+        Assert.Null(session.Client);
+
+        // Editing + saving after a clean-EOF crash must recover (even while State is Starting) and reopen before Running.
+        document.Insert(document.Snapshot.Length, "\nint y = 2;");
+        await session.SaveAsync(document, ct);
+
+        await secondServer.WaitForMethodAsync("textDocument/didSave").WaitAsync(HangGuard, ct);
+        Assert.NotNull(pullOnRunning);
+        await pullOnRunning!.WaitAsync(HangGuard, ct);
+
+        var secondMessages = secondServer.SnapshotMessages().Select(static m => m.Method).ToList();
+        var didOpenIndex = secondMessages.IndexOf("textDocument/didOpen");
+        var diagIndex = secondMessages.IndexOf("textDocument/diagnostic");
+        var didSaveIndex = secondMessages.IndexOf("textDocument/didSave");
+        Assert.True(didOpenIndex >= 0, "Restarted server must receive textDocument/didOpen.");
+        Assert.True(diagIndex > didOpenIndex, "textDocument/didOpen must precede requests triggered on StateChanged(Running).");
+        Assert.True(didSaveIndex > didOpenIndex, "textDocument/didOpen must precede textDocument/didSave.");
+        Assert.Equal(LanguageSessionState.Running, session.State);
+    }
+
+    [Fact]
+    public Task Inlay_hints_request_uses_UTF8_end_character_when_server_negotiates_UTF8() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // "中文" is 2 UTF-16 chars but 6 UTF-8 bytes; line 0 has 6 + 4 = 10 UTF-8 bytes ("中文 = 1").
+        var file = Path.Combine(root, "utf8.cs");
+        await File.WriteAllTextAsync(file, "中文 = 1", ct);
+
+        using var server = new FlexibleLspServer { PositionEncoding = "utf-8" };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        try
+        {
+            vm.Workspace = root;
+            await vm.LoadAsync(file, ct);
+            await vm.LspOpening.WaitAsync(HangGuard, ct);
+            vm.BeginEditorLsp();
+
+            var sent = await server.WaitForMethodAsync("textDocument/inlayHint").WaitAsync(HangGuard, ct);
+            var end = sent.GetProperty("range").GetProperty("end");
+            Assert.Equal(0, end.GetProperty("line").GetInt32());
+            Assert.Equal(Encoding.UTF8.GetByteCount("中文 = 1"), end.GetProperty("character").GetInt32());
+        }
+        finally
+        {
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    private sealed class FlexibleProcess(Func<FlexibleLspServer> serverFactory) : LanguageServerProcess(new LanguageServerLaunch("scripted"))
+    {
+        private bool running;
+
+        public FlexibleProcess(FlexibleLspServer server)
+            : this(() => server)
+        {
+        }
+
+        public override bool IsRunning => running;
+
+        public override ProcessStreams Start()
+        {
+            running = true;
+            return serverFactory().Connect();
+        }
+
+        public override Task<ProcessStreams> RestartAsync(CancellationToken ct = default) => Task.FromResult(Start());
+
+        public override ValueTask StopAsync(CancellationToken ct = default)
+        {
+            running = false;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FlexibleLspServer : IDisposable
+    {
+        private readonly Pipe toServer = new();
+        private readonly Pipe toClient = new();
+        private readonly ConcurrentQueue<(string Method, JsonElement Params)> messages = [];
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> firsts = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> replies = new();
+        private readonly SemaphoreSlim writeLock = new(1, 1);
+
+        public void Dispose() => writeLock.Dispose();
+
+        public Func<JsonElement, string>? DiagnosticHandler { get; init; }
+
+        public string CompletionResult { get; init; } = """{"isIncomplete":false,"items":[]}""";
+
+        public string PositionEncoding { get; init; } = "utf-16";
+
+        public void DisconnectCleanly() => toClient.Writer.Complete();
+
+        public IReadOnlyList<(string Method, JsonElement Params)> SnapshotMessages() => [.. messages];
+
+        public Task<JsonElement> WaitForMethodAsync(string method) =>
+            firsts.GetOrAdd(method, static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
+        public ProcessStreams Connect()
+        {
+            _ = Task.Run(RunAsync);
+            return new ProcessStreams(toServer.Writer.AsStream(), toClient.Reader.AsStream());
+        }
+
+        public async Task<JsonElement> SendServerRequestAsync(int id, string method)
+        {
+            var tcs = replies.GetOrAdd(id, static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously));
+            await WriteAsync($$"""{"jsonrpc":"2.0","id":{{id}},"method":"{{method}}","params":null}""");
+            return await tcs.Task;
+        }
+
+        private async Task RunAsync()
+        {
+            var input = toServer.Reader.AsStream();
+            try
+            {
+                while (await ReadFrameAsync(input) is { } frame)
+                {
+                    var message = frame.RootElement;
+                    var hasId = message.TryGetProperty("id", out var id);
+                    if (message.TryGetProperty("method", out var methodElement))
+                    {
+                        var method = methodElement.GetString()!;
+                        var parameters = message.TryGetProperty("params", out var p) ? p.Clone() : default;
+                        messages.Enqueue((method, parameters));
+                        firsts.GetOrAdd(method, static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously))
+                            .TrySetResult(parameters);
+                        if (hasId)
+                        {
+                            var resultJson = ResultFor(method, parameters);
+                            await WriteAsync($$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{resultJson}}}""");
+                        }
+                    }
+                    else if (hasId && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var replyId) &&
+                        replies.TryRemove(replyId, out var waiter))
+                    {
+                        waiter.TrySetResult(message.Clone());
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+            {
+                // Pipe closed at test teardown.
+            }
+        }
+
+        private string ResultFor(string method, JsonElement parameters) => method switch
+        {
+            "initialize" => """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}""".Replace("__ENC__", PositionEncoding, StringComparison.Ordinal),
+            "textDocument/completion" => CompletionResult,
+            "textDocument/codeAction" => "[]",
+            "textDocument/diagnostic" => DiagnosticHandler?.Invoke(parameters) ?? """{"kind":"full","items":[]}""",
+            "textDocument/inlayHint" => "[]",
+            "textDocument/semanticTokens/full" => """{"data":[]}""",
+            _ => "null",
+        };
+
+        private async Task WriteAsync(string json)
+        {
+            var body = Encoding.UTF8.GetBytes(json);
+            var output = toClient.Writer.AsStream();
+            await writeLock.WaitAsync();
+            try
+            {
+                await output.WriteAsync(Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n"));
+                await output.WriteAsync(body);
+                await output.FlushAsync();
+            }
+            finally
+            {
+                writeLock.Release();
+            }
+        }
+
+        private static async Task<JsonDocument?> ReadFrameAsync(Stream input)
+        {
+            var header = new StringBuilder();
+            var single = new byte[1];
+            while (!header.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal))
+            {
+                if (await input.ReadAsync(single) == 0)
+                {
+                    return null;
+                }
+
+                header.Append((char)single[0]);
+            }
+
+            var length = int.Parse(header.ToString().Split("Content-Length:")[1].Split("\r\n")[0].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+            var body = new byte[length];
+            await input.ReadExactlyAsync(body);
+            return JsonDocument.Parse(body);
+        }
+    }
+}
