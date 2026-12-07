@@ -21,7 +21,7 @@
 
 ## 6.3 LSP 客户端
 
-- 自写 JSON-RPC over stdio（`Content-Length` 分帧，收发头缓冲分离）；同步泵按文档维护单一有序状态，增量变更携带不可变截止快照；功能请求前建立同步屏障。
+- 自写 JSON-RPC over stdio（`Content-Length` 分帧，收发头缓冲分离）；同步泵按文档维护单一有序状态，增量变更携带不可变截止快照并支持有界批量增量合并；功能请求与 `didSave` 前均建立同步屏障；连接意外断开时释放失效客户端引用以便下次自动重启。
 - 服务器请求 id 按 JSON 类型原样回传；支持 `.cmd`/`.bat` 的 `cmd /d /s /c` 引号规则；进程工厂可注入以便测试。
 - 会话状态机以 initialize 握手为界：启动中观察到服务器退出（进程退出事件早于或晚于连接关闭都一样）落到 `Unavailable` 并记 `failed to initialize`；`Stopped` 只表示已 Running 的服务器崩溃、等待重启。
 
@@ -65,7 +65,7 @@
 
 | 能力 | 入口 | 行为与限制 |
 |---|---|---|
-| 诊断 | 波浪线 + 行尾按严重度着色圆点 | 同时支持推送（`publishDiagnostics`，带 `versionSupport`）与拉取（`textDocument/diagnostic`，LSP 3.17）；拉取结果写回会话诊断存储并走与推送同一条映射/渲染/重放；视图绑定、编辑防抖 500 ms、`workspace/diagnostic/refresh` 时拉取；打开后有一次延时重拉兜底 |
+| 诊断 | 波浪线 + 行尾按严重度着色圆点 | 同时支持推送（`publishDiagnostics`，带 `versionSupport`）与拉取（`textDocument/diagnostic`，LSP 3.17，保存并回传 `previousResultId` 以命中 `unchanged`）；拉取结果写回会话诊断存储并走与推送同一条映射/渲染/重放；视图绑定、编辑防抖 500 ms、`workspace/diagnostic/refresh` 时拉取；打开后有一次延时重拉兜底；`didClose` 不强制清除工作区诊断 |
 | 问题面板 | 右侧“问题”固定标签 | 只列**当前工作区**（活动会话的工作目录）的诊断，切会话即换列表；顶部是与文件面板同一条 28 px 分段带（全部/错误/警告/信息/提示，单选 + 计数徽标，没有刷新按钮），列表按严重度/路径/行排序；超过 2000 条只列前 2000 并明说截断；单击（或 Enter）打开并定位到诊断且只选这一条，Shift 连选、Ctrl/Cmd 切换；底部一枚 tinted 按钮把所选交给当前工作区新开的 Worker 会话（预填草稿、不自动发送） |
 | 语义 token | 叠加在 TextMate 之上 | `semanticTokens` full/delta；`SemanticLineIndex` 按行分桶，只重建服务器真的改了分类的行；映射在 UI 线程之外；请求时机：视图绑定、编辑防抖 400 ms、`workspace/semanticTokens/refresh`、打开后 2.5 s 兜底；过期版本落地后立即再要一份 |
 | 补全 | Ctrl+Space / 服务器触发符 / 无会话时词表 | `triggerCharacters` 自动触发（并作为补全上下文带给服务器）；服务器支持补全时，敲词的首个字符（ASCII 字母、`_`）在无列表时自动请求，随后的字母只在该请求未完成时把它顺延到停笔处（120ms 防抖），服务器无结果则静默、不退回词表、不写状态行；选中项 120 ms 后预取 `completionItem/resolve`（客户端声明 `resolveSupport: additionalTextEdits`），接受时带上自动 import 的附加编辑；预取未完成则先插入正文、答案到达后按期间的改动映射位置再补上（5 s 超时丢弃）；`isIncomplete` 在下一个字符后重试；`InsertTextFormat.Snippet` 按纯文本插入（`${1:name}` → `name`，无默认值则不插入，取首项，畸形片段消失，不做 Tab 跳转）；无会话时用文档词表（光标附近窗口、200 项上限） |
@@ -77,8 +77,8 @@
 | 符号高亮 | 光标停住 | `documentHighlight`，250 ms 防抖，出现次数不足 2 时不画；范围随编辑漂移直到下一次答案 |
 | 格式化 | Shift+Alt+F / 编辑器菜单 | `textDocument/formatting`（有选区且服务器支持 `rangeFormatting` 时只格式化选区），缩进取编辑器设置；结果作为一次编辑应用；服务器不支持则状态行说明 |
 | 工作区符号 | Ctrl+T | 弹出搜索框，200 ms 防抖向本工作区所有在运行且支持的服务器请求 `workspace/symbol` 并合并（与当前文件的语言无关），最多 200 行；Enter 跳转，Esc 关闭；没有这样的服务器则状态行说明 |
-| 代码操作 | 灯泡 / Ctrl+. | 光标停 300 ms 后以零宽 range 请求；`data` 动作先 `codeAction/resolve` 再应用；`WorkspaceEdit` 只认文本编辑（同文件多处编辑必须互不重叠，打开中的文件走编辑器文档并合并成一个撤销步，其它文件线程池读—映射—原子写回）；文件资源操作与只带 `Command` 的动作不执行、只计数说明 |
-| 内联提示 | 编辑器菜单“显示 → 内联提示”（默认开） | `inlayHintProvider`；视图绑定、编辑防抖 500 ms、`workspace/inlayHint/refresh` 时按整文件 range 拉取，空 label 且 `resolveProvider` 时逐条 resolve（每次上限 32 条）；零文档长度元素，不改文本、不进光标与复制 |
+| 代码操作 | 灯泡 / Ctrl+. | 光标停 300 ms 后以选区 range（无选区则光标零宽 range）并携带重叠的 `context.diagnostics` 请求；`data` 动作先 `codeAction/resolve` 再应用；`WorkspaceEdit` 只认文本编辑（同文件多处编辑必须互不重叠，当前文件及其他已打开标签均在各自编辑器文档中合并成一个撤销步，未打开文件线程池读—按目标文件行尾符映射—原子写回）；文件资源操作与只带 `Command` 的动作不执行、只计数说明 |
+| 内联提示 | 编辑器菜单“显示 → 内联提示”（默认开） | `inlayHintProvider`；视图绑定、编辑防抖 500 ms、滚动视口变化与 `workspace/inlayHint/refresh` 时按可视视口（含上下缓冲行）拉取，空 label 且 `resolveProvider` 时逐条 resolve（每次上限 32 条）；零文档长度元素，不改文本、不进光标与复制，编辑期间跟随偏移平移 |
 | 折叠 | 折叠边栏与命令 | 优先语言服务器 `textDocument/foldingRange`，否则结构启发式（括号族、缩进族、`#region`），XML/HTML 用库自带策略；文本变化 250 ms 防抖，结果按文档版本校验；超过 20000 行不折叠并在编辑器提示 |
 | 文档符号 | 命令面板 `@` 来源 | 当前编辑器文档的语言服务器；位置取 `SelectionRange` 起点；上限 2000 后排序 |
 

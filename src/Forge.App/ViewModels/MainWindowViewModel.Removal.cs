@@ -209,6 +209,10 @@ internal sealed partial class MainWindowViewModel
             if (!plan.Missing)
             {
                 ReleaseBeforeTrash(target.Directory);
+                if (composition.Editor is { } editor)
+                {
+                    await editor.Sessions.CloseWorkspaceAsync(target.Directory).ConfigureAwait(true);
+                }
             }
 
             outcome = await Task.Run(() => flow.ExecuteWorkspaceRemovalAsync(plan, choice.DeleteBranch, CancellationToken.None), CancellationToken.None)
@@ -542,6 +546,24 @@ internal sealed partial class MainWindowViewModel
                     composition.Runtimes.Release(member.Id);
                 }
             }
+
+            if (composition.Editor is { } editorServices)
+            {
+                var closedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { project.RootPath };
+                foreach (var member in members)
+                {
+                    if (member.WorktreePath is { Length: > 0 } worktree)
+                    {
+                        closedDirs.Add(worktree);
+                    }
+                }
+
+                foreach (var dir in closedDirs)
+                {
+                    SuspendFileWatchersUnder(dir);
+                    await editorServices.Sessions.CloseWorkspaceAsync(dir).ConfigureAwait(true);
+                }
+            }
         }
 
         await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
@@ -646,6 +668,27 @@ internal sealed partial class MainWindowViewModel
         foreach (var id in ids)
         {
             OnSessionArchived(id);
+        }
+
+        SuspendFileWatchersUnder(directory);
+    }
+
+    private void SuspendFileWatchersUnder(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return;
+        }
+
+        var prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        foreach (var tab in Workbench.PreviewTabs.Tabs)
+        {
+            if (tab.Content is FileDocumentViewModel { Path.Length: > 0 } file &&
+                Path.GetFullPath(file.Path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                file.SuspendExternalWatcher();
+            }
         }
     }
 

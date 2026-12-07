@@ -1,5 +1,6 @@
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using Avalonia.Styling;
 using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
 using EditorDocument = AvaloniaEdit.Document.TextDocument;
@@ -23,6 +24,7 @@ internal sealed class EditorWhitespaceAdornments : VisualLineElementGenerator, I
     private readonly TextEditor editor;
     private readonly EditorDocument document;
     private IBrush brush = Brushes.Gray;
+    private ThemeVariant? brushVariant;
     private bool showTabs;
     private bool showEndOfLine;
     private bool disposed;
@@ -40,14 +42,22 @@ internal sealed class EditorWhitespaceAdornments : VisualLineElementGenerator, I
     /// <summary>Switches the glyphs and redraws; the colour is Forge's muted text token.</summary>
     public void Configure(bool tabs, bool endOfLine)
     {
-        if (disposed || (showTabs == tabs && showEndOfLine == endOfLine))
+        if (disposed)
+        {
+            return;
+        }
+
+        var variant = editor.ActualThemeVariant;
+        var themeChanged = brushVariant != variant;
+        if (showTabs == tabs && showEndOfLine == endOfLine && !themeChanged)
         {
             return;
         }
 
         showTabs = tabs;
         showEndOfLine = endOfLine;
-        brush = EditorOptionsApplier.Brush(editor, editor.ActualThemeVariant, "TextMutedBrush") ?? Brushes.Gray;
+        brushVariant = variant;
+        brush = EditorOptionsApplier.Brush(editor, variant, "TextMutedBrush") ?? Brushes.Gray;
         editor.TextArea.TextView.Redraw();
     }
 
@@ -76,6 +86,13 @@ internal sealed class EditorWhitespaceAdornments : VisualLineElementGenerator, I
         if (disposed)
         {
             return null;
+        }
+
+        var variant = editor.ActualThemeVariant;
+        if (brushVariant != variant)
+        {
+            brushVariant = variant;
+            brush = EditorOptionsApplier.Brush(editor, variant, "TextMutedBrush") ?? Brushes.Gray;
         }
 
         var line = document.GetLineByOffset(Math.Min(offset, document.TextLength));

@@ -1,6 +1,8 @@
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using Avalonia.Styling;
 using AvaloniaEdit;
+using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
 using EditorDocument = AvaloniaEdit.Document.TextDocument;
 
@@ -9,19 +11,21 @@ namespace Forge.App.Editing;
 /// <summary>
 /// Draws the language server's inlay hints — parameter names and inferred types — inside the text of the visible lines.
 /// <para>Each hint is a zero-document-length <see cref="VisualLineElement"/>: it adds width and a text run at its offset and
-/// never becomes part of the document, so the caret, a selection, undo and a copy are unaffected. The library builds a visual
-/// line by asking this generator for the next interested offset, so only the lines being drawn consult the index — one array
-/// lookup per line, no document scan.</para>
+/// never becomes part of the document, so the caret, a selection, undo and a copy are unaffected. Offsets track document edits
+/// in place until the next server response arrives, and the brush refreshes automatically when the theme changes.</para>
 /// </summary>
 internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 {
     private readonly TextEditor editor;
     private readonly EditorDocument document;
     private InlayHintLineIndex index = InlayHintLineIndex.Empty;
+    private LiveHint[] liveHints = [];
     private IBrush brush = Brushes.Gray;
+    private ThemeVariant? brushVariant;
     // The line builder asks again at the same offset right after a zero-length element; returning the same offset twice would
-    // never advance it, so the second construction at one offset is refused.
+    // never advance it, so the second construction at one offset on the same visual line is refused.
     private int constructedOffset = -1;
+    private VisualLine? constructedVisualLine;
     private bool enabled = true;
     private bool disposed;
 
@@ -31,6 +35,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         ArgumentNullException.ThrowIfNull(document);
         this.editor = editor;
         this.document = document;
+        this.document.Changed += OnDocumentChanged;
     }
 
     /// <summary>The index being drawn; the view's currently kept build.</summary>
@@ -48,8 +53,10 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         }
 
         index = next;
+        liveHints = Flatten(next);
         constructedOffset = -1;
-        brush = EditorOptionsApplier.Brush(editor, editor.ActualThemeVariant, "TextMutedBrush") ?? Brushes.Gray;
+        constructedVisualLine = null;
+        RefreshBrush();
         Redraw();
     }
 
@@ -63,6 +70,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 
         enabled = value;
         constructedOffset = -1;
+        constructedVisualLine = null;
         Redraw();
     }
 
@@ -76,21 +84,32 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
             return -1;
         }
 
-        if (startOffset != constructedOffset)
+        var currentVisualLine = CurrentContext?.VisualLine;
+        if (startOffset != constructedOffset || !ReferenceEquals(constructedVisualLine, currentVisualLine))
         {
-            // A new construction pass starts at a different offset — forward (next line) or backward (a rebuild after
-            // folding/width change/scroll-up). Only the library's same-offset second query keeps the guard, so a hint
-            // at the end of the last visible line is not lost on the next rebuild.
+            // A new construction pass starts at a different offset or on a new visual line — forward (next line),
+            // backward (scroll-up), or a partial redraw starting at column 0 of the same line.
             constructedOffset = -1;
+            constructedVisualLine = currentVisualLine;
         }
 
         var line = document.GetLineByOffset(Math.Min(startOffset, document.TextLength));
-        foreach (var hint in index.GetLine(line.LineNumber - 1))
+        var lineEnd = line.EndOffset;
+        var pos = LowerBound(startOffset);
+        while (pos < liveHints.Length)
         {
-            if (hint.Offset >= startOffset)
+            var offset = liveHints[pos].Offset;
+            if (offset > lineEnd)
             {
-                return hint.Offset;
+                return -1;
             }
+
+            if (offset >= startOffset && offset != constructedOffset)
+            {
+                return offset;
+            }
+
+            pos++;
         }
 
         return -1;
@@ -103,16 +122,13 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
             return null;
         }
 
-        var line = document.GetLineByOffset(Math.Min(offset, document.TextLength));
-        foreach (var hint in index.GetLine(line.LineNumber - 1))
+        RefreshBrush();
+        var pos = LowerBound(offset);
+        if (pos < liveHints.Length && liveHints[pos].Offset == offset)
         {
-            if (hint.Offset != offset)
-            {
-                continue;
-            }
-
             constructedOffset = offset;
-            return new InlayHintElement(Format(hint), brush);
+            constructedVisualLine = CurrentContext?.VisualLine;
+            return new InlayHintElement(Format(liveHints[pos].Hint), brush);
         }
 
         return null;
@@ -126,11 +142,116 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         }
 
         disposed = true;
+        document.Changed -= OnDocumentChanged;
         index = InlayHintLineIndex.Empty;
+        liveHints = [];
+    }
+
+    private void OnDocumentChanged(object? sender, DocumentChangeEventArgs e)
+    {
+        if (disposed || liveHints.Length == 0)
+        {
+            return;
+        }
+
+        var delta = e.InsertionLength - e.RemovalLength;
+        var removedEnd = e.Offset + e.RemovalLength;
+        var kept = 0;
+        for (var i = 0; i < liveHints.Length; i++)
+        {
+            var entry = liveHints[i];
+            var offset = entry.Offset;
+            if (offset > removedEnd)
+            {
+                offset += delta;
+            }
+            else if (offset >= e.Offset)
+            {
+                if (e.RemovalLength > 0)
+                {
+                    continue;
+                }
+
+                offset += e.InsertionLength;
+            }
+
+            if (offset < 0 || offset > document.TextLength)
+            {
+                continue;
+            }
+
+            // Preserve unique sorted offsets: if two hints collapsed onto the same offset, keep the first.
+            if (kept > 0 && liveHints[kept - 1].Offset == offset)
+            {
+                continue;
+            }
+
+            liveHints[kept++] = new LiveHint(offset, entry.Hint);
+        }
+
+        if (kept != liveHints.Length)
+        {
+            Array.Resize(ref liveHints, kept);
+        }
+
+        constructedOffset = -1;
+        constructedVisualLine = null;
+    }
+
+    private static LiveHint[] Flatten(InlayHintLineIndex next)
+    {
+        if (next.IsEmpty)
+        {
+            return [];
+        }
+
+        var list = new List<LiveHint>(next.HintCount);
+        for (var line = 0; line < next.LineCount; line++)
+        {
+            foreach (var hint in next.GetLine(line))
+            {
+                list.Add(new LiveHint(hint.Offset, hint));
+            }
+        }
+
+        list.Sort(static (left, right) => left.Offset.CompareTo(right.Offset));
+        return [.. list];
+    }
+
+    private int LowerBound(int target)
+    {
+        var lo = 0;
+        var hi = liveHints.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            if (liveHints[mid].Offset < target)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
+    }
+
+    private void RefreshBrush()
+    {
+        var variant = editor.ActualThemeVariant;
+        if (brushVariant == variant)
+        {
+            return;
+        }
+
+        brushVariant = variant;
+        brush = EditorOptionsApplier.Brush(editor, variant, "TextMutedBrush") ?? Brushes.Gray;
     }
 
     private bool CanDraw(int offset) =>
-        !disposed && enabled && !index.IsEmpty && offset >= 0 && offset <= document.TextLength;
+        !disposed && enabled && liveHints.Length > 0 && offset >= 0 && offset <= document.TextLength;
 
     private void Redraw()
     {
@@ -143,6 +264,8 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     /// <summary>The label with the padding the server asked for, as the text run that is drawn.</summary>
     private static string Format(EditorInlayHint hint) =>
         (hint.PaddingLeft ? " " : string.Empty) + hint.Label + (hint.PaddingRight ? " " : string.Empty);
+
+    private readonly record struct LiveHint(int Offset, EditorInlayHint Hint);
 
     /// <summary>One hint's text, in the muted colour so it reads as an annotation and not as code.</summary>
     private sealed class InlayHintElement(string text, IBrush brush) : VisualLineElement(text.Length, 0)

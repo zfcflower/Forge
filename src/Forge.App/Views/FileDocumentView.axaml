@@ -100,6 +100,19 @@
                   AutomationProperties.AutomationId="file-lsp-banner-dismiss" />
         </Grid>
       </Border>
+      <Border IsVisible="{Binding HasExternalChange}" Padding="12,6" Background="{DynamicResource SurfaceHoverBrush}"
+              AutomationProperties.AutomationId="file-external-change-banner">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding ExternalChangeBanner}"
+                     Foreground="{DynamicResource TextPrimaryBrush}" />
+          <Button Grid.Column="1" Classes="ghost" Margin="12,0,0,0" Command="{Binding ReloadExternalCommand}"
+                  Content="{Binding [files.externalChange.reload], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="file-external-change-reload" />
+          <Button Grid.Column="2" Classes="ghost" Margin="6,0,0,0" Command="{Binding DismissExternalChangeCommand}"
+                  Content="{Binding [files.lsp.banner.dismiss], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="file-external-change-dismiss" />
+        </Grid>
+      </Border>
       <TextBlock Margin="12,6" Classes="caption" IsVisible="{Binding IsLoading}" Text="{Binding [files.loading], Source={x:Static loc:Loc.Instance}}" />
       <TextBlock Margin="12,6" Classes="caption" TextWrapping="Wrap" IsVisible="{Binding HasError}" Text="{Binding Error}"
                  Foreground="{DynamicResource StatusErrorBrush}" AutomationProperties.AutomationId="file-error" />

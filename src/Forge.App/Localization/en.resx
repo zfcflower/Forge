@@ -2897,6 +2897,12 @@ Try again once it is idle.</value>
   <data name="files.lsp.banner.dismiss" feature="inspector" xml:space="preserve">
     <value>Dismiss</value>
   </data>
+  <data name="files.externalChange.banner" feature="inspector" xml:space="preserve">
+    <value>This file changed on disk while you have unsaved edits.</value>
+  </data>
+  <data name="files.externalChange.reload" feature="inspector" xml:space="preserve">
+    <value>Reload</value>
+  </data>
   <data name="files.lsp.fallback.title" feature="inspector" xml:space="preserve">
     <value>Using the discovered language server</value>
   </data>

@@ -15,6 +15,15 @@ public sealed record LanguageSessionPoolOptions
     public RestartPolicy RestartPolicy { get; init; } = new();
 
     public Action<string>? Log { get; init; }
+
+    /// <summary>
+    /// Resolves the language registry for a specific workspace (global config + that workspace's <c>.forge/languages.json</c>
+    /// + discovered servers). When null, every workspace shares the pool's default <see cref="LanguageSessionPool.Registry"/>.
+    /// </summary>
+    public Func<string, CancellationToken, ValueTask<LanguageRegistry>>? RegistryForWorkspace { get; init; }
+
+    /// <summary>Optional process factory for every session created by this pool; null uses <see cref="LanguageServerProcess.DefaultFactory"/>.</summary>
+    public Func<LanguageServerLaunch, RestartPolicy, LanguageServerProcess>? ProcessFactory { get; init; }
 }
 
 /// <summary>
@@ -27,6 +36,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
     private readonly object _gate = new();
     private readonly Dictionary<SessionKey, SessionSlot> _sessions = [];
+    private readonly Dictionary<string, LanguageRegistry> _workspaceRegistries = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LanguageSessionPoolOptions _options;
@@ -86,9 +96,54 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         }
     }
 
+    /// <summary>Returns the cached registry for <paramref name="workspacePath"/>, or the default registry before it has been resolved.</summary>
+    public LanguageRegistry GetRegistry(string? workspacePath)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || _options.RegistryForWorkspace is null)
+        {
+            return Registry;
+        }
+
+        var normalized = NormalizeWorkspace(workspacePath);
+        lock (_gate)
+        {
+            return _workspaceRegistries.TryGetValue(normalized, out var cached) ? cached : Registry;
+        }
+    }
+
+    /// <summary>Resolves and caches the workspace-specific registry (including its <c>.forge/languages.json</c>).</summary>
+    public async ValueTask<LanguageRegistry> GetRegistryAsync(string? workspacePath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || _options.RegistryForWorkspace is not { } resolver)
+        {
+            return Registry;
+        }
+
+        var normalized = NormalizeWorkspace(workspacePath);
+        lock (_gate)
+        {
+            if (_workspaceRegistries.TryGetValue(normalized, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var resolved = await resolver(normalized, ct).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (_disposed == 0)
+            {
+                _workspaceRegistries[normalized] = resolved;
+            }
+        }
+
+        return resolved;
+    }
+
     public async Task<LanguageSession?> GetSessionAsync(string? languageId, string workspacePath, CancellationToken ct = default)
     {
-        var language = Registry.GetById(languageId);
+        var registry = await GetRegistryAsync(workspacePath, ct).ConfigureAwait(false);
+        var language = registry.GetById(languageId);
         return language is null ? null : await GetSessionAsync(language, workspacePath, ct).ConfigureAwait(false);
     }
 
@@ -202,6 +257,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 ServerOrigin = language.ServerOrigin,
                 RestartPolicy = _options.RestartPolicy,
                 RequestTimeout = _options.RequestTimeout,
+                ProcessFactory = _options.ProcessFactory,
                 Log = _options.Log,
             });
 
@@ -219,7 +275,8 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     public async Task<LanguageSession?> OpenDocumentAsync(string workspacePath, TextDocument document, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var languageId = document.LanguageId ?? Registry.DetectLanguageId(document.Path);
+        var registry = await GetRegistryAsync(workspacePath, ct).ConfigureAwait(false);
+        var languageId = document.LanguageId ?? registry.DetectLanguageId(document.Path);
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var session = await GetSessionAsync(languageId, workspacePath, ct).ConfigureAwait(false);
@@ -251,7 +308,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     public async ValueTask CloseDocumentAsync(string workspacePath, TextDocument document, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var languageId = document.LanguageId ?? Registry.DetectLanguageId(document.Path);
+        var languageId = document.LanguageId ?? GetRegistry(workspacePath).DetectLanguageId(document.Path);
         var key = new SessionKey(NormalizeWorkspace(workspacePath), languageId ?? string.Empty);
         LanguageSession? session;
         lock (_gate)
@@ -277,50 +334,77 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     /// <summary>Shuts one session down and forgets it, e.g. when a workspace closes.</summary>
     public async ValueTask CloseSessionAsync(string? languageId, string workspacePath)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         LanguageSession? session = null;
         var key = new SessionKey(NormalizeWorkspace(workspacePath), languageId ?? string.Empty);
-        lock (_gate)
+        await _startGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            if (!_sessions.Remove(key, out var slot))
+            lock (_gate)
             {
-                return;
-            }
+                if (!_sessions.Remove(key, out var slot))
+                {
+                    return;
+                }
 
-            slot.Retired = true;
-            session = slot.Session;
+                slot.Retired = true;
+                session = slot.Session;
+            }
+        }
+        finally
+        {
+            _startGate.Release();
         }
 
         SessionClosed?.Invoke(this, session);
         await session.DisposeAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Stops every session of a workspace.</summary>
+    /// <summary>Stops every session of a workspace, serializing with any in-flight session start for that workspace.</summary>
     public async ValueTask CloseWorkspaceAsync(string workspacePath)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
         var workspace = NormalizeWorkspace(workspacePath);
         List<LanguageSession> sessions = [];
-        lock (_gate)
+        await _startGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            List<SessionKey>? keys = null;
-            foreach (var (key, slot) in _sessions)
+            lock (_gate)
             {
-                if (key.Workspace != workspace)
+                _workspaceRegistries.Remove(workspace);
+                List<SessionKey>? keys = null;
+                foreach (var (key, slot) in _sessions)
                 {
-                    continue;
+                    if (key.Workspace != workspace)
+                    {
+                        continue;
+                    }
+
+                    slot.Retired = true;
+                    sessions.Add(slot.Session);
+                    (keys ??= []).Add(key);
                 }
 
-                slot.Retired = true;
-                sessions.Add(slot.Session);
-                (keys ??= []).Add(key);
-            }
-
-            if (keys is not null)
-            {
-                foreach (var key in keys)
+                if (keys is not null)
                 {
-                    _sessions.Remove(key);
+                    foreach (var key in keys)
+                    {
+                        _sessions.Remove(key);
+                    }
                 }
             }
+        }
+        finally
+        {
+            _startGate.Release();
         }
 
         foreach (var session in sessions)
@@ -359,6 +443,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             }
 
             _sessions.Clear();
+            _workspaceRegistries.Clear();
         }
 
         foreach (var session in sessions)

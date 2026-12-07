@@ -85,6 +85,10 @@ public partial class FileDocumentView : UserControl
 
         // A switch made while this tab was off screen was not seen: catch up on the way back.
         model?.RefreshText();
+        if (model is { HasDocument: true } current)
+        {
+            _ = current.CheckExternalChangeAsync();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

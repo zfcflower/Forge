@@ -27,8 +27,12 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal Func<string, FileDocumentViewModel?>? FindOpenDocument { get; set; }
 
+    /// <summary>Current 0-based visible line span of the attached editor view, used to scope inlay hint requests to the viewport.</summary>
+    internal Func<(int StartLine, int EndLine)?>? VisibleLineRange { get; set; }
+
     private CancellationTokenSource? editorLspCts;
     private LanguageSession? diagnosticsSession;
+    private LanguageSession? lastDiagnosticsSession;
     private EventHandler<DiagnosticsChangedEventArgs>? diagnosticsHandler;
     private EventHandler<bool>? busyHandler;
     private EventHandler? codeActionsRefreshHandler;
@@ -42,6 +46,10 @@ internal sealed partial class FileDocumentViewModel
     private EditorRequestLoop? inlayHintsLoop;
     private SemanticLineIndex semanticIndex = SemanticLineIndex.Empty;
     private InlayHintLineIndex inlayHints = InlayHintLineIndex.Empty;
+    private (int StartLine, int EndLine)? fetchedInlayRange;
+
+    /// <summary>Extra lines fetched above and below the viewport so small scrolls stay inside the cached inlay hint window.</summary>
+    private const int InlayViewportMarginLines = 50;
 
     /// <summary>Quiet period after an edit before the semantic classification is asked for again.</summary>
     /// <summary>The most reference rows the list shows; past it the list says it is cut.</summary>
@@ -113,11 +121,11 @@ internal sealed partial class FileDocumentViewModel
         _ = ConnectEditorLspAsync(doc, editorLspGeneration, cts.Token);
     }
 
-    internal void EndEditorLsp()
+    internal void EndEditorLsp(bool clearCache = false)
     {
         StopDiagnosticsPull();
-        StopSemanticTokens();
-        StopInlayHints();
+        StopSemanticTokens(clearCache);
+        StopInlayHints(clearCache);
         editorLspGeneration++;
         var cts = editorLspCts;
         editorLspCts = null;
@@ -149,8 +157,12 @@ internal sealed partial class FileDocumentViewModel
         diagnosticsHandler = null;
         busyHandler = null;
         codeActionsRefreshHandler = null;
-        editorDiagnosticsSequence = -1;
-        editorDiagnostics = EditorLspDiagnosticSet.Empty;
+        if (clearCache)
+        {
+            lastDiagnosticsSession = null;
+            editorDiagnosticsSequence = -1;
+            editorDiagnostics = EditorLspDiagnosticSet.Empty;
+        }
     }
     /// <summary>
     /// Writes the editor's status line only: an empty but valid answer (no references, no definition) is information, and
@@ -589,29 +601,36 @@ internal sealed partial class FileDocumentViewModel
     }
 
     /// <summary>
-    /// The code actions the server offers at <paramref name="offset"/> (a zero-width range at the caret: that is the position
-    /// a quick fix is asked for), tagged with the document version they were computed against. Null means no answer — no
-    /// session, a server without <c>codeActionProvider</c>, a cancelled request or a protocol failure.
+    /// The code actions the server offers for the selection (or zero-width caret range), carrying overlapping document
+    /// diagnostics in <c>context.diagnostics</c> so quick fixes from servers like tsserver/eslint/pyright/clangd are returned.
     /// </summary>
-    internal async Task<EditorLspCodeActionList?> RequestCodeActionsAsync(int offset, CancellationToken ct)
+    internal Task<EditorLspCodeActionList?> RequestCodeActionsAsync(int offset, CancellationToken ct) =>
+        RequestCodeActionsAsync(offset, offset, ct);
+
+    internal async Task<EditorLspCodeActionList?> RequestCodeActionsAsync(int startOffset, int endOffset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request)
+        var start = Math.Min(startOffset, endOffset);
+        var end = Math.Max(startOffset, endOffset);
+        if (await PrepareEditorRequestAsync(start, silent: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
 
-        if (request.Session.Client?.Capabilities is not { SupportsCodeActions: true })
+        if ((uint)end > (uint)request.Snapshot.Length || request.Session.Client?.Capabilities is not { SupportsCodeActions: true })
         {
             return null;
         }
 
-        var position = ToLspPosition(request.Snapshot, offset, EncodingOf(request));
-        var range = new LspRange(position, position);
+        var encoding = EncodingOf(request);
+        var range = new LspRange(
+            ToLspPosition(request.Snapshot, start, encoding),
+            ToLspPosition(request.Snapshot, end, encoding));
+        var diagnostics = DiagnosticsIntersecting(request.Session, request.Document.Path ?? Path, range);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, request.Token);
         CodeActionResult? result;
         try
         {
-            result = await request.Session.RequestCodeActionsAsync(request.Document, range, null, linked.Token).ConfigureAwait(true);
+            result = await request.Session.RequestCodeActionsAsync(request.Document, range, diagnostics, linked.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -635,6 +654,31 @@ internal sealed partial class FileDocumentViewModel
 
         return new EditorLspCodeActionList(request.Snapshot.Version, result);
     }
+
+    private static IReadOnlyList<LspDiagnostic>? DiagnosticsIntersecting(LanguageSession active, string path, LspRange range)
+    {
+        if (active.Diagnostics.GetForPath(path) is not { Diagnostics.Count: > 0 } snapshot)
+        {
+            return null;
+        }
+
+        List<LspDiagnostic>? matching = null;
+        foreach (var diagnostic in snapshot.Diagnostics)
+        {
+            if (RangesIntersect(diagnostic.Range, range))
+            {
+                (matching ??= []).Add(diagnostic);
+            }
+        }
+
+        return matching;
+    }
+
+    private static bool RangesIntersect(LspRange left, LspRange right) =>
+        ComparePosition(left.End, right.Start) >= 0 && ComparePosition(left.Start, right.End) <= 0;
+
+    private static int ComparePosition(LspPosition left, LspPosition right) =>
+        left.Line != right.Line ? left.Line.CompareTo(right.Line) : left.Character.CompareTo(right.Character);
 
     /// <summary>
     /// Runs one code action: resolves it first when the server only sent <c>data</c>, then applies the edit. Every failure is
@@ -712,7 +756,11 @@ internal sealed partial class FileDocumentViewModel
         var encoding = active.Client?.PositionEncoding ?? snapshot.PositionEncoding;
         var newLine = NewLineText;
         var ownEdits = new List<EditorLspEdit>();
-        var others = new List<EditorLspFileEdit>();
+        var openOthers = new Dictionary<FileDocumentViewModel, List<EditorLspEdit>>();
+        var openOtherOrder = new List<FileDocumentViewModel>();
+        var failedOpenOthers = new HashSet<FileDocumentViewModel>();
+        var diskEditsByPath = new Dictionary<string, List<LspTextEdit>>(StringComparer.OrdinalIgnoreCase);
+        var diskOrder = new List<string>();
         var dropped = edit.UnsupportedOperations;
         foreach (var file in edit.Files)
         {
@@ -730,15 +778,48 @@ internal sealed partial class FileDocumentViewModel
 
             if (LspUri.ToPath(file.Uri) is { Length: > 0 } otherPath)
             {
-                if (FindOpenDocument?.Invoke(otherPath) is not null)
+                var normalizedOtherPath = System.IO.Path.GetFullPath(otherPath);
+                if (FindOpenDocument?.Invoke(normalizedOtherPath) is { } openOther)
                 {
-                    // Open in another tab: skip and count (same口径 as resource operations) instead of writing to disk
-                    // behind that buffer; the status line reports the partial application.
-                    dropped += file.Edits.Count;
+                    if (failedOpenOthers.Contains(openOther))
+                    {
+                        dropped += file.Edits.Count;
+                        continue;
+                    }
+
+                    if (openOther.EditorDocument is not { } otherDoc || openOther.EditorMirror is not { IsFaulted: false } ||
+                        !EditorWorkspaceEditApplier.TryMapEdits(file.Edits, otherDoc.Snapshot, encoding, openOther.NewLineText, out var mappedOther))
+                    {
+                        // All-or-nothing per open tab: if a later entry for the same tab fails mapping, drop earlier ones too.
+                        if (openOthers.Remove(openOther, out var previous))
+                        {
+                            dropped += previous.Count;
+                        }
+
+                        failedOpenOthers.Add(openOther);
+                        dropped += file.Edits.Count;
+                        continue;
+                    }
+
+                    if (!openOthers.TryGetValue(openOther, out var bucket))
+                    {
+                        bucket = [];
+                        openOthers[openOther] = bucket;
+                        openOtherOrder.Add(openOther);
+                    }
+
+                    bucket.AddRange(mappedOther);
                     continue;
                 }
 
-                others.Add(new EditorLspFileEdit(otherPath, file.Edits));
+                if (!diskEditsByPath.TryGetValue(normalizedOtherPath, out var diskBucket))
+                {
+                    diskBucket = [];
+                    diskEditsByPath[normalizedOtherPath] = diskBucket;
+                    diskOrder.Add(normalizedOtherPath);
+                }
+
+                diskBucket.AddRange(file.Edits);
             }
             else
             {
@@ -746,22 +827,16 @@ internal sealed partial class FileDocumentViewModel
             }
         }
 
-        ownEdits.Sort(static (left, right) => left.Start != right.Start
-            ? left.Start.CompareTo(right.Start)
-            : left.End.CompareTo(right.End));
-
-        // The same URI can arrive twice (changes + documentChanges, or repeated documentChanges entries); the per-entry
-        // mapper only checks overlaps within one entry, so re-check the merged list with the same rule — overlapping edits
-        // drop the whole file rather than applying a corrupting subset to the open buffer.
-        for (var i = 1; i < ownEdits.Count; i++)
+        var others = new List<EditorLspFileEdit>(diskOrder.Count);
+        foreach (var otherPath in diskOrder)
         {
-            if (ownEdits[i].Start < ownEdits[i - 1].End
-                || (ownEdits[i].Start == ownEdits[i - 1].Start && ownEdits[i].End == ownEdits[i - 1].End))
-            {
-                dropped += ownEdits.Count;
-                ownEdits.Clear();
-                break;
-            }
+            others.Add(new EditorLspFileEdit(otherPath, diskEditsByPath[otherPath]));
+        }
+
+        if (!SortAndCheckNonOverlapping(ownEdits))
+        {
+            dropped += ownEdits.Count;
+            ownEdits.Clear();
         }
 
         if (ownEdits.Count > 0)
@@ -777,18 +852,52 @@ internal sealed partial class FileDocumentViewModel
             }
         }
 
+        var openOtherFiles = 0;
+        var openOtherEdits = 0;
+        foreach (var openOther in openOtherOrder)
+        {
+            if (!openOthers.TryGetValue(openOther, out var mappedEdits) || mappedEdits.Count == 0)
+            {
+                continue;
+            }
+
+            if (!SortAndCheckNonOverlapping(mappedEdits) || openOther.EditorMirror is not { IsFaulted: false } otherMirror)
+            {
+                dropped += mappedEdits.Count;
+                continue;
+            }
+
+            try
+            {
+                if (EditorWorkspaceEditApplier.TryApply(otherMirror.Document, mappedEdits))
+                {
+                    openOtherFiles++;
+                    openOtherEdits += mappedEdits.Count;
+                }
+                else
+                {
+                    dropped += mappedEdits.Count;
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.File.ZLogError(exception, $"applying a workspace edit to open tab '{openOther.Path}' failed");
+                dropped += mappedEdits.Count;
+            }
+        }
+
         var written = 0;
         var otherEdits = 0;
         if (others.Count > 0)
         {
-            (written, otherEdits) = await Task.Run(() => WriteWorkspaceEditFilesAsync(others, encoding, newLine, ct), ct)
+            (written, otherEdits) = await Task.Run(() => WriteWorkspaceEditFilesAsync(others, encoding, ct), ct)
                 .ConfigureAwait(true);
             dropped += SumEdits(others) - otherEdits;
         }
 
-        var files = (ownEdits.Count > 0 ? 1 : 0) + written;
-        var edits = ownEdits.Count + otherEdits;
-        var result = new EditorLspWorkspaceEditResult(files, edits, written, dropped);
+        var files = (ownEdits.Count > 0 ? 1 : 0) + openOtherFiles + written;
+        var edits = ownEdits.Count + openOtherEdits + otherEdits;
+        var result = new EditorLspWorkspaceEditResult(files, edits, openOtherFiles + written, dropped);
         if (files == 0 && dropped == 0)
         {
             SetEditorLspStatus(InspectorStrings.FilesEditorLspActionNoEditText());
@@ -929,11 +1038,31 @@ internal sealed partial class FileDocumentViewModel
         return total;
     }
 
-    /// <summary>Writes each other file and reports exactly what landed: files written and edits applied.</summary>
+    private static bool SortAndCheckNonOverlapping(List<EditorLspEdit> edits)
+    {
+        edits.Sort(static (left, right) => left.Start != right.Start
+            ? left.Start.CompareTo(right.Start)
+            : left.End.CompareTo(right.End));
+
+        // The same URI can arrive twice (changes + documentChanges, or repeated documentChanges entries); the per-entry
+        // mapper only checks overlaps within one entry, so re-check the merged list with the same rule — overlapping edits
+        // drop the whole file rather than applying a corrupting subset to the open buffer.
+        for (var i = 1; i < edits.Count; i++)
+        {
+            if (edits[i].Start < edits[i - 1].End
+                || (edits[i].Start == edits[i - 1].Start && edits[i].End == edits[i - 1].End))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Writes each other file using its own line ending and reports exactly what landed: files written and edits applied.</summary>
     private static async Task<(int Files, int Edits)> WriteWorkspaceEditFilesAsync(
         IReadOnlyList<EditorLspFileEdit> files,
         PositionEncoding encoding,
-        string newLine,
         CancellationToken ct)
     {
         var written = 0;
@@ -942,7 +1071,7 @@ internal sealed partial class FileDocumentViewModel
         {
             try
             {
-                if (await EditorWorkspaceEditApplier.ApplyToFileAsync(file.Path, file.Edits, encoding, newLine, ct).ConfigureAwait(false))
+                if (await EditorWorkspaceEditApplier.ApplyToFileAsync(file.Path, file.Edits, encoding, ct).ConfigureAwait(false))
                 {
                     written++;
                     edits += file.Edits.Count;
@@ -1017,8 +1146,10 @@ internal sealed partial class FileDocumentViewModel
         var loop = new PullLoop(active, doc, cts);
         pullLoop = loop;
 
-        void OnRefresh(object? sender, EventArgs e) => SchedulePull(loop, path, generation, immediate: false);
-        void OnChanged(object? sender, Forge.Editor.Text.TextChangedEventArgs e) => SchedulePull(loop, path, generation, immediate: false);
+        void OnRefresh(object? sender, EventArgs e) =>
+            Dispatcher.UIThread.Post(() => SchedulePull(loop, path, generation, immediate: false));
+        void OnChanged(object? sender, Forge.Editor.Text.TextChangedEventArgs e) =>
+            SchedulePull(loop, path, generation, immediate: false);
         active.DiagnosticsRefreshRequested += OnRefresh;
         doc.Changed += OnChanged;
         loop.Subscriptions = () =>
@@ -1070,9 +1201,19 @@ internal sealed partial class FileDocumentViewModel
             var active = loop.Session;
             var doc = loop.Document;
             var snapshot = doc.Snapshot;
-            var pulled = await active.RequestDiagnosticsAsync(doc, null, cts.Token).ConfigureAwait(true);
-            if (pulled is null || pulled.Unchanged || cts.IsCancellationRequested || generation != editorLspGeneration ||
+            var pulled = await active.RequestDiagnosticsAsync(doc, loop.LastResultId, cts.Token).ConfigureAwait(true);
+            if (pulled is null || cts.IsCancellationRequested || generation != editorLspGeneration ||
                 !ReferenceEquals(pullLoop, loop) || !ReferenceEquals(document, doc) || IsEditorFaulted)
+            {
+                return;
+            }
+
+            if (pulled.ResultId is { Length: > 0 } resultId)
+            {
+                loop.LastResultId = resultId;
+            }
+
+            if (pulled.Unchanged)
             {
                 return;
             }
@@ -1119,6 +1260,8 @@ internal sealed partial class FileDocumentViewModel
 
         public Action? Subscriptions { get; set; }
 
+        public string? LastResultId { get; set; }
+
         public CancellationTokenSource? Pending { get; set; }
 
         public void CancelPending()
@@ -1152,7 +1295,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     private void StartSemanticTokens(TextDocument doc, LanguageSession active)
     {
-        StopSemanticTokens();
+        StopSemanticTokens(clearCache: false);
         if (active.Client?.Capabilities.SemanticTokens is not { Full: true })
         {
             return;
@@ -1188,7 +1331,11 @@ internal sealed partial class FileDocumentViewModel
             try
             {
                 await loop.WaitForRequestAsync().ConfigureAwait(true);
-                await Task.Delay(SemanticDebounceMilliseconds, loop.Token).ConfigureAwait(true);
+                // Trailing-edge debounce: every further edit resets the quiet window so continuous typing emits one request.
+                while (await loop.TryWaitForRequestAsync(SemanticDebounceMilliseconds).ConfigureAwait(true))
+                {
+                }
+
                 await RequestSemanticTokensAsync(loop, doc, generation).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
@@ -1240,10 +1387,10 @@ internal sealed partial class FileDocumentViewModel
         }
 
         var encoding = loop.Session.Client?.PositionEncoding ?? snapshot.PositionEncoding;
-        SemanticTokensResult? result;
+        (SemanticTokensResult Result, TextSnapshot Snapshot)? answer;
         try
         {
-            result = await loop.Session.RequestSemanticTokensAsync(doc, loop.Token).ConfigureAwait(true);
+            answer = await loop.Session.RequestSemanticTokensWithSnapshotAsync(doc, loop.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -1255,18 +1402,19 @@ internal sealed partial class FileDocumentViewModel
             return;
         }
 
-        if (result is null || loop.Token.IsCancellationRequested || generation != editorLspGeneration ||
+        if (answer is not { } received || loop.Token.IsCancellationRequested || generation != editorLspGeneration ||
             !ReferenceEquals(document, doc) || !ReferenceEquals(semanticLoop, loop))
         {
             return;
         }
 
+        var syncedSnapshot = received.Snapshot;
         var previous = semanticIndex;
         SemanticLineIndex index;
         try
         {
             index = await Task.Run(
-                () => SemanticTokenMap.ToLineIndex(result, snapshot, encoding, previous),
+                () => SemanticTokenMap.ToLineIndex(received.Result, syncedSnapshot, encoding, previous),
                 loop.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -1295,12 +1443,12 @@ internal sealed partial class FileDocumentViewModel
         }
     }
 
-    private void StopSemanticTokens()
+    private void StopSemanticTokens(bool clearCache = true)
     {
         var loop = semanticLoop;
         semanticLoop = null;
         loop?.Dispose();
-        if (!semanticIndex.IsEmpty)
+        if (clearCache && !semanticIndex.IsEmpty)
         {
             semanticIndex = SemanticLineIndex.Empty;
             SemanticTokensChanged?.Invoke(this, new EditorLspSemanticTokensEventArgs(semanticIndex));
@@ -1375,9 +1523,25 @@ internal sealed partial class FileDocumentViewModel
     /// pull) and whenever the server reports <c>workspace/inlayHint/refresh</c>. The answer is bucketed per line off the UI
     /// thread, so the renderer reads one array per visible line instead of scanning the document.
     /// </summary>
+    /// <summary>Re-requests inlay hints when the user scrolls outside the currently fetched viewport window.</summary>
+    internal void NotifyInlayViewportChanged()
+    {
+        if (inlayHintsLoop is not { } loop || VisibleLineRange?.Invoke() is not { } visible)
+        {
+            return;
+        }
+
+        if (fetchedInlayRange is { } fetched && visible.StartLine >= fetched.StartLine && visible.EndLine <= fetched.EndLine)
+        {
+            return;
+        }
+
+        loop.Request();
+    }
+
     private void StartInlayHints(TextDocument doc, LanguageSession active)
     {
-        StopInlayHints();
+        StopInlayHints(clearCache: false);
         if (active.Client?.Capabilities is not { SupportsInlayHints: true })
         {
             return;
@@ -1387,8 +1551,22 @@ internal sealed partial class FileDocumentViewModel
         var loop = new EditorRequestLoop(active, doc);
         inlayHintsLoop = loop;
 
-        void OnRefresh(object? sender, EventArgs e) => loop.Request();
-        void OnChanged(object? sender, Forge.Editor.Text.TextChangedEventArgs e) => loop.Request();
+        void OnRefresh(object? sender, EventArgs e) =>
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(inlayHintsLoop, loop))
+                {
+                    fetchedInlayRange = null;
+                    loop.Request();
+                }
+            });
+
+        void OnChanged(object? sender, Forge.Editor.Text.TextChangedEventArgs e)
+        {
+            fetchedInlayRange = null;
+            loop.Request();
+        }
+
         active.InlayHintsRefreshRequested += OnRefresh;
         doc.Changed += OnChanged;
         loop.Subscriptions = () =>
@@ -1460,9 +1638,19 @@ internal sealed partial class FileDocumentViewModel
         }
 
         var encoding = loop.Session.Client?.PositionEncoding ?? snapshot.PositionEncoding;
-        // The whole file this wave: the renderer still draws only the visible lines, and a viewport-shaped request would need
-        // the scroll position to reach the view model. Documented as the remaining limitation in the App spec.
-        var range = new LspRange(new LspPosition(0, 0), new LspPosition(snapshot.LineCount, 0));
+        var lastLine = Math.Max(0, snapshot.LineCount - 1);
+        var startLine = 0;
+        var endLine = lastLine;
+        if (VisibleLineRange?.Invoke() is { } visible)
+        {
+            startLine = Math.Clamp(visible.StartLine - InlayViewportMarginLines, 0, lastLine);
+            endLine = Math.Clamp(visible.EndLine + InlayViewportMarginLines, startLine, lastLine);
+        }
+
+        var endChar = snapshot.LineCount > 0
+            ? snapshot.GetCharacterOffset(snapshot.GetLineEnd(endLine), encoding)
+            : 0;
+        var range = new LspRange(new LspPosition(startLine, 0), new LspPosition(endLine, endChar));
         IReadOnlyList<InlayHint>? hints;
         try
         {
@@ -1519,6 +1707,7 @@ internal sealed partial class FileDocumentViewModel
         }
 
         inlayHints = index;
+        fetchedInlayRange = (startLine, endLine);
         InlayHintsChanged?.Invoke(this, new EditorLspInlayHintsEventArgs(index));
 
         // The server answered for text that has already moved on: ask again instead of leaving those positions behind.
@@ -1569,12 +1758,16 @@ internal sealed partial class FileDocumentViewModel
         return resolved ?? hints;
     }
 
-    private void StopInlayHints()
+    private void StopInlayHints(bool clearCache = true)
     {
         var loop = inlayHintsLoop;
         inlayHintsLoop = null;
+        fetchedInlayRange = null;
         loop?.Dispose();
-        ClearInlayHints();
+        if (clearCache)
+        {
+            ClearInlayHints();
+        }
     }
 
     private void ClearInlayHints()
@@ -1647,6 +1840,12 @@ internal sealed partial class FileDocumentViewModel
                 return;
             }
 
+            if (!ReferenceEquals(lastDiagnosticsSession, active))
+            {
+                lastDiagnosticsSession = active;
+                editorDiagnosticsSequence = -1;
+            }
+
             var path = doc.Path ?? Path;
             EventHandler<DiagnosticsChangedEventArgs> handler =
                 (_, e) => OnEditorSessionDiagnostics(e.Snapshot, active, doc, path, generation);
@@ -1655,7 +1854,13 @@ internal sealed partial class FileDocumentViewModel
             active.DiagnosticsChanged += handler;
             busyHandler = (_, isBusy) => Dispatcher.UIThread.Post(() => OnServerBusy(active, isBusy));
             active.BusyChanged += busyHandler;
-            codeActionsRefreshHandler = (_, _) => CodeActionsRefreshRequested?.Invoke(this, EventArgs.Empty);
+            codeActionsRefreshHandler = (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                if (generation == editorLspGeneration && ReferenceEquals(document, doc))
+                {
+                    CodeActionsRefreshRequested?.Invoke(this, EventArgs.Empty);
+                }
+            });
             active.CodeActionsRefreshRequested += codeActionsRefreshHandler;
             if (active.Diagnostics.GetForPath(path) is { } current)
             {
@@ -1680,6 +1885,44 @@ internal sealed partial class FileDocumentViewModel
         {
             AppLogs.File.ZLogError(exception, $"attaching editor diagnostics failed");
             ReportEditorLspError(exception, doc, generation);
+        }
+    }
+
+    /// <summary>When a crashed language server recovers to Running, start or re-trigger any pull/semantic/inlay loops for the attached view.</summary>
+    private void ResumeLspLoopsAfterRecovery(LanguageSession active)
+    {
+        if (document is not { } doc || !ReferenceEquals(diagnosticsSession, active) || active.State != LanguageSessionState.Running)
+        {
+            return;
+        }
+
+        if (pullLoop is null)
+        {
+            StartDiagnosticsPull(doc, active);
+        }
+        else
+        {
+            pullLoop.LastResultId = null;
+            SchedulePull(pullLoop, doc.Path ?? Path, editorLspGeneration, immediate: true);
+        }
+
+        if (semanticLoop is null)
+        {
+            StartSemanticTokens(doc, active);
+        }
+        else
+        {
+            semanticLoop.Request();
+        }
+
+        if (inlayHintsLoop is null)
+        {
+            StartInlayHints(doc, active);
+        }
+        else
+        {
+            fetchedInlayRange = null;
+            inlayHintsLoop.Request();
         }
     }
 
@@ -1796,7 +2039,7 @@ internal sealed partial class FileDocumentViewModel
     private void ReportNoLanguageServer(bool requireKnownLanguage)
     {
         if (requireKnownLanguage &&
-            (string.IsNullOrEmpty(openWorkspace ?? Workspace) || sessions?.Registry.DetectLanguageId(Path) is null))
+            (string.IsNullOrEmpty(openWorkspace ?? Workspace) || sessions?.GetRegistry(openWorkspace ?? Workspace).DetectLanguageId(Path) is null))
         {
             return;
         }

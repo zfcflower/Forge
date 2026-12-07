@@ -96,9 +96,11 @@ public sealed record DiagnosticSnapshot(string Uri, int? Version, IReadOnlyList<
     }
 }
 
-public sealed class DiagnosticsChangedEventArgs(DiagnosticSnapshot snapshot) : EventArgs
+public sealed class DiagnosticsChangedEventArgs(DiagnosticSnapshot snapshot, bool removed = false) : EventArgs
 {
     public DiagnosticSnapshot Snapshot { get; } = snapshot;
+
+    public bool Removed { get; } = removed;
 }
 
 /// <summary>
@@ -139,7 +141,7 @@ public sealed class DiagnosticsStore
     {
         if (_byUri.TryRemove(uri, out _))
         {
-            Changed?.Invoke(this, new DiagnosticsChangedEventArgs(new DiagnosticSnapshot(uri, null, [], Interlocked.Increment(ref _sequence))));
+            Changed?.Invoke(this, new DiagnosticsChangedEventArgs(new DiagnosticSnapshot(uri, null, [], Interlocked.Increment(ref _sequence)), removed: true));
         }
     }
 
@@ -284,9 +286,9 @@ public sealed record HoverInfo(string Markup, LspRange? Range);
 /// One <c>textDocument/diagnostic</c> answer: either the document's diagnostics or "unchanged since the result id the
 /// client sent".
 /// </summary>
-public sealed record PulledDiagnostics(bool Unchanged, IReadOnlyList<LspDiagnostic> Items, int Malformed = 0)
+public sealed record PulledDiagnostics(bool Unchanged, IReadOnlyList<LspDiagnostic> Items, int Malformed = 0, string? ResultId = null)
 {
-    public static PulledDiagnostics None { get; } = new(false, [], 0);
+    public static PulledDiagnostics None { get; } = new(false, [], 0, null);
 }
 
 public readonly record struct SemanticToken(int Line, int StartChar, int Length, int Type, int ModifierBits = 0, string TypeName = "")

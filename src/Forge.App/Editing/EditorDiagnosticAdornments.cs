@@ -1,8 +1,8 @@
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using AvaloniaEdit;
+using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
-using Forge.App.Localization;
 using EditorDocument = AvaloniaEdit.Document.TextDocument;
 using Forge.Editor.Lsp;
 
@@ -12,8 +12,8 @@ namespace Forge.App.Editing;
 /// The editor's inline (in-column) adornment: one severity-coloured dot after the last character of every line that has
 /// diagnostics. It is a <see cref="VisualLineElement"/> with visual length one and document length zero, so it never
 /// changes the text, the caret offsets or the clipboard, only what is drawn.
-/// <para>Hovering the dot shows the line's messages (see <see cref="LineHasDiagnostics"/>), so a line whose diagnostics
-/// are longer than the visible text still explains itself.</para>
+/// <para>Lines are tracked through <see cref="TextAnchor"/> instances so edits above a diagnostic never shift its dot into
+/// the middle of code before the next diagnostic publish arrives.</para>
 /// </summary>
 internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, IDisposable
 {
@@ -24,8 +24,9 @@ internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, I
 
     private readonly TextEditor editor;
     private readonly EditorDocument document;
-    private int[] offsets = [];
-    private int[] severities = [];
+    private readonly List<(TextAnchor Anchor, int Severity)> anchors = [];
+    private readonly Dictionary<int, int> lineSeverities = [];
+    private ITextSourceVersion? cachedVersion;
     private bool disposed;
 
     public EditorDiagnosticAdornments(TextEditor editor, EditorDocument document)
@@ -41,6 +42,10 @@ internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, I
         {
             return;
         }
+
+        anchors.Clear();
+        lineSeverities.Clear();
+        cachedVersion = null;
 
         var lines = new Dictionary<int, int>();
         foreach (var item in items)
@@ -69,61 +74,98 @@ internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, I
             }
         }
 
-        var sorted = lines.OrderBy(pair => pair.Key).ToArray();
-        var newOffsets = new int[sorted.Length];
-        var newSeverities = new int[sorted.Length];
-        for (var i = 0; i < sorted.Length; i++)
+        foreach (var (lineNumber, severity) in lines)
         {
-            newOffsets[i] = document.GetLineByNumber(sorted[i].Key).EndOffset;
-            newSeverities[i] = sorted[i].Value;
+            var docLine = document.GetLineByNumber(lineNumber);
+            var anchor = document.CreateAnchor(docLine.EndOffset);
+            anchor.MovementType = AnchorMovementType.BeforeInsertion;
+            anchor.SurviveDeletion = false;
+            anchors.Add((anchor, severity));
+            lineSeverities[lineNumber] = severity;
         }
 
-        offsets = newOffsets;
-        severities = newSeverities;
+        cachedVersion = document.Version;
         editor.TextArea.TextView.Redraw();
     }
 
     /// <summary>Whether the line at <paramref name="offset"/> (its end included) carries a marked dot.</summary>
-    public bool LineHasDiagnostics(int offset) =>
-        offsets.Length > 0 && Array.BinarySearch(offsets, offset) >= 0;
+    public bool LineHasDiagnostics(int offset)
+    {
+        if (disposed || anchors.Count == 0 || offset < 0 || offset > document.TextLength)
+        {
+            return false;
+        }
+
+        EnsureCurrentLines();
+        var line = document.GetLineByOffset(offset).LineNumber;
+        return lineSeverities.ContainsKey(line);
+    }
 
     public override int GetFirstInterestedOffset(int startOffset)
     {
-        if (offsets.Length == 0 || disposed)
+        if (disposed || anchors.Count == 0 || startOffset < 0 || startOffset > document.TextLength)
         {
             return -1;
         }
 
-        var index = Array.BinarySearch(offsets, startOffset);
-        if (index < 0)
-        {
-            index = ~index;
-        }
-
-        return index < offsets.Length ? offsets[index] : -1;
+        EnsureCurrentLines();
+        var line = document.GetLineByOffset(Math.Min(startOffset, document.TextLength));
+        return startOffset <= line.EndOffset && lineSeverities.ContainsKey(line.LineNumber) ? line.EndOffset : -1;
     }
 
     public override VisualLineElement? ConstructElement(int offset)
     {
-        if (disposed)
+        if (disposed || anchors.Count == 0 || offset < 0 || offset > document.TextLength)
         {
             return null;
         }
 
-        var index = Array.BinarySearch(offsets, offset);
-        if (index < 0)
+        EnsureCurrentLines();
+        var line = document.GetLineByOffset(Math.Min(offset, document.TextLength));
+        if (offset != line.EndOffset || !lineSeverities.TryGetValue(line.LineNumber, out var severity))
         {
             return null;
         }
 
-        return new BadgeElement(EditorOptionsApplier.SeverityBrush(editor, severities[index]));
+        return new BadgeElement(EditorOptionsApplier.SeverityBrush(editor, severity));
     }
 
     public void Dispose()
     {
         disposed = true;
-        offsets = [];
-        severities = [];
+        anchors.Clear();
+        lineSeverities.Clear();
+        cachedVersion = null;
+    }
+
+    private void EnsureCurrentLines()
+    {
+        if (cachedVersion is not null && document.Version.CompareAge(cachedVersion) == 0)
+        {
+            return;
+        }
+
+        lineSeverities.Clear();
+        foreach (var (anchor, severity) in anchors)
+        {
+            if (anchor.IsDeleted)
+            {
+                continue;
+            }
+
+            var line = anchor.Line;
+            if (line < 1 || line > document.LineCount)
+            {
+                continue;
+            }
+
+            if (!lineSeverities.TryGetValue(line, out var existing) || severity < existing)
+            {
+                lineSeverities[line] = severity;
+            }
+        }
+
+        cachedVersion = document.Version;
     }
 
     /// <summary>A single fixed glyph drawn in the severity colour; it occupies one visual column and no document text.</summary>

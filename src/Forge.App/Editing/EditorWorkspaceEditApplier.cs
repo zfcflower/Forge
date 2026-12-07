@@ -87,14 +87,13 @@ internal static class EditorWorkspaceEditApplier
     }
 
     /// <summary>
-    /// Applies one file's protocol edits to the file on disk: read, map against its own text, splice, write atomically. Runs on
+    /// Applies one file's protocol edits to the file on disk: read, map against its own text and line ending, splice, write atomically. Runs on
     /// the caller's thread — call it from the thread pool, never from the dispatcher.
     /// </summary>
     public static async Task<bool> ApplyToFileAsync(
         string path,
         IReadOnlyList<LspTextEdit> edits,
         PositionEncoding encoding,
-        string newLine,
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -106,8 +105,14 @@ internal static class EditorWorkspaceEditApplier
             return false;
         }
 
+        var targetNewLine = file.Format.LineEnding switch
+        {
+            LineEnding.CrLf => "\r\n",
+            LineEnding.Cr => "\r",
+            _ => "\n",
+        };
         var snapshot = TextSnapshot.FromText(file.Text, version: 0, encoding);
-        if (!TryMapEdits(edits, snapshot, encoding, newLine, out var mapped) || mapped.Count == 0)
+        if (!TryMapEdits(edits, snapshot, encoding, targetNewLine, out var mapped) || mapped.Count == 0)
         {
             return false;
         }

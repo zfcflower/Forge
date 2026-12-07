@@ -14,6 +14,8 @@ internal sealed class ForgeEditorMirror : IDisposable
     private readonly FileDocumentViewModel model;
     private readonly ForgeDocument forge;
     private long mirrorVersion;
+    private int updateDepth;
+    private bool editedDuringUpdate;
     private bool forwarding;
     private bool applying;
     private bool disposed;
@@ -26,6 +28,8 @@ internal sealed class ForgeEditorMirror : IDisposable
         mirrorVersion = snapshot.Version;
         Document = new EditorDocument(snapshot.GetText());
         Document.UndoStack.SizeLimit = 1000;
+        Document.UpdateStarted += OnMirrorUpdateStarted;
+        Document.UpdateFinished += OnMirrorUpdateFinished;
         Document.Changed += OnMirrorChanged;
         forge.Changed += OnForgeChanged;
     }
@@ -45,8 +49,29 @@ internal sealed class ForgeEditorMirror : IDisposable
         }
 
         disposed = true;
+        Document.UpdateStarted -= OnMirrorUpdateStarted;
+        Document.UpdateFinished -= OnMirrorUpdateFinished;
         Document.Changed -= OnMirrorChanged;
         forge.Changed -= OnForgeChanged;
+    }
+
+    private void OnMirrorUpdateStarted(object? sender, EventArgs e)
+    {
+        updateDepth++;
+    }
+
+    private void OnMirrorUpdateFinished(object? sender, EventArgs e)
+    {
+        if (updateDepth > 0)
+        {
+            updateDepth--;
+        }
+
+        if (updateDepth == 0 && editedDuringUpdate && !disposed)
+        {
+            editedDuringUpdate = false;
+            model.NotifyDocumentEdited();
+        }
     }
 
     private void OnMirrorChanged(object? sender, DocumentChange e)
@@ -74,7 +99,14 @@ internal sealed class ForgeEditorMirror : IDisposable
         }
 
         mirrorVersion = snapshot.Version;
-        model.NotifyDocumentEdited();
+        if (updateDepth > 0)
+        {
+            editedDuringUpdate = true;
+        }
+        else
+        {
+            model.NotifyDocumentEdited();
+        }
     }
 
     private void OnForgeChanged(object? sender, ForgeTextChangedEventArgs e)

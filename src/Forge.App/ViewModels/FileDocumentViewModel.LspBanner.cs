@@ -34,7 +34,7 @@ internal sealed partial class FileDocumentViewModel
 
     private void UpdateLspBanner(LanguageSession? opened)
     {
-        var registry = sessions?.Registry;
+        var registry = sessions?.GetRegistry(openWorkspace ?? Workspace);
         if (opened is { State: not LanguageSessionState.Unavailable })
         {
             SetLspBanner(default, null);
