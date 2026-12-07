@@ -345,9 +345,9 @@ internal static class RunCodeDescription
         text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ 32000, `limit` lines); `filesOnly: true` returns paths only.\n");
         text.Append("  - Edit: `oldText` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
         text.Append("  - Write: overwriting an existing file requires reading it first; prefer `Edit`.\n");
-        text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (capped by depth/limit), `Grep` searches file contents.\n");
+        text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (`depth` ≤ 64, `limit` ≤ 10000; applies `.gitignore` and ignored dirs below `path`, not to `path` itself), `Grep` searches file contents.\n");
         text.Append("  - Copy/Move/Delete: use these instead of `cp`/`mv`/`rm` in `Sh` when listed in `Tools.List()`.\n");
-        text.Append("  - Sh: prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-trivial commands serialize per workspace.\n");
+        text.Append("  - Sh: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix; prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-read-only commands naming an OS temp path (`/tmp`, `$TEMP`/`%TEMP%`) are refused (use `.forge/context/_work/`); non-trivial commands serialize per workspace.\n");
         text.Append("  - Read-only git (`git_status`, `git_log`, `git_fetch`): call via `await Tools.Call(\"git_log\", new { revision = ..., paths = new[] { ... }, patch = true, limit = 20 })` when in `Tools.List()` (`git_diff` stays direct).\n");
         text.Append("  - One-line helpers mirror tool schemas in parameter order using camelCase (`max_chars` → `maxChars`, except `Edit`: `old_string`/`new_string` → `oldText`/`newText`). Pass array arguments (`read.paths`, multi-source `copy`/`move`/`delete`) via `Tools.Call`.\n");
         text.Append("  - `Tools.Describe(\"grep\")` takes the snake_case tool name and is synchronous (no `await`).\n\n");
