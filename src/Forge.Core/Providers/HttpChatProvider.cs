@@ -214,7 +214,7 @@ public abstract class HttpChatProvider : IChatProvider
 
     private HttpRequestMessage CreateRequest(ChunkedBuffer body, ChatRequest request)
     {
-        var message = new HttpRequestMessage(HttpMethod.Post, BuildUri())
+        var message = new HttpRequestMessage(HttpMethod.Post, BuildUri(request))
         {
             Content = body.ToContent(),
         };
@@ -232,8 +232,13 @@ public abstract class HttpChatProvider : IChatProvider
         return message;
     }
 
-    private Uri BuildUri()
+    /// <summary>
+    /// The request URL: the base URL, the protocol's path segment and its query. A protocol that puts the model id in the
+    /// path overrides this, because then the address depends on the request rather than on the provider alone.
+    /// </summary>
+    protected virtual Uri BuildUri(ChatRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var baseUrl = _config.BaseUrl?.Trim().TrimEnd('/');
         if (string.IsNullOrEmpty(baseUrl))
         {

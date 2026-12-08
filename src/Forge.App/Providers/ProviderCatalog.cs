@@ -389,7 +389,7 @@ internal sealed class ConnectedProvider
 
     /// <summary>
     /// The output cap a request for this model carries. The user's pin wins; with none, the catalogue's output limit is used
-    /// for the protocols that would otherwise send nothing at all (compatible and Responses), clamped by
+    /// for the protocols that would otherwise send nothing at all (compatible, Responses and Google), clamped by
     /// <see cref="OutputCeiling.Compatible"/> - an accurate reserve is worth far more than the silence it replaces. The
     /// Anthropic protocol stays null here: its adapter always sends <c>max_tokens</c> of its own and derives it from the pin
     /// alone, so a catalogue figure must not be slipped in underneath it.
@@ -467,8 +467,10 @@ internal sealed class ConnectedProvider
     /// </summary>
     internal ProviderOptions Options => new()
     {
+        // The two body fields belong to the protocols that define them. Anthropic takes breakpoints instead and Google caches
+        // on its own terms, so neither is sent a field its server would read as an unknown one.
         SendPromptCacheKey = Definition.SendPromptCacheKey
-            ?? Definition.Protocol is not ProviderProtocol.Anthropic,
+            ?? Definition.Protocol is ProviderProtocol.OpenAiCompatible or ProviderProtocol.OpenAiResponses,
         SendPromptCacheRetention = Definition.SendPromptCacheKey
             ?? Definition.Protocol is ProviderProtocol.OpenAiCompatible or ProviderProtocol.OpenAiResponses,
         SendConversationCacheHeader = Definition.Preset.CacheWiring is ProviderCacheWiring.XAi,
@@ -525,6 +527,7 @@ internal sealed class ConnectedProvider
             {
                 ProviderProtocol.Anthropic => ProviderFactory.AnthropicKind,
                 ProviderProtocol.OpenAiResponses => ProviderFactory.OpenAiResponsesKind,
+                ProviderProtocol.GoogleGemini => ProviderFactory.GoogleGeminiKind,
                 _ => ProviderFactory.OpenAiCompatibleKind,
             },
             baseUrl,
@@ -534,7 +537,8 @@ internal sealed class ConnectedProvider
             // With the claim on, the preamble is the official client's sentence rather than the older interactive one: the
             // identity block is part of what the request claims, so a caller may not supply a different string.
             claimedWire is null ? preamble : AnthropicWire.Identity,
-            claimedWire);
+            claimedWire,
+            Definition.Google);
     }
 
     public override string ToString() => "ConnectedProvider(" + Id + ", " + Definition.Protocol + ")";

@@ -289,13 +289,14 @@ internal sealed class ProviderStore
             return null;
         }
 
-        // The legacy section named a protocol, so it is read as one of the three this build speaks. A kind that is not one of
+        // The legacy section named a protocol, so it is read as one of the four this build speaks. A kind that is not one of
         // them is unusable rather than something to guess at: a wrong protocol fails every turn with a confusing error.
         var protocol = kind switch
         {
             ProviderFactory.AnthropicKind => ProviderProtocol.Anthropic,
             ProviderFactory.OpenAiResponsesKind => ProviderProtocol.OpenAiResponses,
             ProviderFactory.OpenAiCompatibleKind => ProviderProtocol.OpenAiCompatible,
+            ProviderFactory.GoogleGeminiKind => ProviderProtocol.GoogleGemini,
             _ => (ProviderProtocol?)null,
         };
 

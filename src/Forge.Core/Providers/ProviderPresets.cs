@@ -15,6 +15,13 @@ public enum ProviderProtocol
     /// <see cref="OpenAiCompatible"/>.
     /// </summary>
     OpenAiResponses,
+
+    /// <summary>
+    /// Google's native <c>generateContent</c> (<c>POST {root}/models/{model}:streamGenerateContent?alt=sse</c>). One protocol
+    /// covers the Gemini API and Vertex AI: they differ in host and path prefix only, which the provider's
+    /// <see cref="Forge.Abstractions.GoogleWire"/> decides.
+    /// </summary>
+    GoogleGemini,
 }
 
 /// <summary>
@@ -152,6 +159,17 @@ public static class ProviderPresets
 
     public const string AnthropicEnvironmentVariable = "ANTHROPIC_API_KEY";
 
+    /// <summary>The Gemini API, by key: Google's own <c>generateContent</c> endpoint.</summary>
+    public const string GoogleGeminiId = "google-gemini";
+
+    /// <summary>Vertex AI, by key (express mode): the same protocol at a regional host, addressed by project and location.</summary>
+    public const string VertexId = "google-vertex";
+
+    public const string GoogleEnvironmentVariable = "GEMINI_API_KEY";
+
+    /// <summary>Where a Vertex provider gets its key; the project and location are typed in the editor.</summary>
+    public const string VertexEnvironmentVariable = "GOOGLE_API_KEY";
+
     private static readonly IReadOnlyList<ProviderPreset> BuiltInPresets =
     [
         new(
@@ -246,10 +264,33 @@ public static class ProviderPresets
             SupportsModelListing: true,
             [],
             CacheWiring: ProviderCacheWiring.XAi),
+        // Google's two ways in, each reached with one key: the Gemini API at a fixed host, and Vertex AI at a regional one its
+        // project and location decide. Same protocol both times, so what the user picks is the entry, not the wire format.
+        new(
+            GoogleGeminiId,
+            "Google Gemini",
+            ProviderProtocol.GoogleGemini,
+            GoogleEndpoints.GeminiBaseUrl,
+            ProviderAuthOptions.ApiKey,
+            GoogleEnvironmentVariable,
+            "https://aistudio.google.com/apikey",
+            SupportsModelListing: true,
+            ["gemini-3-pro", "gemini-3-flash"]),
+        new(
+            VertexId,
+            "Google Vertex AI",
+            ProviderProtocol.GoogleGemini,
+            // A label rather than an address: the host a request goes to carries the location, which the entry supplies.
+            GoogleEndpoints.VertexBaseUrl,
+            ProviderAuthOptions.ApiKey,
+            VertexEnvironmentVariable,
+            "https://console.cloud.google.com/vertex-ai",
+            SupportsModelListing: true,
+            ["gemini-3-pro", "gemini-3-flash"]),
     ];
 
     /// <summary>
-    /// The free-form entry: any server that speaks one of the three protocols, at a URL the user supplies. Its own protocol is
+    /// The free-form entry: any server that speaks one of the four protocols, at a URL the user supplies. Its own protocol is
     /// only the starting point — a custom entry picks the wire protocol in the editor, so this preset being OpenAI-compatible
     /// says nothing about the entry created from it.
     /// </summary>

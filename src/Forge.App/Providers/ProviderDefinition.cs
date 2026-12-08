@@ -87,6 +87,32 @@ internal sealed record ProviderDefinition
     public bool SupportsPromptCacheTtl =>
         Protocol == ProviderProtocol.Anthropic || Preset.CacheWiring is ProviderCacheWiring.OpenAi;
 
+    /// <summary>
+    /// The Google Cloud project a Vertex AI entry bills to; <c>null</c> on every other provider. Together with
+    /// <see cref="Location"/> it decides the host and the path prefix, which is the only thing that separates Vertex from the
+    /// Gemini API — the wire format is the same.
+    /// </summary>
+    public string? Project { get; init; }
+
+    /// <summary>The region a Vertex AI entry's endpoints live in, e.g. <c>us-central1</c> or <c>global</c>; <c>null</c> otherwise.</summary>
+    public string? Location { get; init; }
+
+    /// <summary>
+    /// Whether this provider is a Vertex AI entry: the Vertex preset, or any entry that carries the two fields. Both halves
+    /// earn their place — the preset keeps a value-less Vertex entry failing as Vertex (instead of silently addressing the
+    /// Gemini API's host), and the fields let a hand-written custom entry that names a project be treated the same way.
+    /// </summary>
+    public bool IsVertex =>
+        Project is { Length: > 0 }
+        || Location is { Length: > 0 }
+        || string.Equals(PresetId, ProviderPresets.VertexId, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The project and location as the wire config takes them; <c>null</c> for a Gemini API provider, and an empty pair for a
+    /// Vertex entry that has not been filled in — which the adapter reports as the missing setting it is.
+    /// </summary>
+    public GoogleWire? Google => IsVertex ? new GoogleWire(Project ?? string.Empty, Location ?? string.Empty) : null;
+
     /// <summary>Extra request headers for a gateway with its own scheme (never a credential).</summary>
     public IReadOnlyDictionary<string, string> Headers { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -107,9 +133,12 @@ internal sealed record ProviderDefinition
         {
             ProviderProtocol.Anthropic => ProviderFactory.AnthropicKind,
             ProviderProtocol.OpenAiResponses => ProviderFactory.OpenAiResponsesKind,
+            ProviderProtocol.GoogleGemini => ProviderFactory.GoogleGeminiKind,
             _ => ProviderFactory.OpenAiCompatibleKind,
         },
         BaseUrl = BaseUrl,
+        Project = string.IsNullOrWhiteSpace(Project) ? null : Project,
+        Location = string.IsNullOrWhiteSpace(Location) ? null : Location,
         Auth = new ProviderAuthDocument
         {
             Kind = CredentialKind switch
@@ -242,6 +271,7 @@ internal sealed record ProviderDefinition
         {
             ProviderFactory.AnthropicKind => ProviderProtocol.Anthropic,
             ProviderFactory.OpenAiResponsesKind => ProviderProtocol.OpenAiResponses,
+            ProviderFactory.GoogleGeminiKind => ProviderProtocol.GoogleGemini,
             ProviderFactory.OpenAiCompatibleKind or "openai" or "" => preset.Protocol,
             _ => preset.Protocol,
         };
@@ -306,6 +336,8 @@ internal sealed record ProviderDefinition
             DisplayName = string.IsNullOrWhiteSpace(entry.Name) ? preset.DisplayName : entry.Name!.Trim(),
             Protocol = protocol,
             BaseUrl = baseUrl,
+            Project = string.IsNullOrWhiteSpace(entry.Project) ? null : entry.Project!.Trim(),
+            Location = string.IsNullOrWhiteSpace(entry.Location) ? null : entry.Location!.Trim(),
             CredentialKind = credentialKind,
             EnvironmentVariable = string.IsNullOrWhiteSpace(entry.Auth?.EnvironmentVariable)
                 ? null

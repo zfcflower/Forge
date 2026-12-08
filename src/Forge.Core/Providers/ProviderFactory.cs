@@ -10,6 +10,8 @@ public static class ProviderFactory
 
     public const string OpenAiResponsesKind = "openai-responses";
 
+    public const string GoogleGeminiKind = "google-gemini";
+
     public static IChatProvider Create(ProviderConfig config, HttpClient httpClient) =>
         Create(config, httpClient, ProviderOptions.Default);
 
@@ -33,8 +35,9 @@ public static class ProviderFactory
             OpenAiCompatibleKind => new OpenAiCompatibleProvider(config, httpClient, options: options),
             AnthropicKind => new AnthropicProvider(config, httpClient, options: options),
             OpenAiResponsesKind => new OpenAiResponsesProvider(config, httpClient, options: options),
+            GoogleGeminiKind => new GoogleProvider(config, httpClient, options: options),
             _ => throw new ArgumentException(
-                $"Unsupported provider kind '{config.Kind}'; expected '{OpenAiCompatibleKind}', '{AnthropicKind}' or '{OpenAiResponsesKind}'.",
+                $"Unsupported provider kind '{config.Kind}'; expected '{OpenAiCompatibleKind}', '{AnthropicKind}', '{OpenAiResponsesKind}' or '{GoogleGeminiKind}'.",
                 nameof(config)),
         };
     }

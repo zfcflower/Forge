@@ -221,7 +221,7 @@ internal sealed class ProviderServices
         ArgumentNullException.ThrowIfNull(provider);
         var request = await ListRequestAsync(provider, cancellationToken).ConfigureAwait(false);
         var list = await ProviderModelListing
-            .FetchAsync(request.BaseUrl, request.Headers, http, cancellationToken, request.Query)
+            .FetchAsync(request.BaseUrl, request.Headers, http, cancellationToken, request.Query, request.Shape)
             .ConfigureAwait(false);
         Cache.Set(provider.Id, list);
         // Awaited, not fire-and-forget: the refresh is only finished once the answers are also on disk for the next start.
@@ -234,7 +234,7 @@ internal sealed class ProviderServices
     /// The URL and headers for a <c>/models</c> call. Sign-in providers resolve their credential here (a network call for
     /// Copilot's session token), which is why listing is asynchronous like a turn.
     /// </summary>
-    private async Task<(string BaseUrl, string? Query, IReadOnlyDictionary<string, string> Headers)> ListRequestAsync(
+    private async Task<(string BaseUrl, string? Query, IReadOnlyDictionary<string, string> Headers, ModelListingShape Shape)> ListRequestAsync(
         ConnectedProvider provider,
         CancellationToken cancellationToken)
     {
@@ -251,6 +251,11 @@ internal sealed class ProviderServices
                     {
                         headers["x-api-key"] = key;
                         headers["anthropic-version"] = AnthropicProvider.Version;
+                    }
+                    else if (definition.Protocol == ProviderProtocol.GoogleGemini)
+                    {
+                        // Both of Google's endpoints take the key in this header, on the listing as on a turn.
+                        headers["x-goog-api-key"] = key;
                     }
                     else
                     {
@@ -305,9 +310,10 @@ internal sealed class ProviderServices
         }
 
         // The protocol, not the preset, decides where a listing hangs: Anthropic's lives under the version segment its
-        // messages path uses, which the base deliberately does not carry.
-        var (root, query) = ProviderModelListing.ListRequest(definition.Protocol, baseUrl);
-        return (root, query, headers);
+        // messages path uses, which the base deliberately does not carry, and Google's moves to the regional publisher
+        // root when the entry names a project.
+        var (root, query, shape) = ProviderModelListing.ListRequest(definition.Protocol, baseUrl, definition.Google);
+        return (root, query, headers, shape);
     }
 
     /// <summary>The sentence the shell shows when nothing is connected, resolved in the current language.</summary>
