@@ -108,27 +108,57 @@ public sealed class ToolsFacade : IDisposable
         _ => "execute",
     };
 
-    public Task<string> Call(string toolName) => CallJson(toolName, "{}");
+    private static readonly JsonElement EmptyObjectElement = ParseEmptyObject();
+
+    private static JsonElement ParseEmptyObject()
+    {
+        using var doc = JsonDocument.Parse("{}");
+        return doc.RootElement.Clone();
+    }
+
+    public Task<string> Call(string toolName)
+    {
+        ArgumentNullException.ThrowIfNull(toolName);
+        return CallElementAsync(toolName, EmptyObjectElement);
+    }
 
     public Task<string> Call(string toolName, object? arguments)
     {
         ArgumentNullException.ThrowIfNull(toolName);
-        return CallJson(toolName, SerializeArguments(toolName, arguments));
+        ValidateToolName(toolName);
+        return InvokeElementAsync(toolName, ToArgumentsElement(toolName, arguments));
     }
 
-    public Task<T> Call<T>(string toolName) => CallJson<T>(toolName, "{}");
+    public Task<T> Call<T>(string toolName)
+    {
+        ArgumentNullException.ThrowIfNull(toolName);
+        return DeserializeCallAsync<T>(toolName, CallElementAsync(toolName, EmptyObjectElement));
+    }
 
     public Task<T> Call<T>(string toolName, object? arguments)
     {
         ArgumentNullException.ThrowIfNull(toolName);
-        return CallJson<T>(toolName, SerializeArguments(toolName, arguments));
+        ValidateToolName(toolName);
+        return DeserializeCallAsync<T>(toolName, InvokeElementAsync(toolName, ToArgumentsElement(toolName, arguments)));
     }
 
     /// <summary>Invokes a main-program tool by name and returns its text result; the arguments must be a JSON object.</summary>
     public async Task<string> CallJson(string toolName, string? argumentsJson)
     {
         ArgumentNullException.ThrowIfNull(toolName);
+        ValidateToolName(toolName);
+        var arguments = ParseArguments(toolName, argumentsJson);
+        return await InvokeElementAsync(toolName, arguments).ConfigureAwait(false);
+    }
 
+    private async Task<string> CallElementAsync(string toolName, JsonElement arguments)
+    {
+        ValidateToolName(toolName);
+        return await InvokeElementAsync(toolName, arguments).ConfigureAwait(false);
+    }
+
+    private void ValidateToolName(string toolName)
+    {
         if (string.Equals(toolName, ReservedToolName, StringComparison.Ordinal))
         {
             throw new ToolCallException(
@@ -143,8 +173,10 @@ public sealed class ToolsFacade : IDisposable
                 toolName,
                 $"Unknown tool '{toolName}'. Available tools: {AvailableNames()}.");
         }
+    }
 
-        var arguments = ParseArguments(toolName, argumentsJson);
+    private async Task<string> InvokeElementAsync(string toolName, JsonElement arguments)
+    {
         ct.ThrowIfCancellationRequested();
         await slots.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -177,9 +209,12 @@ public sealed class ToolsFacade : IDisposable
         }
     }
 
-    public async Task<T> CallJson<T>(string toolName, string? argumentsJson)
+    public Task<T> CallJson<T>(string toolName, string? argumentsJson) =>
+        DeserializeCallAsync<T>(toolName, CallJson(toolName, argumentsJson));
+
+    private static async Task<T> DeserializeCallAsync<T>(string toolName, Task<string> callTask)
     {
-        var text = await CallJson(toolName, argumentsJson).ConfigureAwait(false);
+        var text = await callTask.ConfigureAwait(false);
         if (typeof(T) == typeof(string))
         {
             return (T)(object)text;
@@ -229,10 +264,14 @@ public sealed class ToolsFacade : IDisposable
 
     private static JsonElement ParseArguments(string toolName, string? argumentsJson)
     {
-        var json = string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson;
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return EmptyObjectElement;
+        }
+
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(argumentsJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw new ToolCallException(toolName, $"Arguments for '{toolName}' must be a JSON object.");
@@ -271,19 +310,29 @@ public sealed class ToolsFacade : IDisposable
         return names.Length == 0 ? "(none)" : names.ToString();
     }
 
-    private static string SerializeArguments(string toolName, object? arguments)
+    private static JsonElement ToArgumentsElement(string toolName, object? arguments)
     {
         try
         {
-            return arguments switch
+            JsonElement element = arguments switch
             {
-                null => "{}",
-                string text => string.IsNullOrWhiteSpace(text) ? "{}" : text,
-                JsonElement element => element.GetRawText(),
-                JsonDocument document => document.RootElement.GetRawText(),
-                JsonNode node => node.ToJsonString(),
-                var other => JsonSerializer.Serialize(other, other.GetType(), JsonOptions),
+                null => EmptyObjectElement,
+                string text => ParseArguments(toolName, text),
+                JsonElement existing => existing.Clone(),
+                JsonDocument document => document.RootElement.Clone(),
+                JsonNode node => JsonSerializer.SerializeToElement(node, JsonOptions),
+                var other => JsonSerializer.SerializeToElement(other, other.GetType(), JsonOptions),
             };
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                throw new ToolCallException(toolName, $"Arguments for '{toolName}' must be a JSON object.");
+            }
+
+            return element;
+        }
+        catch (ToolCallException)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
         {

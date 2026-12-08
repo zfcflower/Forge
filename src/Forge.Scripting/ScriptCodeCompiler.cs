@@ -68,6 +68,7 @@ public sealed class ScriptCodeCompiler
 
     private readonly ScriptCompilationCache cache = new();
     private readonly ConcurrentDictionary<string, CompileFlight<ScriptCompilation>> inFlight = new(StringComparer.Ordinal);
+    private int warmedUp;
 
     public ScriptCodeCompiler()
     {
@@ -163,6 +164,25 @@ public sealed class ScriptCodeCompiler
     public void Clear() => cache.Clear();
 
     /// <summary>
+    /// Primes <see cref="ScriptSurface.References"/> and JIT-compiles Roslyn's parse/bind/rewrite/emit/security-scan
+    /// pipeline once in the background without polluting the compilation cache.
+    /// </summary>
+    public Task WarmUpAsync(CancellationToken ct = default)
+    {
+        if (Interlocked.Exchange(ref warmedUp, 1) != 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Task.Run(() =>
+        {
+            const string probe = "var _ = 0; _";
+            var options = new CodeExecutionOptions();
+            Compile(probe, options, CacheKey(probe, options), ct);
+        }, ct);
+    }
+
+    /// <summary>
     /// Every input that can change a compiled script or its cached error text, length-prefixed so neighbouring fields
     /// cannot collide. Tool metadata is deliberately absent: it never reaches the compiler (scripts call tools by name at
     /// run time), and caching it here would carry one request's capabilities into the next.
@@ -209,13 +229,14 @@ public sealed class ScriptCodeCompiler
         var compilation = CSharpCompilation.Create(assemblyName, [tree], ScriptSurface.References, CompilationOptions);
 
         // A trailing statement expression is compiled once as a statement to bind it, and only a non-void type makes it
-        // the script's result; the rewrite then needs a second compilation because the statement becomes a return.
+        // the script's result; ReplaceSyntaxTree reuses the already-bound metadata references instead of rebuilding them.
         if (ScriptSourceBuilder.HasTrailingStatementExpression(scriptRoot) &&
             ScriptSourceBuilder.TrailingStatementReturnsValue(compilation.GetSemanticModel(tree), tree.GetRoot(ct)))
         {
             source = ScriptSourceBuilder.Build(code, scriptRoot, returnStatementExpression: true);
-            tree = ParseWrapper(source, ct);
-            compilation = CSharpCompilation.Create(assemblyName, [tree], ScriptSurface.References, CompilationOptions);
+            var rewrittenTree = ParseWrapper(source, ct);
+            compilation = compilation.ReplaceSyntaxTree(tree, rewrittenTree);
+            tree = rewrittenTree;
         }
 
         using var image = new MemoryStream(capacity: 64 * 1024);

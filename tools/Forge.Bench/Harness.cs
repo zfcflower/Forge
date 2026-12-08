@@ -47,6 +47,9 @@ internal sealed record BenchCase
 
     /// <summary>The acceptance check for this row, or <c>null</c> when the row only reports.</summary>
     public Func<Comparison, Verdict?>? Check { get; init; }
+
+    /// <summary>Optional async teardown invoked once after timing and allocation passes finish.</summary>
+    public Func<ValueTask>? Cleanup { get; init; }
 }
 
 /// <summary>One entry of the scenario registry: a name, the command family it belongs to, and how to prepare it.</summary>
@@ -161,6 +164,21 @@ internal static class Harness
     public static async Task<Comparison> RunAsync(BenchCase benchCase, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(benchCase);
+        try
+        {
+            return await RunCoreAsync(benchCase, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (benchCase.Cleanup is not null)
+            {
+                await benchCase.Cleanup().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task<Comparison> RunCoreAsync(BenchCase benchCase, CancellationToken cancellationToken)
+    {
         var implementation = benchCase.Run;
         var baseline = benchCase.Baseline;
 

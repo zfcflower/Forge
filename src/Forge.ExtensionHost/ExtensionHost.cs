@@ -109,6 +109,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
 
             try
             {
+                scriptExecutors.WarmUp();
                 await RefreshAsync(linked.Token).ConfigureAwait(false);
                 await stopped.Task.WaitAsync(linked.Token).ConfigureAwait(false);
             }

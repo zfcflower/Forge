@@ -190,6 +190,160 @@ public sealed class RunCodeEndToEndTests : IDisposable
         Assert.Equal([ToolSideEffect.ReadOnly, ToolSideEffect.Execute], asked);
     }
 
+    // forge-extension-host/R1, forge-extension-host/R7
+    [Fact]
+    public async Task Real_extension_host_runs_sequential_scripts_through_prewarmed_executors_and_shuts_down_cleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var echo = new RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+        var tools = new Registry(echo);
+        var client = CreateRealHostClient("seq");
+
+        await client.StartAsync(ct);
+        try
+        {
+            var runCode = client.CreateRunCodeTool(tools);
+            var context = new ToolContext("session-real", workspace) { Tools = tools };
+
+            var first = await runCode.InvokeAsync(
+                new ToolCall("c1", "run_code", """{"code":"await Tools.Call(\"echo\", new { step = 1 })"}"""),
+                context,
+                ct);
+            Assert.False(first.IsError, first.Content);
+            Assert.Equal("echo:{\"step\":1}\n[calls] 1\necho · ok\n", first.Content);
+
+            var second = await runCode.InvokeAsync(
+                new ToolCall(
+                    "c2",
+                    "run_code",
+                    """{"code":"var a = await Tools.Call(\"echo\"); var b = await Tools.Call(\"echo\", Tools.Json(\"{\\\"step\\\":2}\")); var c = await Tools.Call(\"echo\", (object?)null); return a + \"|\" + b + \"|\" + c;"}"""),
+                context,
+                ct);
+            Assert.False(second.IsError, second.Content);
+            Assert.Equal(
+                "echo:{}|echo:{\"step\":2}|echo:{}\n[calls] 3\necho · ok\necho · ok\necho · ok\n",
+                second.Content);
+
+            var invalidArgs = await runCode.InvokeAsync(
+                new ToolCall("c3", "run_code", """{"code":"await Tools.Call(\"echo\", 42)"}"""),
+                context,
+                ct);
+            Assert.True(invalidArgs.IsError, invalidArgs.Content);
+            Assert.Contains("Arguments for 'echo' must be a JSON object.", invalidArgs.Content, StringComparison.Ordinal);
+
+            Assert.Equal(
+                ["""{"step":1}""", "{}", """{"step":2}""", "{}"],
+                echo.Calls);
+
+            await client.StopAsync(ct);
+            Assert.Equal(0, client.HostExitCode);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    // forge-extension-host/R7
+    [Fact]
+    public async Task Real_extension_host_stops_cleanly_while_prewarm_and_compiler_warmup_are_in_flight()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateRealHostClient("stop-early");
+
+        await client.StartAsync(ct);
+        try
+        {
+            // Stop immediately while background Roslyn and blank-executor pre-warming are still in flight.
+            await client.StopAsync(ct);
+            Assert.Equal(0, client.HostExitCode);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    // forge-extension-host/R1, forge-extension-host/R7
+    [Fact]
+    public async Task Real_extension_host_handles_concurrent_burst_beyond_prewarm_pool_and_shuts_down_cleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var echo = new RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+        var tools = new Registry(echo);
+        var client = CreateRealHostClient("burst");
+
+        await client.StartAsync(ct);
+        try
+        {
+            var runCode = client.CreateRunCodeTool(tools);
+            var context = new ToolContext("session-burst", workspace) { Tools = tools };
+
+            // Launch 4 concurrent runs (> default prewarm pool of 2) so calls exercise ready take, in-flight claim, and on-demand spawn.
+            var results = await Task.WhenAll(
+                Enumerable.Range(1, 4).Select(index =>
+                    runCode.InvokeAsync(
+                        new ToolCall($"b{index}", "run_code", $$"""{"code":"await Tools.Call(\"echo\", new { n = {{index}} })"}"""),
+                        context,
+                        ct).AsTask()));
+
+            for (var index = 0; index < results.Length; index++)
+            {
+                Assert.False(results[index].IsError, results[index].Content);
+                Assert.Equal(
+                    $"echo:{{\"n\":{index + 1}}}\n[calls] 1\necho · ok\n",
+                    results[index].Content);
+            }
+
+            await client.StopAsync(ct);
+            Assert.Equal(0, client.HostExitCode);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    private ExtensionHostClient CreateRealHostClient(string label)
+    {
+        var repository = FindRepositoryRoot();
+        var config = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Debug";
+        var tfm = new DirectoryInfo(AppContext.BaseDirectory).Name;
+        var hostDll = Path.Combine(repository, "src", "Forge.ExtensionHost", "bin", config, tfm, "Forge.ExtensionHost.dll");
+        Assert.True(File.Exists(hostDll), $"Expected built ExtensionHost at '{hostDll}'.");
+
+        var dataDir = Path.Combine(workspace, "host-data-" + label + "-" + Guid.NewGuid().ToString("N")[..8]);
+        var pluginsDir = Path.Combine(dataDir, "plugins");
+        Directory.CreateDirectory(pluginsDir);
+
+        return new ExtensionHostClient(
+            new HostConnection
+            {
+                PipeName = "forge-test-host-" + Guid.NewGuid().ToString("N")[..12],
+                HostExecutablePath = hostDll,
+                RuntimePath = "dotnet",
+            },
+            toolResolver: null,
+            AllowAll,
+            new ExtensionHostClientOptions
+            {
+                DataDirectory = dataDir,
+                PluginsDirectory = pluginsDir,
+            });
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var current = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(current, "Forge.slnx")))
+        {
+            current = Path.GetDirectoryName(current.TrimEnd(Path.DirectorySeparatorChar))
+                ?? throw new InvalidOperationException("Run tests from inside the Forge repository.");
+        }
+
+        return current;
+    }
+
     /// <summary>A tool that declares Execute and answers per call, the way bash does.</summary>
     private sealed class PerCallTool : ITool, IToolSideEffectResolver
     {
