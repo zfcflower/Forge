@@ -9,7 +9,23 @@ public sealed record TextBlock(string Text) : ContentBlock;
 
 public sealed record ThinkingBlock(string Text, string? Signature = null) : ContentBlock;
 
-public sealed record ToolCallBlock(string Id, string Name, string ArgumentsJson) : ContentBlock;
+/// <summary>
+/// One tool call the model asked for. <see cref="Signature"/> is the provider's own opaque receipt for this call
+/// (Gemini's thought signature, carried in <c>extra_content.google.thought_signature</c>), replayed verbatim on the
+/// next request. Null for providers that issue none, for calls the harness synthesised itself, and for stored calls
+/// from before signatures were kept.
+/// </summary>
+/// <remarks>
+/// The receipt is an init property, not a fourth positional component: the three-argument constructor and the
+/// three-value <c>Deconstruct</c> a consumer already compiled against stay exactly as they were.
+/// </remarks>
+public sealed record ToolCallBlock(string Id, string Name, string ArgumentsJson) : ContentBlock
+{
+    public string? Signature { get; init; }
+
+    public ToolCallBlock(string id, string name, string argumentsJson, string? signature)
+        : this(id, name, argumentsJson) => Signature = signature;
+}
 
 /// <summary>The answer to one <see cref="ToolCallBlock"/>: text and images in order, like <see cref="ToolResult"/>.</summary>
 public sealed record ToolResultBlock(string CallId, IReadOnlyList<ContentBlock> Blocks, bool IsError = false) : ContentBlock

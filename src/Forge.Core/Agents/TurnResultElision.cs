@@ -830,6 +830,9 @@ internal static class TurnResultElision
                     " characters of input · ",
                     ReadBack(held.Seq, held.Seq).Replace("\"", "\\\"", StringComparison.Ordinal),
                     "\"}"),
+                // The provider's signature certifies the call as it was sent; these arguments are not that call any more,
+                // so the receipt goes with them and the replay falls back to the endpoint's placeholder.
+                Signature = null,
             };
         }
 

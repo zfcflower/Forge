@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Xunit;
@@ -568,12 +568,13 @@ public sealed class ManagedContextTests : IDisposable
     }
 
     /// <summary>The call of batch <paramref name="index"/>; the first two carry a long input, the way a long script does.</summary>
-    private static ChatMessage DumpCall(int index) => new(
+    private static ChatMessage DumpCall(int index, string? signature = null) => new(
         MessageRole.Assistant,
         [new ToolCallBlock(
             $"call_{index}",
             SequencedDumpTool.Name,
-            index <= 2 ? $"{{\"n\":{index},\"pad\":\"{new string('y', 4_000)}\"}}" : $"{{\"n\":{index}}}")]);
+            index <= 2 ? $"{{\"n\":{index},\"pad\":\"{new string('y', 4_000)}\"}}" : $"{{\"n\":{index}}}",
+            signature)]);
 
     [Fact]
     public async Task A_turn_over_the_line_moves_its_old_results_and_inputs_out_and_keeps_the_newest_batches_and_the_store_whole()
@@ -584,7 +585,9 @@ public sealed class ManagedContextTests : IDisposable
         // working from and stay as they were. The provider reports no prompt size, so the loop measures the history itself - the
         // way it does for a model whose usage it has not seen yet - instead of trusting the 10 tokens the other fakes report.
         var store = new NumberedStore();
-        var provider = new ScriptedProvider(index => index <= 6 ? DumpCall(index) : Says(Answered), promptTokens: 0);
+        var provider = new ScriptedProvider(
+            index => index <= 6 ? DumpCall(index, $"sig-{index}") : Says(Answered),
+            promptTokens: 0);
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
@@ -633,6 +636,12 @@ public sealed class ManagedContextTests : IDisposable
         }
 
         Assert.Equal("{\"n\":3}", calls[2].ArgumentsJson);
+
+        // forge-core-providers/R5: a rewritten input is not the call the provider signed, so its receipt goes with the original text and the replay
+        // falls back to the placeholder; every call still sent as it was keeps the signature it came with.
+        Assert.Null(calls[0].Signature);
+        Assert.Null(calls[1].Signature);
+        Assert.Equal(["sig-3", "sig-4", "sig-5", "sig-6"], calls.Skip(2).Select(static call => call.Signature));
 
         // The note's call is a real one: the seq it names reads the original back, byte for byte, from the store.
         var stored = await ReadBackAsync(store, results[0]);
