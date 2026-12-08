@@ -22,8 +22,18 @@ public sealed record ReviewChangeSetRequest
     /// <summary>A single commit to review against its first parent; null reviews the branch and the working tree.</summary>
     public string? Commit { get; init; }
 
+    /// <summary>
+    /// Starting tree object for a tree-to-tree incremental delta review (paired with <see cref="ToTree"/>); ignored unless
+    /// both are set and <see cref="Commit"/> is null.
+    /// </summary>
+    public string? FromTree { get; init; }
+
+    /// <summary>Ending tree object for a tree-to-tree incremental delta review (paired with <see cref="FromTree"/>).</summary>
+    public string? ToTree { get; init; }
+
     /// <summary>Compare only these paths; empty means the whole change set.</summary>
-    public IReadOnlyList<string> Paths { get; init; } = [];}
+    public IReadOnlyList<string> Paths { get; init; } = [];
+}
 
 /// <summary>One file of a change set. <see cref="Status"/> is <c>added</c>, <c>modified</c>, <c>deleted</c>, <c>renamed</c> or <c>copied</c>.</summary>
 public sealed record ReviewChangedFile(string Path, string Status, bool IsBinary);
@@ -60,6 +70,12 @@ public sealed record ReviewChangeSet
     /// tell the reviewer that reading "the rest" with it also shows changes that are not part of this commit.
     /// </summary>
     public bool SingleCommit { get; init; }
+
+    /// <summary>
+    /// The change set is a tree-to-tree delta between two snapshot trees (<see cref="ReviewChangeSetRequest.FromTree"/> and
+    /// <see cref="ReviewChangeSetRequest.ToTree"/>), so <c>git_diff</c> cannot isolate the same snapshot range.
+    /// </summary>
+    public bool TreeDelta { get; init; }
 
     /// <summary>
     /// The paths the change set was narrowed to; empty means the whole change set. The package restates them, because a
@@ -99,16 +115,22 @@ public sealed record ReviewChangeSetResult(ReviewChangeSet? ChangeSet, string? E
     /// <summary>True when <see cref="ChangeSet"/> is null and <see cref="Error"/> says why.</summary>
     public bool IsError => ChangeSet is null;
 
+    /// <summary>
+    /// Whether a delta build failure should fall back to the full step change set. True when a previous tree or commit base
+    /// could not be resolved; false when the delta itself failed for an unrelated reason such as hitting git's capture limit.
+    /// </summary>
+    public bool CanFallbackToFull { get; init; } = true;
+
     public static ReviewChangeSetResult Ok(ReviewChangeSet changeSet)
     {
         ArgumentNullException.ThrowIfNull(changeSet);
         return new ReviewChangeSetResult(changeSet, null);
     }
 
-    public static ReviewChangeSetResult Failed(string error)
+    public static ReviewChangeSetResult Failed(string error, bool canFallbackToFull = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(error);
-        return new ReviewChangeSetResult(null, error);
+        return new ReviewChangeSetResult(null, error) { CanFallbackToFull = canFallbackToFull };
     }
 }
 

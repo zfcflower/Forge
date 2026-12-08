@@ -17,7 +17,7 @@ namespace Forge.Scripting;
 internal static class ScriptSurface
 {
     /// <summary>Bump when the whitelist, the imports or the compiler settings change in a way that alters compiled output.</summary>
-    private const string SurfaceVersion = "forge-scripting-script/v2";
+    private const string SurfaceVersion = "forge-scripting-script/v3";
 
     public const string FilePath = "script.csx";
 

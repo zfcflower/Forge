@@ -691,11 +691,13 @@ internal sealed class AppComposition : IAsyncDisposable
         // and a permanent delete removes one session's share of both. Not disposed with the composition: disposing it
         // clears every SQLite pool of the process, and it holds nothing else.
         var artifacts = new FileArtifactStore(Path.Combine(paths.UserDataDirectory, "artifacts"), sessions.ConnectionString);
-        var checkpoints = new TurnCheckpointService(git, turnCheckpoints, turnMetrics);
-        var worktrees = new WorktreeService(git);
-        // Where a session may commit and over which paths: one answer for the step committer, the step gate, the review change
-        // set and git_commit, so a commit and the gate that guards it can never disagree about a session's own changes.
         var commitScopes = new SessionCommitScopeSource(sessions, turnCheckpoints, git);
+        var checkpoints = new TurnCheckpointService(
+            git,
+            turnCheckpoints,
+            turnMetrics,
+            onBeginFailed: (sessionId, reason) => commitScopes.NoteCheckpointFailure(sessionId, reason));
+        var worktrees = new WorktreeService(git);
 
         // 8. The per-session agent runtimes. The git tools are built once for the whole app: they are stateless, take the
         //    session's worktree from each call's ToolContext, and read the live git preferences on every call.
@@ -957,7 +959,9 @@ internal sealed class AppComposition : IAsyncDisposable
             (history, tree, ct) => composition.SummarizeHandoverAsync(history, tree, ct),
             reviews is null
                 ? null
-                : async (directory, from, to, ct) => await reviews.CopySessionAsync(directory, from, to, ct).ConfigureAwait(false));
+                : async (directory, from, to, ct) => await reviews.CopySessionAsync(directory, from, to, ct).ConfigureAwait(false),
+            (directory, from, to, ct) =>
+                SessionCommitScopeSource.CarryBaselineAsync(commitScopes, turnCheckpoints, git, directory, from, to, ct));
         composition.Fork = new ForkFlow(sessions, new ForkGit(git, stepCommitter, worktrees));
         composition.Merge = new MergeFlow(new MergeGit(git));
         var purgeReviews = reviews ?? new ReviewStore(paths.ReviewsDirectory);

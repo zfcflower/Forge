@@ -40,13 +40,112 @@ public sealed class GrepBackendParityTests : IDisposable
         };
 
         var managed = await GrepEngine.SearchAsync(request, TestContext.Current.CancellationToken);
+        using var runner = new ProcessRunner();
         var outcome = await RipgrepBackend.SearchAsync(
             request,
             ripgrep!,
-            new ProcessRunner(),
+            runner,
             TestContext.Current.CancellationToken);
 
         Assert.True(outcome.Succeeded, outcome.FailureReason);
+        Assert.Equal(Shape(managed), Shape(outcome.Result!));
+    }
+
+    // forge-io/R10
+    [Theory]
+    [InlineData(".forge/context")]
+    [InlineData("src/obj")]
+    [InlineData("secret")]
+    [InlineData("ignored.txt")]
+    public async Task Both_backends_find_the_same_lines_when_naming_an_ignored_target(string startRelative)
+    {
+        var ripgrep = FindRipgrep();
+        if (ripgrep is null)
+        {
+            Assert.Skip("ripgrep is not on PATH");
+        }
+
+        Directory.CreateDirectory(Path.Combine(dir, ".forge", "context", "reports"));
+        Directory.CreateDirectory(Path.Combine(dir, "src", "obj"));
+        Directory.CreateDirectory(Path.Combine(dir, "secret"));
+        File.WriteAllText(Path.Combine(dir, ".gitignore"), "secret/\nignored.txt\n");
+        File.WriteAllText(Path.Combine(dir, ".forge", "context", ".gitignore"), "*\n");
+        File.WriteAllText(Path.Combine(dir, ".forge", "context", "reports", "a.md"), "needle context\n");
+        File.WriteAllText(Path.Combine(dir, "src", "obj", "b.cs"), "needle obj\n");
+        File.WriteAllText(Path.Combine(dir, "secret", "c.txt"), "needle secret\n");
+        File.WriteAllText(Path.Combine(dir, "ignored.txt"), "needle file\n");
+
+        var request = new GrepRequest
+        {
+            Root = dir,
+            StartPath = Path.Combine(dir, startRelative.Replace('/', Path.DirectorySeparatorChar)),
+            Pattern = "needle",
+            Limit = 100,
+            MaxFileBytes = 1024 * 1024,
+        };
+
+        var managed = await GrepEngine.SearchAsync(request, TestContext.Current.CancellationToken);
+        using var runner = new ProcessRunner();
+        var outcome = await RipgrepBackend.SearchAsync(
+            request,
+            ripgrep!,
+            runner,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Succeeded, outcome.FailureReason);
+        Assert.NotEmpty(managed.Lines);
+        Assert.Equal(Shape(managed), Shape(outcome.Result!));
+    }
+
+    // forge-io/R10
+    [Theory]
+    [InlineData("artifacts")]
+    [InlineData("bundle")]
+    [InlineData(".forge/context")]
+    public async Task Both_backends_bypass_blanket_rules_for_target_while_still_filtering_deeper_rules(string startRelative)
+    {
+        var ripgrep = FindRipgrep();
+        if (ripgrep is null)
+        {
+            Assert.Skip("ripgrep is not on PATH");
+        }
+
+        Directory.CreateDirectory(Path.Combine(dir, "artifacts", "obj"));
+        Directory.CreateDirectory(Path.Combine(dir, "artifacts", "sub"));
+        Directory.CreateDirectory(Path.Combine(dir, "bundle"));
+        Directory.CreateDirectory(Path.Combine(dir, ".forge", "context", "obj"));
+        Directory.CreateDirectory(Path.Combine(dir, ".forge", "context", "reports"));
+        File.WriteAllText(Path.Combine(dir, ".gitignore"), "artifacts/**\n!/docs/keep.md\n*.tmp\n");
+        File.WriteAllText(Path.Combine(dir, "artifacts", "keep.txt"), "needle keep\n");
+        File.WriteAllText(Path.Combine(dir, "artifacts", "obj", "gen.cs"), "needle ignored obj\n");
+        File.WriteAllText(Path.Combine(dir, "artifacts", "sub", ".gitignore"), "*.log\n");
+        File.WriteAllText(Path.Combine(dir, "artifacts", "sub", "drop.log"), "needle ignored log\n");
+        File.WriteAllText(Path.Combine(dir, "bundle", ".gitignore"), "**/*\n");
+        File.WriteAllText(Path.Combine(dir, "bundle", "found.txt"), "needle bundle\n");
+        File.WriteAllText(Path.Combine(dir, ".forge", "context", ".gitignore"), "*\n");
+        File.WriteAllText(Path.Combine(dir, ".forge", "context", "reports", "note.md"), "needle report\n");
+        File.WriteAllText(Path.Combine(dir, ".forge", "context", "reports", "scratch.tmp"), "needle tmp\n");
+        File.WriteAllText(Path.Combine(dir, ".forge", "context", "obj", "gen.cs"), "needle ctx obj\n");
+
+        var request = new GrepRequest
+        {
+            Root = dir,
+            StartPath = Path.Combine(dir, startRelative.Replace('/', Path.DirectorySeparatorChar)),
+            Pattern = "needle",
+            Limit = 100,
+            MaxFileBytes = 1024 * 1024,
+        };
+
+        var managed = await GrepEngine.SearchAsync(request, TestContext.Current.CancellationToken);
+        using var runner = new ProcessRunner();
+        var outcome = await RipgrepBackend.SearchAsync(
+            request,
+            ripgrep!,
+            runner,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Succeeded, outcome.FailureReason);
+        Assert.NotEmpty(managed.Lines);
         Assert.Equal(Shape(managed), Shape(outcome.Result!));
     }
 

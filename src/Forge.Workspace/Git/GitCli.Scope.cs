@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Forge.Workspace;
 
@@ -102,16 +103,234 @@ public sealed partial class GitCli
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentNullException.ThrowIfNull(paths);
 
-        var root = await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false)
+        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        return await WriteTreeInTempIndexAsync(
+                root,
+                "forge-scope-",
+                async (environment, token) =>
+                {
+                    // Only paths that exist as a file or a directory can be added; an absent path is already represented by having no
+                    // entry, and 'git add' would otherwise refuse the whole call over a pathspec that matches nothing.
+                    var present = new List<string>(paths.Count);
+                    foreach (var path in paths)
+                    {
+                        if (Directory.Exists(Path.Combine(root, path)) || File.Exists(Path.Combine(root, path)))
+                        {
+                            present.Add(path);
+                        }
+                    }
+
+                    if (present.Count > 0)
+                    {
+                        var add = Args("--literal-pathspecs", "add", "-A", "--");
+                        add.AddRange(present);
+                        await RunCheckedAsync(root, add, environment, token).ConfigureAwait(false);
+                    }
+                },
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Fingerprint for an <c>Own</c> scope: combines the tree of existing paths in
+    /// <paramref name="paths"/> with a marker tree of deleted/renamed-away tracked paths present in <paramref name="changes"/>
+    /// (<c>&lt;presentTree&gt;+&lt;deletedTree&gt;</c> when any tracked deletion exists), so deleting another tracked file changes the
+    /// fingerprint even though the file no longer exists on disk.
+    /// </summary>
+    public async Task<string> SnapshotOwnedFingerprintAsync(
+        string workingDirectory,
+        IReadOnlyList<string> paths,
+        IReadOnlyList<GitStatusEntry> changes,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(changes);
+
+        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        var presentTree = await SnapshotPathsTreeAsync(root, paths, ct).ConfigureAwait(false);
+
+        var deletedSet = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in changes)
+        {
+            if ((entry.IndexStatus == GitEntryStatus.Deleted || entry.WorkTreeStatus == GitEntryStatus.Deleted)
+                && IsAbsentOnDisk(root, entry.Path))
+            {
+                deletedSet.Add(entry.Path.Replace('\\', '/'));
+            }
+
+            if (entry is { Kind: GitStatusKind.Renamed, OriginalPath: { Length: > 0 } original }
+                && IsAbsentOnDisk(root, original))
+            {
+                deletedSet.Add(original.Replace('\\', '/'));
+            }
+        }
+
+        if (deletedSet.Count == 0)
+        {
+            return presentTree;
+        }
+
+        var deletedList = deletedSet.ToList();
+        deletedList.Sort(StringComparer.Ordinal);
+        var deletedTree = await SnapshotPathMarkersTreeAsync(root, deletedList, ct).ConfigureAwait(false);
+        return presentTree + "+" + deletedTree;
+    }
+
+    /// <summary>
+    /// A deterministic tree object encoding only the sorted set of repository-relative <paramref name="paths"/> (each mapped to
+    /// the empty blob), used as the deletion-set component of an owned scope fingerprint.
+    /// </summary>
+    public async Task<string> SnapshotPathMarkersTreeAsync(
+        string workingDirectory,
+        IReadOnlyList<string> paths,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return EmptyTreeSha;
+        }
+
+        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        var hashArgs = Args("hash-object", "-w", "--stdin");
+        var hashResult = await RunCoreAsync(root, hashArgs, new GitRunOptions(), null, ct, standardInput: string.Empty)
+            .ConfigureAwait(false);
+        if (!hashResult.Success)
+        {
+            throw Failure(hashResult, hashArgs);
+        }
+
+        var emptyBlob = hashResult.StandardOutput.Trim();
+        var unique = new HashSet<string>(paths.Count, StringComparer.Ordinal);
+        var payload = new StringBuilder();
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
+            var normalized = path.Replace('\\', '/');
+            if (unique.Add(normalized))
+            {
+                payload.Append("100644 ").Append(emptyBlob).Append('\t').Append(normalized).Append('\0');
+            }
+        }
+
+        if (payload.Length == 0)
+        {
+            return EmptyTreeSha;
+        }
+
+        return await WriteTreeFromIndexInfoAsync(root, "forge-markers-", payload.ToString(), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A tree object holding only the entries of <paramref name="paths"/> as they exist in <paramref name="revision"/> (or
+    /// <see cref="EmptyTreeSha"/> when the revision does not resolve or contains none of those paths).
+    /// </summary>
+    public async Task<string> SnapshotRevisionPathsTreeAsync(
+        string workingDirectory,
+        string revision,
+        IReadOnlyList<string> paths,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(revision);
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return EmptyTreeSha;
+        }
+
+        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        var treeSha = await RevParseAsync(root, revision.Trim() + "^{tree}", ct).ConfigureAwait(false);
+        if (treeSha is null)
+        {
+            return EmptyTreeSha;
+        }
+
+        var lsArgs = Args("--literal-pathspecs", "ls-tree", "-r", "-z", "--end-of-options", treeSha, "--");
+        lsArgs.AddRange(paths);
+        var lsOutput = await RunCheckedAsync(root, lsArgs, ct).ConfigureAwait(false);
+        if (lsOutput.Length == 0)
+        {
+            return EmptyTreeSha;
+        }
+
+        var payload = new StringBuilder();
+        foreach (var entry in lsOutput.Split('\0'))
+        {
+            var tab = entry.IndexOf('\t');
+            if (tab <= 0 || tab + 1 >= entry.Length)
+            {
+                continue;
+            }
+
+            var meta = entry[..tab];
+            var firstSpace = meta.IndexOf(' ');
+            var secondSpace = firstSpace >= 0 ? meta.IndexOf(' ', firstSpace + 1) : -1;
+            if (firstSpace <= 0 || secondSpace <= firstSpace + 1)
+            {
+                continue;
+            }
+
+            var mode = meta[..firstSpace];
+            var objectSha = meta[(secondSpace + 1)..];
+            var entryPath = entry[(tab + 1)..];
+            payload.Append(mode).Append(' ').Append(objectSha).Append('\t').Append(entryPath).Append('\0');
+        }
+
+        if (payload.Length == 0)
+        {
+            return EmptyTreeSha;
+        }
+
+        return await WriteTreeFromIndexInfoAsync(root, "forge-revscope-", payload.ToString(), ct).ConfigureAwait(false);
+    }
+
+    private async Task<string> RequireRepositoryRootAsync(string workingDirectory, CancellationToken ct) =>
+        await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false)
             ?? throw new GitException(
                 $"'{workingDirectory}' is not inside a git repository.",
                 Args("rev-parse", "--show-toplevel"),
                 1,
                 string.Empty);
 
+    private static bool IsAbsentOnDisk(string root, string relativePath) =>
+        !File.Exists(Path.Combine(root, relativePath)) && !Directory.Exists(Path.Combine(root, relativePath));
+
+    private Task<string> WriteTreeFromIndexInfoAsync(
+        string root,
+        string tempPrefix,
+        string indexInfoPayload,
+        CancellationToken ct) =>
+        WriteTreeInTempIndexAsync(
+            root,
+            tempPrefix,
+            async (environment, token) =>
+            {
+                var updateArgs = Args("update-index", "-z", "--index-info");
+                var updateResult = await RunCoreAsync(root, updateArgs, new GitRunOptions(), environment, token, standardInput: indexInfoPayload)
+                    .ConfigureAwait(false);
+                if (!updateResult.Success)
+                {
+                    throw Failure(updateResult, updateArgs);
+                }
+            },
+            ct);
+
+    private async Task<string> WriteTreeInTempIndexAsync(
+        string root,
+        string tempPrefix,
+        Func<IReadOnlyDictionary<string, string>, CancellationToken, Task> populate,
+        CancellationToken ct)
+    {
         var temporaryIndex = Path.Combine(
             Path.GetTempPath(),
-            "forge-scope-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "-" +
+            tempPrefix + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "-" +
             Guid.NewGuid().ToString("n") + ".index");
         var environment = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -124,24 +343,7 @@ public sealed partial class GitCli
         try
         {
             await RunCheckedAsync(root, Args("read-tree", "--empty"), environment, ct).ConfigureAwait(false);
-
-            // Only paths that exist as a file or a directory can be added; an absent path is already represented by having no
-            // entry, and 'git add' would otherwise refuse the whole call over a pathspec that matches nothing.
-            var present = new List<string>(paths.Count);
-            foreach (var path in paths)
-            {
-                if (Directory.Exists(Path.Combine(root, path)) || File.Exists(Path.Combine(root, path)))
-                {
-                    present.Add(path);
-                }
-            }
-
-            if (present.Count > 0)
-            {
-                var add = Args("--literal-pathspecs", "add", "-A", "--");
-                add.AddRange(present);
-                await RunCheckedAsync(root, add, environment, ct).ConfigureAwait(false);
-            }
+            await populate(environment, ct).ConfigureAwait(false);
 
             var output = await RunCheckedAsync(root, Args("write-tree"), environment, ct).ConfigureAwait(false);
             var tree = output.Trim();

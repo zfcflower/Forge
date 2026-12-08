@@ -117,6 +117,11 @@ internal readonly record struct SessionTurnHistory(int Turns, TimeSpan Duration)
         var duration = TimeSpan.Zero;
         foreach (var checkpoint in checkpoints)
         {
+            if (checkpoint.Turn <= 0)
+            {
+                continue;
+            }
+
             if (maxTurnExclusive is { } limit && checkpoint.Turn >= limit)
             {
                 // Same split as the metrics overload: a row this window watched land stays on the live side.

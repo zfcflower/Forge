@@ -2433,10 +2433,10 @@ Try again once it is idle.</value>
     <value>Commit them in the name of "{0}" (handover commit)</value>
   </data>
   <data name="lifecycle.handover.carryToNew" feature="handover" xml:space="preserve">
-    <value>Hand them to the session taking over: no commit; its first step commit picks them up</value>
+    <value>Hand them to the session taking over: no commit; its first step commit picks up this session's own files</value>
   </data>
   <data name="lifecycle.handover.rootCheckoutWarning" feature="handover" xml:space="preserve">
-    <value>This is the repository's own checkout: your manual edits here are picked up too.</value>
+    <value>This is the repository's own checkout: committing as the old session commits your manual edits too; carrying over takes only this session's own files.</value>
   </data>
   <data name="lifecycle.handover.mode.label" feature="handover" xml:space="preserve">
     <value>Context of the new session:</value>
@@ -2451,13 +2451,13 @@ Try again once it is idle.</value>
     <value>New root session</value>
   </data>
   <data name="lifecycle.handover.root.intro" feature="handover" xml:space="preserve">
-    <value>Creates a new root session in "{0}"'s workspace; the old session is archived and its uncommitted changes stay for the new one.</value>
+    <value>Creates a new root session in "{0}"'s workspace; the old session is archived, and turning on the summary below also carries its own uncommitted changes over.</value>
   </data>
   <data name="lifecycle.handover.root.uncommitted.one" feature="handover" xml:space="preserve">
-    <value>{0} uncommitted change (untracked files included) stays in the workspace, for the new root session.</value>
+    <value>{0} uncommitted change (untracked files included) in the workspace; only this session's own paths are carried if you hand over its summary.</value>
   </data>
   <data name="lifecycle.handover.root.uncommitted.other" feature="handover" xml:space="preserve">
-    <value>{0} uncommitted changes (untracked files included) stay in the workspace, for the new root session.</value>
+    <value>{0} uncommitted changes (untracked files included) in the workspace; only this session's own paths are carried if you hand over its summary.</value>
   </data>
   <data name="lifecycle.handover.root.summarySwitch" feature="handover" xml:space="preserve">
     <value>Hand over a summary of "{0}"'s session</value>

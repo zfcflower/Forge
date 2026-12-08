@@ -130,4 +130,86 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var listed = await RunAsync(new ListTool());
         Assert.DoesNotContain(listed.Content.Split('\n'), line => line.StartsWith("f secret/", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Naming_forge_context_or_its_subfolder_searches_it_while_root_search_skips_it()
+    {
+        Make(".forge/context/.gitignore", "*\n");
+        Make(".forge/context/reports/note.md", "needle\n");
+        var defaultOptions = new ToolOptions { RipgrepPath = null };
+        var noIgnoredDirs = new ToolOptions { RipgrepPath = null, IgnoredDirectories = [] };
+
+        var rootDefault = await RunAsync(new GrepTool(defaultOptions), ("pattern", "needle"));
+        Assert.Equal(["no matches", "scanned 0 files: the path is empty or excluded by .gitignore — verify with ls"], rootDefault.Content.Split('\n'));
+
+        var rootNoDirs = await RunAsync(new GrepTool(noIgnoredDirs), ("pattern", "needle"));
+        Assert.Equal(["no matches", "scanned 0 files: the path is empty or excluded by .gitignore — verify with ls"], rootNoDirs.Content.Split('\n'));
+
+        var contextDefault = await RunAsync(new GrepTool(defaultOptions), ("pattern", "needle"), ("path", ".forge/context"));
+        Assert.Equal([".forge/context/reports/note.md:1:needle"], contextDefault.Content.Split('\n'));
+
+        var reportsDefault = await RunAsync(new GrepTool(defaultOptions), ("pattern", "needle"), ("path", ".forge/context/reports"));
+        Assert.Equal([".forge/context/reports/note.md:1:needle"], reportsDefault.Content.Split('\n'));
+
+        var reportsNoDirs = await RunAsync(new GrepTool(noIgnoredDirs), ("pattern", "needle"), ("path", ".forge/context/reports"));
+        Assert.Equal([".forge/context/reports/note.md:1:needle"], reportsNoDirs.Content.Split('\n'));
+
+        var found = await RunAsync(new FindTool(), ("pattern", "*.md"), ("path", ".forge/context"));
+        Assert.Equal([".forge/context/reports/note.md"], found.Content.Split('\n'));
+    }
+
+    [Fact]
+    public async Task A_directory_with_negated_gitignore_entries_still_excludes_unnegated_siblings()
+    {
+        Make("bundle/.gitignore", "*\n!keep.txt\n");
+        Make("bundle/keep.txt", "needle\n");
+        Make("bundle/drop.txt", "needle\n");
+
+        var grepped = await RunAsync(new GrepTool(new ToolOptions { RipgrepPath = null }), ("pattern", "needle"), ("path", "bundle"));
+        Assert.Equal(["bundle/keep.txt:1:needle"], grepped.Content.Split('\n'));
+
+        var found = await RunAsync(new FindTool(), ("pattern", "*.txt"), ("path", "bundle"));
+        Assert.Equal(["bundle/keep.txt"], found.Content.Split('\n'));
+    }
+
+    [Fact]
+    public async Task Unrelated_negation_and_double_star_wildcards_do_not_hide_explicitly_searched_directories()
+    {
+        Make(".gitignore", "artifacts/**\n!/docs/keep.md\n*.tmp\n");
+        Make("artifacts/sub/keep.txt", "needle\n");
+        Make("artifacts/sub/ignored.tmp", "needle\n");
+        Make("deep/.gitignore", "**/*\n");
+        Make("deep/file.txt", "needle\n");
+        Make("nested/dir/.gitignore", "logs/**/*\n");
+        Make("nested/dir/logs/app.txt", "needle\n");
+        var options = new ToolOptions { RipgrepPath = null };
+
+        var artifacts = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", "artifacts"));
+        Assert.Equal(["artifacts/sub/keep.txt:1:needle"], artifacts.Content.Split('\n'));
+
+        var deep = await RunAsync(new FindTool(), ("pattern", "*.txt"), ("path", "deep"));
+        Assert.Equal(["deep/file.txt"], deep.Content.Split('\n'));
+
+        var logs = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", "nested/dir/logs"));
+        Assert.Equal(["nested/dir/logs/app.txt:1:needle"], logs.Content.Split('\n'));
+    }
+
+    [Fact]
+    public async Task Searching_an_ignored_directory_still_prunes_build_output_and_nested_gitignore_rules_below_it()
+    {
+        Make(".forge/context/.gitignore", "*\n!/README.md\n");
+        Make(".forge/context/reports/note.md", "needle\n");
+        Make(".forge/context/reports/sub/.gitignore", "*.bak\n");
+        Make(".forge/context/reports/sub/old.bak", "needle\n");
+        Make(".forge/context/reports/obj/gen.cs", "needle\n");
+        Make("src/obj/keep.cs", "needle\n");
+        Make("src/obj/nested/obj/skip.cs", "needle\n");
+        var options = new ToolOptions { RipgrepPath = null };
+
+        var context = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", ".forge/context/reports"));
+        Assert.Equal([".forge/context/reports/note.md:1:needle"], context.Content.Split('\n'));
+
+        var obj = await RunAsync(new FindTool(), ("pattern", "*.cs"), ("path", "src/obj"));
+        Assert.Equal(["src/obj/keep.cs"], obj.Content.Split('\n'));
+    }
 }

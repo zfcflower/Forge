@@ -6,17 +6,18 @@ namespace Forge.App.Git;
 
 /// <summary>
 /// Answers the step completion gate (<see cref="IStepChangeProbe"/>) from the app's git layer: whether the session's own work -
-/// the whole worktree for a root, only its own paths for a session the user opened under it - holds uncommitted changes right
-/// now. The session-to-scope resolution is <see cref="ISessionCommitScopeSource"/>, the same one step commits use, so the gate
-/// and the commit always agree on which directory a step belongs to and over which paths it reaches.
+/// only its own paths for a root session or a session the user opened under it - holds uncommitted changes right now. The
+/// session-to-scope resolution is <see cref="ISessionCommitScopeSource"/>, the same one step commits use, so the gate and
+/// the commit always agree on which directory a step belongs to and over which paths it reaches.
 /// <para>Answers. <see cref="StepChangeState.NotApplicable"/>: nothing of this step's own can be committed there - a general
 /// <c>scratch/</c> session (no worktree of its own), a model-spawned sub-agent session (it shares its parent's worktree and
 /// never commits into it), a worktree directory that is gone, or a directory that is not a git repository.
 /// <see cref="StepChangeState.Clean"/>: <c>git status</c> is empty, untracked files included (for an owned scope: empty over
 /// its own paths, so another session's work never counts). <see cref="StepChangeState.Dirty"/>: it is not; both carry the
-/// content fingerprint of what they looked at - the whole worktree (<c>GitCli.SnapshotTreeAsync</c>) for a root session, only
-/// the session's own paths (<c>GitCli.SnapshotPathsTreeAsync</c>) for an owned one, so a commit or an edit elsewhere in the
-/// shared worktree never moves the fingerprint the reviewed verdict is bound to.
+/// content fingerprint of what they looked at - only the session's own paths (<c>GitCli.SnapshotOwnedFingerprintAsync</c>,
+/// covering both existing files and deleted tracked paths) for an owned scope, or the whole worktree (<c>GitCli.SnapshotTreeAsync</c>)
+/// for an explicit root scope, so a commit or an edit elsewhere in the shared worktree never moves the fingerprint the reviewed
+/// verdict is bound to.
 /// <see cref="StepChangeState.Unknown"/>: the worktree could not be resolved or git failed; the gate then refuses
 /// the step (fail closed). Expected failures are answers, never exceptions; only cancellation throws, and it propagates.</para>
 /// </summary>
@@ -105,7 +106,7 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
             try
             {
                 tree = owned
-                    ? await git.SnapshotPathsTreeAsync(directory, paths, ct).ConfigureAwait(false)
+                    ? await git.SnapshotOwnedFingerprintAsync(directory, paths, changes, ct).ConfigureAwait(false)
                     : await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
             }
             catch (Exception snapshotFailure) when (IsExpected(snapshotFailure))

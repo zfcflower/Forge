@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Storage;
 using Forge.Workspace;
@@ -6,15 +7,15 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// Answers <see cref="ISessionCommitScopeSource"/> from the session row: a root session owns its whole worktree, a session the
-/// user opened under it (a child with <c>child_driver = user</c>) owns only the paths its own turns changed, and a
-/// model-spawned sub-agent owns nothing - it inherits its parent's worktree, so committing there would sweep the parent's work
-/// into the child's step.
+/// Answers <see cref="ISessionCommitScopeSource"/> from the session row: both a root session and a user-driven child
+/// session (<c>child_driver = user</c>) own only the paths their own turns changed, while a model-spawned sub-agent owns
+/// nothing - it inherits its parent's worktree, so committing there would sweep the parent's work into the child's step.
 /// <para>Own paths come from the session's own turn checkpoints, never from a store of their own: every turn records the tree
-/// before and after it, so the files of that window are exactly what the session changed. The turn still running has no
-/// after-tree yet, so it is measured against the worktree as it is now - otherwise the work of the very step being committed
-/// would be missing from its own commit. Both are whole-tree diffs, so a file another session happened to change in the same
-/// window counts as this session's too: the worktree is shared and the split cannot be finer than the turn.</para>
+/// before and after it, so the files of that window are exactly what the session changed (leaving pre-existing WIP in the
+/// worktree untouched). The turn still running has no after-tree yet, so it is measured against the worktree as it is now -
+/// otherwise the work of the very step being committed would be missing from its own commit. Both are whole-tree diffs, so
+/// a file touched concurrently in the same window counts as this session's too: the worktree is shared and the split cannot
+/// be finer than the turn.</para>
 /// </summary>
 internal sealed class SessionCommitScopeSource(
     ISessionStore sessions,
@@ -33,6 +34,7 @@ internal sealed class SessionCommitScopeSource(
     private readonly Dictionary<string, LinkedListNode<(string SessionId, string Key, IReadOnlyList<string> Paths)>> finished =
         new(StringComparer.Ordinal);
     private readonly LinkedList<(string SessionId, string Key, IReadOnlyList<string> Paths)> finishedOrder = new();
+    private readonly Dictionary<string, string> checkpointFailures = new(StringComparer.Ordinal);
 
     /// <summary>Sessions with nothing to commit here, and the sentence the agent and the TODO row read as the reason.</summary>
     internal const string ModelChildReason =
@@ -64,7 +66,8 @@ internal sealed class SessionCommitScopeSource(
 
         if (string.IsNullOrWhiteSpace(session.ParentSessionId))
         {
-            return SessionCommitScope.Root(session.WorktreePath);
+            await EnsureHealthyOrCleanAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false);
+            return SessionCommitScope.Own(session.WorktreePath, await OwnPathsAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false));
         }
 
         if (!string.Equals(session.ChildDriver, ViewModels.AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal))
@@ -72,12 +75,65 @@ internal sealed class SessionCommitScopeSource(
             return SessionCommitScope.None(ModelChildReason);
         }
 
+        await EnsureHealthyOrCleanAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false);
         return SessionCommitScope.Own(session.WorktreePath, await OwnPathsAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false));
     }
 
+    /// <summary>Records that a turn failed to snapshot its start checkpoint so a dirty worktree fails closed until clean.</summary>
+    internal void NoteCheckpointFailure(string sessionId, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(reason))
+        {
+            return;
+        }
+
+        lock (cacheGate)
+        {
+            checkpointFailures[sessionId] = reason;
+        }
+    }
+
+    internal void ClearCheckpointFailure(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+
+        lock (cacheGate)
+        {
+            checkpointFailures.Remove(sessionId);
+        }
+    }
+
+    private async Task EnsureHealthyOrCleanAsync(string sessionId, string worktree, CancellationToken ct)
+    {
+        string? failureReason;
+        lock (cacheGate)
+        {
+            checkpointFailures.TryGetValue(sessionId, out failureReason);
+        }
+
+        if (failureReason is null)
+        {
+            return;
+        }
+
+        var anyChanges = await git.GetStatusAsync(worktree, includeUntracked: true, ct).ConfigureAwait(false);
+        if (anyChanges.Count == 0)
+        {
+            ClearCheckpointFailure(sessionId);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Turn checkpoint failed ({failureReason}); cannot isolate this session's changes safely while the worktree has uncommitted changes.");
+    }
+
     /// <summary>
-    /// The paths this session's own turns touched, in no particular order. Completed turns use the tree they recorded; the turn
-    /// still running (no after-tree) is measured against the current worktree, which is taken at most once per answer.
+    /// The paths this session's own turns touched, in no particular order. Completed turns use the tree they recorded (without
+    /// letting an orphaned unclosed earlier turn hide later completed turns); if the newest turn is still running (no
+    /// after-tree), it is measured against the current worktree at most once per answer.
     /// </summary>
     private async Task<IReadOnlyList<string>> OwnPathsAsync(string sessionId, string worktree, CancellationToken ct)
     {
@@ -87,71 +143,75 @@ internal sealed class SessionCommitScopeSource(
             return [];
         }
 
-        var finishedCount = 0;
-        string? lastFinishedTree = null;
+        var completed = new List<TurnCheckpoint>(stored.Count);
+        var keyBuilder = new StringBuilder();
         foreach (var checkpoint in stored)
         {
             if (string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
             {
-                break;
+                continue;
             }
 
-            finishedCount++;
-            lastFinishedTree = checkpoint.TreeAfter;
+            completed.Add(checkpoint);
+            keyBuilder
+                .Append(checkpoint.Turn.ToString(CultureInfo.InvariantCulture))
+                .Append(':')
+                .Append(checkpoint.TreeAfter)
+                .Append(';');
         }
 
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var key = finishedCount.ToString(CultureInfo.InvariantCulture) + "|" + (lastFinishedTree ?? string.Empty);
-        if (TryGetFinished(sessionId, key, out var cachedPaths))
+        if (completed.Count > 0)
         {
-            foreach (var path in cachedPaths)
+            var key = keyBuilder.ToString();
+            if (TryGetFinished(sessionId, key, out var cachedPaths))
             {
-                if (seen.Add(path))
-                {
-                    paths.Add(path);
-                }
-            }
-        }
-        else
-        {
-            var fromFinished = new List<string>();
-            for (var index = 0; index < finishedCount; index++)
-            {
-                var checkpoint = stored[index];
-                if (string.IsNullOrWhiteSpace(checkpoint.TreeBefore))
-                {
-                    continue;
-                }
-
-                var directory = string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? worktree : checkpoint.WorktreePath;
-                foreach (var path in await git.GetTreeDiffPathsAsync(directory, checkpoint.TreeBefore, checkpoint.TreeAfter ?? string.Empty, ct).ConfigureAwait(false))
-                {
-                    if (seen.Add(path))
-                    {
-                        fromFinished.Add(path);
-                    }
-                }
-            }
-
-            SetFinished(sessionId, key, fromFinished);
-            paths.AddRange(fromFinished);
-        }
-
-        // The turn still running: measured against the worktree as it is now, because its after-tree does not exist yet.
-        if (finishedCount < stored.Count)
-        {
-            var running = stored[finishedCount];
-            if (!string.IsNullOrWhiteSpace(running.TreeBefore))
-            {
-                var directory = string.IsNullOrWhiteSpace(running.WorktreePath) ? worktree : running.WorktreePath;
-                var currentTree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
-                foreach (var path in await git.GetTreeDiffPathsAsync(directory, running.TreeBefore, currentTree, ct).ConfigureAwait(false))
+                foreach (var path in cachedPaths)
                 {
                     if (seen.Add(path))
                     {
                         paths.Add(path);
                     }
+                }
+            }
+            else
+            {
+                var fromFinished = new List<string>();
+                foreach (var checkpoint in completed)
+                {
+                    if (string.IsNullOrWhiteSpace(checkpoint.TreeBefore))
+                    {
+                        continue;
+                    }
+
+                    var directory = string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? worktree : checkpoint.WorktreePath;
+                    foreach (var path in await git.GetTreeDiffPathsAsync(directory, checkpoint.TreeBefore, checkpoint.TreeAfter ?? string.Empty, ct).ConfigureAwait(false))
+                    {
+                        if (seen.Add(path))
+                        {
+                            fromFinished.Add(path);
+                        }
+                    }
+                }
+
+                SetFinished(sessionId, key, fromFinished);
+                paths.AddRange(fromFinished);
+            }
+        }
+
+        // Only the newest checkpoint can represent the turn still running: an older row left unclosed by an earlier crash or
+        // snapshot failure must not sweep later external edits into the session.
+        var latest = stored[^1];
+        if (string.IsNullOrWhiteSpace(latest.TreeAfter) && !string.IsNullOrWhiteSpace(latest.TreeBefore))
+        {
+            var directory = string.IsNullOrWhiteSpace(latest.WorktreePath) ? worktree : latest.WorktreePath;
+            var currentTree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
+            foreach (var path in await git.GetTreeDiffPathsAsync(directory, latest.TreeBefore, currentTree, ct).ConfigureAwait(false))
+            {
+                if (seen.Add(path))
+                {
+                    paths.Add(path);
                 }
             }
         }
@@ -195,6 +255,59 @@ internal sealed class SessionCommitScopeSource(
                 finishedOrder.RemoveLast();
                 finished.Remove(oldest.Value.SessionId);
             }
+        }
+    }
+
+    /// <summary>
+    /// Records a <c>turn = 0</c> baseline checkpoint on <paramref name="newSessionId"/> carrying only the uncommitted paths
+    /// owned by <paramref name="oldSessionId"/> (never unrelated worktree WIP).
+    /// </summary>
+    internal static async Task CarryBaselineAsync(
+        ISessionCommitScopeSource scopes,
+        ITurnCheckpointStore checkpoints,
+        GitCli git,
+        string directory,
+        string oldSessionId,
+        string newSessionId,
+        CancellationToken ct)
+    {
+        var oldScope = await scopes.ResolveAsync(oldSessionId, ct).ConfigureAwait(false);
+        var merged = new HashSet<string>(StringComparer.Ordinal);
+        if (oldScope.Kind == SessionCommitScopeKind.Own && oldScope.Paths is { Count: > 0 } oldPaths)
+        {
+            foreach (var path in oldPaths)
+            {
+                merged.Add(path);
+            }
+        }
+
+        var existing = await checkpoints.ListAsync(newSessionId, ct).ConfigureAwait(false);
+        foreach (var checkpoint in existing)
+        {
+            if (checkpoint.Turn == 0
+                && !string.IsNullOrWhiteSpace(checkpoint.TreeBefore)
+                && !string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
+            {
+                var baseDirectory = string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? directory : checkpoint.WorktreePath;
+                foreach (var path in await git.GetTreeDiffPathsAsync(baseDirectory, checkpoint.TreeBefore, checkpoint.TreeAfter, ct).ConfigureAwait(false))
+                {
+                    merged.Add(path);
+                }
+            }
+        }
+
+        if (merged.Count == 0)
+        {
+            return;
+        }
+
+        var carriedPaths = merged.ToList();
+        carriedPaths.Sort(StringComparer.Ordinal);
+        var treeBefore = await git.SnapshotRevisionPathsTreeAsync(directory, "HEAD", carriedPaths, ct).ConfigureAwait(false);
+        var treeAfter = await git.SnapshotPathsTreeAsync(directory, carriedPaths, ct).ConfigureAwait(false);
+        if (!string.Equals(treeBefore, treeAfter, StringComparison.Ordinal))
+        {
+            await checkpoints.SetBaselineAsync(newSessionId, directory, treeBefore, treeAfter, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
         }
     }
 }

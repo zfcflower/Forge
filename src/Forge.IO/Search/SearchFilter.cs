@@ -13,16 +13,91 @@ public sealed class SearchFilter : IPathFilter
     private readonly GitIgnore rules;
     private readonly HashSet<string> names;
     private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> lookup;
+    private readonly string startRelative;
+    private readonly string? bypassBlanketTarget;
 
     /// <param name="root">The workspace root the ignore rules and the reported paths belong to.</param>
     /// <param name="ignoredDirectories">Directory names never descended into; empty disables the name rule.</param>
     public SearchFilter(string root, IReadOnlyList<string> ignoredDirectories)
+        : this(root, ignoredDirectories, startRelative: string.Empty, bypassBlanketTarget: null, rules: null)
+    {
+    }
+
+    private SearchFilter(
+        string root,
+        IReadOnlyList<string> ignoredDirectories,
+        string startRelative,
+        string? bypassBlanketTarget,
+        GitIgnore? rules)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentNullException.ThrowIfNull(ignoredDirectories);
-        rules = new GitIgnore(root);
+        this.rules = rules ?? new GitIgnore(root);
         names = new HashSet<string>(ignoredDirectories, StringComparer.OrdinalIgnoreCase);
         lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+        this.startRelative = startRelative;
+        this.bypassBlanketTarget = bypassBlanketTarget;
+    }
+
+    /// <summary>
+    /// Builds the path filter for a search starting at <paramref name="startPath"/>, returning <c>null</c> only when the
+    /// caller explicitly named a file. When naming a directory, rules and <paramref name="ignoredDirectories"/> that match
+    /// that directory itself (or blanket-ignore all entries under it) are bypassed while deeper build-output directories and
+    /// deeper <c>.gitignore</c> rules strictly below it still apply.
+    /// </summary>
+    public static SearchFilter? ForSearch(string root, string startPath, IReadOnlyList<string> ignoredDirectories)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(startPath);
+        ArgumentNullException.ThrowIfNull(ignoredDirectories);
+
+        if (File.Exists(startPath))
+        {
+            return null;
+        }
+
+        var filter = new SearchFilter(root, ignoredDirectories);
+        var startRelative = WorkspacePath.RelativeTo(root, startPath);
+        if (startRelative.Length == 0)
+        {
+            return filter;
+        }
+
+        var bypassBlanket = filter.rules.IgnoresAllUnder(startRelative) ? startRelative : null;
+        return new SearchFilter(root, ignoredDirectories, startRelative, bypassBlanket, filter.rules);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="ignoredDirectoryName"/> should be excluded globally via ripgrep's <c>--glob !&lt;name&gt;/</c>;
+    /// returns <c>false</c> when that directory name is already part of the explicitly requested start path, letting
+    /// post-filtering still prune nested copies below it.
+    /// </summary>
+    internal bool ShouldPassGlobToRipgrep(string ignoredDirectoryName)
+    {
+        if (string.IsNullOrEmpty(startRelative))
+        {
+            return true;
+        }
+
+        var remaining = startRelative.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            var slash = remaining.IndexOf('/');
+            var segment = slash < 0 ? remaining : remaining[..slash];
+            if (segment.Equals(ignoredDirectoryName.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (slash < 0)
+            {
+                break;
+            }
+
+            remaining = remaining[(slash + 1)..];
+        }
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -30,18 +105,32 @@ public sealed class SearchFilter : IPathFilter
     /// The VCS directory is skipped unconditionally, whatever the preference or the ignore files say: it is the
     /// repository's own bookkeeping, never part of the project.
     /// </remarks>
-    public bool IsIgnored(string relativePath, bool isDirectory) =>
-        (isDirectory && (IsVcs(Name(relativePath)) || IsBuildOutput(Name(relativePath))))
-        || rules.IsIgnored(relativePath, isDirectory);
+    public bool IsIgnored(string relativePath, bool isDirectory)
+    {
+        if (isDirectory && IsVcs(Name(relativePath)))
+        {
+            return true;
+        }
+
+        if (isDirectory
+            && !string.Equals(relativePath, startRelative, WorkspacePath.Comparison)
+            && IsBuildOutput(Name(relativePath)))
+        {
+            return true;
+        }
+
+        return rules.IsIgnored(relativePath, isDirectory, bypassBlanketTarget);
+    }
 
     /// <summary>
-    /// True when the path or one of its parent directories is skipped. A walk never needs this (a skipped directory is not
-    /// entered), but ripgrep reports files only, so a file below <c>obj</c> has to be recognized by its ancestors.
+    /// True when the path or one of its parent directories strictly below <see cref="startRelative"/> is skipped. A walk never
+    /// needs this (a skipped directory is not entered), but ripgrep reports files only, so a file below <c>obj</c> has to be
+    /// recognized by its ancestors.
     /// </summary>
     public bool IsIgnoredWithAncestors(string relativePath, bool isDirectory) =>
-        rules.IsIgnoredWithAncestors(relativePath, isDirectory)
+        HasVcsAncestor(relativePath)
         || HasBuildOutputAncestor(relativePath, isDirectory)
-        || HasVcsAncestor(relativePath);
+        || rules.IsIgnoredWithAncestors(relativePath, isDirectory, startRelative, bypassBlanketTarget);
 
     /// <summary>The name of one directory path, without the separators around it.</summary>
     private static ReadOnlySpan<char> Name(ReadOnlySpan<char> relativePath)
@@ -84,11 +173,27 @@ public sealed class SearchFilter : IPathFilter
             return false;
         }
 
-        var end = relativePath.Length;
+        var slice = relativePath;
+        if (!string.IsNullOrEmpty(startRelative))
+        {
+            if (relativePath.Equals(startRelative.AsSpan(), WorkspacePath.Comparison))
+            {
+                return false;
+            }
+
+            if (relativePath.Length > startRelative.Length
+                && relativePath[startRelative.Length] is '/' or '\\'
+                && relativePath.StartsWith(startRelative.AsSpan(), WorkspacePath.Comparison))
+            {
+                slice = relativePath[(startRelative.Length + 1)..];
+            }
+        }
+
+        var end = slice.Length;
         while (end > 0)
         {
-            var start = relativePath[..end].LastIndexOfAny('/', Path.DirectorySeparatorChar) + 1;
-            if ((isDirectory || start < end) && IsBuildOutput(relativePath[start..end]))
+            var start = slice[..end].LastIndexOfAny('/', Path.DirectorySeparatorChar) + 1;
+            if ((isDirectory || start < end) && IsBuildOutput(slice[start..end]))
             {
                 return true;
             }

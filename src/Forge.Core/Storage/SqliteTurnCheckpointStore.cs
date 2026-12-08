@@ -100,6 +100,45 @@ public sealed class SqliteTurnCheckpointStore : ITurnCheckpointStore, IAsyncDisp
             ct);
     }
 
+    /// <inheritdoc />
+    public Task SetBaselineAsync(
+        string sessionId,
+        string worktreePath,
+        string treeBefore,
+        string treeAfter,
+        DateTimeOffset at,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentNullException.ThrowIfNull(worktreePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(treeBefore);
+        ArgumentException.ThrowIfNullOrWhiteSpace(treeAfter);
+        var formatted = StorageDb.FormatTimestamp(at);
+        return _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO turn_checkpoints (session_id, turn, worktree_path, tree_before, tree_after, started_at, ended_at)
+                    VALUES ($session, 0, $worktree, $before, $after, $at, $at)
+                    ON CONFLICT (session_id, turn) DO UPDATE SET
+                        worktree_path = excluded.worktree_path,
+                        tree_before = excluded.tree_before,
+                        tree_after = excluded.tree_after,
+                        started_at = excluded.started_at,
+                        ended_at = excluded.ended_at
+                    """;
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$worktree", worktreePath);
+                command.Parameters.AddWithValue("$before", treeBefore);
+                command.Parameters.AddWithValue("$after", treeAfter);
+                command.Parameters.AddWithValue("$at", formatted);
+                return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            },
+            ct);
+    }
+
     public Task<IReadOnlyList<TurnCheckpoint>> ListAsync(string sessionId, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));

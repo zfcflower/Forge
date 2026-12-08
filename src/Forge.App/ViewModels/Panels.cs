@@ -1705,7 +1705,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
         var sessionId = context.SessionId;
         var stored = await BackgroundRead.RunAsync(token => checkpoints.ListAsync(sessionId, token), ct).ConfigureAwait(true);
-        var wanted = stored.Where(static checkpoint => checkpoint.TreeAfter is not null).Reverse().ToArray();
+        var wanted = stored.Where(static checkpoint => checkpoint.Turn > 0 && checkpoint.TreeAfter is not null).Reverse().ToArray();
         for (var index = Turns.Count - 1; index >= 0; index--)
         {
             if (wanted.All(checkpoint => checkpoint.Turn != Turns[index].Turn))

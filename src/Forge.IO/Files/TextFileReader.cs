@@ -10,6 +10,23 @@ public readonly record struct TextFileWindow(string[] Lines, int FirstLine, bool
     public int LineCount => Lines.Length;
 }
 
+/// <summary>A whole text file read for read-modify-write, with whether its leading bytes carried a UTF-8 BOM.</summary>
+public readonly record struct TextFileContent(string Text, bool HasUtf8Bom);
+
+/// <summary>The byte encoding detected on an existing file for append continuity.</summary>
+public enum TextFileEncoding
+{
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+}
+
+/// <summary>UTF-8 BOM presence, dominant line ending and encoding probed from an existing file.</summary>
+public readonly record struct TextFileFormatInfo(
+    bool HasUtf8Bom,
+    TextLineEnding LineEnding,
+    TextFileEncoding Encoding = TextFileEncoding.Utf8);
+
 /// <summary>The bytes are not text: the leading probe holds a NUL, or it is not valid UTF-8.</summary>
 public sealed class NotTextFileException(long byteLength)
     : Exception($"The file looks binary or is not UTF-8 text ({byteLength} bytes).")
@@ -203,7 +220,13 @@ public static class TextFileReader
     /// <summary>Reads a whole text file for a read-modify-write, without its BOM.</summary>
     /// <exception cref="InvalidOperationException">The file is larger than <paramref name="maxBytes"/>.</exception>
     /// <exception cref="NotTextFileException">The leading bytes are binary or not UTF-8.</exception>
-    public static async ValueTask<string> ReadAllTextAsync(string path, int maxBytes, CancellationToken cancellationToken)
+    public static async ValueTask<string> ReadAllTextAsync(string path, int maxBytes, CancellationToken cancellationToken) =>
+        (await ReadAllTextWithBomAsync(path, maxBytes, cancellationToken).ConfigureAwait(false)).Text;
+
+    /// <summary>Reads a whole text file for a read-modify-write, reporting whether its leading bytes carried a UTF-8 BOM.</summary>
+    /// <exception cref="InvalidOperationException">The file is larger than <paramref name="maxBytes"/>.</exception>
+    /// <exception cref="NotTextFileException">The leading bytes are binary or not UTF-8.</exception>
+    public static async ValueTask<TextFileContent> ReadAllTextWithBomAsync(string path, int maxBytes, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
@@ -221,11 +244,78 @@ public static class TextFileReader
         {
             var read = await FillAsync(stream, buffer, (int)length, cancellationToken).ConfigureAwait(false);
             var (encoding, _, header) = Sniff(buffer.AsSpan(0, Math.Min(read, ProbeBytes)), length);
-            return encoding.GetString(buffer, header, read - header);
+            return new TextFileContent(encoding.GetString(buffer, header, read - header), HasUtf8Bom: header == Utf8BomLength);
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Probes the leading <see cref="ProbeBytes"/> of an existing file for a UTF-8 BOM and dominant line ending; returns
+    /// <c>(false, Lf)</c> when the file is absent or empty.
+    /// </summary>
+    public static async ValueTask<TextFileFormatInfo> ProbeFormatAsync(string path, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        FileStream stream;
+        try
+        {
+            stream = OpenRead(path);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
+        }
+
+        using (stream)
+        {
+            var length = stream.Length;
+            if (length == 0)
+            {
+                return new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
+            }
+
+            var want = (int)Math.Min(length, ProbeBytes);
+            var buffer = ArrayPool<byte>.Shared.Rent(want);
+            try
+            {
+                var read = await FillAsync(stream, buffer, want, cancellationToken).ConfigureAwait(false);
+                var probe = buffer.AsSpan(0, read);
+                var truncated = read < length;
+
+                if (probe.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+                {
+                    return new TextFileFormatInfo(
+                        HasUtf8Bom: true,
+                        LineEndings.DetectFromUtf8(probe[Utf8BomLength..], truncated));
+                }
+
+                if (probe.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])
+                    || probe.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
+                {
+                    var bigEndian = probe[0] == 0xFE;
+                    var encoding = bigEndian ? Encoding.BigEndianUnicode : Encoding.Unicode;
+                    var usable = Math.Max(0, read - Utf16BomLength) & ~1;
+                    var decoded = encoding.GetString(probe.Slice(Utf16BomLength, usable));
+                    return new TextFileFormatInfo(
+                        HasUtf8Bom: false,
+                        LineEndings.Detect(decoded, truncated || usable < read - Utf16BomLength),
+                        bigEndian ? TextFileEncoding.Utf16Be : TextFileEncoding.Utf16Le);
+                }
+
+                if (probe.Contains((byte)0))
+                {
+                    return new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
+                }
+
+                return new TextFileFormatInfo(HasUtf8Bom: false, LineEndings.DetectFromUtf8(probe, truncated));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
     }
 

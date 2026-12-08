@@ -56,12 +56,13 @@ public sealed class EditTool : ToolBase, IToolCallScope
         }
 
         // A payload that is nothing but line breaks loses its meaning to the normalization - a lone '\r' asked to strip the
-        // CRs, which the LF standard no longer offers - so it is refused instead of silently matching every line break.
+        // CRs, whereas matching runs in LF space and preserves the file's existing line endings - so it is refused instead of
+        // silently matching every line break.
         if (IsLineBreaksOnly(oldText))
         {
             return new ToolResult(
-                $"{Definition.Name}: old_string is only line breaks and contains '\\r'; text files are written with LF, so it " +
-                "would match every line break. Rewrite the file with `write` instead.",
+                $"{Definition.Name}: old_string is only line breaks and contains '\\r'; matching runs in LF space while preserving " +
+                "existing file line endings, so it would match every line break. Rewrite the file with `write` instead.",
                 IsError: true);
         }
 
@@ -103,10 +104,10 @@ public sealed class EditTool : ToolBase, IToolCallScope
                     IsError: true);
             }
 
-            string text;
+            TextFileContent content;
             try
             {
-                text = await TextFileReader.ReadAllTextAsync(path, limit, ct).ConfigureAwait(false);
+                content = await TextFileReader.ReadAllTextWithBomAsync(path, limit, ct).ConfigureAwait(false);
             }
             catch (NotTextFileException exception)
             {
@@ -115,7 +116,8 @@ public sealed class EditTool : ToolBase, IToolCallScope
                     IsError: true);
             }
 
-            text = LineEndings.Normalize(text);
+            var lineEnding = LineEndings.Detect(content.Text);
+            var text = LineEndings.Normalize(content.Text);
             var occurrences = CountOccurrences(text, oldString, out var first, out var second);
             if (occurrences == 0)
             {
@@ -151,7 +153,7 @@ public sealed class EditTool : ToolBase, IToolCallScope
             var replaced = replaceAll
                 ? text.Replace(oldString, newString, StringComparison.Ordinal)
                 : string.Concat(text.AsSpan(0, first), newString, text.AsSpan(first + oldString.Length));
-            await TextFileWriter.WriteAsync(path, replaced, ct).ConfigureAwait(false);
+            await TextFileWriter.WriteAsync(path, replaced, content.HasUtf8Bom, lineEnding, ct).ConfigureAwait(false);
 
             // Only a write over the state the agent itself had read adopts the new state. Editing over somebody else's
             // change leaves the old record in place: the agent's context still holds the text before that change, and a

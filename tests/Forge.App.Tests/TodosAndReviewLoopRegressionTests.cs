@@ -611,9 +611,9 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Equal(TodoStatus.InProgress, Assert.Single(await todos.ListAsync(Session, ct)).Status);
     }
 
-    // forge-core-sessions — uncommitted step re-review at the same HEAD falls back to full change set instead of base=HEAD.
+    // forge-core-sessions — uncommitted step re-review with both prior and current tree snapshots uses a tree-to-tree delta.
     [Fact]
-    public async Task Uncommitted_step_rereview_at_same_head_reviews_full_change_set()
+    public async Task Uncommitted_step_rereview_at_same_head_uses_tree_delta()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -648,14 +648,102 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             ct);
 
         Assert.Equal(ReviewRunStatus.Started, run.Status);
-        Assert.Equal(2, requests.Count);
-        Assert.Equal("samehead1234", requests[0].Base);
-        Assert.Null(requests[1].Base);
-        Assert.DoesNotContain("only what changed since", capturedPrompt, StringComparison.Ordinal);
-        Assert.Contains("reviewing the full change set", capturedPrompt, StringComparison.Ordinal);
+        var sent = Assert.Single(requests);
+        Assert.Equal("T1", sent.FromTree);
+        Assert.Equal("T2", sent.ToTree);
+        Assert.Null(sent.Base);
+        Assert.Null(sent.Commit);
+        Assert.Contains("only what changed since reviewed snapshot T1", capturedPrompt, StringComparison.Ordinal);
 
         reply.SetResult("verdict: approve");
         await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    // forge-core-sessions — when the previously reviewed snapshot tree no longer resolves, runner falls back to the full change set.
+    [Fact]
+    public async Task Uncommitted_step_rereview_falls_back_to_full_change_set_when_previous_tree_is_lost()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var todos = TempDirectories.Todos(dir);
+        var step = await todos.AddAsync(Session, "Work in progress", null, null, ct);
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, "samehead1234", "deadtree1234");
+
+        var requests = new List<ReviewChangeSetRequest>();
+        var capturedPrompt = string.Empty;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply, prompt => capturedPrompt = prompt);
+        var runner = new ReviewRunner(
+            scheduler,
+            new FailingTreeDeltaChangeSets("samehead1234", requests),
+            todos,
+            ledger: ledger,
+            changeProbe: new FixedProbe(StepChangeState.Dirty, "T2"),
+            reviewCompleted: notice => settled.TrySetResult(notice));
+
+        var run = await runner.RunAsync(
+            new ReviewRunRequest
+            {
+                Brief = ReviewRunner.StepBrief(step, null),
+                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session, Commit = null },
+                Step = step,
+                BindToTree = true,
+                Context = new ToolContext(Session, Workspace),
+                ParentAgentId = "main",
+                Sink = new NoOpSink(),
+            },
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Started, run.Status);
+        Assert.Equal(2, requests.Count);
+        Assert.Equal("deadtree1234", requests[0].FromTree);
+        Assert.Null(requests[1].FromTree);
+        Assert.Null(requests[1].Base);
+        Assert.Contains("RE-REVIEW BASE LOST", capturedPrompt, StringComparison.Ordinal);
+
+        reply.SetResult("verdict: approve");
+        await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    // forge-core-sessions — when a delta build fails without base loss (e.g. git capture limit), runner does not fall back to full diff.
+    [Fact]
+    public async Task Uncommitted_step_rereview_does_not_fall_back_to_full_change_set_when_delta_cannot_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var todos = TempDirectories.Todos(dir);
+        var step = await todos.AddAsync(Session, "Work in progress", null, null, ct);
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, "samehead1234", "T1");
+
+        var requests = new List<ReviewChangeSetRequest>();
+        var notices = new List<ReviewCompletion>();
+        var scheduler = Scheduler(new TaskCompletionSource<string>(), _ => { });
+        var runner = new ReviewRunner(
+            scheduler,
+            new FailingTreeDeltaChangeSets("samehead1234", requests, canFallbackToFull: false),
+            todos,
+            ledger: ledger,
+            changeProbe: new FixedProbe(StepChangeState.Dirty, "T2"),
+            reviewCompleted: notices.Add);
+
+        var run = await runner.RunAsync(
+            new ReviewRunRequest
+            {
+                Brief = ReviewRunner.StepBrief(step, null),
+                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session, Commit = null },
+                Step = step,
+                BindToTree = true,
+                Context = new ToolContext(Session, Workspace),
+                ParentAgentId = "main",
+                Sink = new NoOpSink(),
+            },
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Failed, run.Status);
+        var single = Assert.Single(requests);
+        Assert.Equal("T1", single.FromTree);
+        Assert.Contains("capture limit", run.Text, StringComparison.OrdinalIgnoreCase);
     }
 
     // B2 regression — truly concurrent step reviews (entering while the first is paused inside async ProbeAsync before spawn)
@@ -864,6 +952,36 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
         {
             recorded.Add(request);
+            return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Branch = "feat/test",
+                HeadCommit = headCommit,
+                Base = request.FromTree ?? request.Base ?? "main0000",
+                TreeDelta = !string.IsNullOrWhiteSpace(request.FromTree),
+                Files = [new ReviewChangedFile("src/A.cs", "modified", IsBinary: false)],
+                Commits = string.IsNullOrWhiteSpace(request.FromTree) ? [new ReviewCommit(headCommit, "commit")] : [],
+                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+fix\n",
+            }));
+        }
+    }
+
+    private sealed class FailingTreeDeltaChangeSets(string headCommit, List<ReviewChangeSetRequest> recorded, bool canFallbackToFull = true)
+        : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
+        {
+            recorded.Add(request);
+            if (!string.IsNullOrWhiteSpace(request.FromTree))
+            {
+                return Task.FromResult(
+                    ReviewChangeSetResult.Failed(
+                        canFallbackToFull
+                            ? $"Tree '{request.FromTree}' does not exist."
+                            : "The diff is larger than git's capture limit.",
+                        canFallbackToFull));
+            }
+
             return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
             {
                 WorkingDirectory = request.WorkingDirectory,

@@ -633,22 +633,97 @@ public sealed partial class GitCli
         CancellationToken ct = default) =>
         GetTreeDiffTextCoreAsync(workingDirectory, fromTree, toTree, 3, ct);
 
+    /// <summary>The unified diff between two tree hashes plus its parsed files, optionally narrowed to <paramref name="paths"/>.</summary>
+    public async Task<GitDiffSnapshot> GetTreeDiffSnapshotAsync(
+        string workingDirectory,
+        string fromTree,
+        string toTree,
+        IReadOnlyList<string>? paths = null,
+        CancellationToken ct = default)
+    {
+        var text = await GetTreeDiffTextCoreAsync(workingDirectory, fromTree, toTree, 3, ct, paths).ConfigureAwait(false);
+        return new GitDiffSnapshot(text, UnifiedDiffParser.Parse(text));
+    }
+
+    /// <summary>The repository-relative paths of <paramref name="paths"/> that exist inside <paramref name="treeish"/> (or all paths when <paramref name="paths"/> is null).</summary>
+    public async Task<IReadOnlyList<string>> ListTreePathsAsync(
+        string workingDirectory,
+        string treeish,
+        IReadOnlyList<string>? paths = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(treeish);
+        if (paths is { Count: 0 })
+        {
+            return [];
+        }
+
+        var arguments = Args(
+            "--literal-pathspecs",
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            "--end-of-options",
+            Reference(treeish, nameof(treeish)));
+        if (paths is not null)
+        {
+            arguments.Add("--");
+            arguments.AddRange(paths);
+        }
+        var output = await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
+        if (output.Length == 0)
+        {
+            return [];
+        }
+
+        var found = new List<string>();
+        foreach (var entry in output.Split('\0'))
+        {
+            if (entry.Length > 0 && !found.Contains(entry, StringComparer.Ordinal))
+            {
+                found.Add(entry);
+            }
+        }
+
+        return found;
+    }
+
     private async Task<string> GetTreeDiffTextCoreAsync(
         string workingDirectory,
         string fromTree,
         string toTree,
         int contextLines,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<string>? paths = null)
     {
-        var arguments = Args(
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--unified=" + contextLines.ToString(CultureInfo.InvariantCulture),
-            "--find-renames",
-            "--end-of-options",
-            Reference(fromTree, nameof(fromTree)),
-            Reference(toTree, nameof(toTree)));
+        var arguments = paths is { Count: > 0 }
+            ? Args(
+                "--literal-pathspecs",
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--unified=" + contextLines.ToString(CultureInfo.InvariantCulture),
+                "--find-renames",
+                "--end-of-options",
+                Reference(fromTree, nameof(fromTree)),
+                Reference(toTree, nameof(toTree)),
+                "--")
+            : Args(
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--unified=" + contextLines.ToString(CultureInfo.InvariantCulture),
+                "--find-renames",
+                "--end-of-options",
+                Reference(fromTree, nameof(fromTree)),
+                Reference(toTree, nameof(toTree)));
+        if (paths is { Count: > 0 })
+        {
+            arguments.AddRange(paths);
+        }
+
         return await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
     }
 

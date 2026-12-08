@@ -75,9 +75,13 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
                 }
             }
 
+            var exists = before is not null || (ledger is null && File.Exists(path));
+            var format = exists
+                ? await TextFileReader.ProbeFormatAsync(path, ct).ConfigureAwait(false)
+                : new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
             written = append
-                ? await TextFileWriter.AppendAsync(path, content, ct).ConfigureAwait(false)
-                : await TextFileWriter.WriteAsync(path, content, ct).ConfigureAwait(false);
+                ? await TextFileWriter.AppendAsync(path, content, format.LineEnding, format.Encoding, ct).ConfigureAwait(false)
+                : await TextFileWriter.WriteAsync(path, content, format.HasUtf8Bom, format.LineEnding, ct).ConfigureAwait(false);
 
             // A whole-file write leaves the file in the state just written, and a new file is recorded the same way. An
             // append only moves the record forward when what it appended to was still the version this agent read;

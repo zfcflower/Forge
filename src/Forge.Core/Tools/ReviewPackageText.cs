@@ -74,7 +74,17 @@ public static class ReviewPackageText
 
         builder.Append("The change set:\nworktree ").Append(changeSet.WorkingDirectory).Append('\n');
         builder.Append(string.IsNullOrWhiteSpace(changeSet.Branch) ? "HEAD is detached" : "branch " + changeSet.Branch).Append('\n');
-        if (string.IsNullOrWhiteSpace(changeSet.Base))
+        if (changeSet.TreeDelta)
+        {
+            builder.Append("snapshot delta from ").Append(ShortSha(changeSet.Base));
+            if (!string.IsNullOrWhiteSpace(changeSet.HeadCommit))
+            {
+                builder.Append(" (head ").Append(ShortSha(changeSet.HeadCommit)).Append(')');
+            }
+
+            builder.Append('\n');
+        }
+        else if (string.IsNullOrWhiteSpace(changeSet.Base))
         {
             builder.Append("head ").Append(ShortSha(changeSet.HeadCommit)).Append('\n');
         }
@@ -230,6 +240,12 @@ public static class ReviewPackageText
     private static void AppendGitDiffHint(StringBuilder builder, ReviewChangeSet changeSet, bool statOnly)
     {
         var baseSha = string.IsNullOrWhiteSpace(changeSet.Base) ? null : changeSet.Base.Trim();
+        if (changeSet.TreeDelta)
+        {
+            builder.Append("the read tool on the listed files: git_diff cannot isolate a snapshot tree delta");
+            return;
+        }
+
         if (changeSet.SingleCommit && baseSha is null)
         {
             builder.Append("the read tool on the listed files: git_diff cannot isolate a root commit");

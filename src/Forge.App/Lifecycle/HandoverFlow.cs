@@ -17,8 +17,11 @@ internal enum UncommittedChoice
     /// <summary>A handover commit in the old session's name (the default).</summary>
     CommitAsOld,
 
-    /// <summary>No commit: the next step commit of the session that takes over picks them up.</summary>
+    /// <summary>No commit: carries the old session's own uncommitted paths to the taking-over session via a baseline checkpoint.</summary>
     CarryToNew,
+
+    /// <summary>No commit and no scope handover: leaves uncommitted changes in the worktree (blank new root session).</summary>
+    LeaveInWorktree,
 }
 
 /// <summary>How a new session's context begins (8.1); only a "new session" handover asks.</summary>
@@ -137,15 +140,18 @@ internal sealed class HandoverFlow
     private readonly IHandoverGit git;
     private readonly Func<IReadOnlyList<ChatMessage>, string?, CancellationToken, Task<string>> summarize;
     private readonly Func<string, string, string, CancellationToken, Task>? copyReviews;
+    private readonly Func<string, string, string, CancellationToken, Task>? carryScope;
 
     /// <param name="summarize">History and working-tree description to the handover summary message text (<see cref="HandoverSummary.GenerateAsync"/>).</param>
     /// <param name="copyReviews">Workspace, old and new session id: copies the review marks; null when no review store exists.</param>
+    /// <param name="carryScope">Workspace, old and new session id: carries the old session's own uncommitted path scope to the taking-over session.</param>
     public HandoverFlow(
         ISessionCatalog catalog,
         ISessionStore store,
         IHandoverGit git,
         Func<IReadOnlyList<ChatMessage>, string?, CancellationToken, Task<string>> summarize,
-        Func<string, string, string, CancellationToken, Task>? copyReviews)
+        Func<string, string, string, CancellationToken, Task>? copyReviews,
+        Func<string, string, string, CancellationToken, Task>? carryScope = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(store);
@@ -156,6 +162,7 @@ internal sealed class HandoverFlow
         this.git = git;
         this.summarize = summarize;
         this.copyReviews = copyReviews;
+        this.carryScope = carryScope;
     }
 
     /// <summary>The directory the session works in: its worktree, else its workspace (a root checkout, a plain folder).</summary>
@@ -252,8 +259,21 @@ internal sealed class HandoverFlow
                 commitSha);
         }
 
-        // Step 7: the review marks follow a new session; a failure is reported, the switch stands.
-        string? warning = null;
+        // Step 7: carry own uncommitted scope and review marks; a failure is reported, the switch stands.
+        var warnings = new List<string>();
+        if (carried && carryScope is not null)
+        {
+            try
+            {
+                await carryScope(directory, old.Id, session.Id, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (IsExpected(exception))
+            {
+                AppLogs.Handover.ZLogWarning($"scope carry failed: {exception.Message}");
+                warnings.Add("Could not carry the previous session's uncommitted paths into the new session: " + exception.Message);
+            }
+        }
+
         if (intent.IsNewSession && copyReviews is not null)
         {
             try
@@ -263,10 +283,11 @@ internal sealed class HandoverFlow
             catch (Exception exception) when (IsExpected(exception))
             {
                 AppLogs.Handover.ZLogWarning($"review copy failed: {exception.Message}");
-                warning = HandoverStrings.LifecycleHandoverReviewCopyFailed(exception.Message);
+                warnings.Add(HandoverStrings.LifecycleHandoverReviewCopyFailed(exception.Message));
             }
         }
 
+        var warning = warnings.Count > 0 ? string.Join(Environment.NewLine, warnings) : null;
         return new HandoverAttempt(session, null, commitSha, warning);
     }
 
@@ -392,7 +413,7 @@ internal sealed class HandoverDialogModel : INotifyPropertyChanged
 
     public bool HasUncommitted => UncommittedCount > 0;
 
-    /// <summary>Carrying changes in the repository's own checkout also sweeps manual edits into the next step commit.</summary>
+    /// <summary>Whether the workspace is a root checkout (committing as the old session includes manual edits too).</summary>
     public bool IsRootCheckout { get; }
 
     /// <summary>Only a new session has a context to choose; continue / restore resume the session itself.</summary>
@@ -438,7 +459,7 @@ internal sealed class HandoverDialogModel : INotifyPropertyChanged
         try
         {
             var choice = Style == HandoverDialogStyle.NewRootSession
-                ? new HandoverChoice(UncommittedChoice.CarryToNew, mode)
+                ? new HandoverChoice(mode == HandoverContextMode.Summary ? UncommittedChoice.CarryToNew : UncommittedChoice.LeaveInWorktree, mode)
                 : new HandoverChoice(uncommitted, mode);
             var reason = await execute(choice, source.Token).ConfigureAwait(true);
             Succeeded = reason is null;

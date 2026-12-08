@@ -5,11 +5,10 @@ namespace Forge.IO.Tools;
 
 /// <summary>
 /// <c>find</c>: every entry below a directory whose path (workspace-relative, or absolute for a directory outside the workspace)
-/// matches a glob, in walk order (the search
-/// is not sorted, so it never buffers a whole tree). Ignore rules apply through <see cref="GitIgnore"/> to a search of the
-/// workspace root only — a path the caller named is searched as it is, the rule <c>ls</c> follows, and that also means an
-/// ignored directory is never entered below the root. Directories are printed with a trailing <c>/</c>. The listing stops at
-/// the requested limit and says so.
+/// matches a glob, in walk order (the search is not sorted, so it never buffers a whole tree). Ignore rules apply through
+/// <see cref="SearchFilter.ForSearch"/> below the path the caller named, while explicitly targeting an ignored or
+/// blanket-ignored directory searches inside it (still pruning deeper ignored subdirectories and nested ignore rules).
+/// Directories are printed with a trailing <c>/</c>. The listing stops at the requested limit and says so.
 /// </summary>
 public sealed class FindTool : ToolBase, IBoundedOutputTool
 {
@@ -82,7 +81,7 @@ public sealed class FindTool : ToolBase, IBoundedOutputTool
 
         // The rules apply below the path the caller named, never to it: naming `obj` still searches it, which is what
         // `grep` and `ls` do too.
-        var ignore = new SearchFilter(anchor, bounds.IgnoredDirectories);
+        var ignore = SearchFilter.ForSearch(anchor, start, bounds.IgnoredDirectories);
         var lines = new List<string>(Math.Min(limit, 256));
         var walked = 0;
         var omitted = 0;

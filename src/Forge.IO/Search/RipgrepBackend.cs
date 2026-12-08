@@ -51,10 +51,11 @@ public static class RipgrepBackend
             return RipgrepOutcome.Skipped($"'{executablePath}' is not an existing file");
         }
 
+        var filter = SearchFilter.ForSearch(request.Root, request.StartPath, request.IgnoredDirectories);
         var process = new ProcessRequest
         {
             FileName = executablePath,
-            Arguments = BuildArguments(request),
+            Arguments = BuildArguments(request, filter),
             WorkingDirectory = request.Root,
             MaxStdoutBytes = (int)Math.Clamp(request.Limit * StdoutBytesPerMatch, MinStdoutBytes, MaxStdoutBytes),
             MaxStderrBytes = MaxStderrBytes,
@@ -89,11 +90,11 @@ public static class RipgrepBackend
                     : $"ripgrep failed: {Shorten(detail)}");
         }
 
-        var result = Parse(request, processResult, new SearchFilter(request.Root, request.IgnoredDirectories), out var failure);
+        var result = Parse(request, processResult, filter, out var failure);
         return result is null ? RipgrepOutcome.Skipped(failure!) : RipgrepOutcome.Completed(result);
     }
 
-    private static IReadOnlyList<string> BuildArguments(GrepRequest request)
+    private static IReadOnlyList<string> BuildArguments(GrepRequest request, SearchFilter? filter)
     {
         var arguments = new List<string>(24)
         {
@@ -117,15 +118,18 @@ public static class RipgrepBackend
 
         // Prune the build-output directories in ripgrep itself, so they are not scanned at all. The same names are filtered
         // from the result afterwards (SearchFilter), which also covers a name a glob cannot express.
-        foreach (var name in request.IgnoredDirectories)
+        if (filter is not null)
         {
-            if (!IsGlobSafe(name))
+            foreach (var name in request.IgnoredDirectories)
             {
-                continue;
-            }
+                if (!IsGlobSafe(name) || !filter.ShouldPassGlobToRipgrep(name))
+                {
+                    continue;
+                }
 
-            arguments.Add("--glob");
-            arguments.Add("!" + name + "/");
+                arguments.Add("--glob");
+                arguments.Add("!" + name + "/");
+            }
         }
 
         arguments.Add(request.CaseSensitive ? "--case-sensitive" : "--ignore-case");
