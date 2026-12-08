@@ -12,6 +12,14 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     private const string StopReasonProperty = "finish_reason";
 
     /// <summary>
+    /// What Gemini accepts in place of a thought signature it never issued. The harness synthesises tool calls itself (a
+    /// <c>run_code</c> inner call, a managed-context receipt) and a call read back from a session stored before signatures
+    /// were kept has none either; without this the strict validator rejects the whole request with 400. It costs the
+    /// reasoning of that one step, which a synthesised call never had.
+    /// </summary>
+    private const string MissingSignature = "skip_thought_signature_validator";
+
+    /// <summary>
     /// The line above the images of a tool result: this protocol's tool message is text-only, so the pictures follow in their own
     /// user turn and need one sentence saying what they are. Never shown to the user — it is model input.
     /// </summary>
@@ -79,6 +87,17 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     /// <summary>Identity under which "this endpoint refused the cache fields" is remembered for the rest of the process.</summary>
     private string DegradationKey => Id + "|chat|" + Config.BaseUrl;
+
+    /// <summary>
+    /// Whether this endpoint issues Gemini's thought signature with a tool call and verifies it on the way back
+    /// (<c>extra_content.google.thought_signature</c>). Read off the endpoint rather than the history on purpose: a stored
+    /// call from before signatures were kept still has to be replayable, and a session that moved to another provider must
+    /// not be handed Google's field — a strict gateway rejects an unknown one.
+    /// </summary>
+    private bool SignsToolCalls =>
+        Uri.TryCreate(Config.BaseUrl, UriKind.Absolute, out var endpoint)
+        && (endpoint.Host.Equals("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase)
+            || endpoint.Host.EndsWith(".googleapis.com", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// A 400 naming one of the cache knobs means this model or gateway does not know it: the answer is to send less, not to
@@ -196,6 +215,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
     {
+        var signsToolCalls = SignsToolCalls;
         writer.WriteString("model", request.Model.Model);
 
         if (request.Model.MaxOutputTokens is { } maxOutputTokens && !capDegraded)
@@ -224,7 +244,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         }
 
         writer.WriteStartArray("messages");
-        WriteMessages(writer, request);
+        WriteMessages(writer, request, signsToolCalls);
         writer.WriteEndArray();
 
         if (request.Tools.Count > 0)
@@ -233,7 +253,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         }
     });
 
-    private static void WriteMessages(Utf8JsonWriter writer, ChatRequest request)
+    private static void WriteMessages(Utf8JsonWriter writer, ChatRequest request, bool signsToolCalls)
     {
         if (!string.IsNullOrEmpty(request.SystemPrompt))
         {
@@ -265,7 +285,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             }
             else
             {
-                WriteMerged(writer, role, messages, i, end, request.IncludeToolImages);
+                WriteMerged(writer, role, messages, i, end, request.IncludeToolImages, signsToolCalls);
             }
 
             i = end;
@@ -273,7 +293,8 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     }
 
     private static void WriteMerged(
-        Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end, bool includeToolImages)
+        Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end,
+        bool includeToolImages, bool signsToolCalls)
     {
         if (role == MessageRole.User)
         {
@@ -319,7 +340,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 {
                     if (block is ToolCallBlock call)
                     {
-                        WriteToolCall(writer, call);
+                        WriteToolCall(writer, call, signsToolCalls);
                     }
                 }
             }
@@ -451,7 +472,13 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         writer.WriteEndObject();
     }
 
-    private static void WriteToolCall(Utf8JsonWriter writer, ToolCallBlock call)
+    /// <summary>
+    /// One call in the assistant turn. Gemini's signature rides in <c>extra_content.google.thought_signature</c> and is
+    /// replayed exactly as received; a call that never had one (synthesised by the harness, or stored before signatures were
+    /// kept) carries the sentinel instead, because the endpoint rejects the request otherwise. Every other endpoint gets the
+    /// bytes it always got — an unknown field is a 400 on a strict gateway.
+    /// </summary>
+    private static void WriteToolCall(Utf8JsonWriter writer, ToolCallBlock call, bool signsToolCalls)
     {
         writer.WriteStartObject();
         writer.WriteString("id", call.Id);
@@ -460,6 +487,15 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         writer.WriteString("name", call.Name);
         writer.WriteString("arguments", call.ArgumentsJson);
         writer.WriteEndObject();
+        if (signsToolCalls)
+        {
+            writer.WriteStartObject("extra_content");
+            writer.WriteStartObject("google");
+            writer.WriteString("thought_signature", string.IsNullOrEmpty(call.Signature) ? MissingSignature : call.Signature);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
         writer.WriteEndObject();
     }
 
@@ -731,7 +767,8 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 continue;
             }
 
-            blocks.Add(new ToolCallBlock(call.Id, call.Name, call.Arguments.Length == 0 ? "{}" : call.Arguments.ToString()));
+            blocks.Add(new ToolCallBlock(
+                call.Id, call.Name, call.Arguments.Length == 0 ? "{}" : call.Arguments.ToString(), call.Signature));
         }
 
         var stop = MapStopReason(finishReason, blocks);
@@ -784,6 +821,17 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         if (ProviderJson.Str(element, "id") is { Length: > 0 } id)
         {
             state.Id = id;
+        }
+
+        // Gemini's receipt for this call, whether it arrived on the opening chunk or with the arguments: it is replayed
+        // verbatim on the next request, so the last value wins only because it is never split across chunks.
+        if (element.TryGetProperty("extra_content", out var extra)
+            && extra.ValueKind == JsonValueKind.Object
+            && extra.TryGetProperty("google", out var google)
+            && google.ValueKind == JsonValueKind.Object
+            && ProviderJson.Str(google, "thought_signature") is { Length: > 0 } signature)
+        {
+            state.Signature = signature;
         }
 
         if (element.TryGetProperty("function", out var function) && function.ValueKind == JsonValueKind.Object)
@@ -886,6 +934,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         public string Name { get; set; } = string.Empty;
 
         public bool Started { get; set; }
+
+        /// <summary>Gemini's opaque receipt for this call; null for every other endpoint.</summary>
+        public string? Signature { get; set; }
 
         public StringBuilder Arguments { get; } = new();
     }

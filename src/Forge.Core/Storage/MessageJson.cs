@@ -247,6 +247,11 @@ public static class MessageJson
                 writer.WriteString("id", call.Id);
                 writer.WriteString("name", call.Name);
                 writer.WriteString("arguments", call.ArgumentsJson);
+                if (!string.IsNullOrEmpty(call.Signature))
+                {
+                    writer.WriteString("signature", call.Signature);
+                }
+
                 break;
             case ToolResultBlock result:
                 writer.WriteString(TypeKey, "tool_result");
@@ -312,7 +317,8 @@ public static class MessageJson
             "tool_call" => new ToolCallBlock(
                 RequiredString(block, "id"),
                 RequiredString(block, "name"),
-                RequiredString(block, "arguments")),
+                RequiredString(block, "arguments"),
+                OptionalNonEmpty(block, "signature")),
             "tool_result" => ReadToolResult(block),
             "artifact" => new ArtifactRefBlock(
                 RequiredString(block, "artifact_id"),
@@ -368,6 +374,10 @@ public static class MessageJson
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
+
+    /// <summary>An absent key and an empty string both mean "no signature": replay reads either as none.</summary>
+    private static string? OptionalNonEmpty(JsonElement element, string name) =>
+        OptionalString(element, name) is { Length: > 0 } value ? value : null;
 
     private static bool OptionalBool(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;

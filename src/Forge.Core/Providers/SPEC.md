@@ -15,6 +15,7 @@ parent: forge-core
 - **R2** 限速按提供商各自的预算;等待超过 3 秒要作为一行可见的流事件报出。(manual)
 - **R3** 模型名解析按精确、归一、snapshot、contains 四档匹配;一档出多个候选就停并全部返回,不猜。(manual)
 - **R4** web 工具的私网判定以实际拨号地址为准,配置与默认值都不放宽。(manual)
+- **R5** 工具调用的厂商签名原样回传给签发它的端点;缺签名时写占位串;其他端点一个字节都不写;参数被改写即丢签名。
 
 ## 关键决策
 
@@ -43,6 +44,7 @@ parent: forge-core
   - `ProviderException` 的 Retry-After 暂存于 `Exception.Data`(契约缺口,未确认是否正式化)。
   - 非 2xx 的响应体由 `ProviderErrors.FromStatus` 经 `ProviderErrorBody.Describe` 读成一句人话(`error.message` → `message` → 字符串 `error` → 折成一行的原文,再补 `(param: …)`/`(use: …)`/非泛型 `(type: …)`),原始体存 `Exception.Data[ProviderErrors.ErrorBodyKey]`;短语规则(上下文溢出、两处一次性降级)一律用 `ProviderErrors.MatchText`(可读句 + 原始体)匹配,字段名常只出现在 `error.param` 里。
   - OpenAI 兼容适配器写 wire 消息时合并相邻的同角色 `user`/`assistant` 消息:文本按序拼接、段落间空一行,`tool_calls` 保持顺序;`tool` 不合并,`system` 保持现状(系统提示词在最前,历史中的 system 消息按原位置逐条写出)。内部历史不变,序列化结果对同一历史字节稳定。
+  - **工具调用的厂商签名按端点往返(`OpenAiCompatibleProvider` / `ToolCallBlock.Signature`)。** Gemini 的兼容面在 `tool_calls[]` 元素上带 `extra_content.google.thought_signature`,下一次请求缺它即整轮 400。签名与 `ThinkingBlock.Signature` 同义:不透明、原样回传、Forge 不解释;`MessageJson` 只在非空时写 `signature` 键、缺键读成 null,所以不含签名的历史写出字节不变。**回写按端点而非历史判定**(`SignsToolCalls`:host 为 `generativelanguage.googleapis.com` 或 `*.googleapis.com`):历史里的签名说明不了当前端点是哪家,按端点判才同时让“存盘时还没有该字段的旧会话”和“已换别家的会话”各走各的路。命中时真实签名原样写回,没有签名的调用写占位串 `skip_thought_signature_validator`——harness 合成的调用(`run_code` 内层调用、压缩收据行)与旧会话都没有签名,占位串损失的思考只属于模型从未产生的步骤。未命中时一个字节都不写:未知字段在严格网关上就是 400。**参数被改写即丢签名**(`TurnResultElision` 换注记时置 null):签名认的是发出去的那次调用,不是同一 id 的另一次。
 
 **按提供商限速(`Providers/RateLimit*`)。** 每个请求离开之前先从**按提供商**的本地预算取额度,取不到就等,而不是让服务端用 429 告诉你。预算两个维度(请求/分钟、令牌/分钟)加一个自动化恢复间隔,数值在一份进程级策略里(`ProviderRateLimitPolicy`,由外壳经 `ProviderRateLimiter.Shared.Publish` 在启动、偏好变更与读盘后发布),桶按 `IChatProvider.Id` 分开:两家提供商是两个账号、两个窗口。默认宽松(600 请求/分钟、4,000,000 令牌/分钟;某一维为 0 表示不限),职责是防跑飞:子 Agent 扇出、自动化重试、另一个会话同时恢复,都能在一秒内烧掉一整分钟的额度。策略还带**按提供商 id 的覆盖**(`Overrides`/`ProviderRateLimitLimits`,每一维可单独留空继承全局、填 0 表示这家不限),给自建网关、小额度套餐这类只有运营者知道更紧的端点;报得出自己限额的提供商不需要条目。**生效上限取“手填/全局”与“响应头所报”两者的较小者**(0 = 该侧不设限):响应头只能收紧、不能放宽手填的更严上限,所报数字存在桶旁(`ProviderBuckets.ReportedRequests/ReportedTokens`),`Publish` 重配桶时按同一条规则重算,不会被覆盖的 50 冲掉已报的 20;覆盖随 `Publish` 就地重配已存在的桶,下一次请求即生效。
 
