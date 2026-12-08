@@ -158,6 +158,22 @@ internal sealed class ProviderEntryDocument
     [JsonPropertyName("baseUrl")]
     public string? BaseUrl { get; set; }
 
+    /// <summary>
+    /// The Google Cloud project a Vertex AI entry bills to. Absent on every other provider, and on a Google Gemini entry,
+    /// which addresses its endpoint by base URL alone. Written only when set.
+    /// </summary>
+    [JsonPropertyName("project")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Project { get; set; }
+
+    /// <summary>
+    /// The region a Vertex AI entry's model endpoints live in, e.g. <c>us-central1</c> or <c>global</c>. Absent everywhere
+    /// <see cref="Project"/> is, and written only when set.
+    /// </summary>
+    [JsonPropertyName("location")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Location { get; set; }
+
     [JsonPropertyName("auth")]
     public ProviderAuthDocument? Auth { get; set; }
 

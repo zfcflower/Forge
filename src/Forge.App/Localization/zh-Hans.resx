@@ -6023,7 +6023,7 @@
     <value>协议</value>
   </data>
   <data name="providers.editor.protocolHint" feature="provider" xml:space="preserve">
-    <value>这个服务器说的协议。Anthropic 在 Base URL 后接 /v1/models 列模型，收图片与 PDF；OpenAI Responses 向 Base URL 后接 /responses 发请求。换协议等同换端点，需重新测试连接。</value>
+    <value>这个服务器说的协议。Anthropic 在 Base URL 后接 /v1/models 列模型，收图片与 PDF；OpenAI Responses 向 Base URL 后接 /responses 发请求；Google Gemini 向 Base URL 后接 /models/{model}:streamGenerateContent 发请求，收图片、PDF、音频与视频。换协议等同换端点，需重新测试连接。</value>
   </data>
   <data name="providers.protocol.openaiCompatible" feature="provider" xml:space="preserve">
     <value>OpenAI 兼容</value>
@@ -6034,8 +6034,23 @@
   <data name="providers.protocol.openaiResponses" feature="provider" xml:space="preserve">
     <value>OpenAI Responses</value>
   </data>
+  <data name="providers.protocol.googleGemini" feature="provider" xml:space="preserve">
+    <value>Google Gemini</value>
+  </data>
   <data name="providers.editor.baseUrl" feature="provider" xml:space="preserve">
     <value>Base URL</value>
+  </data>
+  <data name="providers.editor.project" feature="provider" xml:space="preserve">
+    <value>项目</value>
+  </data>
+  <data name="providers.editor.location" feature="provider" xml:space="preserve">
+    <value>区域</value>
+  </data>
+  <data name="providers.editor.locationHint" feature="provider" xml:space="preserve">
+    <value>模型端点所在的区域，例如 us-central1 或 global。请求实际发往 {0}，所以上面的 Base URL 只作标识，不是真实地址。</value>
+  </data>
+  <data name="providers.editor.vertexRequired" feature="provider" xml:space="preserve">
+    <value>Vertex AI 需要同时填写项目与区域。</value>
   </data>
   <data name="providers.editor.secret" feature="provider" xml:space="preserve">
     <value>密钥</value>

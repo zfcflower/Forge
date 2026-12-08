@@ -6024,7 +6024,7 @@ Try again once it is idle.</value>
     <comment>Label of the wire-protocol picker; only a custom provider offers it.</comment>
   </data>
   <data name="providers.editor.protocolHint" feature="provider" xml:space="preserve">
-    <value>The protocol this server speaks. Anthropic lists models at the base URL plus /v1/models and takes images and PDFs; OpenAI Responses posts to the base URL plus /responses. Changing it means the connection must be tested again.</value>
+    <value>The protocol this server speaks. Anthropic lists models at the base URL plus /v1/models and takes images and PDFs; OpenAI Responses posts to the base URL plus /responses; Google Gemini posts to the base URL plus /models/{model}:streamGenerateContent and takes images, PDFs, audio and video. Changing it means the connection must be tested again.</value>
   </data>
   <data name="providers.protocol.openaiCompatible" feature="provider" xml:space="preserve">
     <value>OpenAI-compatible</value>
@@ -6036,8 +6036,27 @@ Try again once it is idle.</value>
   <data name="providers.protocol.openaiResponses" feature="provider" xml:space="preserve">
     <value>OpenAI Responses</value>
   </data>
+  <data name="providers.protocol.googleGemini" feature="provider" xml:space="preserve">
+    <value>Google Gemini</value>
+    <comment>Name of Google's native generateContent protocol in the custom provider's protocol picker.</comment>
+  </data>
   <data name="providers.editor.baseUrl" feature="provider" xml:space="preserve">
     <value>Base URL</value>
+  </data>
+  <data name="providers.editor.project" feature="provider" xml:space="preserve">
+    <value>Project</value>
+    <comment>Google Cloud project id of a Vertex AI provider.</comment>
+  </data>
+  <data name="providers.editor.location" feature="provider" xml:space="preserve">
+    <value>Location</value>
+    <comment>Google Cloud region of a Vertex AI provider, e.g. us-central1.</comment>
+  </data>
+  <data name="providers.editor.locationHint" feature="provider" xml:space="preserve">
+    <value>The region the model endpoints live in, e.g. us-central1 or global. Requests go to {0}, so the base URL above is a label rather than the address.</value>
+    <comment>{0} is the derived host, e.g. us-central1-aiplatform.googleapis.com.</comment>
+  </data>
+  <data name="providers.editor.vertexRequired" feature="provider" xml:space="preserve">
+    <value>Vertex AI needs both a project and a location.</value>
   </data>
   <data name="providers.editor.secret" feature="provider" xml:space="preserve">
     <value>Key</value>

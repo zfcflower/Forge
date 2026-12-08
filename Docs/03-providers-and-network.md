@@ -1,26 +1,29 @@
 # 03 模型提供商、认证与网络
 
-本文件说明 FORGE 如何连接模型服务：三家协议、七种认证、凭据存储、模型目录与元数据、缓存策略、官方身份、网络栈、错误文本与失败请求取证。
+本文件说明 FORGE 如何连接模型服务：四家协议、七种认证、凭据存储、模型目录与元数据、缓存策略、官方身份、网络栈、错误文本与失败请求取证。
 
-## 3.1 三家协议
+## 3.1 四家协议
 
 | 协议 | 线路 | 使用方（预设） |
 |---|---|---|
 | `openai-compatible` | `POST {baseUrl}/chat/completions` | OpenAI（API 密钥）、GitHub Copilot（API 密钥）、OpenRouter、Kimi For Coding、xAI、自定义条目（默认） |
 | `anthropic` | `POST {baseUrl}/v1/messages` | Anthropic（API 密钥或 Claude 订阅）、自定义条目 |
 | `openai-responses` | `POST {baseUrl}/responses` | Meta、OpenAI 的 ChatGPT 订阅（`chatgpt.com/backend-api/codex`）、自定义条目 |
+| `google-gemini` | `POST {root}/models/{model}:streamGenerateContent?alt=sse` | Google Gemini（`generativelanguage.googleapis.com/v1beta`）、Google Vertex AI（区域主机 + `projects/{project}/locations/{location}/publishers/google`）、自定义条目 |
 
 - Responses 适配器：系统提示走 `instructions`，消息与工具调用走 `input`，推理档走 `reasoning.effort`，`store:false`；流按 `output_text.delta` / `function_call_arguments.delta` / `response.completed` 解析；七档里 `Max` 与 OpenAI 兼容一样夹到 `xhigh`。
 - 重试只发生在**首个事件之前**（阶梯见 02 的 2.11：传输层/5xx 三次，429 五次、1s/3s/8s/20s，单请求累计等待 ≤60 秒）；`HttpClient` 是无限超时，停滞由每次读取的空闲超时（默认 120 秒）判定。
 - OpenAI 兼容适配器写出消息时合并相邻同角色 `user`/`assistant`（文本按序拼接、段落间空行，`tool_calls` 保序）；`tool` 与 `system` 不合并，同一历史序列化结果字节稳定。
-- 三家适配器都按各自协议编码图片（`image` source / `image_url` data URL / `input_image`）、文件附件与工具结果图片；没有线路形状的组合在构造请求体时抛不可重试错误，不静默丢弃。
+- **Google 适配器：一个协议，两处地址。** Gemini API 与 Vertex AI 的正文、流信封与 `x-goog-api-key` 相同，差别只在主机与前缀，所以协议只有一个 `google-gemini`，Vertex 是一个预设。`GoogleWire(project, location)` 非空时地址是 `https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:…`（`global` 无区域前缀），为空时是 `{baseUrl}/models/{model}:…`；两者缺一即不可重试地失败，不发往猜出来的主机。正文：系统提示与历史 `system` 消息合成一个 `systemInstruction`，`contents` 按角色合并且 `assistant`→`model`（空 `parts` 的回合不写），附件一律 `inlineData`（图片/PDF/音频/视频）。工具调用双侧带 `id`（`functionCall.id` 与 `functionResponse.id`，`functionResponse.name` 由历史同 id 的调用反查），回执写在与 OpenAI 兼容面相同的 `ToolCallBlock.Signature` 上、缺失写同一个占位串、挂在 `functionCall` 旁的 `thoughtSignature`。思考用 `thinkingLevel`（`Off` 不写 `thinkingConfig`；其余档带 `includeThoughts:true`，`XHigh`/`Max` 收敛到 `high`；被 400 点名时一次性去掉并记住），思考摘要作为推理增量留在转录里。用量：`promptTokenCount`（含缓存读）、`cachedContentTokenCount`、`candidatesTokenCount + thoughtsTokenCount`。`promptFeedback.blockReason` 与「SAFETY/RECITATION 等且无内容」是不可重试失败，不静默成空回复；失败体里的 `retryDelay`（如 `37s`）在没有 `Retry-After` 头时成为等待时长。
+- 四家适配器都按各自协议编码图片（`image` source / `image_url` data URL / `input_image` / `inlineData`）、文件附件与工具结果图片；没有线路形状的组合在构造请求体时抛不可重试错误，不静默丢弃。
 
 ## 3.2 预设
 
 内置预设（`ProviderPresets`）是“便捷接入”的唯一来源，纯数据：协议、base URL、环境变量名、文档链接、种子模型、是否支持 `/models`、缓存旋钮、可选的订阅端点。
 
-- Anthropic（产品默认）、OpenAI、GitHub Copilot、OpenRouter、Kimi For Coding、Meta、xAI，以及无 URL 的“自定义”。
-- **只有「自定义」选协议**：它的预设只给起点（OpenAI 兼容），编辑器让条目自选 OpenAI 兼容 / Anthropic / OpenAI Responses；内置预设的协议由厂商固定，不提供选择。
+- Anthropic（产品默认）、OpenAI、GitHub Copilot、OpenRouter、Kimi For Coding、Meta、xAI、Google Gemini、Google Vertex AI，以及无 URL 的“自定义”。
+- **只有「自定义」选协议**：它的预设只给起点（OpenAI 兼容），编辑器让条目自选 OpenAI 兼容 / Anthropic / OpenAI Responses / Google Gemini；内置预设的协议由厂商固定，不提供选择。
+- **Google 两个预设，一个协议**：`Google Gemini` 的 Base URL 是 `https://generativelanguage.googleapis.com/v1beta`（只读），`Google Vertex AI` 的那行是常量 `https://aiplatform.googleapis.com`，同样只读——它是标识不是地址，真实地址由该条目的 `project` 与 `location` 派生（Vertex 编辑器里的两个必填框，缺一不能保存）。两者都用 API 密钥（Vertex 走 Express 模式），没有服务账号或 ADC。
 - **一家厂商一个预设，进入方式决定端点**：同一预设可带一个订阅端点，`ProviderDefinition.FromPreset` 按凭据种类取舍——OpenAI 的 API 密钥走 `api.openai.com/v1`，同一预设的 ChatGPT 订阅走 `chatgpt.com/backend-api/codex`；GitHub Copilot 的 API 密钥走静态 `api.githubcopilot.com` 加明文 Bearer，设备码那条是会话 token。
 - 已被移除的厂商（OpenCode Zen/Go、DeepSeek）在旧配置里降级为自定义并保留原 URL，不删用户数据。
 
@@ -44,7 +47,7 @@
 
 ## 3.4 模型列表与元数据
 
-- **`/models`**：地址由协议决定（Anthropic 为 `{base}/v1/models` 并显式 `limit=1000`，其余 `{base}/models`）；20 秒链接超时；按服务端顺序去重；上下文窗口认 `context_length` / `max_context_length` / `top_provider.context_length`，价格认 `pricing.prompt|completion|input_cache_read|input_cache_write`（每 token 值换算成每百万 token）。刷新是显式动作（点击或每日定时），启动时不逐个访问提供商。
+- **`/models`**：地址与信封由协议决定（Anthropic 为 `{base}/v1/models` 并显式 `limit=1000`；Google 为 `{base}/models?pageSize=1000`，Vertex 换成 `https://{location}-aiplatform.googleapis.com/v1beta1/projects/{project}/locations/{location}/publishers/google/models?pageSize=1000`，按 `nextPageToken` 翻页；其余 `{base}/models`）；20 秒链接超时；按服务端顺序去重。上下文窗口认 `context_length` / `max_context_length` / `top_provider.context_length`（Google 认 `inputTokenLimit`，其 `outputTokenLimit` 进最大输出），价格认 `pricing.prompt|completion|input_cache_read|input_cache_write`（每 token 值换算成每百万 token；Google 不报价格，保持未知）。Google 的 id 取 `name` 的末段：Gemini 只留 `supportedGenerationMethods` 含 `generateContent` 的，Vertex 的发布者目录只留 `gemini*`/`gemma*`（Imagen、Veo、embedding 与其它发布者的模型选了也跑不动）。刷新是显式动作（点击或每日定时），启动时不逐个访问提供商。
 - 拉取结果经 `ProviderModelCache` 持久化到 `<数据根>/provider-models.json`，重启后仍在。
 - **元数据三源合并**：目录快照 → provider 上报 → 用户 `providers[].modelMeta`，逐字段合并，未知保持未知，绝不补 0。解析结果按（提供商, 模型）记进内存 memo，在配置保存、`/models` 刷新、快照更新三处整体作废。字段含上下文窗口、最大输出（`maxOutputTokens`，目录取 `limit.output`）与四个价格；提供商级 `providers[].maxOutputTokens` 是它的兜底，两者都未知时压缩按窗口 20% 预留输出。
 - **目录快照（models.dev）**：`settings.json` 的 `modelCatalog.sourceUrl`（默认 `https://models.dev/api.json`，可换同形状镜像）每天抓一次，写 `<数据根>/model-catalog.json`；只留窗口、回复上限、四个价格、输入模态、推理标记与 `effort` 档位（约 235 个提供商 / 8993 个模型 / 1.4 MB）。抓取带 `ETag`（只在使用同一地址时发）；304 不重写模型数据但记一次 `checkedAt`；失败只记一条失败运行，磁盘旧快照继续生效。请求侧没有过滤能力，过滤只发生在解析之后：预设 → 目录提供商映射优先，其次提供商自己的 id/显示名命中目录键时用该家条目（名字即用户声明），最后才按模型 id 全局兜底。
@@ -59,6 +62,7 @@
 - 缓存策略不可移植，每家各按它的文档：
   - Anthropic：显式断点 + 寿命。系统块与消息末块取同一个 `ttl`；`auto` 先 5 分钟，一旦本实例两次请求间隔 ≥ 5 分钟（`CacheTtlPromotionGap`）就在**下一次写入**时永久升到 1 小时；`5m`/`1h` 直用。
   - OpenAI 兼容与 OpenAI Responses：`prompt_cache_key` 与 `prompt_cache_retention`（`5m` → `in_memory`，其余 → `24h`）默认都发（`provider.sendPromptCacheKey: false` 关掉；DeepSeek 实测接受但无效果）；网关 400 点名字段时重发一次并记住：只点名 retention 只去掉它，其余情况两者一起去掉。
+  - Google：只有自动前缀缓存，请求里没有旋钮；用量的 `cachedContentTokenCount` 记在缓存读那一栏。
   - xAI：`x-grok-conv-id`（自动缓存 + 命中率）。
   - GitHub Copilot：`X-Interaction-Id`（按它分桶，不填几乎拿不到 Claude 模型缓存命中）。
   - DeepSeek 与走 OpenAI 兼容/Responses 协议的自定义条目：只有自动前缀缓存，请求级字段发了也没有收益；自定义条目选 Anthropic 协议后按 Anthropic 那档走（显式断点 + 寿命）。
@@ -94,7 +98,7 @@
 ## 3.9 提供商设置页与登录流
 
 - `provider` 分区自上而下：无可运行提供商时的顶部横幅；全局“默认上下文窗口”；«模型目录»一行（状态“更新于 … · N 个提供商 · M 个模型”、可编辑地址、立即更新；刷新期间按钮禁用）；已连接列表（名称、凭据摘要、状态点、编辑、N 个模型、设为默认、删除需点两次）；自定义提供商（“添加提供商”）；内置提供商（按预设能力显示“登录”与“API 密钥”，同一家允许多份）；底部“内置 Agent 默认”（每个 agent 一行：模型下拉 + 思考下拉）。
-- 添加/编辑是同一个模态：名称、协议（仅自定义可选，默认 OpenAI 兼容）、Base URL（自定义才可改）、密钥（勾选=密钥本身进加密库，不勾选=环境变量名）、请求头（每行 `名称: 值`，按第一个冒号拆分、名称不分大小写、后行覆盖前行，值里的 `{session}` 按请求替换为会话 id；无会话的请求不发这条头）。底部“测试连接”通过后变“保存”；改动 URL/协议/密钥/请求头会回到“测试连接”。取消时删除为未保存提供商写入的测试密钥。
+- 添加/编辑是同一个模态：名称、协议（仅自定义可选，默认 OpenAI 兼容）、Base URL（自定义才可改；内置预设只读）、**Vertex AI 条目多两个必填框（项目、区域）**、密钥（勾选=密钥本身进加密库，不勾选=环境变量名）、请求头（每行 `名称: 值`，按第一个冒号拆分、名称不分大小写、后行覆盖前行，值里的 `{session}` 按请求替换为会话 id；无会话的请求不发这条头）。底部“测试连接”通过后变“保存”；改动 URL/协议/密钥/请求头会回到“测试连接”。取消时删除为未保存提供商写入的测试密钥。
 - OpenAI 兼容的额度读数：基类读通用 `x-ratelimit-*` 头，条带显示分钟级量表（标签首词写明“限流”）。
 
 相关文档：[02-agent-runtime.md](02-agent-runtime.md)（用量与限速、缓存小片）、[12-storage-and-data.md](12-storage-and-data.md)（`settings.json` 与密钥库文件）、[14-limitations.md](14-limitations.md)（额度读数覆盖面与未验证项）。

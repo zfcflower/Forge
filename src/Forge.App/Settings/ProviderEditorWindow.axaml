@@ -62,6 +62,21 @@
                      Text="{Binding BaseUrlError}" />
         </StackPanel>
 
+        <StackPanel Spacing="4" IsVisible="{Binding ShowsVertex}">
+          <TextBlock Classes="label" Text="{Binding ProjectLabel}" />
+          <TextBox Text="{Binding Project, Mode=TwoWay}"
+                   AutomationProperties.AutomationId="provider-editor-project" />
+          <TextBlock Classes="label" Text="{Binding LocationLabel}" />
+          <TextBox Text="{Binding Location, Mode=TwoWay}"
+                   AutomationProperties.AutomationId="provider-editor-location" />
+          <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasVertexError}"
+                     TextWrapping="Wrap"
+                     Text="{Binding VertexError}"
+                     AutomationProperties.AutomationId="provider-editor-vertex-error" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding LocationHint}" />
+        </StackPanel>
+
         <StackPanel Spacing="4">
           <TextBlock Classes="label" Text="{Binding MaxOutputLabel}" />
           <!-- Bounds, not validation: the number field refuses anything outside 1..1,000,000 and an empty box is the documented

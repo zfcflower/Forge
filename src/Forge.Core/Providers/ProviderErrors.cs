@@ -164,8 +164,90 @@ public static partial class ProviderErrors
         };
         exception.Data[ErrorBodyKey] = body;
         AttachRetryAfter(exception, retryAfter);
+        if (retryAfter is null && BodyRetryDelay(body) is { } stated)
+        {
+            // Google states the wait inside the failure body rather than in a header: "retryDelay":"37s" in the details of a
+            // 429. Reading it is what lets the retry layer tell an exhausted quota from a short throttle, so it earns the
+            // same slot the header would have filled.
+            exception.Data[RetryAfterKey] = stated;
+        }
+
         return exception;
     }
+
+    /// <summary>
+    /// The wait a failure body states, when it states one in Google's <c>"retryDelay":"37s"</c> form. Null when the body
+    /// carries none — which is every other provider's body, and a Google body whose refusal names no delay.
+    /// </summary>
+    private static TimeSpan? BodyRetryDelay(string body)
+    {
+        if (body.Length == 0)
+        {
+            return null;
+        }
+
+        var match = RetryDelayRegex().Match(body);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        // The figure is read as a decimal rather than a double: a body is untrusted, and a wait stated at the boundary of
+        // what a TimeSpan holds has to be judged exactly rather than after a rounding step.
+        if (!decimal.TryParse(
+                match.Groups[1].Value,
+                System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var number))
+        {
+            // A figure with more digits than a decimal holds is a wait no clock can represent; it is dropped rather than
+            // allowed to abort the failure it arrived in.
+            return null;
+        }
+
+        var unit = match.Groups[2].Value;
+
+        // The bound is applied in the unit the body stated, before anything is scaled: a figure can be far past what a
+        // TimeSpan holds and still fit a decimal, and multiplying it first would overflow on the way to the very check meant
+        // to reject it. The divisors are exact, so this compares the same instants the scaled form would.
+        var limit = unit switch
+        {
+            "m" => MaxDelayMinutes,
+            "ms" => MaxDelayMilliseconds,
+            _ => MaxDelaySeconds,
+        };
+
+        if (number > limit)
+        {
+            return null;
+        }
+
+        // Ticks rather than seconds-as-double: near the maximum a double cannot resolve one tick, so a rounding step there
+        // would turn the value just accepted into an unrepresentable TimeSpan. Sub-tick precision is dropped rather than
+        // rounded, since the wait only ever becomes a delay.
+        var ticks = unit switch
+        {
+            "m" => number * TimeSpan.TicksPerMinute,
+            "ms" => number * TimeSpan.TicksPerMillisecond,
+            _ => number * TimeSpan.TicksPerSecond,
+        };
+
+        // A tick past the last representable instant is the same refusal as a figure past it, judged after the one conversion
+        // that could have rounded.
+        return ticks <= TimeSpan.MaxValue.Ticks ? new TimeSpan(decimal.ToInt64(decimal.Truncate(ticks))) : null;
+    }
+
+    /// <summary>The longest wait a <see cref="TimeSpan"/> holds, to the tick, so the bound it is compared against is exact.</summary>
+    private const decimal MaxDelaySeconds = 922_337_203_685.4775807m;
+
+    /// <summary>The same instant in <c>m</c> and <c>ms</c>, divided and multiplied exactly so no rounding enters the bound.</summary>
+    private const decimal MaxDelayMinutes = MaxDelaySeconds / 60;
+
+    private const decimal MaxDelayMilliseconds = MaxDelaySeconds * 1_000;
+
+    /// <summary>A duration written the way Google writes it: a number and one unit letter, e.g. <c>37s</c> or <c>1.5s</c>.</summary>
+    [GeneratedRegex("\"retryDelay\"\\s*:\\s*\"(\\d+(?:\\.\\d+)?)(ms|s|m)\"", RegexOptions.CultureInvariant)]
+    private static partial Regex RetryDelayRegex();
 
     /// <summary>
     /// The text a phrase rule matches against: the readable sentence followed by the body it was derived from. Both halves earn

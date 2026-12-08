@@ -45,6 +45,9 @@ public sealed class ModelCatalogView
         [ProviderPresets.KimiId] = "moonshotai",
         [ProviderPresets.MetaId] = "meta",
         [ProviderPresets.XAiId] = "xai",
+        // Both Google ways in serve Google's own models, so both read the same catalogue drawer.
+        [ProviderPresets.GoogleGeminiId] = "google",
+        [ProviderPresets.VertexId] = "google",
         // OpenAI's one preset covers both ways in — a platform key and a ChatGPT plan — and both are OpenAI's own models.
     };
 

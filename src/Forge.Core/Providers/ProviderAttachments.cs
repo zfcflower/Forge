@@ -47,6 +47,7 @@ public static class ProviderAttachments
     {
         ProviderFactory.AnthropicKind => AnthropicProvider.WireInputs,
         ProviderFactory.OpenAiResponsesKind => OpenAiResponsesProvider.WireInputs,
+        ProviderFactory.GoogleGeminiKind => GoogleProvider.WireInputs,
         ProviderFactory.OpenAiCompatibleKind => OpenAiCompatibleProvider.WireInputs,
         _ => ModelInputs.None,
     };
@@ -60,6 +61,7 @@ public static class ProviderAttachments
     {
         ProviderFactory.AnthropicKind => AnthropicProvider.CanCarry(mediaType),
         ProviderFactory.OpenAiResponsesKind => OpenAiResponsesProvider.CanCarry(mediaType),
+        ProviderFactory.GoogleGeminiKind => GoogleProvider.CanCarry(mediaType),
         ProviderFactory.OpenAiCompatibleKind => OpenAiCompatibleProvider.CanCarry(mediaType),
         _ => false,
     };
@@ -72,6 +74,7 @@ public static class ProviderAttachments
     {
         ProviderProtocol.Anthropic => ProviderFactory.AnthropicKind,
         ProviderProtocol.OpenAiResponses => ProviderFactory.OpenAiResponsesKind,
+        ProviderProtocol.GoogleGemini => ProviderFactory.GoogleGeminiKind,
         _ => ProviderFactory.OpenAiCompatibleKind,
     };
 

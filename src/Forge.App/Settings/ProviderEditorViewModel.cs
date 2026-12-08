@@ -53,6 +53,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private string name = string.Empty;
     private string baseUrl = string.Empty;
+    private string project = string.Empty;
+    private string location = string.Empty;
     private bool keyIsSecret = true;
     private string keyText = string.Empty;
     private string headersText = string.Empty;
@@ -72,6 +74,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private InputError? baseUrlError;
     private InputError? keyError;
     private string? headersError;
+    private bool? vertexError;
 
     /// <summary>
     /// Opens the dialog for a new provider (<paramref name="startPreset"/> is the built-in vendor, or the custom entry) or for an
@@ -106,6 +109,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             preset = ProviderPresets.FindOrDefault(definition.PresetId);
             name = definition.DisplayName;
             baseUrl = definition.BaseUrl;
+            project = definition.Project ?? string.Empty;
+            location = definition.Location ?? string.Empty;
             // An environment variable on the definition means the key lives there; otherwise it is the stored secret.
             keyIsSecret = definition.EnvironmentVariable is null;
             keyText = definition.EnvironmentVariable ?? string.Empty;
@@ -123,6 +128,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             new(ProviderProtocol.OpenAiCompatible, ProviderStrings.ProvidersProtocolOpenaiCompatible),
             new(ProviderProtocol.Anthropic, ProviderStrings.ProvidersProtocolAnthropic),
             new(ProviderProtocol.OpenAiResponses, ProviderStrings.ProvidersProtocolOpenaiResponses),
+            new(ProviderProtocol.GoogleGemini, ProviderStrings.ProvidersProtocolGoogleGemini),
         ];
         selectedProtocol = ProtocolChoices.First(choice => choice.Protocol == (definition?.Protocol ?? preset.Protocol));
 
@@ -153,7 +159,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     public string ProtocolHint => ProviderStrings.ProvidersEditorProtocolHint;
 
-    /// <summary>The three protocols this build speaks, in the order the picker offers them.</summary>
+    /// <summary>The four protocols this build speaks, in the order the picker offers them.</summary>
     public IReadOnlyList<ProviderProtocolChoice> ProtocolChoices { get; }
 
     /// <summary>The chosen protocol's row. Changing it is a change of endpoint, so it invalidates a passing test like the URL does.</summary>
@@ -241,6 +247,49 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             if (Set(ref baseUrl, value ?? string.Empty))
             {
                 RevalidateBaseUrl();
+                MarkUntested();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the dialog asks for a Google Cloud project and region. Only a Vertex AI entry has them: the Gemini API
+    /// addresses its endpoint by base URL alone, and every other vendor has no such notion.
+    /// </summary>
+    public bool ShowsVertex => string.Equals(preset.Id, ProviderPresets.VertexId, StringComparison.Ordinal);
+
+    public string ProjectLabel => ProviderStrings.ProvidersEditorProject;
+
+    public string LocationLabel => ProviderStrings.ProvidersEditorLocation;
+
+    public string LocationHint => ProviderStrings.ProvidersEditorLocationHint(
+        GoogleEndpoints.TryHost(Location, out var host) ? host : "—");
+
+    /// <summary>The Google Cloud project a Vertex AI entry bills to; empty everywhere else.</summary>
+    public string Project
+    {
+        get => project;
+        set
+        {
+            if (Set(ref project, value ?? string.Empty))
+            {
+                MarkUntested();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The region a Vertex AI entry's endpoints live in. It decides the host the request goes to, so changing it invalidates
+    /// a passing test exactly as changing the URL does.
+    /// </summary>
+    public string Location
+    {
+        get => location;
+        set
+        {
+            if (Set(ref location, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(LocationHint));
                 MarkUntested();
             }
         }
@@ -342,6 +391,11 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     public bool HasHeadersError => headersError is { Length: > 0 };
 
+    /// <summary>The sentence under the project and region boxes when a Vertex entry is missing one of them.</summary>
+    public string? VertexError => vertexError is null ? null : ProviderStrings.ProvidersEditorVertexRequired;
+
+    public bool HasVertexError => vertexError is true;
+
     /// <summary>
     /// The largest single reply this provider's models accept, in tokens; empty means unknown, which makes compaction reserve
     /// 20% of the window instead. It is also the request's <c>max_tokens</c>, so a wrong value truncates replies or wastes input
@@ -411,6 +465,18 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(hasErrorName);
     }
 
+    private void SetVertexError(bool value)
+    {
+        if (Nullable.Equals(vertexError, value))
+        {
+            return;
+        }
+
+        vertexError = value;
+        OnPropertyChanged(nameof(VertexError));
+        OnPropertyChanged(nameof(HasVertexError));
+    }
+
     private void SetHeadersError(string? value)
     {
         if (string.Equals(headersError, value, StringComparison.Ordinal))
@@ -442,7 +508,12 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
         var headersOk = TryParseHeaders(HeadersText, out var headers, out var badLine);
         SetHeadersError(headersOk ? null : ProviderStrings.ProvidersEditorHeadersInvalid(badLine));
-        if (nameError is not null || baseUrlError is not null || keyError is not null || headersError is not null)
+        SetVertexError(ShowsVertex && (string.IsNullOrWhiteSpace(Project) || string.IsNullOrWhiteSpace(Location)));
+        if (nameError is not null
+            || baseUrlError is not null
+            || keyError is not null
+            || headersError is not null
+            || vertexError is true)
         {
             Error = null;
             return null;
@@ -473,6 +544,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             DefaultModel = defaultModel,
             Thinking = original?.Thinking ?? DefaultThinking,
             Headers = headers,
+            Project = ShowsVertex ? Project.Trim() : basis.Project,
+            Location = ShowsVertex ? Location.Trim() : basis.Location,
             MaxOutputTokens = (int?)maxOutput,
         };
     }
@@ -530,6 +603,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(HasBaseUrlError));
         OnPropertyChanged(nameof(KeyError));
         OnPropertyChanged(nameof(HasKeyError));
+        OnPropertyChanged(nameof(VertexError));
+        OnPropertyChanged(nameof(LocationHint));
         if (headersError is not null)
         {
             RevalidateHeaders();

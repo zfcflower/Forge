@@ -234,7 +234,8 @@ public sealed record ProviderConfig(
     IReadOnlyDictionary<string, string>? Headers = null,
     ProviderAuthStyle AuthStyle = ProviderAuthStyle.Default,
     string? SystemPromptPreamble = null,
-    ClaudeWire? Wire = null);
+    ClaudeWire? Wire = null,
+    GoogleWire? Google = null);
 
 /// <summary>
 /// Makes a subscription request indistinguishable from the official client's: the billing header block the client puts at
@@ -247,6 +248,16 @@ public sealed record ProviderConfig(
 /// <param name="Entrypoint">The entrypoint name to claim, e.g. <c>claude-desktop-3p</c>.</param>
 /// <param name="Betas">The <c>anthropic-beta</c> features to announce; the shell supplies the official list.</param>
 public sealed record ClaudeWire(string Version, string Build, string Entrypoint, IReadOnlyList<string> Betas);
+
+/// <summary>
+/// What turns a Google provider into a Vertex AI one. The two are the same wire protocol — the same body, the same
+/// <c>x-goog-api-key</c> credential, the same streaming envelopes — and differ only in host and path prefix, which these two
+/// values decide: <c>https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google</c>.
+/// The Gemini API provider carries none, so its base URL is the whole address.
+/// </summary>
+/// <param name="Project">The Google Cloud project the requests bill to.</param>
+/// <param name="Location">The region its model endpoints live in, e.g. <c>us-central1</c> or <c>global</c>.</param>
+public sealed record GoogleWire(string Project, string Location);
 
 /// <summary>
 /// How the credential travels on the wire. <see cref="Default"/> is each protocol's own convention (Anthropic's
