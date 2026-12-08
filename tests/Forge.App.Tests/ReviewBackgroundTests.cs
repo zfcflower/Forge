@@ -221,6 +221,36 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Contains("no review verdict", refused.Reason, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Explicit_null_optional_properties_are_treated_as_omitted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = _ =>
+        {
+            reported.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos));
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        var started = await tool.InvokeAsync(
+            new ToolCall("r1", RequestReviewTool.Name, """{"step_id":null,"intent":"Check change","base":null,"paths":null,"focus":null}"""),
+            new ToolContext(Session, dir) { AgentId = "main" },
+            ct);
+
+        Assert.False(started.IsError, started.Content);
+        Assert.Contains("Review started", started.Content, StringComparison.Ordinal);
+        reply.SetResult("verdict: approve");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+    }
+
     private static async Task<ToolResult> Review(RequestReviewTool tool, string stepId, CancellationToken ct)
     {
         // One permit for the parent turn and one for the background reviewer: the parent keeps its own while the child runs.

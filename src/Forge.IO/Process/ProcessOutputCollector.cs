@@ -74,7 +74,7 @@ internal sealed class ProcessOutputCollector
     {
         lock (gate)
         {
-            return new CapturedStream(Decode(buffer.AsSpan(0, written)), total, truncated);
+            return new CapturedStream(Decode(buffer.AsSpan(0, written), truncated), total, truncated);
         }
     }
 
@@ -106,7 +106,7 @@ internal sealed class ProcessOutputCollector
         ArrayPool<byte>.Shared.Return(buffer);
     }
 
-    private static string Decode(ReadOnlySpan<byte> bytes)
+    private static string Decode(ReadOnlySpan<byte> bytes, bool truncated)
     {
         ReadOnlySpan<byte> preamble = [0xEF, 0xBB, 0xBF];
         if (bytes.StartsWith(preamble))
@@ -116,6 +116,6 @@ internal sealed class ProcessOutputCollector
 
         // Invalid sequences decode to U+FFFD rather than throwing: half a multi-byte character at the truncation point is
         // expected output, not a failure of the run.
-        return ProcessTextDecoding.Decode(bytes);
+        return ProcessTextDecoding.Decode(bytes, truncated);
     }
 }

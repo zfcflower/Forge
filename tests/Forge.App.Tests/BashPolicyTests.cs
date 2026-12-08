@@ -489,6 +489,74 @@ public sealed class BashPolicyTests : IDisposable
         Assert.Contains("Worker-1", secondResult.Content);
     }
 
+    // forge-io/R12
+    [Theory]
+    [InlineData("git --version 2>&1")]
+    [InlineData("git --version > out.txt")]
+    [InlineData("git > out.txt")]
+    [InlineData("git branch 2>&1")]
+    [InlineData("git branch -a > branches.txt")]
+    [InlineData("git reflog 2>&1")]
+    [InlineData("git symbolic-ref HEAD 2>&1")]
+    [InlineData("git fetch origin > C:\\logs\\out.txt")]
+    [InlineData("git branch --format \"%(refname:short)\"")]
+    [InlineData("git branch --sort -committerdate")]
+    [InlineData("git grep \">\" src")]
+    public async Task Redirections_and_listing_value_flags_never_turn_a_git_read_into_a_refusal(string command)
+    {
+        var (result, runner) = await RunAsync(command, ["bash"]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+    }
+
+    // forge-io/R12
+    [Theory]
+    [InlineData("> out.txt git push origin main", "'git push'")]
+    [InlineData("2>&1 git push origin main", "'git push'")]
+    [InlineData("git sw 2>&1", "'git sw'")]
+    [InlineData("gh > out.txt pr merge 12", "'gh pr'")]
+    [InlineData("glab > out.txt mr merge 12", "'glab mr merge'")]
+    [InlineData("git branch --format \"%(refname:short)\" new-branch", "'git branch'")]
+    [InlineData("diff <(git push origin main) a.txt", "'git push'")]
+    public async Task Redirections_neither_hide_refused_commands_nor_get_blamed_as_the_subcommand(string command, string expectedCommand)
+    {
+        var (result, runner) = await RunAsync(command, RootTools);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.Empty(runner.Requests);
+        Assert.Contains(expectedCommand, result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("2>&1", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("'git >'", result.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("dotnet build | grep error 2>&1")]
+    [InlineData("dotnet build | grep -e error")]
+    [InlineData("dotnet build | Select-String -Pattern error")]
+    [InlineData("dotnet build | head -n 20 2>&1")]
+    [InlineData("curl http://localhost:8080/health 2>&1")]
+    public async Task Piped_filters_and_loopback_fetches_with_redirections_or_pattern_flags_get_no_tool_note(string command)
+    {
+        var (result, runner) = await RunAsync(command, RootTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.DoesNotContain("note:", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Piped_grep_with_inline_pattern_cluster_and_file_operand_still_gets_grep_tool_note()
+    {
+        // -ecase attaches the pattern "case" directly to -e; the trailing 'e' of "case" must not consume secret.txt.
+        var (result, runner) = await RunAsync("dotnet build | grep -ecase secret.txt", RootTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.Contains("grep", result.Content, StringComparison.Ordinal);
+        Assert.Contains("note:", result.Content, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_cheap_or_read_only_command_does_not_wait_for_a_running_build()
     {
@@ -513,9 +581,11 @@ public sealed class BashPolicyTests : IDisposable
         await firstStarted.Task;
 
         var cheap = await bash.InvokeAsync(Call("echo hi"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var redirectedCheap = await bash.InvokeAsync(Call("git --version 2>&1"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         var reading = await bash.InvokeAsync(Call("cat a.txt"), Context(RootTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.False(cheap.IsError, cheap.Content);
+        Assert.False(redirectedCheap.IsError, redirectedCheap.Content);
         Assert.False(reading.IsError, reading.Content);
         releaseFirst.SetResult();
         await build;

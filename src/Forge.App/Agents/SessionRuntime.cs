@@ -2885,23 +2885,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        // The read-only git tools a script may call; git_diff is not one of them, because reading the full diff at a HEAD
-        // the conversation read, and a script could read it and hand back a summary.
-        var gitReads = new List<ITool>();
-        if (services.Git is { } gitTools && gitToolsOn)
-        {
-            foreach (var tool in gitTools.All)
-            {
-                if (tool.SideEffect == ToolSideEffect.ReadOnly
-                    && !string.Equals(tool.Definition.Name, Forge.Workspace.GitTools.DiffName, StringComparison.Ordinal))
-                {
-                    gitReads.Add(tool);
-                }
-            }
-        }
-
         // The script surface is decided in one place, from the same sources this list is built from (see CodeModeTools).
-        var scriptTools = CodeModeTools.Collect(plugins, services.FileTools, web, gitReads, mcpTools, ReservedScriptNames(web));
+        IReadOnlyList<ITool> gitTools = services.Git is { } gitForScripts && gitToolsOn ? gitForScripts.All : [];
+        var scriptTools = CodeModeTools.Collect(plugins, services.FileTools, web, gitTools, mcpTools, ReservedScriptNames(web));
 
         // A script needs something to call: with nothing to fan out over, run_code would be a prompt line that can only
         // compute. Its own surface is not part of the loop's tools, only the proxy holds it.

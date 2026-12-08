@@ -181,4 +181,22 @@ public sealed class ModelsToolTests : IDisposable
             "... 1 more model not shown; pass provider=<id> or model=<fragment> to narrow the list.",
             result.Text);
     }
+
+    [Fact]
+    public async Task Blank_optional_provider_or_model_is_treated_as_omitted()
+    {
+        var catalog = fixture.Create(
+            "deepseek",
+            new FixtureProvider("deepseek", "DEEPSEEK", ["deepseek-flash"]));
+
+        var result = await RunAsync(new ModelsTool(() => catalog, null), "  ", "");
+
+        Assert.False(result.IsError, result.Text);
+        Assert.Equal(
+            "models: 1 provider, 1 model\n" +
+            "\n" +
+            "deepseek (DEEPSEEK)\n" +
+            "  " + "deepseek-flash".PadRight(14) + "  thinking: off, low, high, max",
+            result.Text);
+    }
 }

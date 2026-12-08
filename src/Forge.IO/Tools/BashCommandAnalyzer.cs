@@ -2,8 +2,12 @@ using System.Text;
 
 namespace Forge.IO.Tools;
 
-/// <summary>One simple command found in a command line: its normalized program name, the words after it, and whether its input is a pipe.</summary>
-internal readonly record struct ShellCommand(string Name, IReadOnlyList<string> Arguments, bool FromPipe = false);
+/// <summary>One simple command found in a command line: its normalized program name, the words after it, whether its input is a pipe, and whether it carries a heredoc/here-string redirection.</summary>
+internal readonly record struct ShellCommand(
+    string Name,
+    IReadOnlyList<string> Arguments,
+    bool FromPipe = false,
+    bool HasHeredoc = false);
 
 /// <summary>
 /// Finds the simple commands a <c>bash</c> command line would run, so <see cref="BashPolicy"/> can judge each one. It is a
@@ -69,19 +73,19 @@ internal static class BashCommandAnalyzer
         return name.ToString().ToLowerInvariant();
     }
 
-    private readonly record struct Segment(List<string> Words, bool Piped);
+    private readonly record struct Segment(List<string> Words, bool Piped, bool HasHeredoc);
 
     private static void Collect(string text, List<ShellCommand> into, int nesting)
     {
         if (CommandLine.TryParseSimple(text, out var argv))
         {
-            Add(argv, false, into, nesting);
+            Add(argv, false, false, into, nesting);
             return;
         }
 
         foreach (var segment in Split(text))
         {
-            Add(segment.Words, segment.Piped, into, nesting);
+            Add(segment.Words, segment.Piped, segment.HasHeredoc, into, nesting);
         }
 
         CollectSubstitutions(text, into, nesting);
@@ -136,7 +140,7 @@ internal static class BashCommandAnalyzer
         }
     }
 
-    private static void Add(IReadOnlyList<string> words, bool piped, List<ShellCommand> into, int nesting)
+    private static void Add(IReadOnlyList<string> words, bool piped, bool hasHeredoc, List<ShellCommand> into, int nesting)
     {
         var index = 0;
         while (index < words.Count)
@@ -194,7 +198,7 @@ internal static class BashCommandAnalyzer
             return;
         }
 
-        into.Add(new ShellCommand(name, arguments, piped));
+        into.Add(new ShellCommand(name, arguments, piped, hasHeredoc));
     }
 
     /// <summary>The script text handed to an interpreter with <c>-c</c> / <c>-Command</c> / <c>/c</c>, or null when it runs a file or reads stdin.</summary>
@@ -248,7 +252,9 @@ internal static class BashCommandAnalyzer
         var words = new List<string>();
         var word = new StringBuilder();
         var started = false;
+        var quoted = false;
         var piped = false;
+        var hasHeredoc = false;
         var quote = '\0';
 
         for (var index = 0; index < text.Length; index++)
@@ -277,6 +283,7 @@ internal static class BashCommandAnalyzer
                 case '\'' or '"':
                     quote = character;
                     started = true;
+                    quoted = true;
                     break;
                 case '\\' when index + 1 < text.Length && text[index + 1] is ' ' or '\t' or '"' or '\'':
                     word.Append(text[++index]);
@@ -305,15 +312,37 @@ internal static class BashCommandAnalyzer
                 case ';' or '\n' or '\r' or '(' or ')' or '{' or '}' or '`':
                     EndSegment(false);
                     break;
-                case '&':
-                    // `2>&1` and `&>` are redirections, not command separators.
-                    if ((index > 0 && text[index - 1] == '>') || (index + 1 < text.Length && text[index + 1] == '>'))
+                case '<' or '>':
+                    // An unquoted fd/stream prefix touching `<`/`>` (`2>&1`, `2>err.txt`, `*>out.txt`) belongs to the
+                    // redirection, not to the command's arguments; any other word touching it (`git push>out`) stays.
+                    if (started && IsRedirectionPrefix(word, quoted))
                     {
-                        word.Append(character);
-                        started = true;
+                        word.Clear();
+                        started = false;
+                        quoted = false;
                     }
                     else
                     {
+                        EndWord();
+                    }
+
+                    SkipRedirection(text, ref index, ref hasHeredoc);
+                    break;
+                case '&':
+                    // `&>` and `&>>` redirect stdout and stderr; everything else (`&&`, `&`) separates commands.
+                    if (index + 1 < text.Length && text[index + 1] == '>')
+                    {
+                        EndWord();
+                        index++;
+                        SkipRedirection(text, ref index, ref hasHeredoc);
+                    }
+                    else
+                    {
+                        if (index + 1 < text.Length && text[index + 1] == '&')
+                        {
+                            index++;
+                        }
+
                         EndSegment(false);
                     }
 
@@ -338,6 +367,7 @@ internal static class BashCommandAnalyzer
             words.Add(word.ToString());
             word.Clear();
             started = false;
+            quoted = false;
         }
 
         void EndSegment(bool nextPiped)
@@ -345,11 +375,112 @@ internal static class BashCommandAnalyzer
             EndWord();
             if (words.Count > 0)
             {
-                segments.Add(new Segment(words, piped));
+                segments.Add(new Segment(words, piped, hasHeredoc));
                 words = [];
             }
 
             piped = nextPiped;
+            hasHeredoc = false;
         }
+    }
+
+    /// <summary>True when <paramref name="word"/> is an unquoted file-descriptor or PowerShell stream prefix before <c>&lt;</c>/<c>&gt;</c>.</summary>
+    private static bool IsRedirectionPrefix(StringBuilder word, bool quoted)
+    {
+        if (quoted || word.Length == 0)
+        {
+            return false;
+        }
+
+        if (word.Length == 1 && word[0] == '*')
+        {
+            return true;
+        }
+
+        for (var index = 0; index < word.Length; index++)
+        {
+            if (!char.IsAsciiDigit(word[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Advances past one redirection operator (<c>&gt;</c>, <c>&gt;&gt;</c>, <c>&gt;&amp;</c>, <c>&lt;</c>, <c>&lt;&lt;</c>,
+    /// <c>&lt;&lt;&lt;</c>, …) and its target word so neither leaks into the command's own arguments. Stops at unquoted
+    /// command separators so process substitutions (<c>&lt;(cmd)</c>, <c>&gt;(cmd)</c>) still expose their inner commands.
+    /// </summary>
+    private static void SkipRedirection(string text, ref int index, ref bool hasHeredoc)
+    {
+        var start = text[index];
+        var next = index + 1;
+        if (start == '<')
+        {
+            if (next < text.Length && text[next] == '<')
+            {
+                hasHeredoc = true;
+                next++;
+                if (next < text.Length && text[next] is '<' or '-')
+                {
+                    next++;
+                }
+            }
+            else if (next < text.Length && text[next] is '>' or '&')
+            {
+                next++;
+            }
+        }
+        else if (next < text.Length && text[next] is '>' or '&' or '|')
+        {
+            next++;
+        }
+
+        while (next < text.Length && text[next] is ' ' or '\t')
+        {
+            next++;
+        }
+
+        var targetQuote = '\0';
+        while (next < text.Length)
+        {
+            var character = text[next];
+            if (targetQuote != '\0')
+            {
+                if (character == targetQuote)
+                {
+                    targetQuote = '\0';
+                }
+                else if (targetQuote == '"' && character == '\\' && next + 1 < text.Length && text[next + 1] is '"' or '\\')
+                {
+                    next++;
+                }
+
+                next++;
+                continue;
+            }
+
+            if (character is '\'' or '"')
+            {
+                targetQuote = character;
+                next++;
+            }
+            else if (character == '\\' && next + 1 < text.Length && text[next + 1] is ' ' or '\t' or '"' or '\'')
+            {
+                next += 2;
+            }
+            else if (character is ' ' or '\t' or ';' or '|' or '&' or '\n' or '\r' or '(' or ')' or '{' or '}' or '`' or '<' or '>')
+            {
+                break;
+            }
+            else
+            {
+                next++;
+            }
+        }
+
+        index = next - 1;
     }
 }

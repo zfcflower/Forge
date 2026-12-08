@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
-using System.Text;
 using Microsoft.VisualBasic.FileIO;
 
 using Forge.Abstractions.Logging;
@@ -154,7 +152,7 @@ public sealed class WindowsRecycleBinTrash : ITrashService
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                StandardOutputEncoding = OemEncoding(),
+                StandardOutputEncoding = ProcessTextDecoding.SystemOemEncoding,
             };
             using var process = Process.Start(start);
             if (process is null)
@@ -180,20 +178,6 @@ public sealed class WindowsRecycleBinTrash : ITrashService
         {
             ForgeLog.Info("trash", $"could not list the subst drives: {exception.Message}");
             return empty;
-        }
-    }
-
-    /// <summary>The console (OEM) code page a console tool writes in; UTF-8 when it is not available.</summary>
-    private static Encoding OemEncoding()
-    {
-        try
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
-        {
-            return Encoding.UTF8;
         }
     }
 

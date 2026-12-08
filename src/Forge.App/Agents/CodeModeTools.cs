@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.Mcp;
+using Forge.Workspace;
 
 namespace Forge.App.Agents;
 
@@ -34,17 +35,17 @@ internal static class CodeModeTools
         IReadOnlyList<ITool> pluginTools,
         IReadOnlyList<ITool> fileTools,
         IReadOnlyList<ITool> webTools,
-        IReadOnlyList<ITool> gitReadTools,
+        IReadOnlyList<ITool> gitTools,
         IReadOnlyList<ITool> mcpTools,
         IReadOnlySet<string>? reservedNames = null)
     {
         ArgumentNullException.ThrowIfNull(pluginTools);
         ArgumentNullException.ThrowIfNull(fileTools);
         ArgumentNullException.ThrowIfNull(webTools);
-        ArgumentNullException.ThrowIfNull(gitReadTools);
+        ArgumentNullException.ThrowIfNull(gitTools);
         ArgumentNullException.ThrowIfNull(mcpTools);
 
-        var candidates = new List<ITool>(pluginTools.Count + fileTools.Count + webTools.Count + gitReadTools.Count + mcpTools.Count);
+        var candidates = new List<ITool>(pluginTools.Count + fileTools.Count + webTools.Count + gitTools.Count + mcpTools.Count);
         var names = new HashSet<string>(candidates.Capacity, StringComparer.Ordinal);
         foreach (var tool in pluginTools)
         {
@@ -56,10 +57,28 @@ internal static class CodeModeTools
 
         AppendAll(candidates, names, fileTools);
         AppendAll(candidates, names, webTools);
-        AppendAll(candidates, names, gitReadTools);
+        foreach (var tool in gitTools)
+        {
+            if (IsScriptCallableGitTool(tool))
+            {
+                Add(candidates, names, tool);
+            }
+        }
+
         AppendAll(candidates, names, mcpTools);
         return candidates;
     }
+
+    private static bool IsScriptCallableGitTool(ITool tool) =>
+        tool.SideEffect == ToolSideEffect.ReadOnly && !CreditsConversationReview(tool);
+
+    /// <summary>
+    /// A tool whose direct call credits the conversation's review ledger (<see cref="GitReviewLedger"/>): <c>git_diff</c>
+    /// proves the conversation saw the full diff at HEAD for the pull-request gate, whereas a script running under the same
+    /// session id could read it and hand back only a summary.
+    /// </summary>
+    private static bool CreditsConversationReview(ITool tool) =>
+        string.Equals(tool.Definition.Name, GitTools.DiffName, StringComparison.Ordinal);
 
     private static void AppendAll(List<ITool> into, HashSet<string> names, IReadOnlyList<ITool> tools)
     {
