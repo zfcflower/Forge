@@ -105,6 +105,8 @@ public sealed class GlabCli
             RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
         };
         foreach (var argument in arguments)
         {
@@ -131,10 +133,14 @@ public sealed class GlabCli
         }
 
         process.StandardInput.Close();
-        var output = process.StandardOutput.ReadToEndAsync(ct);
-        var error = process.StandardError.ReadToEndAsync(ct);
+        // Disposed here, not by the process: Process.Dispose leaves a stream the caller has read open, and on Windows its
+        // overlapped pipe handle roots itself once read, leaking two handles per run (forge-io/R9).
+        using var stdoutPipe = process.StandardOutput;
+        using var stderrPipe = process.StandardError;
         using var timer = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
+        var output = stdoutPipe.ReadToEndAsync(linked.Token);
+        var error = stderrPipe.ReadToEndAsync(linked.Token);
         try
         {
             await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
@@ -150,6 +156,8 @@ public sealed class GlabCli
                 // The process already left; the timeout answer below is the one that matters.
             }
 
+            await DrainReadAsync(output).ConfigureAwait(false);
+            await DrainReadAsync(error).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return GlabResult.Fail("glab did not answer in time.");
         }
@@ -159,6 +167,18 @@ public sealed class GlabCli
         return process.ExitCode == 0
             ? GlabResult.Ok(text)
             : GlabResult.Fail(string.IsNullOrWhiteSpace(errors) ? text : errors);
+    }
+
+    private static async Task DrainReadAsync(Task<string> readTask)
+    {
+        try
+        {
+            await readTask.ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException or IOException)
+        {
+            // The timed-out or cancelled process was killed; observing the pipe read avoids UnobservedTaskException.
+        }
     }
 
     private static bool LooksLikeOption(string value) => value.TrimStart().StartsWith('-');

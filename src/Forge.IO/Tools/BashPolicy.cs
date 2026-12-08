@@ -84,6 +84,12 @@ internal static class BashPolicy
         "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format",
     };
 
+    /// <summary>The listing flags that strictly require the next argument as their value when written without <c>=</c>.</summary>
+    private static readonly HashSet<string> BranchValueFlags = new(StringComparer.Ordinal)
+    {
+        "--format", "--sort",
+    };
+
     /// <summary>The listing flags that make a name after them a filter rather than a branch to create.</summary>
     private static readonly HashSet<string> BranchFilterFlags = new(StringComparer.Ordinal)
     {
@@ -174,7 +180,7 @@ internal static class BashPolicy
             var ownCode = false;
             foreach (var argument in command.Arguments)
             {
-                if (InlineScriptFlags.Contains(argument) || argument.StartsWith("<<", StringComparison.Ordinal))
+                if (InlineScriptFlags.Contains(argument))
                 {
                     return ScriptingNote;
                 }
@@ -186,7 +192,7 @@ internal static class BashPolicy
                 }
             }
 
-            if (!ownCode && command.FromPipe)
+            if (!ownCode && (command.FromPipe || command.HasHeredoc))
             {
                 return ScriptingNote;
             }
@@ -246,7 +252,7 @@ internal static class BashPolicy
                 continue;
             }
 
-            for (var index = 1; index < arguments.Count && arguments[index] != "--" && !IsRedirection(arguments[index]); index++)
+            for (var index = 1; index < arguments.Count && arguments[index] != "--"; index++)
             {
                 if (arguments[index] == "--file")
                 {
@@ -262,10 +268,6 @@ internal static class BashPolicy
 
         return null;
     }
-
-    /// <summary>A redirection word (<c>&gt; out</c>, <c>2&gt;&amp;1</c>, <c>&lt; in</c>, <c>&amp;&gt;</c>): everything from it on is the shell's.</summary>
-    private static bool IsRedirection(string word) =>
-        word.Length > 0 && (word[0] is '>' or '<' or '&' || (char.IsAsciiDigit(word[0]) && word.Contains('>')));
 
     /// <summary>
     /// Programs that only print what they read, as a bare name run directly: none of them writes a file, runs another
@@ -838,8 +840,9 @@ internal static class BashPolicy
     private static bool BranchLists(IReadOnlyList<string> rest)
     {
         var filtered = false;
-        foreach (var argument in rest)
+        for (var index = 0; index < rest.Count; index++)
         {
+            var argument = rest[index];
             if (!argument.StartsWith('-'))
             {
                 if (!filtered)
@@ -850,10 +853,17 @@ internal static class BashPolicy
                 continue;
             }
 
-            var name = argument.Split('=')[0];
+            var equals = argument.IndexOf('=');
+            var name = equals >= 0 ? argument[..equals] : argument;
             if (!BranchListingFlags.Contains(name))
             {
                 return false;
+            }
+
+            if (equals < 0 && BranchValueFlags.Contains(name))
+            {
+                index++;
+                continue;
             }
 
             filtered |= BranchFilterFlags.Contains(name);
@@ -954,8 +964,9 @@ internal static class BashPolicy
     {
         var patternGiven = false;
         var operands = 0;
-        foreach (var argument in arguments)
+        for (var index = 0; index < arguments.Count; index++)
         {
+            var argument = arguments[index];
             if (argument.Length > 1 && argument[0] == optionPrefix)
             {
                 var name = argument.TrimStart(optionPrefix).ToLowerInvariant();
@@ -966,7 +977,12 @@ internal static class BashPolicy
                     return false;
                 }
 
-                if (name is "pattern" or "regexp" or "file" or "e" || name.StartsWith("regexp=", StringComparison.Ordinal)
+                if (name is "pattern" or "regexp" or "file" or "e" or "f")
+                {
+                    patternGiven = true;
+                    index++;
+                }
+                else if (name.StartsWith("regexp=", StringComparison.Ordinal)
                     || name.StartsWith("file=", StringComparison.Ordinal) || name.StartsWith("c:", StringComparison.Ordinal)
                     || name.StartsWith("g:", StringComparison.Ordinal))
                 {
@@ -980,9 +996,14 @@ internal static class BashPolicy
                         return false;
                     }
 
-                    if (argument.Contains('e') || argument.Contains('f'))
+                    var patternFlag = argument.AsSpan(1).IndexOfAny('e', 'f');
+                    if (patternFlag >= 0)
                     {
                         patternGiven = true;
+                        if (patternFlag == argument.Length - 2)
+                        {
+                            index++;
+                        }
                     }
                 }
 

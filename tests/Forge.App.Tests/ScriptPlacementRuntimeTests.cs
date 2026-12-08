@@ -4,6 +4,7 @@ using Forge.App.Composition;
 using Forge.App.Preferences;
 using Forge.App.Services;
 using Forge.Core.Agents;
+using Forge.Workspace;
 using Xunit;
 using Sdk = Forge.Plugin.Sdk;
 
@@ -160,5 +161,61 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             [.. tools.Fixed.Concat(tools.Conditional).Concat(tools.Outside).Select(static tool => tool.Definition.Name)],
             [.. tools.ScriptOnly]
         );
+    }
+
+    [Fact]
+    public async Task Git_diff_and_write_git_tools_stay_direct_and_unreachable_from_scripts_while_other_read_only_git_tools_move_into_scripts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
+        string[] declaredInScript = [];
+        Sdk.ToolResult? diffCallInScript = null;
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                declaredInScript = [.. run.Request.Tools.Select(static tool => tool.Name).Order(StringComparer.Ordinal)];
+                diffCallInScript = await run.CallAsync(GitTools.DiffName, "{}");
+                return new Sdk.CodeExecutionResult("done");
+            },
+            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
+        await using (host)
+        await using (client)
+        {
+            var services = new AgentRuntimeServices(
+                ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
+                HostClient: client,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model"))
+            {
+                Git = new GitTools(new GitCli(), new GitToolSettings(), new GitReviewLedger()),
+            };
+            using var runtime = new SessionRuntime(services, root);
+
+            var external = runtime.BuildTools();
+            var conditionalNames = external.Conditional.Select(static tool => tool.Definition.Name).ToHashSet(StringComparer.Ordinal);
+            Assert.Equal([GitTools.FetchName, GitTools.LogName, GitTools.StatusName], external.ScriptOnly.Order(StringComparer.Ordinal));
+            Assert.DoesNotContain(GitTools.DiffName, external.ScriptOnly);
+            Assert.DoesNotContain(GitTools.BranchName, external.ScriptOnly);
+            Assert.DoesNotContain(GitTools.SyncName, external.ScriptOnly);
+            Assert.Contains(GitTools.DiffName, conditionalNames);
+            Assert.Contains(GitTools.BranchName, conditionalNames);
+            Assert.Contains(GitTools.SyncName, conditionalNames);
+
+            // Even when the calling agent holds git_diff (plus every other git tool), run_code must neither advertise nor execute it.
+            var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
+            var held = new ToolRegistry(external.Conditional);
+            var scriptResult = await runCode.InvokeAsync(
+                new ToolCall("c1", "run_code", """{"code":"1"}"""),
+                new ToolContext(root.Id, directory) { Tools = held },
+                ct);
+
+            Assert.False(scriptResult.IsError, scriptResult.Content);
+            Assert.Equal([GitTools.FetchName, GitTools.LogName, GitTools.StatusName], declaredInScript);
+            Assert.NotNull(diffCallInScript);
+            Assert.True(diffCallInScript!.IsError);
+        }
     }
 }

@@ -229,8 +229,9 @@ public sealed class RequestReviewTool : ITool
             }
 
             // A value of the wrong JSON type is an error, never a silent default: {"step_id": 5} must not turn into a
-            // branch review that looks like the step review the caller asked for.
-            if (!string.Equals(property.Name, "paths", StringComparison.Ordinal) && property.Value.ValueKind != JsonValueKind.String)
+            // branch review that looks like the step review the caller asked for. Explicit JSON null counts as omitted.
+            if (!string.Equals(property.Name, "paths", StringComparison.Ordinal)
+                && property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
                 error = $"{Name} '{property.Name}' must be a string.";
                 return null;
@@ -238,7 +239,7 @@ public sealed class RequestReviewTool : ITool
         }
 
         IReadOnlyList<string> paths = [];
-        if (root.TryGetProperty("paths", out var pathsElement))
+        if (root.TryGetProperty("paths", out var pathsElement) && pathsElement.ValueKind != JsonValueKind.Null)
         {
             if (pathsElement.ValueKind != JsonValueKind.Array)
             {

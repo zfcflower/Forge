@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using Forge.IO;
+using Microsoft.Win32;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -81,5 +84,70 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.True(result.StdoutBytes >= 32);
         Assert.Equal(ProcessEndReason.Exited, result.EndReason);
         Assert.Equal(0, result.ExitCode);
+    }
+
+    [Fact]
+    public async Task Windows_oem_console_output_with_leading_ascii_decodes_without_replacement_characters()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("OEM code page fallback is Windows-only");
+            return;
+        }
+
+        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Nls\CodePage", writable: false);
+        var raw = key?.GetValue("OEMCP", null, RegistryValueOptions.DoNotExpandEnvironmentNames)?.ToString();
+        Assert.True(int.TryParse(raw?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var oemPage) && oemPage > 0, $"Unexpected OEMCP '{raw}'");
+        Assert.SkipWhen(oemPage == 65001, "System OEM code page is already UTF-8");
+
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var oem = Encoding.GetEncoding(oemPage);
+        var sample = oemPage switch
+        {
+            936 => "\r\n正在 Ping 127.0.0.1 具有 32 字节的数据:\r\n",
+            950 => "\r\n正在 Ping 127.0.0.1 含有 32 位元組的資料:\r\n",
+            932 => "\r\n127.0.0.1 に ping を送信しています 32 バイトのデータ:\r\n",
+            949 => "\r\nPing 127.0.0.1 32바이트 데이터 사용:\r\n",
+            _ => "\r\ncafé naïve ─┐└┘\r\n",
+        };
+        var payload = oem.GetBytes(sample);
+        Assert.False(System.Text.Unicode.Utf8.IsValid(payload), "test payload must be non-UTF-8 OEM bytes");
+
+        var file = Path.Combine(workspace, "oem-output.bin");
+        File.WriteAllBytes(file, payload);
+
+        var lastTail = string.Empty;
+        var result = await RunAsync(Command("cmd.exe", "/c", "type", file) with
+        {
+            OnOutput = snapshot => lastTail = snapshot,
+            OutputInterval = TimeSpan.Zero,
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(sample, result.Stdout);
+        Assert.Equal(sample, lastTail);
+        Assert.DoesNotContain('\uFFFD', result.Stdout);
+    }
+
+    [Fact]
+    public async Task Valid_utf8_output_stays_utf8_even_when_truncated_mid_character()
+    {
+        var sample = "正在 Ping 127.0.0.1 具有 32 字节的数据\n";
+        var file = Path.Combine(workspace, "utf8-output.txt");
+        File.WriteAllBytes(file, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(sample));
+
+        var request = OperatingSystem.IsWindows()
+            ? Command("cmd.exe", "/c", "type", file)
+            : Command("/bin/cat", file);
+
+        var full = await RunAsync(request);
+        Assert.Equal(0, full.ExitCode);
+        Assert.Equal(sample, full.Stdout);
+
+        // 5 bytes = 3 bytes of '正' + first 2 bytes of '在': cut inside a UTF-8 character must stay UTF-8, not fall back to OEM.
+        var cut = await RunAsync(request with { MaxStdoutBytes = 5 });
+        Assert.Equal(0, cut.ExitCode);
+        Assert.True(cut.StdoutTruncated);
+        Assert.StartsWith("正", cut.Stdout, StringComparison.Ordinal);
     }
 }

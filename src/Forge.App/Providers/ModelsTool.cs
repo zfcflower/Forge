@@ -55,12 +55,12 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
             return Refused("no provider is connected: connect one in Settings > Providers.");
         }
 
-        var filter = ToolJson.OptionalString(arguments, "provider");
+        var filter = OptionalText(arguments, "provider");
         var scope = ModelResolver.MatchProviders(providers, filter);
         if (scope.Count == 0)
         {
             return Refused(
-                $"unknown provider '{filter!.Trim()}'; connected: "
+                $"unknown provider '{filter!}'; connected: "
                 + string.Join(", ", providers.Select(static p => p.ProviderId + " (" + p.DisplayName + ")"))
                 + ".");
         }
@@ -68,7 +68,7 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
         // The model argument is a lookup, not a second list: it runs through the same matcher spawn_agent uses, so whatever
         // finds a model here is also what a caller may pass there (exact id, a normalised spelling, a snapshot, or a fragment).
         // A provider left with nothing drops out of the answer entirely, rather than printing an empty block.
-        var query = ToolJson.OptionalString(arguments, "model");
+        var query = OptionalText(arguments, "model");
         var visible = new List<(ProviderModels Provider, List<string> Models)>(scope.Count);
         var total = 0;
         foreach (var provider in scope)
@@ -99,7 +99,7 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
         if (query is not null && total == 0)
         {
             return Refused(
-                $"no model matching '{query.Trim()}'" + (filter is null ? string.Empty : $" in '{filter.Trim()}'") +
+                $"no model matching '{query}'" + (filter is null ? string.Empty : $" in '{filter}'") +
                 "; call models with provider=<id> or without 'model' to see what is served.");
         }
 
@@ -171,6 +171,9 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
         var steps = live.Find(providerId)?.ThinkingStepsFor(model);
         return steps is { Count: > 0 } ? [.. steps.Select(ThinkingEfforts.Name)] : ["off"];
     }
+
+    private static string? OptionalText(JsonElement arguments, string name) =>
+        ToolJson.OptionalString(arguments, name) is { } value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
 
     private static ValueTask<ToolResult> Refused(string message) => new(new ToolResult(message, IsError: true));
 }
