@@ -16,7 +16,7 @@ namespace Forge.App.ViewModels;
 internal sealed partial class FileDocumentViewModel
 {
     public const long MaxFileBytes = 8L * 1024 * 1024;
-    private readonly record struct FileRead(TextDocument? Document, FilePreviewViewModel? Preview, bool Missing, long TooLargeBytes, string? Text = null);
+    private readonly record struct FileRead(TextDocument? Document, FilePreviewViewModel? Preview, bool Missing, long TooLargeBytes);
     private LanguageSessionPool? sessions;
     private LanguageSession? session;
     private string? openWorkspace;
@@ -225,7 +225,7 @@ internal sealed partial class FileDocumentViewModel
                     return;
                 }
 
-                AttachDocument(read.Document, read.Text ?? string.Empty);
+                AttachDocument(read.Document);
             }
             finally
             {
@@ -364,7 +364,7 @@ internal sealed partial class FileDocumentViewModel
         try
         {
             var loaded = await TextDocument.LoadAsync(full, ct).ConfigureAwait(false);
-            return new FileRead(loaded, null, false, 0, loaded.Snapshot.GetText());
+            return new FileRead(loaded, null, false, 0);
         }
         catch (NotSupportedException)
         {
@@ -538,10 +538,12 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         cts.Cancel();
     }
 
-    private void AttachDocument(TextDocument doc, string text)
+    private void AttachDocument(TextDocument doc)
     {
         document = doc;
-        editText = text;
+        // CurrentText reads from document.Snapshot while a document is attached; keeping editText empty avoids pinning
+        // an extra full-file UTF-16 copy alongside the rope and AvaloniaEdit mirror.
+        editText = string.Empty;
         isEditing = true;
         WrapLines = EditorSettings.Current.WordWrap;
         ReportEditorActionNotice(default);
@@ -727,7 +729,7 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
             suffix--;
         }
 
-        editText = value;
+        editText = string.Empty;
         doc.ApplyChange(new TextChange(prefix, old.Length - prefix - suffix, value.Substring(prefix, value.Length - prefix - suffix)));
         OnPropertyChanged(nameof(EditText));
         NotifyDirty();
@@ -949,7 +951,7 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
 
         doc.FileFormat = format;
         doc.MarkSaved();
-        editText = newText;
+        editText = string.Empty;
         diskStamp = newStamp;
         SetExternalChange(false);
         OnPropertyChanged(nameof(NewLineText));

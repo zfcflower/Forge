@@ -151,6 +151,10 @@ public abstract class HttpChatProvider : IChatProvider
 #endif
         }
 
+        // Release the serialized request buffer before streaming SSE: large multimodal payloads otherwise stay pinned
+        // in the async iterator state machine for the entire duration of the response.
+        body = null!;
+
         using var lease = response;
         var rateLimit = ReadRateLimit(response);
         var notice = degrades > 0 ? DegradationNotice : null;

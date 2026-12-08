@@ -63,11 +63,14 @@ internal sealed class ImageDiffViewModel : ObservableObject
     /// <summary>Releases both decodes; the host calls it when the row leaves the screen (one native bitmap per side).</summary>
     public void Release()
     {
+        released = true;
         before?.Release();
         after?.Release();
         Before = null;
         After = null;
     }
+
+    private bool released;
 
     public bool IsLoading
     {
@@ -78,7 +81,7 @@ internal sealed class ImageDiffViewModel : ObservableObject
     /// <summary>Reads and decodes both sides once; a second call while the first is running does nothing.</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        if (loading)
+        if (loading || released)
         {
             return;
         }
@@ -87,11 +90,23 @@ internal sealed class ImageDiffViewModel : ObservableObject
         try
         {
             var sides = await file.ReadImageSidesAsync(ct).ConfigureAwait(true);
+            if (released)
+            {
+                return;
+            }
+
             var name = System.IO.Path.GetFileName(file.Path);
             var (builtBefore, builtAfter) = await Task.Run(
                     () => (Before: Build(sides.Before, name), After: Build(sides.After, name)),
                     ct)
                 .ConfigureAwait(true);
+            if (released)
+            {
+                builtBefore?.Release();
+                builtAfter?.Release();
+                return;
+            }
+
             Before = builtBefore;
             After = builtAfter;
         }

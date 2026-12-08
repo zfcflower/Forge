@@ -41,7 +41,7 @@ internal static class AttachmentFiles
     internal static string? Materialize(ImageBlock image, string? workspaceRoot)
     {
         ArgumentNullException.ThrowIfNull(image);
-        return Write($"image|{image.MediaType}|{image.Data}", "image" + ExtensionOf(image.MediaType, ".png"), () => Decode(image.Data), workspaceRoot);
+        return Write(["image", image.MediaType, image.Data], "image" + ExtensionOf(image.MediaType, ".png"), () => Decode(image.Data), workspaceRoot);
     }
 
     /// <summary>A PDF, audio or video file under its own name, or null when it cannot be written.</summary>
@@ -49,7 +49,7 @@ internal static class AttachmentFiles
     {
         ArgumentNullException.ThrowIfNull(file);
         var name = FileNameOf(file.Name, file.MediaType);
-        return Write($"file|{file.MediaType}|{file.Data}", name, () => Decode(file.Data), workspaceRoot);
+        return Write(["file", file.MediaType, file.Data], name, () => Decode(file.Data), workspaceRoot);
     }
 
     /// <summary>The text of an inlined text or source file, written back under its own name, or null when it cannot be written.</summary>
@@ -62,7 +62,7 @@ internal static class AttachmentFiles
         }
 
         var fileName = FileNameOf(name, "text/plain");
-        return Write($"text|{name}|{content}", fileName, () => System.Text.Encoding.UTF8.GetBytes(content), workspaceRoot);
+        return Write(["text", name, content], fileName, () => System.Text.Encoding.UTF8.GetBytes(content), workspaceRoot);
     }
 
     /// <summary>
@@ -82,13 +82,13 @@ internal static class AttachmentFiles
     /// The file's path: written once per content, so a second click reuses it, and never at all when the target already exists.
     /// A failure to decode or write is traced and answers null — a click that cannot open is not an error to raise.
     /// </summary>
-    private static string? Write(string key, string fileName, Func<byte[]> read, string? workspaceRoot)
+    private static string? Write(ReadOnlySpan<string> keyParts, string fileName, Func<byte[]> read, string? workspaceRoot)
     {
         try
         {
             var inWorkspace = !string.IsNullOrWhiteSpace(workspaceRoot);
             var folder = inWorkspace ? FolderIn(workspaceRoot!) : TempFolder;
-            var path = TempFiles.PathFor(folder, key, fileName);
+            var path = TempFiles.PathForParts(folder, fileName, keyParts);
             if (TempFiles.Exists(path))
             {
                 return path;

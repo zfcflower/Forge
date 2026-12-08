@@ -179,6 +179,15 @@ internal sealed partial class DiffEditorView : UserControl
         Unsubscribe();
         reviewController.FollowStore(false);
         baseReviewController.FollowStore(false);
+        overlay?.Bind(null);
+        baseOverlay?.Bind(null);
+        RecycleAll();
+        ReleaseEmbeds();
+        embeds.Clear();
+        pinnedHeights.Clear();
+        headerPool.Clear();
+        barPool.Clear();
+        foldPool.Clear();
         ActualThemeVariantChanged -= OnThemeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         base.OnDetachedFromVisualTree(e);
@@ -692,8 +701,9 @@ internal sealed partial class DiffEditorView : UserControl
                 SendAllButton = ReviewSendAll,
                 StatusText = ReviewStatus,
             });
-            overlay.Bind(reviewController);
         }
+
+        overlay.Bind(reviewController);
 
         if (baseOverlay is null)
         {

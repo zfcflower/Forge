@@ -76,6 +76,7 @@ internal sealed class ToolCardFace : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         Unhook();
+        TextStale();
         attached = false;
         base.OnDetachedFromVisualTree(e);
     }
@@ -118,6 +119,7 @@ internal sealed class ToolCardFace : Control
         {
             case nameof(ToolRowViewModel.CardBody) or nameof(ToolRowViewModel.ScriptFailedStat) or nameof(ToolRowViewModel.HasScriptStats):
                 // A new line of the same height leaves the bounds alone, so only an explicit invalidation repaints it.
+                body?.Dispose();
                 body = null;
                 InvalidateMeasure();
                 InvalidateVisual();
@@ -163,7 +165,9 @@ internal sealed class ToolCardFace : Control
 
     private void TextStale()
     {
+        name?.Dispose();
         name = null;
+        body?.Dispose();
         body = null;
     }
 
@@ -191,6 +195,7 @@ internal sealed class ToolCardFace : Control
             return name;
         }
 
+        name?.Dispose();
         nameRoom = room;
         return name = new TextLayout(
             row.Name,
@@ -222,6 +227,7 @@ internal sealed class ToolCardFace : Control
         var overrides = failed.Length > 0 && Resource<IBrush>("StatusErrorBrush") is { } error
             ? new[] { new ValueSpan<TextRunProperties>(0, failed.Length, new GenericTextRunProperties(typeface, size, foregroundBrush: error)) }
             : null;
+        body?.Dispose();
         bodyWidth = width;
         return body = new TextLayout(
             failed + row.CardBody,

@@ -81,10 +81,13 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
             ResolveRuntimePath = resolveRuntime,
             // The JIT components target net11.0 and are accepted on a higher major too (Prerequisites/RuntimeLocator
             // mirrors this policy when it decides what counts as installed). Environment over runtimeconfig on purpose:
-            // a user's global DOTNET_ROLL_FORWARD must not decide whether Forge's own host can start.
+            // a user's global DOTNET_ROLL_FORWARD or DOTNET_gcServer must not override Forge's host/worker policy, and
+            // GCConserveMemory keeps Roslyn's Gen2/LOH spikes from staying committed after script compilation finishes.
             Environment = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["DOTNET_ROLL_FORWARD"] = "Major",
+                ["DOTNET_gcServer"] = "0",
+                ["DOTNET_GCConserveMemory"] = "7",
             },
             HostArguments = hostArguments,
             StartTimeout = TimeSpan.FromSeconds(60),

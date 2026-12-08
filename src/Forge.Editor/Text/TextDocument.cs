@@ -289,18 +289,18 @@ public sealed class TextDocument
         }
         else if (recordUndo)
         {
-            PushEntry(old, next, minimal, groupName: null);
+            PushEntry(old, minimal, groupName: null);
         }
 
         _events.Enqueue(new TextChangedEventArgs(old, next, applied, minimal));
         return next;
     }
 
-    private void PushEntry(TextSnapshot before, TextSnapshot after, TextChange forward, string? groupName)
+    private void PushEntry(TextSnapshot before, TextChange forward, string? groupName)
     {
         var previousText = before.Rope.SliceToString(forward.Offset, forward.Length);
         var inverse = new TextChange(forward.Offset, forward.Text.Length, previousText);
-        _history.Push(new UndoEntry(before, after, forward, inverse, groupName));
+        _history.Push(new UndoEntry(forward, inverse, groupName));
         _events.Enqueue(null);
     }
 
@@ -339,7 +339,7 @@ public sealed class TextDocument
             return;
         }
 
-        PushEntry(state.Start, after, minimal, state.Name);
+        PushEntry(state.Start, minimal, state.Name);
     }
 
     private static void Validate(ReadOnlySpan<TextChange> changes, int length)

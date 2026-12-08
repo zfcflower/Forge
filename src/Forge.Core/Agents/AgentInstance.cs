@@ -458,12 +458,14 @@ public sealed class AgentInstance
     /// <summary>Bumped whenever the history is replaced rather than appended to, so recorded positions stop matching.</summary>
     internal int HistoryVersion { get; private set; }
 
-    internal void BeginText() => streaming.Clear();
+    private const int TrimBufferThreshold = 16 * 1024;
+
+    internal void BeginText() => ClearAndTrim(streaming);
 
     /// <summary>Empties <see cref="RunText"/>: a run starts with no text of its own, never the previous run's.</summary>
     internal void BeginRunText()
     {
-        runText.Clear();
+        ClearAndTrim(runText);
         runRequestSpoke = false;
     }
 
@@ -474,7 +476,7 @@ public sealed class AgentInstance
     {
         if (!runRequestSpoke)
         {
-            runText.Clear();
+            ClearAndTrim(runText);
             runRequestSpoke = true;
         }
 
@@ -486,13 +488,22 @@ public sealed class AgentInstance
     internal void CommitText(string text)
     {
         lastText = text;
-        streaming.Clear();
+        ClearAndTrim(streaming);
     }
 
     internal void ResetText()
     {
         lastText = string.Empty;
-        streaming.Clear();
+        ClearAndTrim(streaming);
+    }
+
+    private static void ClearAndTrim(StringBuilder buffer)
+    {
+        buffer.Clear();
+        if (buffer.Capacity > TrimBufferThreshold)
+        {
+            buffer.Capacity = 0;
+        }
     }
 
     internal void ReplaceHistory(IEnumerable<AgentMessage> messages)

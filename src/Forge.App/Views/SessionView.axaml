@@ -65,7 +65,8 @@
                   VerticalAlignment="Center"
                   Spacing="8"
                   AutomationProperties.AutomationId="session-history-loading">
-        <views:WaitingGlyph Data="{StaticResource IconRefresh}"
+        <views:WaitingGlyph IsVisible="{Binding IsHistoryLoading}"
+                            Data="{StaticResource IconRefresh}"
                             Width="18"
                             Height="18"
                             HorizontalAlignment="Center"

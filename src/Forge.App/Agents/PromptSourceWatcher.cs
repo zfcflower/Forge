@@ -17,11 +17,19 @@ internal sealed class PromptSourceWatcher : IDisposable
 {
     private static readonly string[] WatchedFolders = ["commands", "agents", "prompts", "skills"];
 
+    private static readonly StringComparer PathKeyComparer =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
     private readonly object gate = new();
     private readonly List<Target> targets = [];
-    private readonly Dictionary<string, FileSystemWatcher> live = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IDisposable> live = new(PathKeyComparer);
     private bool disposed;
     private int armed;
+
+    /// <summary>Live OS <see cref="FileSystemWatcher"/> handles currently held under the given normalized root directories.</summary>
+    internal static int ActiveOsWatcherCountFor(params string[] roots) => SharedDirectoryWatchHub.CountUnder(roots);
 
     /// <param name="imported">
     /// The skill folders the user added (<c>preferences.skillImports</c>), already resolved to absolute paths. Each is watched
@@ -91,18 +99,18 @@ internal sealed class PromptSourceWatcher : IDisposable
 
     public void Dispose()
     {
-        FileSystemWatcher[] watchers;
+        IDisposable[] leases;
         lock (gate)
         {
             disposed = true;
             Changed = null;
-            watchers = [.. live.Values];
+            leases = [.. live.Values];
             live.Clear();
         }
 
-        foreach (var watcher in watchers)
+        foreach (var lease in leases)
         {
-            watcher.Dispose();
+            lease.Dispose();
         }
     }
 
@@ -134,7 +142,7 @@ internal sealed class PromptSourceWatcher : IDisposable
 
     private void SyncCore()
     {
-        var wanted = new Dictionary<string, (string Directory, bool Recursive, Target? Target)>(StringComparer.OrdinalIgnoreCase);
+        var wanted = new Dictionary<string, (string Directory, bool Recursive, Target? Target)>(PathKeyComparer);
         foreach (var target in targets)
         {
             if (Directory.Exists(target.Directory))
@@ -155,7 +163,7 @@ internal sealed class PromptSourceWatcher : IDisposable
             }
         }
 
-        var stale = new List<FileSystemWatcher>();
+        var stale = new List<IDisposable>();
         lock (gate)
         {
             if (disposed)
@@ -176,93 +184,332 @@ internal sealed class PromptSourceWatcher : IDisposable
                     continue;
                 }
 
-                var watcher = Create(key, entry.Directory, entry.Recursive, entry.Target);
-                if (watcher is not null)
+                var lease = Create(key, entry.Directory, entry.Recursive, entry.Target);
+                if (lease is not null)
                 {
-                    live[key] = watcher;
+                    live[key] = lease;
                 }
             }
         }
 
-        foreach (var watcher in stale)
+        foreach (var lease in stale)
         {
-            watcher.Dispose();
+            lease.Dispose();
         }
     }
 
-    private FileSystemWatcher? Create(string key, string directory, bool recursive, Target? target)
+    private IDisposable? Create(string key, string directory, bool recursive, Target? target)
     {
-        FileSystemWatcher? watcher = null;
-        try
+        // A chain watcher (target is null) only waits for a missing folder, or one of its parents, to appear.
+        void OnEvent(string? path, bool structural)
         {
-            watcher = new FileSystemWatcher(directory)
+            if (path is null)
             {
-                IncludeSubdirectories = recursive,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.DirectoryName | NotifyFilters.Size,
-            };
-
-            // A chain watcher (target is null) only waits for a missing folder, or one of its parents, to appear.
-            void OnEvent(string? path, bool structural)
-            {
-                if (path is null)
-                {
-                    return;
-                }
-
-                bool relevant;
-                if (target is null)
-                {
-                    relevant = targets.Exists(t => IsOnTheWayTo(path, t.Directory));
-                }
-                else
-                {
-                    relevant = target.LayerOnly ? IsLayerFile(path) : target.AnyChange || Relevant(target.Root, path);
-                }
-
-                if (!relevant)
-                {
-                    return;
-                }
-
-                if (structural)
-                {
-                    Task.Run(Sync);
-                }
-
-                Signal();
+                return;
             }
 
-            watcher.Changed += (_, e) => OnEvent(e.FullPath, structural: false);
-            watcher.Created += (_, e) => OnEvent(e.FullPath, structural: true);
-            watcher.Deleted += (_, e) => OnEvent(e.FullPath, structural: true);
-            watcher.Renamed += (_, e) =>
+            bool relevant;
+            if (target is null)
             {
-                OnEvent(e.FullPath, structural: true);
-                OnEvent(e.OldFullPath, structural: true);
-            };
-            watcher.Error += (_, e) =>
+                relevant = targets.Exists(t => IsOnTheWayTo(path, t.Directory));
+            }
+            else
             {
-                AppLogs.Session.ZLogWarning($"the prompt watcher of '{directory}' failed: {e.GetException().Message}");
-                lock (gate)
+                relevant = target.LayerOnly ? IsLayerFile(path) : target.AnyChange || Relevant(target.Root, path);
+            }
+
+            if (!relevant)
+            {
+                return;
+            }
+
+            if (structural)
+            {
+                Task.Run(Sync);
+            }
+
+            Signal();
+        }
+
+        void OnError(Exception exception)
+        {
+            AppLogs.Session.ZLogWarning($"the prompt watcher of '{directory}' failed: {exception.Message}");
+            lock (gate)
+            {
+                if (live.Remove(key, out var broken))
                 {
-                    if (live.Remove(key, out var broken))
+                    Task.Run(broken.Dispose);
+                }
+            }
+
+            // What a failed watcher missed is unknown, so the prompts count as changed; Sync builds the watcher again.
+            Signal();
+            Task.Run(Sync);
+        }
+
+        return SharedDirectoryWatchHub.Subscribe(directory, recursive, OnEvent, OnError);
+    }
+
+    /// <summary>
+    /// Ref-counted process-wide hub of <see cref="FileSystemWatcher"/> instances keyed by normalized
+    /// <c>(directory, recursive)</c>. Open sessions sharing <c>~/.forge</c> or the same workspace reuse one OS watcher
+    /// instead of allocating ~11 kernel handles and pinned buffers per open tab.
+    /// </summary>
+    private static class SharedDirectoryWatchHub
+    {
+        private readonly record struct WatchKey(string Directory, bool Recursive);
+
+        private sealed class KeyComparer : IEqualityComparer<WatchKey>
+        {
+            private static readonly StringComparer PathComparer =
+                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+            public static KeyComparer Instance { get; } = new();
+
+            public bool Equals(WatchKey x, WatchKey y) =>
+                x.Recursive == y.Recursive && PathComparer.Equals(x.Directory, y.Directory);
+
+            public int GetHashCode(WatchKey obj) =>
+                HashCode.Combine(PathComparer.GetHashCode(obj.Directory), obj.Recursive);
+        }
+
+        private sealed class Listener(Action<string?, bool> onEvent, Action<Exception> onError)
+        {
+            public Action<string?, bool> OnEvent { get; } = onEvent;
+
+            public Action<Exception> OnError { get; } = onError;
+        }
+
+        private sealed class Entry(WatchKey key, FileSystemWatcher watcher)
+        {
+            public WatchKey Key { get; } = key;
+
+            public FileSystemWatcher Watcher { get; } = watcher;
+
+            public List<Listener> Listeners { get; } = [];
+
+            public bool Broken;
+        }
+
+        private sealed class Lease(Entry entry, Listener listener) : IDisposable
+        {
+            private int disposed;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref disposed, 1) != 0)
+                {
+                    return;
+                }
+
+                Unsubscribe(entry, listener);
+            }
+        }
+
+        private static readonly Lock Gate = new();
+        private static readonly Dictionary<WatchKey, Entry> Entries = new(KeyComparer.Instance);
+
+        internal static int CountUnder(ReadOnlySpan<string> roots)
+        {
+            if (roots.Length == 0)
+            {
+                return 0;
+            }
+
+            var normalizedRoots = new string[roots.Length];
+            for (var i = 0; i < roots.Length; i++)
+            {
+                normalizedRoots[i] = Path.TrimEndingDirectorySeparator(Path.GetFullPath(roots[i]));
+            }
+
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            lock (Gate)
+            {
+                var count = 0;
+                foreach (var key in Entries.Keys)
+                {
+                    foreach (var root in normalizedRoots)
                     {
-                        Task.Run(broken.Dispose);
+                        if (string.Equals(key.Directory, root, comparison)
+                            || (key.Directory.StartsWith(root, comparison)
+                                && key.Directory.Length > root.Length
+                                && (key.Directory[root.Length] == Path.DirectorySeparatorChar
+                                    || key.Directory[root.Length] == Path.AltDirectorySeparatorChar)))
+                        {
+                            count++;
+                            break;
+                        }
                     }
                 }
 
-                // What a failed watcher missed is unknown, so the prompts count as changed; Sync builds the watcher again.
-                Signal();
-                Task.Run(Sync);
-            };
-            watcher.EnableRaisingEvents = true;
-            return watcher;
+                return count;
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
+
+        public static IDisposable? Subscribe(
+            string directory,
+            bool recursive,
+            Action<string?, bool> onEvent,
+            Action<Exception> onError)
         {
-            watcher?.Dispose();
-            AppLogs.Session.ZLogWarning($"the prompt sources of '{directory}' cannot be watched: {exception.Message}");
-            return null;
+            string normalized;
+            try
+            {
+                normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+            {
+                AppLogs.Session.ZLogWarning($"the prompt sources of '{directory}' cannot be watched: {exception.Message}");
+                return null;
+            }
+
+            var key = new WatchKey(normalized, recursive);
+            var listener = new Listener(onEvent, onError);
+
+            lock (Gate)
+            {
+                if (!Entries.TryGetValue(key, out var entry) || entry.Broken)
+                {
+                    var watcher = TryCreateWatcher(key);
+                    if (watcher is null)
+                    {
+                        return null;
+                    }
+
+                    entry = new Entry(key, watcher);
+                    WireEvents(entry);
+                    try
+                    {
+                        watcher.EnableRaisingEvents = true;
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
+                    {
+                        watcher.Dispose();
+                        AppLogs.Session.ZLogWarning($"the prompt sources of '{directory}' cannot be watched: {exception.Message}");
+                        return null;
+                    }
+
+                    Entries[key] = entry;
+                }
+
+                entry.Listeners.Add(listener);
+                return new Lease(entry, listener);
+            }
+        }
+
+        private static FileSystemWatcher? TryCreateWatcher(WatchKey key)
+        {
+            try
+            {
+                return new FileSystemWatcher(key.Directory)
+                {
+                    IncludeSubdirectories = key.Recursive,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.DirectoryName | NotifyFilters.Size,
+                };
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
+            {
+                AppLogs.Session.ZLogWarning($"the prompt sources of '{key.Directory}' cannot be watched: {exception.Message}");
+                return null;
+            }
+        }
+
+        private static void WireEvents(Entry entry)
+        {
+            var watcher = entry.Watcher;
+            watcher.Changed += (_, e) => Broadcast(entry, e.FullPath, structural: false);
+            watcher.Created += (_, e) => Broadcast(entry, e.FullPath, structural: true);
+            watcher.Deleted += (_, e) => Broadcast(entry, e.FullPath, structural: true);
+            watcher.Renamed += (_, e) =>
+            {
+                Broadcast(entry, e.FullPath, structural: true);
+                Broadcast(entry, e.OldFullPath, structural: true);
+            };
+            watcher.Error += (_, e) => HandleError(entry, e.GetException());
+        }
+
+        private static void Broadcast(Entry entry, string? path, bool structural)
+        {
+            Listener[] snapshot;
+            lock (Gate)
+            {
+                if (entry.Listeners.Count == 0)
+                {
+                    return;
+                }
+
+                snapshot = [.. entry.Listeners];
+            }
+
+            foreach (var listener in snapshot)
+            {
+                try
+                {
+                    listener.OnEvent(path, structural);
+                }
+                catch (Exception exception)
+                {
+                    AppLogs.Session.ZLogWarning($"prompt watcher subscriber failed handling event for '{entry.Key.Directory}': {exception.Message}");
+                }
+            }
+        }
+
+        private static void HandleError(Entry entry, Exception exception)
+        {
+            Listener[] snapshot;
+            lock (Gate)
+            {
+                if (entry.Broken)
+                {
+                    return;
+                }
+
+                entry.Broken = true;
+                if (Entries.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry))
+                {
+                    Entries.Remove(entry.Key);
+                }
+
+                snapshot = [.. entry.Listeners];
+                entry.Listeners.Clear();
+            }
+
+            Task.Run(entry.Watcher.Dispose);
+            foreach (var listener in snapshot)
+            {
+                try
+                {
+                    listener.OnError(exception);
+                }
+                catch (Exception subscriberException)
+                {
+                    AppLogs.Session.ZLogWarning($"prompt watcher subscriber failed handling error for '{entry.Key.Directory}': {subscriberException.Message}");
+                }
+            }
+        }
+
+        private static void Unsubscribe(Entry entry, Listener listener)
+        {
+            FileSystemWatcher? toDispose = null;
+            lock (Gate)
+            {
+                entry.Listeners.Remove(listener);
+                if (!entry.Broken && entry.Listeners.Count == 0)
+                {
+                    if (Entries.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry))
+                    {
+                        Entries.Remove(entry.Key);
+                    }
+
+                    entry.Broken = true;
+                    toDispose = entry.Watcher;
+                }
+            }
+
+            toDispose?.Dispose();
         }
     }
 

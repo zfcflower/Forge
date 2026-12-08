@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using Forge.Abstractions;
 
@@ -62,23 +61,49 @@ public sealed class SpecTools
         return _ => graph;
     }
 
+    private const int MaxCachedGraphs = 8;
+
     /// <summary>
-    /// One graph per working directory, each walking with the product's one ignore rule (the workspace's <c>.gitignore</c>
-    /// plus <see cref="Forge.IO.Tools.ToolOptions.DefaultIgnoredDirectories"/>) unless the caller supplied its own graph.
+    /// One graph per working directory (bounded LRU so deleted worktrees do not pin full SPEC bodies forever), each walking
+    /// with the product's one ignore rule (the workspace's <c>.gitignore</c> plus
+    /// <see cref="Forge.IO.Tools.ToolOptions.DefaultIgnoredDirectories"/>) unless the caller supplied its own graph.
     /// </summary>
     private static Func<string, SpecGraph> CreateCachingFactory(IReadOnlyList<string>? ignoredDirectories = null)
     {
-        var graphs = new ConcurrentDictionary<string, SpecGraph>(PathComparer);
-        return workingDirectory => graphs.GetOrAdd(
-            WorkspacePaths.Normalize(string.IsNullOrWhiteSpace(workingDirectory) ? Directory.GetCurrentDirectory() : workingDirectory),
-            directory => new SpecGraph(
-                directory,
-                new SpecGraphOptions
+        var gate = new Lock();
+        var map = new Dictionary<string, LinkedListNode<(string Key, SpecGraph Graph)>>(PathComparer);
+        var order = new LinkedList<(string Key, SpecGraph Graph)>();
+        return workingDirectory =>
+        {
+            var directory = WorkspacePaths.Normalize(string.IsNullOrWhiteSpace(workingDirectory) ? Directory.GetCurrentDirectory() : workingDirectory);
+            lock (gate)
+            {
+                if (map.TryGetValue(directory, out var existing))
                 {
-                    PathFilter = new Forge.IO.SearchFilter(
-                        directory,
-                        ignoredDirectories ?? Forge.IO.Tools.ToolOptions.DefaultIgnoredDirectories),
-                }));
+                    order.Remove(existing);
+                    order.AddFirst(existing);
+                    return existing.Value.Graph;
+                }
+
+                var created = new SpecGraph(
+                    directory,
+                    new SpecGraphOptions
+                    {
+                        PathFilter = new Forge.IO.SearchFilter(
+                            directory,
+                            ignoredDirectories ?? Forge.IO.Tools.ToolOptions.DefaultIgnoredDirectories),
+                    });
+                var node = order.AddFirst((directory, created));
+                map[directory] = node;
+                while (map.Count > MaxCachedGraphs && order.Last is { } oldest)
+                {
+                    order.RemoveLast();
+                    map.Remove(oldest.Value.Key);
+                }
+
+                return created;
+            }
+        };
     }
 
     private abstract class SpecToolBase(Func<string, SpecGraph> resolve, string name, string description, string schema, ToolSideEffect sideEffect) : ITool

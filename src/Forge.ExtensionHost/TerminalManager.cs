@@ -430,6 +430,10 @@ internal sealed class TerminalManager : ITerminalNotifier, IAsyncDisposable
             }
         }
 
+        // Do not leak Forge's own ExtensionHost GC tuning into user PTY shells (see forge-app Settings SPEC).
+        environment.Remove("DOTNET_gcServer");
+        environment.Remove("DOTNET_GCConserveMemory");
+
         environment["TERM"] = "xterm-256color";
         environment["COLORTERM"] = "truecolor";
         environment["TERM_PROGRAM"] = "Forge";

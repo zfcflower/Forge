@@ -135,11 +135,24 @@ internal sealed class AvaloniaImageCodec : IImageCodec
     public PreparedImage Prepare(byte[] data, string mediaType)
     {
         ArgumentNullException.ThrowIfNull(data);
+        // Check header dimensions before decoding so an oversized image (e.g. an 8K screenshot) is decoded straight to
+        // MaxLongEdge instead of allocating a full-resolution native pixel buffer only to shrink it immediately. When
+        // the header is unreadable, decode at full size so FitWithin below sees the true dimensions and never lets an
+        // oversized image slip through the passthrough branch unscaled.
+        var oversizedByHeader = ImageHeader.TryReadSize(data, out var headerW, out var headerH) &&
+            Math.Max(headerW, headerH) > ImageAttachmentRules.MaxLongEdge;
         Bitmap decoded;
         try
         {
-            using var input = new MemoryStream(data, writable: false);
-            decoded = new Bitmap(input);
+            if (oversizedByHeader)
+            {
+                decoded = ImageHeader.DecodeBounded(data, ImageAttachmentRules.MaxLongEdge, BitmapInterpolationMode.HighQuality);
+            }
+            else
+            {
+                using var input = new MemoryStream(data, writable: false);
+                decoded = new Bitmap(input);
+            }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -150,30 +163,36 @@ internal sealed class AvaloniaImageCodec : IImageCodec
         {
             var size = decoded.PixelSize;
             var (width, height) = ImageAttachmentRules.FitWithin(size.Width, size.Height);
-            if (width == size.Width && height == size.Height)
+            if (!oversizedByHeader && width == size.Width && height == size.Height)
             {
                 // Within bounds: the original bytes go as they are, in their own format.
                 return new PreparedImage(mediaType, data, Thumbnail(data));
             }
 
-            using var scaled = decoded.CreateScaledBitmap(new PixelSize(width, height), BitmapInterpolationMode.HighQuality);
-            using var output = new MemoryStream();
-
-            // A photo stays a JPEG (a PNG of it would be several times larger); everything else becomes a PNG, which also
-            // flattens an animated GIF to its first frame.
-            var keepJpeg = string.Equals(mediaType, ImageAttachmentRules.Jpeg, StringComparison.Ordinal);
-            if (keepJpeg)
+            Bitmap? rescaled = width == size.Width && height == size.Height
+                ? null
+                : decoded.CreateScaledBitmap(new PixelSize(width, height), BitmapInterpolationMode.HighQuality);
+            using (rescaled)
             {
-                scaled.Save(output, new JpegBitmapEncoderOptions { Quality = JpegQuality });
-            }
-            else
-            {
-                scaled.Save(output, PngBitmapEncoderOptions.Default);
-            }
+                var target = rescaled ?? decoded;
+                using var output = new MemoryStream();
 
-            var bytes = output.ToArray();
-            var encodedType = ImageAttachmentRules.SniffMediaType(bytes) ?? ImageAttachmentRules.Png;
-            return new PreparedImage(encodedType, bytes, Thumbnail(bytes));
+                // A photo stays a JPEG (a PNG of it would be several times larger); everything else becomes a PNG, which also
+                // flattens an animated GIF to its first frame.
+                var keepJpeg = string.Equals(mediaType, ImageAttachmentRules.Jpeg, StringComparison.Ordinal);
+                if (keepJpeg)
+                {
+                    target.Save(output, new JpegBitmapEncoderOptions { Quality = JpegQuality });
+                }
+                else
+                {
+                    target.Save(output, PngBitmapEncoderOptions.Default);
+                }
+
+                var bytes = output.ToArray();
+                var encodedType = ImageAttachmentRules.SniffMediaType(bytes) ?? ImageAttachmentRules.Png;
+                return new PreparedImage(encodedType, bytes, Thumbnail(bytes));
+            }
         }
     }
 

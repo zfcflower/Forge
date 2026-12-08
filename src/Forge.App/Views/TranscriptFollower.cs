@@ -42,6 +42,7 @@ internal sealed class TranscriptFollower
     private ScrollThumbDrag? thumbDrag;
     private TranscriptViewModel? transcript;
     private bool following = true;
+    private bool detached;
     private bool scrollPending;
     private bool prefetchArmed = true;
     private bool prefetchStopped;
@@ -124,11 +125,19 @@ internal sealed class TranscriptFollower
         list.PropertyChanged += OnListPropertyChanged;
         list.AttachedToVisualTree += (_, _) =>
         {
-            // The language may have changed while the list was off the tree and nobody was listening.
+            // The language may have changed while the list was off the tree and nobody was listening, and detaching
+            // unhooks the transcript/items events so an off-screen tab never pins its visual tree in memory.
+            detached = false;
             Loc.Instance.LanguageChanged += OnLanguageChanged;
+            Hook(list.ItemsSource as INotifyCollectionChanged);
             RefreshText();
         };
-        list.DetachedFromVisualTree += (_, _) => Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        list.DetachedFromVisualTree += (_, _) =>
+        {
+            detached = true;
+            Loc.Instance.LanguageChanged -= OnLanguageChanged;
+            Hook(null);
+        };
         Hook(list.ItemsSource as INotifyCollectionChanged);
     }
 
@@ -187,7 +196,7 @@ internal sealed class TranscriptFollower
 
     private void OnListPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == ItemsControl.ItemsSourceProperty)
+        if (!detached && e.Property == ItemsControl.ItemsSourceProperty)
         {
             Hook(list.ItemsSource as INotifyCollectionChanged);
             Resume();

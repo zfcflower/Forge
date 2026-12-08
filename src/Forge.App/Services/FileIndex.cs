@@ -17,9 +17,6 @@ internal sealed class FileIndex
 
     private readonly Dictionary<string, List<FileEntry>> byDirectory = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Child names per directory, so adding a path never scans the sibling list.</summary>
-    private readonly Dictionary<string, HashSet<string>> namesByDirectory = new(StringComparer.OrdinalIgnoreCase);
-
     private readonly List<string> files = [];
 
     private FileIndex(int fileCount) => FileCount = fileCount;
@@ -83,9 +80,10 @@ internal sealed class FileIndex
     public static FileIndex FromPaths(IReadOnlyList<string> paths)
     {
         var index = new FileIndex(paths.Count);
+        var namesByDirectory = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in paths)
         {
-            index.Add(path);
+            index.Add(path, namesByDirectory);
             index.files.Add(path);
         }
 
@@ -100,7 +98,7 @@ internal sealed class FileIndex
         return byDirectory.TryGetValue(key, out var entries) ? entries : [];
     }
 
-    private void Add(string path)
+    private void Add(string path, Dictionary<string, HashSet<string>> namesByDirectory)
     {
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length == 0)

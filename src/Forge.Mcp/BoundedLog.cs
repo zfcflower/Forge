@@ -103,7 +103,15 @@ internal sealed class TailLineBuffer
         length += data.Length;
     }
 
-    public void Clear() => length = 0;
+    public void Clear()
+    {
+        length = 0;
+        // Release LOH spikes (up to 8 MiB per stdout line) once a huge frame has been consumed.
+        if (buffer.Length > 64 * 1024)
+        {
+            buffer = new byte[Math.Min(capacity, 4096)];
+        }
+    }
 
     private void EnsureCapacity(int required)
     {

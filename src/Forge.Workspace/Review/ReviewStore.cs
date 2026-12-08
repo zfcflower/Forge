@@ -1237,6 +1237,9 @@ public sealed partial class ReviewStore : IDisposable
         try
         {
             await connection.OpenAsync(ct).ConfigureAwait(false);
+            await using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA synchronous=NORMAL; PRAGMA cache_size=-512;";
+            await pragma.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return connection;
         }
         catch
@@ -1276,7 +1279,7 @@ public sealed partial class ReviewStore : IDisposable
                 await using var connection = new SqliteConnection(connectionString);
                 await connection.OpenAsync(ct).ConfigureAwait(false);
                 await using var command = connection.CreateCommand();
-                command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+                command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-512;";
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 command.CommandText = SchemaSql;
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

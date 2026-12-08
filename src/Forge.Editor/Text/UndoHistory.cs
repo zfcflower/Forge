@@ -1,6 +1,6 @@
 namespace Forge.Editor.Text;
 
-internal sealed record UndoEntry(TextSnapshot Before, TextSnapshot After, TextChange Forward, TextChange Inverse, string? GroupName);
+internal sealed record UndoEntry(TextChange Forward, TextChange Inverse, string? GroupName);
 
 /// <summary>Bounded undo/redo stacks. Every entry is a single replacement, so replaying one is a constant number of rope joins.</summary>
 internal sealed class UndoHistory

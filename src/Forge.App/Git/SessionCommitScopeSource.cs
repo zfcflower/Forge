@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using Forge.Abstractions;
 using Forge.Core.Storage;
@@ -28,8 +27,12 @@ internal sealed class SessionCommitScopeSource(
     /// append-only, so a matching key means the same answer; the turn still running is measured afresh on every call, because
     /// its own work keeps landing. Without this, a dock refresh after every turn would re-diff every turn the session ever ran.
     /// </summary>
-    private readonly ConcurrentDictionary<string, (string Key, IReadOnlyList<string> Paths)> finished =
+    private const int MaxCachedSessions = 64;
+
+    private readonly Lock cacheGate = new();
+    private readonly Dictionary<string, LinkedListNode<(string SessionId, string Key, IReadOnlyList<string> Paths)>> finished =
         new(StringComparer.Ordinal);
+    private readonly LinkedList<(string SessionId, string Key, IReadOnlyList<string> Paths)> finishedOrder = new();
 
     /// <summary>Sessions with nothing to commit here, and the sentence the agent and the TODO row read as the reason.</summary>
     internal const string ModelChildReason =
@@ -100,9 +103,9 @@ internal sealed class SessionCommitScopeSource(
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var key = finishedCount.ToString(CultureInfo.InvariantCulture) + "|" + (lastFinishedTree ?? string.Empty);
-        if (finished.TryGetValue(sessionId, out var cached) && string.Equals(cached.Key, key, StringComparison.Ordinal))
+        if (TryGetFinished(sessionId, key, out var cachedPaths))
         {
-            foreach (var path in cached.Paths)
+            foreach (var path in cachedPaths)
             {
                 if (seen.Add(path))
                 {
@@ -131,7 +134,7 @@ internal sealed class SessionCommitScopeSource(
                 }
             }
 
-            finished[sessionId] = (key, fromFinished);
+            SetFinished(sessionId, key, fromFinished);
             paths.AddRange(fromFinished);
         }
 
@@ -154,5 +157,44 @@ internal sealed class SessionCommitScopeSource(
         }
 
         return paths;
+    }
+
+    private bool TryGetFinished(string sessionId, string key, out IReadOnlyList<string> paths)
+    {
+        lock (cacheGate)
+        {
+            if (finished.TryGetValue(sessionId, out var node) && string.Equals(node.Value.Key, key, StringComparison.Ordinal))
+            {
+                finishedOrder.Remove(node);
+                finishedOrder.AddFirst(node);
+                paths = node.Value.Paths;
+                return true;
+            }
+        }
+
+        paths = [];
+        return false;
+    }
+
+    private void SetFinished(string sessionId, string key, IReadOnlyList<string> paths)
+    {
+        lock (cacheGate)
+        {
+            if (finished.TryGetValue(sessionId, out var existing))
+            {
+                existing.Value = (sessionId, key, paths);
+                finishedOrder.Remove(existing);
+                finishedOrder.AddFirst(existing);
+                return;
+            }
+
+            var node = finishedOrder.AddFirst((sessionId, key, paths));
+            finished[sessionId] = node;
+            while (finished.Count > MaxCachedSessions && finishedOrder.Last is { } oldest)
+            {
+                finishedOrder.RemoveLast();
+                finished.Remove(oldest.Value.SessionId);
+            }
+        }
     }
 }

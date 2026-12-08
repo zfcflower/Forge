@@ -57,6 +57,7 @@ internal sealed class AgentRuntimeManager : IDisposable
         }
 
         runtime.Dispose();
+        services.Git?.RemoveSession(sessionId);
     }
 
     /// <summary>Re-applies the sub-agent cap to every live runtime; called when the setting changes.</summary>
