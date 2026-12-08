@@ -64,7 +64,7 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 - 后续指令在子 Agent 本应结束(assistant 无工具调用)时注入并继续。排队期收到的转向/后续指令合入初始任务。
 - 停止只取消该子 Agent:待决工具补 "Cancelled.",待决审批被取消释放;父 Agent 收到**非错误**结果 "Sub-agent '<id>' was stopped (<reason>). Partial output: …",由父决定后续。
 - 生命周期 Started(父发出)→ 仅在确实等名额时 Queued → Running → 每个 run 恰一次 Finished(在调度器 `finally` 中,含异常与父取消;父取消记为 Stopped "parent cancelled")。用量为本 run 增量,耗时从 spawn 起算。
-- `runs` 只保存运行中的 run,结束即移除并释放其 CTS 与父令牌注册;已结束 id 记入紧凑集合以继续返回 `AlreadyFinished`;`instances` 保留以支持按 id 续跑。
+- `runs` 只保存运行中的 run,结束即移除并释放其 CTS 与父令牌注册;已结束 id 记入紧凑集合 `finished` 以继续返回 `AlreadyFinished`;`instances` 保留活跃与窗口内实例以支持按 id 续跑,但闲置且超过 `AgentOptions.SubAgentReuseWindow` 的可复用模型子 Agent 会被淘汰以回收历史内存(与重启 `RestoreAsync` 窗口语义一致,不复用其 id,也不移除 `finished` 标记)。
 
 ### 工具热加载与审批路径
 

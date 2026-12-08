@@ -306,6 +306,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             lock (gate)
             {
+                var now = options.SubAgentReuseClock.GetUtcNow();
                 var taken = new List<string>(previous.instances.Count);
                 foreach (var (id, instance) in previous.instances)
                 {
@@ -315,10 +316,27 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     }
 
                     taken.Add(id);
-                    instances[id] = instance;
-                    if (previous.owners.TryGetValue(id, out var owner))
+                    // Drop idle reusable model children whose reuse window already elapsed instead of carrying stale
+                    // histories forward across prompt reloads (mirrors RestoreAsync's window). Keep the compact finished
+                    // id set so control calls continue to answer AlreadyFinished.
+                    if (!previous.notReusable.Contains(id)
+                        && previous.owners.TryGetValue(id, out var owner)
+                        && owner == AgentOwner.Model
+                        && previous.lastFinishedAt.TryGetValue(id, out var expiredAt)
+                        && now - expiredAt > options.SubAgentReuseWindow)
                     {
-                        owners[id] = owner;
+                        if (previous.finished.Contains(id))
+                        {
+                            finished.Add(id);
+                        }
+
+                        continue;
+                    }
+
+                    instances[id] = instance;
+                    if (previous.owners.TryGetValue(id, out var carriedOwner))
+                    {
+                        owners[id] = carriedOwner;
                     }
 
                     if (previous.finished.Contains(id))
@@ -340,6 +358,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 foreach (var (prefix, current) in previous.counters)
                 {
                     counters[prefix] = Math.Max(current, counters.GetValueOrDefault(prefix));
+                }
+
+                // Carry compact finished markers for ids already pruned earlier in the replaced scheduler.
+                foreach (var id in previous.finished)
+                {
+                    if (!previous.instances.ContainsKey(id))
+                    {
+                        finished.Add(id);
+                    }
                 }
 
                 // The replaced host is going away, so it must not answer for an id this scheduler now drives.
@@ -927,34 +954,43 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             if (resumeId is not null)
             {
-                if (!TryGetInstance(resumeId, out instance))
+                // Lookup, ownership checks, and TryAcquire happen under gate so concurrent expiration pruning cannot
+                // evict the instance between lookup and acquiring its run gate.
+                lock (gate)
                 {
-                    return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
-                }
+                    PruneExpiredModelSubAgentsLocked(options.SubAgentReuseClock.GetUtcNow());
+                    if (!instances.TryGetValue(resumeId, out var existing))
+                    {
+                        return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
+                    }
 
-                // A user-owned session is not the model's to continue, and neither is an agent of another conversation: both
-                // answer exactly like an unknown id.
-                if (owner == AgentOwner.Model && OwnerOf(resumeId) != AgentOwner.Model)
-                {
-                    return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
-                }
+                    // A user-owned session is not the model's to continue, and neither is an agent of another conversation: both
+                    // answer exactly like an unknown id.
+                    var existingOwner = owners.TryGetValue(resumeId, out var recordedOwner) ? recordedOwner : AgentOwner.Model;
+                    if (owner == AgentOwner.Model && existingOwner != AgentOwner.Model)
+                    {
+                        return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
+                    }
 
-                if (!string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal))
-                {
-                    return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
-                }
+                    if (!string.Equals(existing.OwningSession, owningSession, StringComparison.Ordinal))
+                    {
+                        return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
+                    }
 
-                if (!string.Equals(instance.Definition.Name, definition.Name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return new SubAgentOutcome(
-                        resumeId,
-                        $"Sub-agent '{resumeId}' is a {instance.Definition.Name}, not a {definition.Name}.",
-                        IsError: true);
-                }
+                    if (!string.Equals(existing.Definition.Name, definition.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new SubAgentOutcome(
+                            resumeId,
+                            $"Sub-agent '{resumeId}' is a {existing.Definition.Name}, not a {definition.Name}.",
+                            IsError: true);
+                    }
 
-                if (!instance.TryAcquire())
-                {
-                    return new SubAgentOutcome(resumeId, $"Sub-agent '{resumeId}' is still running.", IsError: true);
+                    if (!existing.TryAcquire())
+                    {
+                        return new SubAgentOutcome(resumeId, $"Sub-agent '{resumeId}' is still running.", IsError: true);
+                    }
+
+                    instance = existing;
                 }
             }
 
@@ -964,9 +1000,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.
                 foreach (var candidate in Reusable(definition.Name, task, owningSession))
                 {
-                    if (!candidate.TryAcquire())
+                    lock (gate)
                     {
-                        continue;
+                        if (!instances.TryGetValue(candidate.Id, out var current)
+                            || !ReferenceEquals(current, candidate)
+                            || !candidate.TryAcquire())
+                        {
+                            continue;
+                        }
                     }
 
                     instance = candidate;
@@ -1031,6 +1072,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var eligible = new List<(AgentInstance Instance, DateTimeOffset FinishedAt, AgentMessage[] History)>();
         lock (gate)
         {
+            PruneExpiredModelSubAgentsLocked(now);
             foreach (var instance in instances.Values)
             {
                 if (!string.Equals(instance.Definition.Name, kind, StringComparison.OrdinalIgnoreCase)
@@ -1375,12 +1417,53 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 {
                     lastFinishedAt[instance.Id] = finishedAt;
                     reusable = !notReusable.Contains(instance.Id);
+                    PruneExpiredModelSubAgentsLocked(finishedAt);
                 }
 
                 // Written as the run ends, not at shutdown: a graceful close that follows already has the row, and it is the
                 // only thing the next process needs to continue this child.
                 await SaveStateAsync(instance, reusable, finishedAt, CancellationToken.None).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// Drops idle reusable model-owned children whose <see cref="AgentOptions.SubAgentReuseWindow"/> has elapsed so
+    /// long-running sessions do not accumulate every past sub-agent history in memory (mirroring
+    /// <see cref="RestoreAsync"/>). Id counters and the compact <see cref="finished"/> set stay untouched so evicted
+    /// ids are never reused and control calls still answer <see cref="SubAgentControlResult.AlreadyFinished"/>.
+    /// Called under <see cref="gate"/>.
+    /// </summary>
+    private void PruneExpiredModelSubAgentsLocked(DateTimeOffset now)
+    {
+        List<string>? expired = null;
+        foreach (var (id, instance) in instances)
+        {
+            if (instance.IsAcquired || notReusable.Contains(id))
+            {
+                continue;
+            }
+
+            if (owners.TryGetValue(id, out var owner)
+                && owner == AgentOwner.Model
+                && lastFinishedAt.TryGetValue(id, out var finishedAt)
+                && now - finishedAt > options.SubAgentReuseWindow)
+            {
+                (expired ??= []).Add(id);
+            }
+        }
+
+        if (expired is null)
+        {
+            return;
+        }
+
+        foreach (var id in expired)
+        {
+            instances.Remove(id);
+            owners.Remove(id);
+            lastFinishedAt.Remove(id);
+            notReusable.Remove(id);
         }
     }
 

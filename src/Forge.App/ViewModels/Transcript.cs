@@ -466,9 +466,10 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// <summary>Characters of the first line the collapsed row shows before it stops with an ellipsis.</summary>
     internal const int PreviewCharacters = 160;
 
-    private readonly StringBuilder text = new();
+    private StringBuilder? text = new();
     private string? materialized;
     private string? preview;
+    private bool hasText;
     private bool isStreaming = true;
     private bool isExpanded;
 
@@ -501,13 +502,13 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     public RelayCommand ToggleCommand => new(() => IsExpanded = !IsExpanded);
 
     /// <summary>Whether anything at all has arrived; a reasoning row with no text is not shown as a preview.</summary>
-    public bool HasText => text.Length > 0;
+    public bool HasText => hasText;
 
     /// <summary>
     /// The reasoning as it arrived, with runs of blank lines collapsed to one: providers separate paragraphs with one or two
     /// empty lines, and three or more read as a hole in the block rather than as spacing.
     /// </summary>
-    public string Text => materialized ??= Collapse(text.ToString());
+    public string Text => materialized ??= text is null ? string.Empty : Collapse(text.ToString());
 
     private static string Collapse(string raw)
     {
@@ -552,7 +553,9 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
             return;
         }
 
+        text ??= new StringBuilder(materialized);
         text.Append(chunk);
+        hasText = true;
         materialized = null;
         preview = null;
         OnPropertyChanged(nameof(Text));
@@ -563,6 +566,13 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// <summary>Closes the reasoning stretch; idempotent, like the reply text it precedes.</summary>
     public void Complete()
     {
+        if (text is { } buffer)
+        {
+            materialized ??= Collapse(buffer.ToString());
+            preview ??= BuildPreviewFrom(materialized);
+            text = null;
+        }
+
         if (isStreaming)
         {
             IsStreaming = false;
@@ -571,20 +581,43 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
 
     private string BuildPreview()
     {
+        if (text is { } buffer)
+        {
+            var start = 0;
+            while (start < buffer.Length && char.IsWhiteSpace(buffer[start]))
+            {
+                start++;
+            }
+
+            var end = start;
+            while (end < buffer.Length && end - start < PreviewCharacters && buffer[end] != '\n')
+            {
+                end++;
+            }
+
+            var line = buffer.ToString(start, end - start).TrimEnd();
+            return end < buffer.Length && buffer[end] != '\n' ? line + "…" : line;
+        }
+
+        return BuildPreviewFrom(materialized ?? string.Empty);
+    }
+
+    private static string BuildPreviewFrom(string value)
+    {
         var start = 0;
-        while (start < text.Length && char.IsWhiteSpace(text[start]))
+        while (start < value.Length && char.IsWhiteSpace(value[start]))
         {
             start++;
         }
 
         var end = start;
-        while (end < text.Length && end - start < PreviewCharacters && text[end] != '\n')
+        while (end < value.Length && end - start < PreviewCharacters && value[end] != '\n')
         {
             end++;
         }
 
-        var line = text.ToString(start, end - start).TrimEnd();
-        return end < text.Length && text[end] != '\n' ? line + "…" : line;
+        var line = value[start..end].TrimEnd();
+        return end < value.Length && value[end] != '\n' ? line + "…" : line;
     }
 }
 
@@ -1137,6 +1170,11 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         EndStatus = footnote.IsEmpty
             ? stop == StopReason.MaxTokens ? TurnEndStatus.Limit : TurnEndStatus.Completed
             : footnote.Equals(SessionStrings.SessionStoppedText()) ? TurnEndStatus.Stopped : TurnEndStatus.Failed;
+        if (EndStatus != TurnEndStatus.Failed)
+        {
+            // Prompt (including multi-megabyte attachments) is only needed to retry/resume a failed current turn.
+            Prompt = null;
+        }
         OnPropertyChanged(nameof(Footnote));
         OnPropertyChanged(nameof(HasFootnote));
         Owner?.FootnoteChanged(this);
@@ -1697,9 +1735,13 @@ internal sealed class TranscriptViewModel : ObservableObject
         current = card;
         card.Owner = this;
 
-        // The turn that was current until now stopped being retryable the moment a newer one started; its button has to go
-        // with it, and nothing else will touch that row again.
-        wasCurrent?.RefreshRetry();
+        // The turn that was current until now stopped being retryable the moment a newer one started; its button and
+        // retained prompt payload go with it, and nothing else will touch that row again.
+        if (wasCurrent is not null)
+        {
+            wasCurrent.Prompt = null;
+            wasCurrent.RefreshRetry();
+        }
         var claimed = pendingRound is { };
         var host = claimed ? pendingRound! : new TranscriptRoundViewModel();
         pendingRound = null;

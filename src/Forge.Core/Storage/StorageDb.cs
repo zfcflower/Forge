@@ -56,6 +56,9 @@ internal static class StorageDb
         try
         {
             await connection.OpenAsync(ct).ConfigureAwait(false);
+            await using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA cache_size=-512;";
+            await pragma.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return connection;
         }
         catch
@@ -69,7 +72,7 @@ internal static class StorageDb
     public static async Task ConfigureAsync(SqliteConnection connection, CancellationToken ct)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;";
+        command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-512;";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 

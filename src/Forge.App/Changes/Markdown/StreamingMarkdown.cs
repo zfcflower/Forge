@@ -35,6 +35,9 @@ internal sealed class StreamingMarkdown
     private int scanned;
     private int boundary;
     private int stableLine;
+    private int completeLines;
+    private bool hasContent;
+    private bool completed;
     private string? text;
 
     /// <summary>Every character appended so far, exactly as it arrived: what the copy button puts on the clipboard.</summary>
@@ -50,13 +53,13 @@ internal sealed class StreamingMarkdown
     public IReadOnlyList<MdBlock> Live => live;
 
     /// <summary>Nothing has been appended yet.</summary>
-    public bool IsEmpty => source.Length == 0;
+    public bool IsEmpty => !hasContent;
 
     /// <summary>
     /// How many lines have ended (with a newline, or by <see cref="Complete"/>). A line numbered at most this never changes
     /// again, so a renderer may keep what it built from such lines - a table row, or a list item another item follows.
     /// </summary>
-    public int CompleteLines => lines.Count;
+    public int CompleteLines => completeLines;
 
     /// <summary>
     /// Bumped whenever <see cref="Stable"/> stops being an extension of what it was - the one time that happens is a
@@ -78,11 +81,12 @@ internal sealed class StreamingMarkdown
     public void Append(string chunk)
     {
         ArgumentNullException.ThrowIfNull(chunk);
-        if (chunk.Length == 0)
+        if (chunk.Length == 0 || completed)
         {
             return;
         }
 
+        hasContent = true;
         text = null;
         source.Append(chunk);
         var rest = chunk.AsSpan();
@@ -96,6 +100,7 @@ internal sealed class StreamingMarkdown
             }
 
             lines.Add(line.ToString());
+            completeLines = lines.Count;
             line.Clear();
             rest = rest[(end + 1)..];
         }
@@ -112,25 +117,42 @@ internal sealed class StreamingMarkdown
     /// </summary>
     public void Complete()
     {
+        if (completed)
+        {
+            return;
+        }
+
+        completed = true;
         if (line.Length > 0)
         {
             lines.Add(line.ToString());
+            completeLines = lines.Count;
             line.Clear();
             Scan();
         }
 
         var whole = MarkdownBlockParser.Parse(lines, final: true);
         ParseLive();
-        if (SameSequence(whole))
+        if (!SameSequence(whole))
         {
-            return;
+            stable.Clear();
+            stable.AddRange(whole);
+            live.Clear();
+            stableLine = lines.Count;
+            Revision++;
         }
 
-        stable.Clear();
-        stable.AddRange(whole);
-        live.Clear();
-        stableLine = lines.Count;
-        Revision++;
+        // Release incremental build buffers now that the reply is immutable: Source reads the materialized string, and
+        // Stable/Live already hold the final AST.
+        text ??= source.ToString();
+        source.Clear();
+        source.Capacity = 0;
+        line.Clear();
+        line.Capacity = 0;
+        lines.Clear();
+        lines.TrimExcess();
+        slice.Clear();
+        slice.TrimExcess();
     }
 
     /// <summary>Adds one stretch of a line (no newline in it) to the line being written, dropping carriage returns.</summary>

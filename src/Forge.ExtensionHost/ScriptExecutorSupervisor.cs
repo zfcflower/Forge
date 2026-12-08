@@ -58,6 +58,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
     private readonly HostCleanupReport cleanup;
     private readonly SemaphoreSlim slots;
     private readonly int prewarmTarget;
+    private readonly TimeSpan prewarmIdleTimeout;
     private readonly Lock sync = new();
 
     /// <summary>Executions whose process exists and is leased to a running call: registered from the moment the
@@ -73,6 +74,8 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
 
     private readonly CancellationTokenSource lifetime = new();
     private readonly CancellationTokenSource compilerWarmup = new();
+    private readonly Timer? idleShrinkTimer;
+    private long lastActivityTicks = Stopwatch.GetTimestamp();
     private int inFlight;
     private int starts;
     private TaskCompletionSource? idleAll;
@@ -107,6 +110,11 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         var count = Math.Clamp(options.ScriptWorkerCount, 1, HostOptions.MaxScriptWorkers);
         slots = new SemaphoreSlim(count, count);
         prewarmTarget = executorPath is null ? 0 : Math.Clamp(options.PrewarmedScriptExecutors, 0, count);
+        prewarmIdleTimeout = options.PrewarmIdleTimeout;
+        if (prewarmTarget > 0 && prewarmIdleTimeout > TimeSpan.Zero)
+        {
+            idleShrinkTimer = new Timer(static state => ((ScriptExecutorSupervisor)state!).OnIdleShrinkTick(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
     }
 
     /// <summary>The host's single compilation-cache owner.</summary>
@@ -554,6 +562,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
                         ready.Enqueue(execution);
                         slot.Completion.TrySetResult(null);
                         adopted = true;
+                        ArmIdleShrinkLocked();
                     }
                 }
             }
@@ -807,6 +816,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             disposed = 1;
         }
 
+        idleShrinkTimer?.Dispose();
         await compilerWarmup.CancelAsync().ConfigureAwait(false);
         await lifetime.CancelAsync().ConfigureAwait(false);
 
@@ -962,6 +972,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         lock (sync)
         {
             inFlight++;
+            lastActivityTicks = Stopwatch.GetTimestamp();
         }
     }
 
@@ -971,6 +982,12 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         lock (sync)
         {
             inFlight--;
+            lastActivityTicks = Stopwatch.GetTimestamp();
+            if (inFlight == 0 && ready.Count > 0)
+            {
+                ArmIdleShrinkLocked();
+            }
+
             if (inFlight == 0 && idleAll is { } waiting)
             {
                 complete = waiting;
@@ -979,6 +996,84 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         }
 
         complete?.TrySetResult();
+    }
+
+    private static readonly TimeSpan MaxIdleTimerDelay = TimeSpan.FromDays(45);
+
+    private void ArmIdleShrinkLocked(TimeSpan? delay = null)
+    {
+        if (idleShrinkTimer is null || Volatile.Read(ref disposed) != 0 || stop.IsStopping)
+        {
+            return;
+        }
+
+        var due = delay ?? prewarmIdleTimeout;
+        if (due <= TimeSpan.Zero)
+        {
+            due = TimeSpan.FromMilliseconds(1);
+        }
+        else if (due > MaxIdleTimerDelay)
+        {
+            due = MaxIdleTimerDelay;
+        }
+
+        try
+        {
+            idleShrinkTimer.Change(due, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Shutdown disposed the timer concurrently.
+        }
+    }
+
+    private void OnIdleShrinkTick()
+    {
+        ScriptExecution[]? toDrain = null;
+        lock (sync)
+        {
+            if (Volatile.Read(ref disposed) != 0 || stop.IsStopping || inFlight > 0 || ready.Count == 0)
+            {
+                return;
+            }
+
+            var idleFor = Stopwatch.GetElapsedTime(lastActivityTicks);
+            if (idleFor < prewarmIdleTimeout)
+            {
+                ArmIdleShrinkLocked(prewarmIdleTimeout - idleFor);
+                return;
+            }
+
+            toDrain = [.. ready];
+            ready.Clear();
+            // Keep retiring executors visible in live until their single-flight DisposeAsync finishes so a concurrent
+            // DisposeCoreAsync awaits the same completion instead of returning before the OS processes are gone.
+            live.AddRange(toDrain);
+        }
+
+        _ = DrainIdlePrewarmedAsync(toDrain);
+    }
+
+    private async Task DrainIdlePrewarmedAsync(ScriptExecution[] executions)
+    {
+        foreach (var execution in executions)
+        {
+            try
+            {
+                await execution.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                cleanup.Record("an idle pre-warmed script executor could not be stopped cleanly", exception);
+            }
+            finally
+            {
+                lock (sync)
+                {
+                    live.Remove(execution);
+                }
+            }
+        }
     }
 
     private bool TryBeginStart()

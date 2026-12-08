@@ -25,4 +25,40 @@ public sealed class PromptSourceWatcherTests
     {
         Assert.Equal(expected, PromptSourceWatcher.Relevant(Root, Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar))));
     }
+
+    [Fact]
+    public void Multiple_watchers_for_the_same_directories_share_OS_watchers_and_release_them_on_dispose()
+    {
+        var temp = TempDirectories.Create("prompt-watcher-share");
+        try
+        {
+            var userDir = Path.Combine(temp, "user");
+            var workspaceDir = Path.Combine(temp, "workspace");
+            Directory.CreateDirectory(Path.Combine(userDir, "skills"));
+            Directory.CreateDirectory(Path.Combine(workspaceDir, ".forge", "skills"));
+
+            Assert.Equal(0, PromptSourceWatcher.ActiveOsWatcherCountFor(temp));
+            using (var first = new PromptSourceWatcher(userDir, workspaceDir))
+            {
+                var afterFirst = PromptSourceWatcher.ActiveOsWatcherCountFor(temp);
+                Assert.True(afterFirst > 0);
+
+                // Trailing separators normalize to the same shared OS watcher key.
+                using (var second = new PromptSourceWatcher(userDir + Path.DirectorySeparatorChar, workspaceDir + Path.DirectorySeparatorChar))
+                using (var third = new PromptSourceWatcher(userDir, workspaceDir))
+                {
+                    Assert.Equal(afterFirst, PromptSourceWatcher.ActiveOsWatcherCountFor(temp));
+                }
+
+                // Disposing two subscribers keeps the shared OS watchers alive while the first remains active.
+                Assert.Equal(afterFirst, PromptSourceWatcher.ActiveOsWatcherCountFor(temp));
+            }
+
+            Assert.Equal(0, PromptSourceWatcher.ActiveOsWatcherCountFor(temp));
+        }
+        finally
+        {
+            TempDirectories.Delete(temp);
+        }
+    }
 }

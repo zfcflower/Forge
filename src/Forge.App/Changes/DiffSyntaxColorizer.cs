@@ -26,7 +26,8 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
     /// <summary>Furthest the tokenizer catches up from the last tokenized line before restarting from a clean state.</summary>
     internal const int MaxCatchUp = 4_000;
 
-    private static readonly Dictionary<ThemeName, ThemeContext> Contexts = [];
+    private static ThemeName activeTheme;
+    private static ThemeContext? activeContext;
     private static readonly object ContextLock = new();
     private readonly Dictionary<(int File, int Hunk, bool Old), Stream> streams = [];
     private readonly Dictionary<int, string?> scopes = [];
@@ -133,20 +134,21 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
         return new Stream(grammar, ctx, diff.Hunks[hunkIndex].Lines, oldSide);
     }
 
-    /// <summary>The shared registry/theme of <paramref name="name"/> (the chat's code blocks use the same one), or null when it cannot load.</summary>
+    /// <summary>The shared registry/theme of <paramref name="name"/> (the chat's code blocks use the same one), or null when it cannot load.
+    /// Only the active theme is retained so switching light/dark releases the previous TextMate registry.</summary>
     internal static ThemeContext? SharedContext(ThemeName name)
     {
         try
         {
             lock (ContextLock)
             {
-                if (!Contexts.TryGetValue(name, out var created))
+                if (activeContext is null || activeTheme != name)
                 {
-                    created = new ThemeContext(name);
-                    Contexts[name] = created;
+                    activeContext = new ThemeContext(name);
+                    activeTheme = name;
                 }
 
-                return created;
+                return activeContext;
             }
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or KeyNotFoundException

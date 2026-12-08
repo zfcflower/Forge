@@ -45,11 +45,16 @@ public static class TextFileCodec
     public static TextFileData Decode(ReadOnlySpan<byte> bytes)
     {
         var (encoding, bomLength) = DetectEncoding(bytes);
-        var text = encoding.GetString(bytes[bomLength..]);
         var wide = encoding.CodePage is 1200 or 1201 or 12000 or 12001;
         var isBinary = !wide && bomLength == 0 && LooksBinary(bytes);
+        if (isBinary)
+        {
+            return new TextFileData(string.Empty, new TextFileFormat(encoding, HasBom: false, LineEnding.Lf), IsBinary: true);
+        }
+
+        var text = encoding.GetString(bytes[bomLength..]);
         var lineEnding = DetectLineEnding(text);
-        return new TextFileData(text, new TextFileFormat(encoding, bomLength > 0, lineEnding), isBinary);
+        return new TextFileData(text, new TextFileFormat(encoding, bomLength > 0, lineEnding), IsBinary: false);
     }
 
     public static (Encoding Encoding, int BomLength) DetectEncoding(ReadOnlySpan<byte> bytes)

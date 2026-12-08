@@ -47,6 +47,15 @@ public sealed class GitReviewLedger
     /// </summary>
     public long BeginRead() => Interlocked.Increment(ref tickets);
 
+    /// <summary>Drops recorded diff reads for a session that was archived or deleted.</summary>
+    public void RemoveSession(string sessionId)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            bySession.TryRemove(sessionId, out _);
+        }
+    }
+
     /// <summary>
     /// Records an unfiltered read at <paramref name="headCommit"/>: <paramref name="allFiles"/> is every changed file the
     /// read found and <paramref name="shownFiles"/> those whose diff it showed in full. Files shown earlier at the same HEAD
@@ -189,6 +198,8 @@ public sealed class GitTools
     public const string SyncName = "git_sync";
     public const string CommitName = GitToolNames.Commit;
 
+    private readonly GitReviewLedger ledger;
+
     /// <param name="commitScopes">
     /// Where a session may commit and over which paths; null leaves <c>git_commit</c> unregistered, which is what a host without
     /// a session store (a test, a standalone tool set) gets.
@@ -199,6 +210,7 @@ public sealed class GitTools
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(ledger);
 
+        this.ledger = ledger;
         Status = new GitStatusTool(git);
         Log = new GitLogTool(git);
         Diff = new GitDiffTool(git, ledger);
@@ -214,6 +226,9 @@ public sealed class GitTools
     /// conflicted paths, and changed files (porcelain, capped at 200 with a count of the rest).
     /// </summary>
     public ITool Status { get; }
+
+    /// <summary>Forgets per-session review-ledger state once a session is archived or closed.</summary>
+    public void RemoveSession(string sessionId) => ledger.RemoveSession(sessionId);
 
     /// <summary>
     /// <c>{"revision"?: string, "limit"?: int (default 20, max 200)}</c> → exactly one line per commit

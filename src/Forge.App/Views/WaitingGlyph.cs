@@ -49,7 +49,8 @@ internal sealed class WaitingGlyph : FluentIcon
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty)
+        if (change.Property == IsVisibleProperty
+            || string.Equals(change.Property.Name, "IsEffectivelyVisible", StringComparison.Ordinal))
         {
             UpdateTimer();
         }
@@ -57,7 +58,7 @@ internal sealed class WaitingGlyph : FluentIcon
 
     private void UpdateTimer()
     {
-        if (IsVisible && attached)
+        if (IsVisible && IsEffectivelyVisible && attached)
         {
             Start();
         }

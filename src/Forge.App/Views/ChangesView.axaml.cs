@@ -14,6 +14,7 @@ namespace Forge.App.Views;
 public partial class ChangesView : UserControl
 {
     private ChangesViewModel? viewModel;
+    private bool attached;
     private bool syncingFromScroll;
 
     public ChangesView()
@@ -28,12 +29,16 @@ public partial class ChangesView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        attached = true;
+        BindViewModel(DataContext as ChangesViewModel);
         KeymapApplier.Changed += OnKeymapChanged;
         ApplyKeymap();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        attached = false;
+        BindViewModel(null);
         KeymapApplier.Changed -= OnKeymapChanged;
         base.OnDetachedFromVisualTree(e);
     }
@@ -58,13 +63,23 @@ public partial class ChangesView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        BindViewModel(attached ? DataContext as ChangesViewModel : null);
+    }
+
+    private void BindViewModel(ChangesViewModel? next)
+    {
+        if (ReferenceEquals(viewModel, next))
+        {
+            return;
+        }
+
         if (viewModel is not null)
         {
             viewModel.FocusRequested -= OnFocusRequested;
             viewModel.CopyPathRequested -= OnCopyPathRequested;
         }
 
-        viewModel = DataContext as ChangesViewModel;
+        viewModel = next;
         if (viewModel is not null)
         {
             viewModel.FocusRequested += OnFocusRequested;

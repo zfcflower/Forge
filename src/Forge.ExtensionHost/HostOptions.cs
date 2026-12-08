@@ -29,6 +29,9 @@ public sealed record HostOptions
     /// <summary>Blank script executors kept pre-started in the Take-only pool (clamped to <see cref="ScriptWorkerCount"/>).</summary>
     public const int DefaultPrewarmedScriptExecutors = 2;
 
+    /// <summary>How long idle pre-warmed blank executors stay alive before being drained back to 0.</summary>
+    public static readonly TimeSpan DefaultPrewarmIdleTimeout = TimeSpan.FromMinutes(3);
+
     /// <summary>Named pipe the main program connects to.</summary>
     public required string PipeName { get; init; }
 
@@ -66,6 +69,9 @@ public sealed record HostOptions
 
     /// <summary>Blank, never-loaded script executors kept pre-started for Take-only acquisition (0 disables pre-warming).</summary>
     public int PrewarmedScriptExecutors { get; init; } = DefaultPrewarmedScriptExecutors;
+
+    /// <summary>Idle window after which unused pre-warmed blank executors are terminated (non-positive disables shrinking).</summary>
+    public TimeSpan PrewarmIdleTimeout { get; init; } = DefaultPrewarmIdleTimeout;
 
     /// <summary>Optional directory of plugins that ship with the app and are copied into the plugins directory on
     /// first run (origin <see cref="Forge.Approval.PluginOrigin.Bundled"/>). Empty currently; the mechanism is in place.</summary>

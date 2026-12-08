@@ -243,6 +243,43 @@ public sealed class SubAgentReuseTests
         Assert.True(SubAgentAffinity.Read("**verdict**: approve").IsEmpty);
     }
 
+    [Fact]
+    public async Task Expired_idle_model_subagents_are_evicted_without_reusing_ids_and_are_not_carried_on_TakeOverFrom()
+    {
+        var clock = new Clock();
+        var kinds = new[] { Kind("Worker") };
+        var scheduler = Scheduler(clock, kinds);
+
+        var first = await Spawn(scheduler, "Worker", BadgeTask);
+        var automation = await Spawn(scheduler, "Worker", "Nightly automation check.", reuse: false);
+        Assert.True(scheduler.TryGetInstance(first.AgentId, out _));
+        Assert.True(scheduler.TryGetInstance(automation.AgentId, out _));
+
+        clock.Now += new AgentOptions().SubAgentReuseWindow + TimeSpan.FromMinutes(1);
+
+        var second = await Spawn(scheduler, "Worker", "Write the release notes for the next version.");
+        Assert.False(second.Resumed);
+        Assert.NotEqual(first.AgentId, second.AgentId);
+        Assert.False(scheduler.TryGetInstance(first.AgentId, out _));
+        Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.Stop(first.AgentId, null));
+        Assert.True(scheduler.TryGetInstance(automation.AgentId, out _));
+        Assert.True(scheduler.TryGetInstance(second.AgentId, out _));
+
+        // Explicit resume_id on an expired reusable child deterministically fails once its window has closed.
+        var resumeExpired = await Spawn(scheduler, "Worker", "Try to resume expired child.", resumeId: first.AgentId);
+        Assert.True(resumeExpired.IsError);
+
+        // Advance past the reuse window for the second child too and verify TakeOverFrom drops its instance while
+        // preserving AlreadyFinished semantics.
+        clock.Now += new AgentOptions().SubAgentReuseWindow + TimeSpan.FromMinutes(1);
+        var rebuilt = Scheduler(clock, kinds);
+        rebuilt.TakeOverFrom(scheduler);
+        Assert.False(rebuilt.TryGetInstance(second.AgentId, out _));
+        Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.Stop(second.AgentId, null));
+        Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.Stop(first.AgentId, null));
+        Assert.True(rebuilt.TryGetInstance(automation.AgentId, out _));
+    }
+
     private static SubAgentScheduler Scheduler(TimeProvider clock, params AgentDefinition[] kinds)
     {
         var scheduler = new SubAgentScheduler(

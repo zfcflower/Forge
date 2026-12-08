@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -25,8 +26,67 @@ internal static class TempFiles
     /// </summary>
     internal static string PathFor(string folder, string key, string suffix)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
+        var hash = HashKey(key);
         return Path.Combine(folder, suffix.Length == 0 ? hash : hash + "-" + suffix);
+    }
+
+    /// <summary>
+    /// Streams a '|'-separated multi-part key into SHA-256 without concatenating giant strings (such as multi-megabyte
+    /// base64 attachments) or allocating a full-length UTF-8 buffer on the LOH. Produces the exact same hash as
+    /// <see cref="PathFor(string, string, string)"/> on <c>string.Join('|', parts)</c>.
+    /// </summary>
+    internal static string PathForParts(string folder, string suffix, params ReadOnlySpan<string> parts)
+    {
+        var hash = HashParts(parts);
+        return Path.Combine(folder, suffix.Length == 0 ? hash : hash + "-" + suffix);
+    }
+
+    private static string HashKey(string key) => HashParts([key]);
+
+    private static string HashParts(ReadOnlySpan<string> parts)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        var encoder = Encoding.UTF8.GetEncoder();
+        ReadOnlySpan<byte> separator = [(byte)'|'];
+        try
+        {
+            for (var index = 0; index < parts.Length; index++)
+            {
+                if (index > 0)
+                {
+                    hasher.AppendData(separator);
+                }
+
+                var remaining = parts[index].AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    encoder.Convert(remaining, buffer, flush: false, out var charsUsed, out var bytesUsed, out _);
+                    if (bytesUsed > 0)
+                    {
+                        hasher.AppendData(buffer, 0, bytesUsed);
+                    }
+
+                    remaining = remaining[charsUsed..];
+                }
+
+                encoder.Convert([], buffer, flush: true, out _, out var flushed, out _);
+                if (flushed > 0)
+                {
+                    hasher.AppendData(buffer, 0, flushed);
+                }
+
+                encoder.Reset();
+            }
+
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            hasher.GetHashAndReset(digest);
+            return Convert.ToHexStringLower(digest)[..16];
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <summary>Whether the file is already there, so a caller can skip decoding and writing the same bytes again.</summary>

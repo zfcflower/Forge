@@ -85,7 +85,7 @@ internal static class ApprovalDatabase
             Execute(connection, null, "PRAGMA busy_timeout = " + busyMilliseconds + ";");
 
             journalMode = Scalar(connection, "PRAGMA journal_mode = WAL", null) as string ?? RollbackJournalMode;
-            Execute(connection, null, "PRAGMA synchronous = FULL;");
+            Execute(connection, null, "PRAGMA synchronous = FULL; PRAGMA cache_size = -512;");
             return connection;
         }
         catch
