@@ -10,11 +10,12 @@ namespace Forge.ExtensionHost;
 
 /// <summary>
 /// The single-use script executor supervisor. One <c>run_code</c> call compiles with the host's own
-/// <see cref="ScriptCodeCompiler"/> (the single owner of the compilation cache), spawns a fresh
-/// <c>Forge.ScriptExecutor</c> under the same per-process containment plugin workers use, delivers the artifact in
-/// memory (<c>executor.load</c>), runs it once (<c>executor.run</c>) and then kills and waits for the whole process tree
-/// before it returns. Nothing is ever pooled, returned or reused: an executed process is dead, and no call can inherit
-/// another call's image, thread, static state or handle.
+/// <see cref="ScriptCodeCompiler"/> (the single owner of the compilation cache), acquires a fresh, never-loaded
+/// <c>Forge.ScriptExecutor</c> (from the Take-only pre-warmed blank pool or spawned on demand) under the same
+/// per-process containment plugin workers use, delivers the artifact in memory (<c>executor.load</c>), runs it once
+/// (<c>executor.run</c>) and then kills and waits for the whole process tree before it returns. An executed process is
+/// never returned or reused: once run it is dead, and no call can inherit another call's image, thread, static state
+/// or handle.
 /// <para>
 /// The request's budget is one absolute deadline taken at request entry: the wait for a slot, the compilation, the spawn,
 /// the load and the run all draw from it, and the executor is handed only what is left. The host keeps the hard deadline
@@ -56,13 +57,22 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
     private readonly HostStopSignal stop;
     private readonly HostCleanupReport cleanup;
     private readonly SemaphoreSlim slots;
+    private readonly int prewarmTarget;
     private readonly Lock sync = new();
 
-    /// <summary>Executions whose process exists: registered from the moment the operating system created the process, so
-    /// the shutdown drain kills what it finds instead of trusting a set the spawn has not reached yet.</summary>
+    /// <summary>Executions whose process exists and is leased to a running call: registered from the moment the
+    /// operating system created the process, so the shutdown drain kills what it finds.</summary>
     private readonly List<ScriptExecution> live = [];
 
+    /// <summary>Take-only pool of blank, never-loaded script executors. An executor taken here moves into
+    /// <see cref="live"/> for one single run and is killed afterwards; nothing is ever returned here.</summary>
+    private readonly Queue<ScriptExecution> ready = new();
+
+    /// <summary>Background pre-warm spawns currently in flight; callers can claim one to avoid a second cold spawn.</summary>
+    private readonly List<PrewarmSlot> inflightPrewarms = [];
+
     private readonly CancellationTokenSource lifetime = new();
+    private readonly CancellationTokenSource compilerWarmup = new();
     private int inFlight;
     private int starts;
     private TaskCompletionSource? idleAll;
@@ -96,10 +106,26 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         this.cleanup = cleanup;
         var count = Math.Clamp(options.ScriptWorkerCount, 1, HostOptions.MaxScriptWorkers);
         slots = new SemaphoreSlim(count, count);
+        prewarmTarget = executorPath is null ? 0 : Math.Clamp(options.PrewarmedScriptExecutors, 0, count);
     }
 
     /// <summary>The host's single compilation-cache owner.</summary>
     internal ScriptCodeCompiler Compiler => compiler;
+
+    /// <summary>
+    /// Starts background warmup of the Roslyn compiler and the Take-only pre-warmed blank executor pool so the first
+    /// <c>run_code</c> does not pay cold reference loading, JIT compilation or process startup on the critical path.
+    /// </summary>
+    internal void WarmUp()
+    {
+        if (Volatile.Read(ref disposed) != 0 || stop.IsStopping)
+        {
+            return;
+        }
+
+        _ = WarmUpCompilerAsync();
+        EnsurePrewarmed();
+    }
 
     public async Task<CodeExecutionResult> ExecuteAsync(CodeExecutionRequest request, CancellationToken ct)
     {
@@ -113,7 +139,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         var budget = ClampBudget(request.TimeoutMilliseconds);
         var elapsed = Stopwatch.StartNew();
         using var deadline = new CancellationTokenSource(budget);
-        using var queueWait = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ct, lifetime.Token);
+        using var queueWait = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ct, lifetime.Token, stop.Token);
         try
         {
             await slots.WaitAsync(queueWait.Token).ConfigureAwait(false);
@@ -190,7 +216,20 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         CancellationToken deadlineToken,
         CancellationToken ct)
     {
-        using var acquire = CancellationTokenSource.CreateLinkedTokenSource(deadlineToken, ct, lifetime.Token);
+        using var acquire = CancellationTokenSource.CreateLinkedTokenSource(deadlineToken, ct, lifetime.Token, stop.Token);
+
+        // Stop any background compiler probe that is still running so the real script owns the CPU immediately.
+        if (!compilerWarmup.IsCancellationRequested)
+        {
+            try
+            {
+                await compilerWarmup.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The supervisor is shutting down; the lifetime token below handles it.
+            }
+        }
 
         // The host compiles in-process and owns the cache; a malformed script never spawns anything.
         var compiled = await compiler.CompileAsync(request.Code, request.Options ?? new CodeExecutionOptions(), acquire.Token)
@@ -200,7 +239,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             return new CodeExecutionResult(compiled.Error!, IsError: true);
         }
 
-        var execution = await StartExecutionAsync(acquire.Token).ConfigureAwait(false);
+        var execution = await AcquireExecutionAsync(acquire.Token).ConfigureAwait(false);
         var result = new CodeExecutionResult("The script executor returned no result.", IsError: true);
         ActiveRun? run = null;
         var dispatched = false;
@@ -301,6 +340,262 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
     }
 
     /// <summary>
+    /// Takes a blank, never-loaded executor from the pre-warmed pool (or claims an in-flight pre-warm spawn), triggering
+    /// an asynchronous refill, and falls back to an on-demand spawn when the pool is empty or pre-warming is disabled.
+    /// Taken executors are never returned to the pool: <see cref="ExecuteCoreAsync"/> always kills and waits for the
+    /// whole process tree before returning.
+    /// </summary>
+    private async Task<ScriptExecution> AcquireExecutionAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ScriptExecution? taken = null;
+        PrewarmSlot? claimed = null;
+        List<ScriptExecution>? dead = null;
+
+        lock (sync)
+        {
+            if (Volatile.Read(ref disposed) != 0 || stop.IsStopping)
+            {
+                throw new HostOperationException("host_stopping", "The extension host is stopping; no script executor was started.");
+            }
+
+            while (ready.TryDequeue(out var candidate))
+            {
+                if (candidate.Process.IsAlive)
+                {
+                    live.Add(candidate);
+                    taken = candidate;
+                    break;
+                }
+
+                (dead ??= []).Add(candidate);
+            }
+
+            if (taken is null)
+            {
+                foreach (var slot in inflightPrewarms)
+                {
+                    if (!slot.Claimed)
+                    {
+                        slot.Claimed = true;
+                        claimed = slot;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (dead is not null)
+        {
+            foreach (var expired in dead)
+            {
+                await expired.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        EnsurePrewarmed();
+
+        if (taken is not null)
+        {
+            return taken;
+        }
+
+        if (claimed is not null)
+        {
+            ScriptExecution? handoff;
+            try
+            {
+                handoff = await claimed.Completion.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                ScriptExecution? orphan = null;
+                lock (sync)
+                {
+                    claimed.Claimed = false;
+                    if (claimed.Completion.Task.IsCompletedSuccessfully && claimed.Completion.Task.Result is { } arrived)
+                    {
+                        live.Remove(arrived);
+                        orphan = arrived;
+                    }
+                }
+
+                if (orphan is not null)
+                {
+                    await orphan.DisposeAsync().ConfigureAwait(false);
+                }
+
+                throw;
+            }
+
+            if (handoff is not null)
+            {
+                return handoff;
+            }
+
+            if (Volatile.Read(ref disposed) != 0 || stop.IsStopping)
+            {
+                throw new HostOperationException("host_stopping", "The extension host is stopping; no script executor was started.");
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var started = await StartExecutionAsync(ct).ConfigureAwait(false);
+        EnsurePrewarmed();
+        return started;
+    }
+
+    private async Task WarmUpCompilerAsync()
+    {
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, stop.Token, compilerWarmup.Token);
+            await compiler.WarmUpAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Host shutdown or the first real compile cancelled the background compiler probe.
+        }
+        catch (Exception exception)
+        {
+            // Opportunistic warmup must never crash the host; an actual compile will surface any real error.
+            Console.Error.WriteLine($"forge-extension-host: background script compiler warmup failed: {exception.Message}");
+        }
+    }
+
+    private void EnsurePrewarmed()
+    {
+        if (prewarmTarget <= 0 || executorPath is null)
+        {
+            return;
+        }
+
+        List<PrewarmSlot>? toStart = null;
+        lock (sync)
+        {
+            if (Volatile.Read(ref disposed) != 0 || stop.IsStopping)
+            {
+                return;
+            }
+
+            var unclaimedInFlight = 0;
+            foreach (var slot in inflightPrewarms)
+            {
+                if (!slot.Claimed)
+                {
+                    unclaimedInFlight++;
+                }
+            }
+
+            var deficit = prewarmTarget - (ready.Count + unclaimedInFlight);
+            if (deficit <= 0)
+            {
+                return;
+            }
+
+            toStart = new List<PrewarmSlot>(deficit);
+            for (var index = 0; index < deficit; index++)
+            {
+                var slot = new PrewarmSlot();
+                inflightPrewarms.Add(slot);
+                toStart.Add(slot);
+            }
+        }
+
+        foreach (var slot in toStart)
+        {
+            _ = PrewarmOneAsync(slot);
+        }
+    }
+
+    private async Task PrewarmOneAsync(PrewarmSlot slot)
+    {
+        ScriptExecution? execution = null;
+        Process? process = null;
+        var started = false;
+        var adopted = false;
+        try
+        {
+            if (!TryBeginStart())
+            {
+                return;
+            }
+
+            started = true;
+            using var prewarmStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, stop.Token);
+            execution = await StartWorkerAsync(
+                p =>
+                {
+                    process = p;
+                    lock (sync)
+                    {
+                        if (Volatile.Read(ref disposed) == 0)
+                        {
+                            spawning.Add(p);
+                        }
+                    }
+                },
+                prewarmStop.Token).ConfigureAwait(false);
+
+            lock (sync)
+            {
+                spawning.Remove(execution.Process.Process);
+                inflightPrewarms.Remove(slot);
+                if (Volatile.Read(ref disposed) == 0 && !stop.IsStopping && execution.Process.IsAlive)
+                {
+                    if (slot.Claimed)
+                    {
+                        live.Add(execution);
+                        slot.Completion.TrySetResult(execution);
+                        adopted = true;
+                    }
+                    else if (ready.Count < prewarmTarget)
+                    {
+                        ready.Enqueue(execution);
+                        slot.Completion.TrySetResult(null);
+                        adopted = true;
+                    }
+                }
+            }
+
+            if (!adopted)
+            {
+                slot.Completion.TrySetResult(null);
+                await execution.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Pre-warming is opportunistic: shutdown cancellation or a start failure drops the attempt without
+            // retrying in a loop; an actual run_code call will start on demand and report any genuine error.
+            if (execution is not null && !adopted)
+            {
+                try
+                {
+                    await execution.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception disposeException)
+                {
+                    cleanup.Record("a pre-warmed script executor could not be stopped cleanly", disposeException);
+                }
+            }
+        }
+        finally
+        {
+            lock (sync)
+            {
+                inflightPrewarms.Remove(slot);
+            }
+
+            slot.Completion.TrySetResult(null);
+            if (started)
+            {
+                EndStart(process);
+            }
+        }
+    }
+
+    /// <summary>
     /// Starts one executor and adopts it into <see cref="live"/>. The attempt is registered under the same lock that sets
     /// the shutdown fence, so once the fence is up no new start can begin; the raw process is registered with the
     /// supervisor the moment it exists, so the shutdown can kill an executor that was never published.
@@ -317,27 +612,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
 
         try
         {
-            if (executorPath is not { } path)
-            {
-                throw new HostOperationException(
-                    "executor_missing",
-                    options.RequestedExecutorPath is { } requested
-                        ? $"The script executor '{requested}' does not exist or is not a file; pass --executor <path> or set {HostOptions.ExecutorEnvironmentVariable}."
-                        : $"No script executor executable was found; pass --executor <path> or set {HostOptions.ExecutorEnvironmentVariable}.");
-            }
-
-            await WorkerProcess.StartAsync(
-                options,
-                "script",
-                [],
-                created =>
-                {
-                    execution = new ScriptExecution(created, cleanup);
-                    var current = execution;
-                    created.Peer.RequestReceived += (message, token) =>
-                        BoundToolCallHandler.ServeAsync(created, current.Runs, message, forwardToolCall, token);
-                },
-                ct,
+            execution = await StartWorkerAsync(
                 started =>
                 {
                     process = started;
@@ -349,18 +624,12 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
                         }
                     }
                 },
-                cleanup,
-                path).ConfigureAwait(false);
-
-            if (execution is null)
-            {
-                throw new HostOperationException("worker_start_failed", "The script executor produced no session.");
-            }
+                ct).ConfigureAwait(false);
 
             lock (sync)
             {
                 spawning.Remove(execution.Process.Process);
-                if (Volatile.Read(ref disposed) == 0)
+                if (Volatile.Read(ref disposed) == 0 && !stop.IsStopping)
                 {
                     live.Add(execution);
                     adopted = true;
@@ -382,6 +651,38 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         {
             EndStart(process);
         }
+    }
+
+    private async Task<ScriptExecution> StartWorkerAsync(Action<Process> onProcessStarted, CancellationToken ct)
+    {
+        if (executorPath is not { } path)
+        {
+            throw new HostOperationException(
+                "executor_missing",
+                options.RequestedExecutorPath is { } requested
+                    ? $"The script executor '{requested}' does not exist or is not a file; pass --executor <path> or set {HostOptions.ExecutorEnvironmentVariable}."
+                    : $"No script executor executable was found; pass --executor <path> or set {HostOptions.ExecutorEnvironmentVariable}.");
+        }
+
+        ScriptExecution? execution = null;
+        await WorkerProcess.StartAsync(
+            options,
+            "script",
+            [],
+            created =>
+            {
+                execution = new ScriptExecution(created, cleanup);
+                var current = execution;
+                created.Peer.RequestReceived += (message, token) =>
+                    BoundToolCallHandler.ServeAsync(created, current.Runs, message, forwardToolCall, token);
+            },
+            ct,
+            onProcessStarted,
+            cleanup,
+            path,
+            stopOperation: null).ConfigureAwait(false);
+
+        return execution ?? throw new HostOperationException("worker_start_failed", "The script executor produced no session.");
     }
 
     /// <summary>Delivers the artifact over the executor's pipe and waits for the acknowledgement. A refusal is the
@@ -428,7 +729,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         CancellationToken ct)
     {
         using var dispatch = new CancellationTokenSource();
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadlineToken, ct, lifetime.Token);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadlineToken, ct, lifetime.Token, stop.Token);
         ct.ThrowIfCancellationRequested();
         var pending = execution.Process.Peer.RequestAsync(ScriptExecutorProtocol.Run, payload, dispatch.Token);
         try
@@ -506,6 +807,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             disposed = 1;
         }
 
+        await compilerWarmup.CancelAsync().ConfigureAwait(false);
         await lifetime.CancelAsync().ConfigureAwait(false);
 
         // In-flight starts are cancelled through the lifetime token; give them a bounded window to unwind, so the ordinary
@@ -514,12 +816,21 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
 
         ScriptExecution[] executions;
         Process[] stragglers;
+        PrewarmSlot[] pendingPrewarms;
         lock (sync)
         {
-            executions = [.. live];
+            executions = [.. live, .. ready];
             live.Clear();
+            ready.Clear();
             stragglers = [.. spawning];
             spawning.Clear();
+            pendingPrewarms = [.. inflightPrewarms];
+            inflightPrewarms.Clear();
+        }
+
+        foreach (var slot in pendingPrewarms)
+        {
+            slot.Completion.TrySetResult(null);
         }
 
         foreach (var execution in executions)
@@ -674,7 +985,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
     {
         lock (sync)
         {
-            if (Volatile.Read(ref disposed) != 0)
+            if (Volatile.Read(ref disposed) != 0 || stop.IsStopping)
             {
                 return false;
             }
@@ -756,8 +1067,16 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
     }
 
     /// <summary>Processes of executors that are being started right now: created by the operating system inside
-    /// <see cref="WorkerProcess.StartAsync"/> but not yet adopted into <see cref="live"/>.</summary>
+    /// <see cref="WorkerProcess.StartAsync"/> but not yet adopted into <see cref="live"/> or <see cref="ready"/>.</summary>
     private readonly HashSet<Process> spawning = [];
+
+    private sealed class PrewarmSlot
+    {
+        public TaskCompletionSource<ScriptExecution?> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool Claimed;
+    }
 
     /// <summary>One executor process and the runs it holds (at most one). Disposal kills the whole tree, waits for it and
     /// reports whether it could verify the process is gone.</summary>

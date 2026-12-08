@@ -26,6 +26,9 @@ public sealed record HostOptions
 
     public const int MaxScriptWorkers = 16;
 
+    /// <summary>Blank script executors kept pre-started in the Take-only pool (clamped to <see cref="ScriptWorkerCount"/>).</summary>
+    public const int DefaultPrewarmedScriptExecutors = 2;
+
     /// <summary>Named pipe the main program connects to.</summary>
     public required string PipeName { get; init; }
 
@@ -60,6 +63,9 @@ public sealed record HostOptions
 
     /// <summary>Upper bound on the script executions running at the same time; each one owns a fresh executor process.</summary>
     public int ScriptWorkerCount { get; init; } = DefaultScriptWorkerCount;
+
+    /// <summary>Blank, never-loaded script executors kept pre-started for Take-only acquisition (0 disables pre-warming).</summary>
+    public int PrewarmedScriptExecutors { get; init; } = DefaultPrewarmedScriptExecutors;
 
     /// <summary>Optional directory of plugins that ship with the app and are copied into the plugins directory on
     /// first run (origin <see cref="Forge.Approval.PluginOrigin.Bundled"/>). Empty currently; the mechanism is in place.</summary>

@@ -25,6 +25,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
     private readonly TailBuffer log;
     private readonly HostCleanupReport? cleanup;
     private readonly WorkerProcessOwnership.SpawnedWorker? spawned;
+    private readonly string? stopOperation;
     private readonly Task[] pumps;
     private readonly Lock disposeSync = new();
     private Task? disposal;
@@ -40,6 +41,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
         TailBuffer log,
         HostCleanupReport? cleanup,
         WorkerProcessOwnership.SpawnedWorker? spawned,
+        string? stopOperation,
         Task[]? pumps = null)
     {
         OwnerLabel = ownerLabel;
@@ -51,6 +53,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
         this.log = log;
         this.cleanup = cleanup;
         this.spawned = spawned;
+        this.stopOperation = stopOperation;
         this.pumps = pumps ?? [];
     }
 
@@ -102,7 +105,8 @@ internal sealed class WorkerProcess : IAsyncDisposable
         CancellationToken ct,
         Action<Process>? onProcessStarted = null,
         HostCleanupReport? report = null,
-        string? executablePath = null)
+        string? executablePath = null,
+        string? stopOperation = ExtensionProtocol.WorkerStop)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerLabel);
@@ -237,7 +241,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
 
         var transport = new NamedPipeServerTransport(pipeName, new IpcPipeOptions { ConnectTimeout = options.ConnectTimeout });
         var peer = new IpcPeer(transport, new IpcPeerOptions { DefaultTimeout = Timeout.InfiniteTimeSpan });
-        var worker = new WorkerProcess(ownerLabel, pipeName, process, ownership, transport, peer, log, report, spawned, pumps);
+        var worker = new WorkerProcess(ownerLabel, pipeName, process, ownership, transport, peer, log, report, spawned, stopOperation, pumps);
         peer.ProtocolError += error => log.Append("protocol error: " + error.Message);
         configure?.Invoke(worker);
         try
@@ -356,7 +360,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
 
     private async Task StopGracefullyAsync()
     {
-        if (Peer.IsClosed)
+        if (stopOperation is null || Peer.IsClosed)
         {
             return;
         }
@@ -364,7 +368,7 @@ internal sealed class WorkerProcess : IAsyncDisposable
         using var deadline = new CancellationTokenSource(StopGraceWindow);
         try
         {
-            await Peer.RequestAsync(ExtensionProtocol.WorkerStop, IpcEmpty.Instance, deadline.Token).ConfigureAwait(false);
+            await Peer.RequestAsync(stopOperation, IpcEmpty.Instance, deadline.Token).ConfigureAwait(false);
             await Process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (Exception)

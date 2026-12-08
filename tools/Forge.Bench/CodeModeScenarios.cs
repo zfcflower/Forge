@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Forge.Abstractions;
@@ -29,6 +30,227 @@ internal static class CodeModeScenarios
         yield return Inner(fixtures);
         yield return Batch(fixtures);
         yield return TreeSnapshot();
+        yield return EndToEndColdFirst(fixtures);
+        yield return EndToEndWarmHit(fixtures);
+        yield return EndToEnd(fixtures, cached: true);
+        yield return EndToEnd(fixtures, cached: false);
+        yield return EndToEndInner50(fixtures);
+    }
+
+    /// <summary>
+    /// Very first <c>run_code</c> on a freshly started real <c>Forge.ExtensionHost</c> + real <c>Forge.ScriptExecutor</c>:
+    /// captures cold Roslyn JIT + reference loading + first executor spawn/load/run/teardown.
+    /// </summary>
+    private static BenchScenario EndToEndColdFirst(Fixtures fixtures) => new(
+        "codemode.e2e.cold-first",
+        "codemode",
+        Heavy: false,
+        PrepareAsync: _ =>
+        {
+            var call = new ToolCall("bench-cold", "run_code", """{"code":"await Tools.Call(\"noop\", new { n = 0 })"}""");
+            return Task.FromResult(new BenchCase
+            {
+                Warmup = 0,
+                Iterations = 3,
+                ProcessWideAllocation = true,
+                Note = "fresh real ExtensionHost start + first run_code + teardown (cold Roslyn + cold executor); observation shows firstRunMs alone",
+                Run = async token =>
+                {
+                    var (client, runCode, context) = await StartRealHostAsync(fixtures, "cold", token).ConfigureAwait(false);
+                    try
+                    {
+                        var started = Stopwatch.GetTimestamp();
+                        var result = await runCode.InvokeAsync(call, context, token).ConfigureAwait(false);
+                        var firstRunMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        if (result.IsError)
+                        {
+                            throw new InvalidOperationException("run_code failed: " + result.Content);
+                        }
+
+                        return new OpResult(Items: 1, Signature: result.Content.Length, Observation: $"firstRunMs={firstRunMs:0.0} chars={result.Content.Length}");
+                    }
+                    finally
+                    {
+                        await client.DisposeAsync().ConfigureAwait(false);
+                    }
+                },
+            });
+        });
+
+    /// <summary>
+    /// Cached <c>run_code</c> hitting a pre-warmed blank executor from the Take-only pool (representative of normal
+    /// LLM-paced turns where the background refill finishes between calls).
+    /// </summary>
+    private static BenchScenario EndToEndWarmHit(Fixtures fixtures) => new(
+        "codemode.e2e.warm-hit",
+        "codemode",
+        Heavy: false,
+        PrepareAsync: async ct =>
+        {
+            var (client, runCode, context) = await StartRealHostAsync(fixtures, "warmhit", ct).ConfigureAwait(false);
+            var call = new ToolCall("bench-warm", "run_code", """{"code":"await Tools.Call(\"noop\", new { n = 0 })"}""");
+            try
+            {
+                // Prime the compilation cache, then pause 500 ms to simulate an LLM turn gap so the background pool refills.
+                var prime = await runCode.InvokeAsync(call, context, ct).ConfigureAwait(false);
+                if (prime.IsError)
+                {
+                    throw new InvalidOperationException("prime run_code failed: " + prime.Content);
+                }
+
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+            return new BenchCase
+            {
+                Warmup = 0,
+                Iterations = 2,
+                ProcessWideAllocation = true,
+                Cleanup = () => client.DisposeAsync(),
+                Note = "real ExtensionHost + ScriptExecutor, cached script hitting pre-warmed blank executors (LLM-paced turn)",
+                Run = async token =>
+                {
+                    var result = await runCode.InvokeAsync(call, context, token).ConfigureAwait(false);
+                    if (result.IsError)
+                    {
+                        throw new InvalidOperationException("run_code failed: " + result.Content);
+                    }
+
+                    return new OpResult(Items: 1, Signature: result.Content.Length, Observation: $"chars={result.Content.Length}");
+                },
+            };
+        });
+
+    /// <summary>
+    /// End-to-end <c>run_code</c> through a real <c>Forge.ExtensionHost</c> + real <c>Forge.ScriptExecutor</c>.
+    /// <paramref name="cached"/> = true isolates executor spawn/take + load + run + teardown; false adds uncached Roslyn
+    /// compilation with a trailing statement expression (<c>await Tools.Call(...)</c>) on every iteration.
+    /// </summary>
+    private static BenchScenario EndToEnd(Fixtures fixtures, bool cached) => new(
+        cached ? "codemode.e2e.cached" : "codemode.e2e.uncached",
+        "codemode",
+        Heavy: false,
+        PrepareAsync: async ct =>
+        {
+            var (client, runCode, context) = await StartRealHostAsync(fixtures, cached ? "cached" : "uncached", ct).ConfigureAwait(false);
+            var sequence = 0;
+            return new BenchCase
+            {
+                Warmup = 2,
+                Iterations = 15,
+                ProcessWideAllocation = true,
+                Cleanup = () => client.DisposeAsync(),
+                Note = cached
+                    ? "real ExtensionHost + ScriptExecutor, cached script (executor acquire + load + run + teardown)"
+                    : "real ExtensionHost + ScriptExecutor, unique script per call (Roslyn compile + trailing rewrite + executor lifecycle)",
+                Run = async token =>
+                {
+                    var id = cached ? 0 : Interlocked.Increment(ref sequence);
+                    var args = $$"""{"code":"await Tools.Call(\"noop\", new { n = {{id}} })"}""";
+                    var result = await runCode.InvokeAsync(new ToolCall("bench", "run_code", args), context, token).ConfigureAwait(false);
+                    if (result.IsError)
+                    {
+                        throw new InvalidOperationException("run_code failed: " + result.Content);
+                    }
+
+                    return new OpResult(Items: 1, Signature: 1, Observation: $"chars={result.Content.Length}");
+                },
+            };
+        });
+
+    /// <summary>
+    /// Cached real script making 50 inner <c>Tools.Call("noop", new { n = i })</c> calls across the full
+    /// <c>ScriptExecutor &lt;-&gt; ExtensionHost &lt;-&gt; HostClient</c> pipe chain.
+    /// </summary>
+    private static BenchScenario EndToEndInner50(Fixtures fixtures) => new(
+        "codemode.e2e.inner50",
+        "codemode",
+        Heavy: false,
+        PrepareAsync: async ct =>
+        {
+            var (client, runCode, context) = await StartRealHostAsync(fixtures, "inner50", ct).ConfigureAwait(false);
+            var call = new ToolCall(
+                "bench-inner50",
+                "run_code",
+                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.Call(\"noop\", new { n = i }); total += r.Length; } return total;"}""");
+            return new BenchCase
+            {
+                Warmup = 2,
+                Iterations = 10,
+                ProcessWideAllocation = true,
+                Cleanup = () => client.DisposeAsync(),
+                Note = "real ExtensionHost + ScriptExecutor, cached script with 50 Tools.Call(name, obj) calls end-to-end",
+                Run = async token =>
+                {
+                    var result = await runCode.InvokeAsync(call, context, token).ConfigureAwait(false);
+                    if (result.IsError)
+                    {
+                        throw new InvalidOperationException("run_code failed: " + result.Content);
+                    }
+
+                    return new OpResult(Items: InnerCalls, Signature: result.Content.Length, Observation: $"chars={result.Content.Length}");
+                },
+            };
+        });
+
+    private static async Task<(ExtensionHostClient Client, ITool RunCode, ToolContext Context)> StartRealHostAsync(
+        Fixtures fixtures,
+        string label,
+        CancellationToken ct)
+    {
+        var repository = FindRepositoryRoot();
+        var config = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
+        var tfm = new DirectoryInfo(AppContext.BaseDirectory).Name;
+        var hostDll = Path.Combine(repository, "src", "Forge.ExtensionHost", "bin", config, tfm, "Forge.ExtensionHost.dll");
+        if (!File.Exists(hostDll))
+        {
+            throw new FileNotFoundException($"ExtensionHost not built at '{hostDll}'. Build Forge.ExtensionHost in {config} first.", hostDll);
+        }
+
+        var dataDir = Path.Combine(fixtures.Workspace.Root, ".bench-host-" + label + "-" + Guid.NewGuid().ToString("N")[..8]);
+        var pluginsDir = Path.Combine(dataDir, "plugins");
+        Directory.CreateDirectory(pluginsDir);
+
+        var connection = new HostConnection
+        {
+            PipeName = "forge-bench-host-" + Guid.NewGuid().ToString("N")[..12],
+            HostExecutablePath = hostDll,
+            RuntimePath = "dotnet",
+        };
+        var client = new ExtensionHostClient(
+            connection,
+            toolResolver: null,
+            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow),
+            new ExtensionHostClientOptions
+            {
+                DataDirectory = dataDir,
+                PluginsDirectory = pluginsDir,
+            });
+        await client.StartAsync(ct).ConfigureAwait(false);
+        var tools = new Tools(new NoopTool());
+        var runCode = client.CreateRunCodeTool(tools);
+        var context = new ToolContext("bench-" + label, fixtures.Workspace.Root)
+        {
+            Tools = tools,
+            FileVersions = new BenchFileVersionLedger(),
+        };
+        return (client, runCode, context);
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var repository = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(repository, "Forge.slnx")))
+        {
+            repository = Path.GetDirectoryName(repository.TrimEnd(Path.DirectorySeparatorChar))
+                ?? throw new InvalidOperationException("Run from inside the Forge repository.");
+        }
+
+        return repository;
     }
 
     /// <summary>

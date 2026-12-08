@@ -189,9 +189,104 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("done\n[log]\n" + new string('a', 30_000) + "\ntail", result.Content);
     }
 
-    private static async Task<CodeExecutionResult> RunAsync(string code, IHostFacade host, IReadOnlyList<ToolDeclaration> tools)
+    // forge-scripting/R6
+    [Fact]
+    public async Task Trailing_statement_expression_compiles_with_replaced_syntax_tree_after_warmup()
     {
-        var compilation = await new ScriptCodeCompiler().CompileAsync(code, new CodeExecutionOptions(), CancellationToken.None);
+        var compiler = new ScriptCodeCompiler();
+        await compiler.WarmUpAsync(CancellationToken.None);
+
+        var host = new RecordingHost();
+        var valueResult = await RunWithCompilerAsync(
+            compiler,
+            """await Tools.Call("echo", new { x = 7 });""",
+            host,
+            [Declared("echo")]);
+        Assert.False(valueResult.IsError, valueResult.Content);
+        Assert.Equal("echo ok", valueResult.Content);
+        Assert.Equal([("echo", """{"x":7}""")], host.Calls);
+
+        var voidResult = await RunWithCompilerAsync(
+            compiler,
+            """Log("side-effect");""",
+            host,
+            []);
+        Assert.False(voidResult.IsError, voidResult.Content);
+        Assert.Equal("null\n[log]\nside-effect", voidResult.Content);
+    }
+
+    // forge-script-runtime/R6
+    [Fact]
+    public async Task Tools_Call_with_JsonElement_survives_disposing_its_JsonDocument_while_queued_on_concurrency_limit()
+    {
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new GatedHost(firstEntered, releaseFirst);
+
+        var options = new CodeExecutionOptions { MaxConcurrentToolCalls = 1 };
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            """
+            Task<string> CallFromTransientDoc(string tag)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse("{\"tag\":\"" + tag + "\"}");
+                return Tools.Call("echo", doc.RootElement);
+            }
+
+            var first = CallFromTransientDoc("first");
+            var second = CallFromTransientDoc("queued");
+            var answers = await Task.WhenAll(first, second);
+            return answers[0] + "|" + answers[1];
+            """,
+            host,
+            [Declared("echo")],
+            options,
+            onAfterStart: async () =>
+            {
+                await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                releaseFirst.SetResult();
+            });
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("{\"tag\":\"first\"}|{\"tag\":\"queued\"}", result.Content);
+    }
+
+    private sealed class GatedHost(TaskCompletionSource firstEntered, TaskCompletionSource releaseFirst) : IHostFacade
+    {
+        private int count;
+
+        public async Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct)
+        {
+            var raw = arguments.GetRawText();
+            if (Interlocked.Increment(ref count) == 1)
+            {
+                firstEntered.TrySetResult();
+                await releaseFirst.Task.WaitAsync(ct);
+            }
+
+            return new HostToolResult(raw);
+        }
+    }
+
+    private static Task<CodeExecutionResult> RunAsync(string code, IHostFacade host, IReadOnlyList<ToolDeclaration> tools) =>
+        RunWithCompilerAsync(new ScriptCodeCompiler(), code, host, tools);
+
+    private static Task<CodeExecutionResult> RunWithCompilerAsync(
+        ScriptCodeCompiler compiler,
+        string code,
+        IHostFacade host,
+        IReadOnlyList<ToolDeclaration> tools) =>
+        RunWithOptionsAsync(compiler, code, host, tools, new CodeExecutionOptions());
+
+    private static async Task<CodeExecutionResult> RunWithOptionsAsync(
+        ScriptCodeCompiler compiler,
+        string code,
+        IHostFacade host,
+        IReadOnlyList<ToolDeclaration> tools,
+        CodeExecutionOptions options,
+        Func<Task>? onAfterStart = null)
+    {
+        var compilation = await compiler.CompileAsync(code, options, CancellationToken.None);
         Assert.True(compilation.Ok, compilation.Error);
 
         var context = new AssemblyLoadContext("script-built-ins", isCollectible: true);
@@ -201,8 +296,14 @@ public sealed class ScriptBuiltInCallsTests
             var entry = assembly.GetType(ScriptArtifact.DefaultEntryPointType)!
                 .GetMethod(ScriptArtifact.DefaultEntryPointMethod, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
                 .CreateDelegate<ScriptEntryPoint>();
-            return await ScriptHarness.RunAsync(
-                entry, host, new ScriptRunSettings(tools, new CodeExecutionOptions(), 30_000), CancellationToken.None);
+            var runTask = ScriptHarness.RunAsync(
+                entry, host, new ScriptRunSettings(tools, options, 30_000), CancellationToken.None);
+            if (onAfterStart is not null)
+            {
+                await onAfterStart();
+            }
+
+            return await runTask;
         }
         finally
         {

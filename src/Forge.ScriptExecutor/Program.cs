@@ -1,7 +1,12 @@
 using System.Globalization;
+using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Abstractions.Logging;
 using Forge.Ipc;
+using Forge.Ipc.Protocol;
+using Forge.Scripting;
+using Forge.ScriptRuntime;
+using Sdk = Forge.Plugin.Sdk;
 
 namespace Forge.ScriptExecutor;
 
@@ -140,6 +145,65 @@ internal sealed class ExecutorServer(ExecutorOptions options)
         await using var peer = new IpcPeer(transport, new IpcPeerOptions { DefaultTimeout = Timeout.InfiniteTimeSpan });
         var session = new ExecutorSession(peer);
         await peer.StartAsync(ct).ConfigureAwait(false);
+        _ = Task.Run(WarmUpRuntimeAsync, CancellationToken.None);
         return await session.ServeAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Primes MessagePack codecs, <see cref="ScriptArtifact"/> hashing/metadata checks, <see cref="JsonSerializer"/>
+    /// and <see cref="ScriptHarness"/>/<see cref="ToolsFacade"/> while a pre-warmed blank executor waits idle for
+    /// <c>executor.load</c>. Purely in-memory with zero external side effects.
+    /// </summary>
+    private static async Task WarmUpRuntimeAsync()
+    {
+        try
+        {
+            _ = ScriptArtifact.Sha256([]);
+            _ = ScriptArtifact.GlobalsMvid;
+            _ = ScriptArtifact.RuntimeVersion;
+
+            WarmCodec(new ScriptArtifactLoadRequest(ReadOnlyMemory<byte>.Empty, new ScriptArtifactDescriptor(
+                "w", "w", "w", ScriptArtifact.ContractVersion, ScriptArtifact.RuntimeVersion,
+                ScriptArtifact.DefaultEntryPointType, ScriptArtifact.DefaultEntryPointMethod,
+                ScriptArtifact.GlobalsMvid, "0", 1)));
+            WarmCodec(new ScriptRunRequest(
+                new Sdk.ExtensionCallContext("w", "w", "w", 0, []),
+                1000,
+                [new Sdk.ToolDeclaration("w", "w", "{}", Sdk.ToolSideEffect.ReadOnly)],
+                new Sdk.CodeExecutionOptions()));
+            WarmCodec(new Sdk.CodeExecutionResult("w"));
+            WarmCodec(new HostToolCallRequest("w", "w", ReadOnlyMemory<byte>.Empty));
+            WarmCodec(new Sdk.ToolResult("w"));
+            WarmCodec(IpcEmpty.Instance);
+
+            var element = JsonSerializer.SerializeToElement(new { n = 0 });
+            _ = HostToolCalls.ArgumentsUtf8(element);
+            var settings = new ScriptRunSettings(
+                [new Sdk.ToolDeclaration("w", "w", "{}", Sdk.ToolSideEffect.ReadOnly)],
+                new Sdk.CodeExecutionOptions(),
+                1000);
+            _ = await ScriptHarness.RunAsync(
+                static (globals, _) => Task.FromResult<object?>(globals.Tools.Call("w", new { n = 0 })),
+                new WarmupHostFacade(),
+                settings,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Opportunistic JIT warmup only; the actual load/run path runs identically without it.
+        }
+    }
+
+    private static void WarmCodec<T>(T sample)
+    {
+        using var frame = FrameCodec.Default.Encode(IpcHeader.Request(1, "w"), sample);
+        var message = FrameCodec.Default.Decode(frame.WrittenMemory[4..]);
+        _ = message.Read<T>();
+    }
+
+    private sealed class WarmupHostFacade : Sdk.IHostFacade
+    {
+        public Task<Sdk.HostToolResult> CallToolAsync(string toolName, JsonElement arguments, CancellationToken ct) =>
+            Task.FromResult(new Sdk.HostToolResult("ok"));
     }
 }
