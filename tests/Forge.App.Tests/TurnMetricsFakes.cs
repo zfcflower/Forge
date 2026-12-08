@@ -75,6 +75,19 @@ internal sealed class FakeTurnCheckpointStore : ITurnCheckpointStore
     public Task<bool> CompleteAsync(string sessionId, int turn, string treeAfter, DateTimeOffset at, CancellationToken ct) =>
         Task.FromResult(false);
 
+    public Task SetBaselineAsync(
+        string sessionId,
+        string worktreePath,
+        string treeBefore,
+        string treeAfter,
+        DateTimeOffset at,
+        CancellationToken ct)
+    {
+        Rows.RemoveAll(row => row.SessionId == sessionId && row.Turn == 0);
+        Rows.Add(new TurnCheckpoint(sessionId, 0, worktreePath, treeBefore, treeAfter, at, at));
+        return Task.CompletedTask;
+    }
+
     public Task<IReadOnlyList<TurnCheckpoint>> ListAsync(string sessionId, CancellationToken ct)
     {
         ListCalls++;

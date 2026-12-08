@@ -19,12 +19,14 @@ internal sealed class TurnCheckpointService
     private readonly ITurnCheckpointStore store;
     private readonly ITurnMetricsStore metrics;
     private readonly Action<string>? diagnostic;
+    private readonly Action<string, string>? onBeginFailed;
 
     public TurnCheckpointService(
         GitCli git,
         ITurnCheckpointStore store,
         ITurnMetricsStore metrics,
-        Action<string>? diagnostic = null)
+        Action<string>? diagnostic = null,
+        Action<string, string>? onBeginFailed = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(store);
@@ -33,6 +35,7 @@ internal sealed class TurnCheckpointService
         this.store = store;
         this.metrics = metrics;
         this.diagnostic = diagnostic;
+        this.onBeginFailed = onBeginFailed;
     }
 
     /// <summary>An injected diagnostic gets every line; otherwise a lost checkpoint is a Warning and a skip is Information.</summary>
@@ -55,14 +58,30 @@ internal sealed class TurnCheckpointService
     /// <summary>Snapshots the tree the turn starts from; cheap enough to await before the model call.</summary>
     public async Task BeginAsync(string sessionId, int turn, string workingDirectory, CancellationToken ct)
     {
-        var tree = await SnapshotAsync(workingDirectory, ct).ConfigureAwait(false);
+        var (tree, failure) = await SnapshotWithReasonAsync(workingDirectory, ct).ConfigureAwait(false);
         if (tree is null)
         {
-            Report(false, "skipped turn " + turn.ToString(System.Globalization.CultureInfo.InvariantCulture) + ": no git tree in " + workingDirectory);
+            if (failure is not null)
+            {
+                ReportBeginFailure(sessionId, failure);
+            }
+            else
+            {
+                Report(false, "skipped turn " + turn.ToString(System.Globalization.CultureInfo.InvariantCulture) + ": no git tree in " + workingDirectory);
+            }
+
             return;
         }
 
         await store.BeginAsync(sessionId, turn, workingDirectory, tree, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+    }
+
+    internal void ReportBeginFailure(string sessionId, string reason)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId) && !string.IsNullOrWhiteSpace(reason))
+        {
+            onBeginFailed?.Invoke(sessionId, reason);
+        }
     }
 
     /// <summary>
@@ -88,7 +107,7 @@ internal sealed class TurnCheckpointService
     /// <summary>Snapshots the tree after the turn ended, on success, failure and cancellation alike.</summary>
     public async Task CompleteAsync(string sessionId, int turn, string workingDirectory, CancellationToken ct)
     {
-        var tree = await SnapshotAsync(workingDirectory, ct).ConfigureAwait(false);
+        var (tree, _) = await SnapshotWithReasonAsync(workingDirectory, ct).ConfigureAwait(false);
         if (tree is null)
         {
             return;
@@ -97,21 +116,21 @@ internal sealed class TurnCheckpointService
         await store.CompleteAsync(sessionId, turn, tree, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
     }
 
-    private async Task<string?> SnapshotAsync(string workingDirectory, CancellationToken ct)
+    private async Task<(string? Tree, string? Failure)> SnapshotWithReasonAsync(string workingDirectory, CancellationToken ct)
     {
         try
         {
             if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
             {
-                return null;
+                return (null, null);
             }
 
-            return await git.SnapshotTreeAsync(workingDirectory, ct).ConfigureAwait(false);
+            return (await git.SnapshotTreeAsync(workingDirectory, ct).ConfigureAwait(false), null);
         }
         catch (GitException exception)
         {
             Report(true, "snapshot failed in " + workingDirectory + ": " + exception.Message);
-            return null;
+            return (null, exception.Message);
         }
     }
 }

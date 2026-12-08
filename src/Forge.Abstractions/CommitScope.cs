@@ -4,14 +4,16 @@ namespace Forge.Abstractions;
 public enum SessionCommitScopeKind
 {
     /// <summary>
-    /// The session owns its worktree: its commits take everything uncommitted there, and its step gate judges the whole tree.
-    /// A root session is this, and only a root session is.
+    /// The caller owns its whole worktree unconditionally: its commits take everything uncommitted there, and its step gate
+    /// judges the whole tree. Retained for explicit whole-worktree callers; live sessions resolve to <see cref="Own"/> so
+    /// unrelated WIP in the worktree is isolated by turn checkpoints.
     /// </summary>
     Root,
 
     /// <summary>
-    /// A session the user opened under a root: it shares the root's worktree, so it commits, checks and fingerprints only
-    /// <see cref="SessionCommitScope.Paths"/> - the paths its own turns changed.
+    /// The session commits, checks and fingerprints only <see cref="SessionCommitScope.Paths"/> - the paths its own turns
+    /// changed (tracked via turn checkpoints). Used for both root sessions and user-driven child sessions so pre-existing
+    /// WIP or another session's work in the worktree is never swept in.
     /// </summary>
     Own,
 
@@ -25,8 +27,9 @@ public enum SessionCommitScopeKind
 
 /// <summary>
 /// The worktree a session's commits land in and how much of it they may take. Resolved from the session row alone, so the
-/// answer does not depend on which tab or agent asked: <c>parent_session_id</c> decides the role, and a child counts as the
-/// user's own only when <c>child_driver</c> is <c>user</c>.
+/// answer does not depend on which tab or agent asked: <c>parent_session_id</c> and <c>child_driver</c> decide whether the
+/// session commits its own turn-checkpoint paths (<see cref="SessionCommitScopeKind.Own"/>) or nothing
+/// (<see cref="SessionCommitScopeKind.None"/>).
 /// </summary>
 public sealed record SessionCommitScope(
     SessionCommitScopeKind Kind,

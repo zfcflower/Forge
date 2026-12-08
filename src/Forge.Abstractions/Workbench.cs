@@ -277,6 +277,9 @@ public interface ITurnCheckpointStore
 
     Task<bool> CompleteAsync(string sessionId, int turn, string treeAfter, DateTimeOffset at, CancellationToken ct);
 
+    /// <summary>Records the <c>turn = 0</c> handover baseline carrying a predecessor's uncommitted own paths.</summary>
+    Task SetBaselineAsync(string sessionId, string worktreePath, string treeBefore, string treeAfter, DateTimeOffset at, CancellationToken ct);
+
     /// <summary>Ordered by turn ascending.</summary>
     Task<IReadOnlyList<TurnCheckpoint>> ListAsync(string sessionId, CancellationToken ct);
 }

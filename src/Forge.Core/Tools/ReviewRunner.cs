@@ -173,8 +173,6 @@ public sealed class ReviewRunner
                 }
             }
 
-            var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
-
             // The fingerprint covers what the session may commit and is taken before the change set is read, so an edit
             // landing in between is never inside the fingerprint without being in the diff.
             var tree = request.BindToTree ? await TakeTreeAsync(context, ct).ConfigureAwait(false) : null;
@@ -183,24 +181,27 @@ public sealed class ReviewRunner
                 ledger!.UpdateReviewPendingTree(context.SessionId, request.Step!.Id, token, tree);
             }
 
+            var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, tree, ct).ConfigureAwait(false);
+
             var result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
-            if (result.ChangeSet is null && deltaFrom is not null)
+            if (result.ChangeSet is null && result.CanFallbackToFull && deltaFrom is not null)
             {
-                // The reviewed commit is gone (rebased away, amended, collected). Refusing here would leave the step with no way
-                // to ever earn a new verdict: every later attempt would ask for the same dead base. The full change set is the
-                // one answer that still lets this step be reviewed, and the package says the cut-off no longer applies.
-                brief = brief with { Focus = BaseLostFocus(brief.Focus, deltaFrom) };
+                // The reviewed commit or tree is gone (rebased away, amended, collected). Refusing here would leave the step
+                // with no way to ever earn a new verdict: every later attempt would ask for the same dead base. The full change
+                // set is the one answer that still lets this step be reviewed, and the package says the cut-off no longer applies.
+                brief = request.Brief with { Focus = BaseLostFocus(request.Brief.Focus, deltaFrom) };
                 wanted = request.ChangeSet;
                 deltaFrom = null;
                 result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
             }
             else if (result.ChangeSet is { } deltaSet
                      && deltaFrom is not null
+                     && wanted.FromTree is null
                      && request.Step is { CommitId: null }
                      && string.Equals(deltaSet.HeadCommit, deltaFrom, StringComparison.Ordinal))
             {
-                // An uncommitted step whose HEAD has not moved since the last review has no commit boundary between round 1
-                // and round 2: diffing against HEAD would drop earlier branch commits and falsely claim only post-HEAD edits
+                // An uncommitted step whose HEAD has not moved since the last review and had no snapshot tree baseline:
+                // diffing against HEAD would drop earlier branch commits and falsely claim only post-HEAD edits
                 // are new. Fall back to the full step change set instead.
                 brief = request.Brief with { Focus = UncommittedRereviewFocus(request.Brief.Focus) };
                 wanted = request.ChangeSet;
@@ -348,13 +349,14 @@ public sealed class ReviewRunner
     }
 
     /// <summary>
-    /// The change set this review reads, rebased on the last review of the same step when it recorded a commit: a re-review
-    /// reads from the commit that was reviewed to the working tree, which is exactly what changed since, and the package says
-    /// so. Without a ledger entry, or with one that names no commit (the worktree had no HEAD to bind to), the review reads
-    /// what it always did - the requested base or the default branch, plus the uncommitted tree.
+    /// The change set this review reads, rebased on the last review of the same step: an uncommitted step with both the
+    /// previously reviewed snapshot tree and <paramref name="currentTree"/> takes the tree-to-tree delta between them;
+    /// otherwise a step whose last review recorded a commit diffs from that commit to the working tree. Without a usable
+    /// baseline, the review reads the full step change set.
     /// </summary>
     private async ValueTask<(ReviewBrief Brief, ReviewChangeSetRequest ChangeSet, string? DeltaFrom)> WithDeltaAsync(
         ReviewRunRequest request,
+        string? currentTree,
         CancellationToken ct)
     {
         if (ledger is null || request.Step is not { } step)
@@ -362,9 +364,25 @@ public sealed class ReviewRunner
             return (request.Brief, request.ChangeSet, null);
         }
 
-        // Stored verdicts are loaded first: a restarted host has the last review's commit in the store, not in memory.
+        // Stored verdicts are loaded first: a restarted host has the last review's commit/tree in the store, not in memory.
         await ledger.EnsureLoadedAsync(request.Context.SessionId, ct).ConfigureAwait(false);
-        if (ledger.Find(request.Context.SessionId, step.Id) is not { } last || string.IsNullOrWhiteSpace(last.CommitId))
+        if (ledger.Find(request.Context.SessionId, step.Id) is not { } last)
+        {
+            return (request.Brief, request.ChangeSet, null);
+        }
+
+        if (string.IsNullOrWhiteSpace(step.CommitId)
+            && !string.IsNullOrWhiteSpace(last.Tree)
+            && !string.IsNullOrWhiteSpace(currentTree))
+        {
+            var fromTree = last.Tree.Trim();
+            return (
+                request.Brief with { Focus = TreeDeltaRereviewFocus(request.Brief.Focus, fromTree) },
+                request.ChangeSet with { Commit = null, Base = null, FromTree = fromTree, ToTree = currentTree.Trim() },
+                fromTree);
+        }
+
+        if (string.IsNullOrWhiteSpace(last.CommitId))
         {
             return (request.Brief, request.ChangeSet, null);
         }
@@ -381,10 +399,18 @@ public sealed class ReviewRunner
     }
 
     /// <summary>The sentence for a delta whose base no longer resolves: the review reads everything again, and says why.</summary>
-    private static string BaseLostFocus(string? focus, string commitId)
+    private static string BaseLostFocus(string? focus, string baselineId)
     {
-        var line = "RE-REVIEW BASE LOST: the commit reviewed last (" + ReviewPackageText.ShortSha(commitId)
+        var line = "RE-REVIEW BASE LOST: the prior review baseline (" + ReviewPackageText.ShortSha(baselineId)
             + ") no longer resolves, so this review covers the whole change set again.";
+        return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
+    }
+
+    /// <summary>The sentence the reviewer reads when re-reviewing an uncommitted step via snapshot tree delta.</summary>
+    private static string TreeDeltaRereviewFocus(string? focus, string treeSha)
+    {
+        var line = "RE-REVIEW: only what changed since reviewed snapshot " + ReviewPackageText.ShortSha(treeSha)
+            + " is new; earlier findings that are already resolved stay closed.";
         return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
     }
 

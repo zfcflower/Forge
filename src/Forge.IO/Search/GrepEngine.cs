@@ -208,7 +208,7 @@ public static class GrepEngine
                 yield break;
             }
 
-            var filter = new SearchFilter(request.Root, request.IgnoredDirectories);
+            var filter = SearchFilter.ForSearch(request.Root, request.StartPath, request.IgnoredDirectories);
             foreach (var entry in FileWalker.Walk(request.Root, request.StartPath, int.MaxValue, filter, external))
             {
                 if (entry.IsDirectory)

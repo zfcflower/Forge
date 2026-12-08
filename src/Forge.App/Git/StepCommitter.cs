@@ -19,10 +19,10 @@ namespace Forge.App.Git;
 /// <para>Outcome rules, in order. <see cref="StepCommitOutcome.Skipped"/>: the <c>gitStepCommits</c> preference is off,
 /// the session is not committable by its scope (a model-spawned sub-agent - it shares its parent's worktree, so the parent's
 /// own steps own those changes - or no worktree of its own: general <c>scratch/</c> sessions live inside the shared general
-/// repository and must never be committed into), the worktree directory is gone, or it is not a git repository. A session the
-/// user opened under a root is committed by its own paths only, path-limited, so another session's work in the same worktree
-/// is neither swept into its step nor able to trigger one. Both a commit attempt and the status read behind it use that same
-/// path set, so the two never disagree.
+/// repository and must never be committed into), the worktree directory is gone, or it is not a git repository. Root sessions
+/// and sessions opened by the user under a root commit by their own paths only, path-limited, so pre-existing WIP and another
+/// session's work in the same worktree are neither swept into a step nor able to trigger one. Both a commit attempt and the
+/// status read behind it use that same path set, so the two never disagree.
 /// <see cref="StepCommitOutcome.NoChanges"/>: <c>git status</c> (untracked files included) is empty, so no empty commit is
 /// made. <see cref="StepCommitOutcome.Failed"/>: a merge, rebase, cherry-pick or revert is in progress, HEAD is detached,
 /// or git refused the commit (a hook failed, no identity, ...); the reason is the tail of git's stderr. Otherwise
@@ -358,8 +358,8 @@ internal sealed class StepCommitter : IStepCommitter
         // the rule chain must not unstage changes the user had staged before the step.
         var commitAttempted = false;
 
-        // The paths this step may commit: empty means the whole worktree (a root session), otherwise the session's own paths,
-        // narrowed to the ones that actually differ right now - `git add` refuses a path that matches nothing.
+        // The paths this step may commit: the session's own paths when scoped, otherwise the whole worktree (explicit root
+        // scope), narrowed to the ones that actually differ right now - `git add` refuses a path that matches nothing.
         var paths = new List<string>();
         var alsoCommitted = new List<string>();
         try

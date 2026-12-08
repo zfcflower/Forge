@@ -2456,10 +2456,10 @@
     <value>以“{0}”的名义提交(交接提交)</value>
   </data>
   <data name="lifecycle.handover.carryToNew" feature="handover" xml:space="preserve">
-    <value>划归接手的会话:不提交,它的第一次步骤提交会把它们收进去</value>
+    <value>划归接手的会话:不提交,仅承接原会话自身改过的文件</value>
   </data>
   <data name="lifecycle.handover.rootCheckoutWarning" feature="handover" xml:space="preserve">
-    <value>这是仓库根检出:你在此手工做的改动也会一起收进去。</value>
+    <value>这是仓库根检出:若以原会话名义提交，手工改动也会一并提交；划归接手会话仅承接原会话自身改过的文件。</value>
   </data>
   <data name="lifecycle.handover.mode.label" feature="handover" xml:space="preserve">
     <value>新会话的上下文:</value>
@@ -2474,11 +2474,11 @@
     <value>新建根会话</value>
   </data>
   <data name="lifecycle.handover.root.intro" feature="handover" xml:space="preserve">
-    <value>在“{0}”的工作区新建一个根会话；原会话归档，工作区里的未提交改动留给新会话。</value>
+    <value>在“{0}”的工作区新建一个根会话；原会话归档，开启下方摘要开关会一并承接原会话自身未提交的改动。</value>
   </data>
 
   <data name="lifecycle.handover.root.uncommitted.other" feature="handover" xml:space="preserve">
-    <value>检测到 {0} 个未提交改动(含未跟踪文件)，它们留在工作区，归新的根会话。</value>
+    <value>检测到 {0} 个未提交改动(含未跟踪文件)；若选择交接摘要，仅会承接原会话自身改过的文件。</value>
   </data>
   <data name="lifecycle.handover.root.summarySwitch" feature="handover" xml:space="preserve">
     <value>是否交接“{0}”会话的摘要</value>

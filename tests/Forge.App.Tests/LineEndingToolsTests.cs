@@ -7,8 +7,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The line-ending contract of the file tools: <c>read</c> hands the model LF text, so an <c>old_string</c> copied out of
-/// that view has to match a CRLF file on disk, and every write lands as LF on every platform.
+/// The line-ending contract of the file tools: <c>read</c> hands the model LF text so <c>edit</c> matches in LF space,
+/// newly created files default to LF without a BOM, and edits/overwrites/appends of existing files preserve their dominant
+/// line ending and UTF-8 BOM.
 /// </summary>
 public sealed class LineEndingToolsTests : IDisposable
 {
@@ -40,8 +41,9 @@ public sealed class LineEndingToolsTests : IDisposable
             CancellationToken.None);
     }
 
+    // forge-io/R5
     [Fact]
-    public async Task Edit_matches_a_crlf_file_through_the_lf_view_and_writes_the_file_back_as_lf()
+    public async Task Edit_matches_a_crlf_file_through_the_lf_view_and_preserves_crlf()
     {
         var path = Make("crlf.cs", "alpha\r\nbeta\r\ngamma\r\n");
 
@@ -54,11 +56,12 @@ public sealed class LineEndingToolsTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Contains("replaced 1 occurrence", result.Content);
-        Assert.Equal("ALPHA\nBETA\ngamma\n", File.ReadAllText(path));
+        Assert.Equal(Utf8.GetBytes("ALPHA\r\nBETA\r\ngamma\r\n"), File.ReadAllBytes(path));
     }
 
+    // forge-io/R5
     [Fact]
-    public async Task Edit_treats_a_bare_carriage_return_as_a_line_break()
+    public async Task Edit_treats_a_bare_carriage_return_as_a_line_break_and_preserves_cr()
     {
         var path = Make("classic-mac.txt", "one\rtwo\rthree\r");
 
@@ -70,7 +73,7 @@ public sealed class LineEndingToolsTests : IDisposable
             ("new_string", "ONE\nTWO"));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("ONE\nTWO\nthree\n", File.ReadAllText(path));
+        Assert.Equal(Utf8.GetBytes("ONE\rTWO\rthree\r"), File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -142,11 +145,12 @@ public sealed class LineEndingToolsTests : IDisposable
             ("content", "one\r\ntwo\r\n"));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("one\ntwo\n", File.ReadAllText(path));
+        Assert.Equal(Utf8.GetBytes("one\ntwo\n"), File.ReadAllBytes(path));
     }
 
+    // forge-io/R5
     [Fact]
-    public async Task Append_lands_its_text_as_lf_without_touching_the_existing_bytes()
+    public async Task Append_preserves_existing_file_line_ending_without_touching_existing_bytes()
     {
         const string original = "kept\r\n";
         var path = Make("log.txt", original);
@@ -155,10 +159,187 @@ public sealed class LineEndingToolsTests : IDisposable
             new WriteTool(),
             Context(),
             ("path", "log.txt"),
-            ("content", "added\r\n"),
+            ("content", "added\n"),
             ("append", true));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal($"{original}added\n", File.ReadAllText(path));
+        Assert.Equal(Utf8.GetBytes("kept\r\nadded\r\n"), File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Edit_preserves_utf8_bom_and_crlf_when_editing_a_bom_crlf_file()
+    {
+        var path = Path.Combine(workspace, "bom-crlf.cs");
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+        File.WriteAllBytes(path, [.. bom, .. Utf8.GetBytes("// 中文注释\r\nvar x = 1;\r\n")]);
+
+        var result = await InvokeAsync(
+            new EditTool(),
+            Context(),
+            ("path", "bom-crlf.cs"),
+            ("old_string", "var x = 1;"),
+            ("new_string", "var x = 2;"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal([.. bom, .. Utf8.GetBytes("// 中文注释\r\nvar x = 2;\r\n")], File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Edit_preserves_utf8_bom_and_lf_when_editing_a_bom_lf_file()
+    {
+        var path = Path.Combine(workspace, "bom-lf.cs");
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+        File.WriteAllBytes(path, [.. bom, .. Utf8.GetBytes("// 中文注释\nvar x = 1;\n")]);
+
+        var result = await InvokeAsync(
+            new EditTool(),
+            Context(),
+            ("path", "bom-lf.cs"),
+            ("old_string", "var x = 1;"),
+            ("new_string", "var x = 2;"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal([.. bom, .. Utf8.GetBytes("// 中文注释\nvar x = 2;\n")], File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Write_overwrite_preserves_utf8_bom_and_crlf_on_existing_file()
+    {
+        var path = Path.Combine(workspace, "existing-bom-crlf.cs");
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+        File.WriteAllBytes(path, [.. bom, .. Utf8.GetBytes("line1\r\nline2\r\n")]);
+
+        var result = await InvokeAsync(
+            new WriteTool(),
+            Context(),
+            ("path", "existing-bom-crlf.cs"),
+            ("content", "new1\nnew2\n"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal([.. bom, .. Utf8.GetBytes("new1\r\nnew2\r\n")], File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Edit_does_not_add_utf8_bom_when_file_has_none()
+    {
+        var path = Make("no-bom.cs", "var x = 1;\n");
+
+        var result = await InvokeAsync(
+            new EditTool(),
+            Context(),
+            ("path", "no-bom.cs"),
+            ("old_string", "var x = 1;"),
+            ("new_string", "var x = 2;"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(Utf8.GetBytes("var x = 2;\n"), File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Edit_preserves_utf8_bom_when_replacement_empties_file()
+    {
+        var path = Path.Combine(workspace, "empty-after-edit.txt");
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+        File.WriteAllBytes(path, [.. bom, .. Utf8.GetBytes("only line")]);
+
+        var result = await InvokeAsync(
+            new EditTool(),
+            Context(),
+            ("path", "empty-after-edit.txt"),
+            ("old_string", "only line"),
+            ("new_string", string.Empty));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(bom, File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Write_overwrite_and_append_preserve_cr_only_line_endings_on_existing_file()
+    {
+        var path = Make("mac.txt", "alpha\rbeta\r");
+
+        var append = await InvokeAsync(
+            new WriteTool(),
+            Context(),
+            ("path", "mac.txt"),
+            ("content", "gamma\n"),
+            ("append", true));
+        Assert.False(append.IsError, append.Content);
+        Assert.Equal(Utf8.GetBytes("alpha\rbeta\rgamma\r"), File.ReadAllBytes(path));
+
+        var read = await InvokeAsync(new ReadTool(), Context(), ("path", "mac.txt"));
+        Assert.False(read.IsError, read.Content);
+
+        var overwrite = await InvokeAsync(
+            new WriteTool(),
+            Context(),
+            ("path", "mac.txt"),
+            ("content", "one\ntwo\n"));
+        Assert.False(overwrite.IsError, overwrite.Content);
+        Assert.Equal(Utf8.GetBytes("one\rtwo\r"), File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Append_preserves_utf8_bom_without_emitting_a_second_bom()
+    {
+        var path = Path.Combine(workspace, "bom-append.txt");
+        byte[] bom = [0xEF, 0xBB, 0xBF];
+        File.WriteAllBytes(path, [.. bom, .. Utf8.GetBytes("first\r\n")]);
+
+        var result = await InvokeAsync(
+            new WriteTool(),
+            Context(),
+            ("path", "bom-append.txt"),
+            ("content", "second\n"),
+            ("append", true));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal([.. bom, .. Utf8.GetBytes("first\r\nsecond\r\n")], File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Append_on_utf16_le_file_preserves_utf16_le_encoding_and_line_ending()
+    {
+        var path = Path.Combine(workspace, "wide.txt");
+        byte[] bom = [0xFF, 0xFE];
+        var noBomUtf16 = new UnicodeEncoding(bigEndian: false, byteOrderMark: false);
+        File.WriteAllBytes(path, [.. bom, .. noBomUtf16.GetBytes("first\r\n")]);
+
+        var result = await InvokeAsync(
+            new WriteTool(),
+            Context(),
+            ("path", "wide.txt"),
+            ("content", "second\n"),
+            ("append", true));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal([.. bom, .. noBomUtf16.GetBytes("first\r\nsecond\r\n")], File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Probe_ignores_trailing_carriage_return_split_across_probe_boundary_for_utf8_and_utf16()
+    {
+        // Utf8: no newline before ProbeBytes, a CR at ProbeBytes - 1 followed immediately by LF at ProbeBytes.
+        var utf8Path = Path.Combine(workspace, "boundary-utf8.txt");
+        var padding = new string('x', Forge.IO.TextFileReader.ProbeBytes - 1);
+        File.WriteAllBytes(utf8Path, Utf8.GetBytes(padding + "\r\nnext\r\n"));
+        var utf8Format = await Forge.IO.TextFileReader.ProbeFormatAsync(utf8Path, CancellationToken.None);
+        Assert.Equal(Forge.IO.TextLineEnding.Lf, utf8Format.LineEnding);
+
+        // Utf16 LE: 2-byte BOM + (ProbeBytes - 4) bytes of 'x' + '\r' at ProbeBytes - 2, '\n' right at ProbeBytes.
+        var utf16Path = Path.Combine(workspace, "boundary-utf16.txt");
+        var widePad = new string('y', (Forge.IO.TextFileReader.ProbeBytes - 4) / 2);
+        byte[] bom = [0xFF, 0xFE];
+        var noBomUtf16 = new UnicodeEncoding(bigEndian: false, byteOrderMark: false);
+        File.WriteAllBytes(utf16Path, [.. bom, .. noBomUtf16.GetBytes(widePad + "\r\nnext\r\n")]);
+        var utf16Format = await Forge.IO.TextFileReader.ProbeFormatAsync(utf16Path, CancellationToken.None);
+        Assert.Equal(Forge.IO.TextLineEnding.Lf, utf16Format.LineEnding);
+        Assert.Equal(Forge.IO.TextFileEncoding.Utf16Le, utf16Format.Encoding);
     }
 }

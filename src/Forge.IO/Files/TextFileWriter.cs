@@ -4,36 +4,55 @@ using System.Text;
 namespace Forge.IO;
 
 /// <summary>
-/// Whole-file and append writes for text, always UTF-8 without a BOM and always LF (<see cref="LineEndings"/>). The
-/// whole-file write goes through <see cref="AtomicFile"/> (temporary file in the same directory, fsync, rename), so a
-/// read-only destination is refused and a failed write never leaves a half file; the append is a plain
-/// <see cref="FileStream"/> and is not atomic, and it normalizes only its own text. Callers serialize operations on the
-/// same path with <see cref="PathGate"/>.
+/// Whole-file and append writes for text, always UTF-8 (preserving a UTF-8 BOM only when <c>utf8Bom</c> is requested)
+/// and applying the requested <see cref="TextLineEnding"/> (default LF). The whole-file write goes through
+/// <see cref="AtomicFile"/> (temporary file in the same directory, fsync, rename), so a read-only destination is refused
+/// and a failed write never leaves a half file; the append is a plain <see cref="FileStream"/> and is not atomic, and it
+/// normalizes only its own text. Callers serialize operations on the same path with <see cref="PathGate"/>.
 /// </summary>
 public static class TextFileWriter
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly Encoding Utf16Le = new UnicodeEncoding(bigEndian: false, byteOrderMark: false);
+    private static readonly Encoding Utf16Be = new UnicodeEncoding(bigEndian: true, byteOrderMark: false);
+    private static readonly byte[] Utf8BomBytes = [0xEF, 0xBB, 0xBF];
 
-    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/>; returns the bytes written.</summary>
-    public static async ValueTask<long> WriteAsync(string path, string content, CancellationToken cancellationToken)
+    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/> (no BOM, LF); returns the bytes written.</summary>
+    public static ValueTask<long> WriteAsync(string path, string content, CancellationToken cancellationToken) =>
+        WriteAsync(path, content, utf8Bom: false, TextLineEnding.Lf, cancellationToken);
+
+    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/> using <paramref name="lineEnding"/> and optional UTF-8 BOM; returns the bytes written.</summary>
+    public static async ValueTask<long> WriteAsync(
+        string path,
+        string content,
+        bool utf8Bom,
+        TextLineEnding lineEnding,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(content);
 
         EnsureDirectory(path);
-        content = LineEndings.Normalize(content);
+        content = LineEndings.Apply(LineEndings.Normalize(content), lineEnding);
+        var bomLength = utf8Bom ? Utf8BomBytes.Length : 0;
         var byteCount = Utf8.GetByteCount(content);
-        if (byteCount == 0)
+        var totalBytes = bomLength + byteCount;
+        if (totalBytes == 0)
         {
             await AtomicFile.WriteAllBytesAsync(path, ReadOnlyMemory<byte>.Empty, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             return 0;
         }
 
-        var buffer = ArrayPool<byte>.Shared.Rent(byteCount);
+        var buffer = ArrayPool<byte>.Shared.Rent(totalBytes);
         try
         {
-            var written = Utf8.GetBytes(content, buffer);
+            if (utf8Bom)
+            {
+                Utf8BomBytes.CopyTo(buffer, 0);
+            }
+
+            var written = bomLength + (byteCount > 0 ? Utf8.GetBytes(content, buffer.AsSpan(bomLength)) : 0);
             await AtomicFile.WriteAllBytesAsync(path, buffer.AsMemory(0, written), cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             return written;
@@ -44,15 +63,26 @@ public static class TextFileWriter
         }
     }
 
-    /// <summary>Appends <paramref name="content"/> to <paramref name="path"/>; returns the bytes written.</summary>
-    public static async ValueTask<long> AppendAsync(string path, string content, CancellationToken cancellationToken)
+    /// <summary>Appends <paramref name="content"/> using <paramref name="lineEnding"/> and <paramref name="encoding"/> to <paramref name="path"/>; returns the bytes written.</summary>
+    public static async ValueTask<long> AppendAsync(
+        string path,
+        string content,
+        TextLineEnding lineEnding,
+        TextFileEncoding encoding,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(content);
 
         EnsureDirectory(path);
-        content = LineEndings.Normalize(content);
-        var byteCount = Utf8.GetByteCount(content);
+        content = LineEndings.Apply(LineEndings.Normalize(content), lineEnding);
+        Encoding targetEncoding = encoding switch
+        {
+            TextFileEncoding.Utf16Le => Utf16Le,
+            TextFileEncoding.Utf16Be => Utf16Be,
+            _ => Utf8,
+        };
+        var byteCount = targetEncoding.GetByteCount(content);
         if (byteCount == 0)
         {
             return 0;
@@ -61,7 +91,7 @@ public static class TextFileWriter
         var buffer = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            var written = Utf8.GetBytes(content, buffer);
+            var written = targetEncoding.GetBytes(content, buffer);
             await using var stream = new FileStream(
                 path,
                 new FileStreamOptions

@@ -5,9 +5,10 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// Builds the git side of a review request: what changed, in which commits, as the raw unified diff. A request from a session
-/// the user drives under a root is narrowed to that session's own paths - the same ones its commit would take - so the gate's
-/// fingerprint and the diff the reviewer reads describe one change set instead of the shared worktree's whole state.
+/// Builds the git side of a review request: what changed, in which commits, as the raw unified diff. A request from a root
+/// session or a user-driven session under a root is narrowed to that session's own paths - the same ones its commit would
+/// take - so the gate's fingerprint and the diff the reviewer reads describe one change set instead of the worktree's whole
+/// unrelated state.
 /// </summary>
 internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSource scopes)
     : IReviewChangeSetSource
@@ -36,32 +37,33 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var narrowing = await NarrowAsync(request, ct).ConfigureAwait(false);
         var directory = request.WorkingDirectory;
         if (string.IsNullOrWhiteSpace(directory))
         {
             return ReviewChangeSetResult.Failed("The session has no working directory, so there is nothing to review.");
         }
 
-        // A session whose own paths are empty has nothing of its own to review, and an empty path list in a change set means
-        // "the whole worktree" - so this cannot be expressed by narrowing and has to be answered here, before git reads the
-        // shared worktree. The step gate treats the same state as clean, so the two agree.
-        if (narrowing.Empty)
-        {
-            return ReviewChangeSetResult.Ok(
-                new ReviewChangeSet
-                {
-                    WorkingDirectory = directory,
-                    Files = [],
-                    Commits = [],
-                    DiffText = string.Empty,
-                });
-        }
-
-        var paths = narrowing.Paths;
-
         try
         {
+            var narrowing = await NarrowAsync(request, ct).ConfigureAwait(false);
+
+            // A session whose own paths are empty has nothing of its own to review, and an empty path list in a change set means
+            // "the whole worktree" - so this cannot be expressed by narrowing and has to be answered here, before git reads the
+            // shared worktree. The step gate treats the same state as clean, so the two agree.
+            if (narrowing.Empty)
+            {
+                return ReviewChangeSetResult.Ok(
+                    new ReviewChangeSet
+                    {
+                        WorkingDirectory = directory,
+                        Files = [],
+                        Commits = [],
+                        DiffText = string.Empty,
+                    });
+            }
+
+            var paths = narrowing.Paths;
+
             // Inside the try with everything else: a git that cannot start (missing binary, a broken install) throws from
             // here too, and the caller must get that as reviewable text rather than as a failed agent turn.
             if (await git.GetRepositoryRootAsync(directory, ct).ConfigureAwait(false) is null)
@@ -76,12 +78,73 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
             // The revision the diff runs from: the reviewed commit's parent, or the merge-base the branch is compared against.
             string? baseRevision;
-            GitDiffOptions options;
             IReadOnlyList<ReviewCommit> commits;
             bool commitsTruncated;
             var singleCommit = !string.IsNullOrWhiteSpace(request.Commit);
+            var treeDelta = !singleCommit
+                && !string.IsNullOrWhiteSpace(request.FromTree)
+                && !string.IsNullOrWhiteSpace(request.ToTree);
+            GitDiffSnapshot snapshot;
 
-            if (singleCommit)
+            if (treeDelta)
+            {
+                if (!TrySplitTreeFingerprint(request.FromTree!, out var fromPresentArg, out var fromDeletedArg)
+                    || !TrySplitTreeFingerprint(request.ToTree!, out var toPresentArg, out var toDeletedArg))
+                {
+                    return ReviewChangeSetResult.Failed(
+                        "Tree reference is malformed or starts with '-': a leading '-' would be read as a git option.");
+                }
+
+                var fromPresentSha = await git.RevParseAsync(directory, fromPresentArg + "^{tree}", ct).ConfigureAwait(false);
+                if (fromPresentSha is null)
+                {
+                    return ReviewChangeSetResult.Failed($"Tree '{fromPresentArg}' does not exist in this repository.");
+                }
+
+                var toPresentSha = await git.RevParseAsync(directory, toPresentArg + "^{tree}", ct).ConfigureAwait(false);
+                if (toPresentSha is null)
+                {
+                    return ReviewChangeSetResult.Failed($"Tree '{toPresentArg}' does not exist in this repository.");
+                }
+
+                string? fromDeletedSha = null;
+                if (fromDeletedArg is not null)
+                {
+                    fromDeletedSha = await git.RevParseAsync(directory, fromDeletedArg + "^{tree}", ct).ConfigureAwait(false);
+                    if (fromDeletedSha is null)
+                    {
+                        return ReviewChangeSetResult.Failed($"Tree '{fromDeletedArg}' does not exist in this repository.");
+                    }
+                }
+
+                string? toDeletedSha = null;
+                if (toDeletedArg is not null)
+                {
+                    toDeletedSha = await git.RevParseAsync(directory, toDeletedArg + "^{tree}", ct).ConfigureAwait(false);
+                    if (toDeletedSha is null)
+                    {
+                        return ReviewChangeSetResult.Failed($"Tree '{toDeletedArg}' does not exist in this repository.");
+                    }
+                }
+
+                var explicitPaths = request.Paths.Count > 0 ? request.Paths : null;
+                snapshot = await git.GetTreeDiffSnapshotAsync(directory, fromPresentSha, toPresentSha, explicitPaths, ct).ConfigureAwait(false);
+                snapshot = await RefineTreeDeltaAgainstHeadAsync(
+                        directory,
+                        head,
+                        fromPresentSha,
+                        toPresentSha,
+                        fromDeletedSha,
+                        toDeletedSha,
+                        explicitPaths,
+                        snapshot,
+                        ct)
+                    .ConfigureAwait(false);
+                baseRevision = fromPresentSha;
+                commits = [];
+                commitsTruncated = false;
+            }
+            else if (singleCommit)
             {
                 // Resolve first: `git log <missing sha>` exits 128 with git's own fatal line, and a step whose commit was
                 // rebased away or collected must come back as something the model can act on.
@@ -96,7 +159,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
                 var commit = matches[0];
                 baseRevision = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : null;
-                options = new GitDiffOptions
+                var options = new GitDiffOptions
                 {
                     // A root commit has no parent; the empty tree is what it is reviewed against, and git resolves that object
                     // even when the repository does not contain it.
@@ -104,6 +167,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     To = commit.Sha,
                     Paths = paths,
                 };
+                snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
                 commits = [new ReviewCommit(commit.Sha, commit.Subject)];
                 head = commit.Sha;
                 commitsTruncated = false;
@@ -147,7 +211,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 // No base at all means nothing committed is in the change set, so it is the uncommitted tree against HEAD
                 // (ReviewChangeSet.Base names that case); only an unborn repository has neither.
                 baseRevision = baseSha ?? head;
-                options = new GitDiffOptions
+                var options = new GitDiffOptions
                 {
                     // From the merge-base to the working tree in one read: that is the branch's commits plus everything
                     // uncommitted, without a second diff of committed-then-uncommitted.
@@ -157,6 +221,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     IncludeUntracked = true,
                     MaxUntrackedBytes = UntrackedProbeBytes,
                 };
+                snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
 
                 var history = head is null || baseRevision is null
                     ? []
@@ -165,7 +230,6 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 commits = commitsTruncated ? [.. history.Take(commitCap)] : history;
             }
 
-            var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
             var changed = new List<ReviewChangedFile>(snapshot.Files.Count);
             foreach (var file in snapshot.Files)
             {
@@ -180,6 +244,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     HeadCommit = head,
                     Base = baseRevision,
                     SingleCommit = singleCommit,
+                    TreeDelta = treeDelta,
                     Paths = paths,
                     Files = changed,
                     Commits = commits,
@@ -192,7 +257,8 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
         catch (GitOutputTruncatedException)
         {
             return ReviewChangeSetResult.Failed(
-                "The diff is larger than git's capture limit; narrow it with paths or read git_diff stat_only first.");
+                "The diff is larger than git's capture limit; narrow it with paths or read git_diff stat_only first.",
+                canFallbackToFull: false);
         }
         catch (GitException exception)
         {
@@ -233,15 +299,20 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
     /// <summary>
     /// The paths this review is narrowed to. The model's own <c>paths</c> argument wins - it asked for a narrower review than
-    /// the one this would build. A session the user drives under a root otherwise gets its own paths, because it shares the
-    /// root's worktree: reviewing the whole tree there would show it (and count towards the gate) other sessions' work. Such a
-    /// session that has not changed anything yet is <see cref="Narrowing.Empty"/> - an empty path list would mean "everything".
+    /// the one this would build. Root sessions and user-driven child sessions otherwise get their own paths, so reviewing a
+    /// shared worktree ignores pre-existing WIP and other sessions' work. Such a session that has not changed anything yet is
+    /// <see cref="Narrowing.Empty"/> - an empty path list would mean "everything".
     /// </summary>
     private async Task<Narrowing> NarrowAsync(ReviewChangeSetRequest request, CancellationToken ct)
     {
         if (request.Paths.Count > 0)
         {
             return new Narrowing(request.Paths, Empty: false);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Commit))
+        {
+            return new Narrowing([], Empty: false);
         }
 
         if (string.IsNullOrWhiteSpace(request.SessionId))
@@ -257,6 +328,207 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
     /// <summary>What one review is narrowed to, and whether a session the user drives has nothing of its own to review.</summary>
     private readonly record struct Narrowing(IReadOnlyList<string> Paths, bool Empty);
+
+    private static bool TrySplitTreeFingerprint(string raw, out string presentTree, out string? deletedTree)
+    {
+        presentTree = string.Empty;
+        deletedTree = null;
+        var trimmed = raw.Trim();
+        var plus = trimmed.IndexOf('+');
+        if (plus < 0)
+        {
+            if (trimmed.Length == 0 || trimmed[0] == '-')
+            {
+                return false;
+            }
+
+            presentTree = trimmed;
+            return true;
+        }
+
+        var first = trimmed[..plus];
+        var second = trimmed[(plus + 1)..];
+        if (first.Length == 0 || first[0] == '-' || second.Length == 0 || second[0] == '-' || second.Contains('+', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        presentTree = first;
+        deletedTree = second;
+        return true;
+    }
+
+    /// <summary>
+    /// Symmetrically refines a tree-to-tree delta against <paramref name="head"/>:
+    /// <list type="bullet">
+    /// <item>Tracks newly touched files that already existed in <paramref name="head"/> as modifications against <paramref name="head"/> instead of full-file additions.</item>
+    /// <item>Surfaces tracked files newly deleted in round 2 (present in <paramref name="toDeletedTree"/> and <paramref name="head"/>, absent from <paramref name="fromPresentTree"/> and <paramref name="fromDeletedTree"/>) as deletions or renames against <paramref name="head"/>.</item>
+    /// </list>
+    /// </summary>
+    private async Task<GitDiffSnapshot> RefineTreeDeltaAgainstHeadAsync(
+        string directory,
+        string? head,
+        string fromPresentTree,
+        string toPresentTree,
+        string? fromDeletedTree,
+        string? toDeletedTree,
+        IReadOnlyList<string>? explicitPaths,
+        GitDiffSnapshot snapshot,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(head))
+        {
+            return snapshot;
+        }
+
+        var fromDeletedSet = fromDeletedTree is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : new HashSet<string>(await git.ListTreePathsAsync(directory, fromDeletedTree, explicitPaths, ct).ConfigureAwait(false), StringComparer.Ordinal);
+
+        var newlyDeletedInHead = new List<string>();
+        if (toDeletedTree is not null && !string.Equals(fromDeletedTree, toDeletedTree, StringComparison.Ordinal))
+        {
+            var toDeleted = await git.ListTreePathsAsync(directory, toDeletedTree, explicitPaths, ct).ConfigureAwait(false);
+            var candidateDeleted = new List<string>(toDeleted.Count);
+            foreach (var path in toDeleted)
+            {
+                if (!fromDeletedSet.Contains(path))
+                {
+                    candidateDeleted.Add(path);
+                }
+            }
+
+            if (candidateDeleted.Count > 0)
+            {
+                var inFromPresent = await git.ListTreePathsAsync(directory, fromPresentTree, candidateDeleted, ct).ConfigureAwait(false);
+                var fromPresentLookup = new HashSet<string>(inFromPresent, StringComparer.Ordinal);
+                var notInFromPresent = new List<string>(candidateDeleted.Count);
+                foreach (var path in candidateDeleted)
+                {
+                    if (!fromPresentLookup.Contains(path))
+                    {
+                        notInFromPresent.Add(path);
+                    }
+                }
+
+                if (notInFromPresent.Count > 0)
+                {
+                    newlyDeletedInHead.AddRange(await git.ListTreePathsAsync(directory, head, notInFromPresent, ct).ConfigureAwait(false));
+                }
+            }
+        }
+
+        var candidateNewPaths = new List<string>();
+        var genuinelyAddedPaths = new List<string>();
+        foreach (var file in snapshot.Files)
+        {
+            if (file.Status is FileDiffStatus.Added or FileDiffStatus.Renamed && !fromDeletedSet.Contains(file.Path))
+            {
+                candidateNewPaths.Add(file.Path);
+            }
+        }
+
+        var trackedNewSet = new HashSet<string>(StringComparer.Ordinal);
+        if (candidateNewPaths.Count > 0)
+        {
+            var inHead = await git.ListTreePathsAsync(directory, head, candidateNewPaths, ct).ConfigureAwait(false);
+            if (inHead.Count > 0)
+            {
+                var alsoInFrom = await git.ListTreePathsAsync(directory, fromPresentTree, inHead, ct).ConfigureAwait(false);
+                var fromSet = new HashSet<string>(alsoInFrom, StringComparer.Ordinal);
+                foreach (var path in inHead)
+                {
+                    if (!fromSet.Contains(path))
+                    {
+                        trackedNewSet.Add(path);
+                    }
+                }
+            }
+        }
+
+        if (newlyDeletedInHead.Count > 0)
+        {
+            foreach (var file in snapshot.Files)
+            {
+                if (file.Status == FileDiffStatus.Added
+                    && !fromDeletedSet.Contains(file.Path)
+                    && !trackedNewSet.Contains(file.Path))
+                {
+                    genuinelyAddedPaths.Add(file.Path);
+                }
+            }
+        }
+
+        if (trackedNewSet.Count == 0 && newlyDeletedInHead.Count == 0)
+        {
+            return snapshot;
+        }
+
+        var headDiffSet = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in trackedNewSet)
+        {
+            headDiffSet.Add(path);
+        }
+
+        foreach (var path in newlyDeletedInHead)
+        {
+            headDiffSet.Add(path);
+        }
+
+        foreach (var path in genuinelyAddedPaths)
+        {
+            headDiffSet.Add(path);
+        }
+
+        var otherSet = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in snapshot.Files)
+        {
+            if (file.Status == FileDiffStatus.Renamed)
+            {
+                if (headDiffSet.Contains(file.Path))
+                {
+                    if (!string.IsNullOrEmpty(file.OldPath) && !headDiffSet.Contains(file.OldPath))
+                    {
+                        otherSet.Add(file.OldPath);
+                    }
+                }
+                else
+                {
+                    otherSet.Add(file.Path);
+                    if (!string.IsNullOrEmpty(file.OldPath))
+                    {
+                        otherSet.Add(file.OldPath);
+                    }
+                }
+            }
+            else if (!headDiffSet.Contains(file.Path))
+            {
+                otherSet.Add(file.Path);
+            }
+        }
+
+        var headDiffPaths = headDiffSet.ToList();
+        headDiffPaths.Sort(StringComparer.Ordinal);
+        var otherPaths = otherSet.ToList();
+        otherPaths.Sort(StringComparer.Ordinal);
+
+        var headDelta = await git.GetTreeDiffSnapshotAsync(directory, head, toPresentTree, headDiffPaths, ct).ConfigureAwait(false);
+        var restDelta = otherPaths.Count > 0
+            ? await git.GetTreeDiffSnapshotAsync(directory, fromPresentTree, toPresentTree, otherPaths, ct).ConfigureAwait(false)
+            : new GitDiffSnapshot(string.Empty, []);
+
+        var combinedFiles = new List<FileDiff>(restDelta.Files.Count + headDelta.Files.Count);
+        combinedFiles.AddRange(restDelta.Files);
+        combinedFiles.AddRange(headDelta.Files);
+        combinedFiles.Sort(static (left, right) => string.CompareOrdinal(left.Path, right.Path));
+
+        var combinedText = string.IsNullOrEmpty(restDelta.Text)
+            ? headDelta.Text
+            : string.IsNullOrEmpty(headDelta.Text)
+                ? restDelta.Text
+                : restDelta.Text.TrimEnd('\n') + "\n" + headDelta.Text;
+        return new GitDiffSnapshot(combinedText, combinedFiles);
+    }
 
     /// <summary>The lower-case status word a review package lists a file under.</summary>
     private static string StatusWord(FileDiffStatus status) => status switch

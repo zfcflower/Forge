@@ -84,4 +84,66 @@ public sealed class RunCodeApiWhitelistTests
         Assert.False(compilation.Ok);
         Assert.Contains("banned API: System.IO.File.ReadAllText", Error(compilation), StringComparison.Ordinal);
     }
+
+    // forge-scripting/R7
+    [Fact]
+    public async Task Stopwatch_compiles_inside_the_banned_diagnostics_namespace()
+    {
+        var compilation = await CompileAsync(
+            """
+            using System.Diagnostics;
+            var sw = Stopwatch.StartNew();
+            var start = Stopwatch.GetTimestamp();
+            sw.Stop();
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            return sw.ElapsedMilliseconds + elapsed.TotalMilliseconds;
+            """);
+
+        Assert.True(compilation.Ok, compilation.Error);
+    }
+
+    [Fact]
+    public async Task A_fully_qualified_stopwatch_constructor_compiles()
+    {
+        var compilation = await CompileAsync(
+            """
+            var sw = new System.Diagnostics.Stopwatch();
+            sw.Start();
+            sw.Restart();
+            return sw.IsRunning;
+            """);
+
+        Assert.True(compilation.Ok, compilation.Error);
+    }
+
+    // forge-scripting/R7
+    [Fact]
+    public async Task Non_stopwatch_types_in_system_diagnostics_remain_refused()
+    {
+        var process = await CompileAsync(
+            """
+            return System.Diagnostics.Process.GetCurrentProcess().Id;
+            """);
+
+        Assert.False(process.Ok);
+        Assert.Contains("does not compile", Error(process), StringComparison.Ordinal);
+
+        var stackTrace = await CompileAsync(
+            """
+            using System.Diagnostics;
+            return new StackTrace().ToString();
+            """);
+
+        Assert.False(stackTrace.Ok);
+        Assert.Contains("banned API: System.Diagnostics.StackTrace", Error(stackTrace), StringComparison.Ordinal);
+
+        var debugger = await CompileAsync(
+            """
+            using System.Diagnostics;
+            Debugger.Break();
+            """);
+
+        Assert.False(debugger.Ok);
+        Assert.Contains("banned API: System.Diagnostics.Debugger.Break", Error(debugger), StringComparison.Ordinal);
+    }
 }

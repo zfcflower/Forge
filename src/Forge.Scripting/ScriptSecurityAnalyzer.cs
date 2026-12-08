@@ -67,6 +67,29 @@ internal static class ScriptSecurityAnalyzer
         ["System.Delegate"] = ["Invoke", "Equals", "GetHashCode", "ToString"],
         ["System.MulticastDelegate"] = ["Invoke", "Equals", "GetHashCode", "ToString"],
 
+        // System.Diagnostics stays banned (Process, Debugger, StackTrace, etc.), while Stopwatch provides pure
+        // monotonic timing without touching processes or the environment.
+        ["System.Diagnostics.Stopwatch"] =
+        [
+            ".ctor",
+            "Elapsed",
+            "ElapsedMilliseconds",
+            "ElapsedTicks",
+            "Equals",
+            "Frequency",
+            "GetElapsedTime",
+            "GetHashCode",
+            "GetTimestamp",
+            "IsHighResolution",
+            "IsRunning",
+            "Reset",
+            "Restart",
+            "Start",
+            "StartNew",
+            "Stop",
+            "ToString",
+        ],
+
         // System.IO stays a banned namespace, but a path is also just a string: these members only split and join text, so
         // a script can name a file without gaining any file access. Everything that reads the file system or the
         // environment (GetFullPath, GetTempPath, GetRandomFileName) stays out, and File/Directory/FileInfo stay banned by

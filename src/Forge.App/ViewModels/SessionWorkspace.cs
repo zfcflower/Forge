@@ -2602,6 +2602,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 }
                 catch (Exception exception) when (IsCheckpointFailure(exception))
                 {
+                    checkpoints.ReportBeginFailure(SessionId, exception.Message);
                     NoteCheckpointFailure(SessionId, exception);
                 }
             }
