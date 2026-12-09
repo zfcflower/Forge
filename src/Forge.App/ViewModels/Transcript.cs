@@ -626,7 +626,8 @@ internal sealed class TurnNoticeViewModel(
     LocText text,
     bool isError,
     TimelineNodeKind kind = TimelineNodeKind.Notice,
-    bool fromUser = false)
+    bool fromUser = false,
+    string? fullText = null)
     : TurnBlockViewModel
 {
     /// <summary>The note in the current language, resolved when the note is rendered.</summary>
@@ -642,6 +643,13 @@ internal sealed class TurnNoticeViewModel(
     /// message bubble it stands for, instead of the muted caption every other note uses.
     /// </summary>
     public bool FromUser { get; } = fromUser;
+
+    /// <summary>
+    /// The whole words the note stands for, uncapped. A delivered interjection's line on the card is capped, and once
+    /// the chip has left the strip this hover is the only place the thousands of characters another session handed
+    /// back stay readable. Every note but a text-bearing interjection leaves it null, and a null tip draws no tooltip.
+    /// </summary>
+    public string? FullText => fullText;
 
     public override void RefreshText() => OnPropertyChanged(nameof(Text));
 }
@@ -1113,12 +1121,13 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         LocText text,
         bool isError = false,
         TimelineNodeKind kind = TimelineNodeKind.Notice,
-        bool fromUser = false)
+        bool fromUser = false,
+        string? fullText = null)
     {
         SealText();
         SealThinking();
         SealToolGroup();
-        AddBlock(new TurnNoticeViewModel(text, isError, kind, fromUser));
+        AddBlock(new TurnNoticeViewModel(text, isError, kind, fromUser, fullText));
     }
 
     /// <summary>

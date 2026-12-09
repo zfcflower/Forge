@@ -134,6 +134,9 @@ public sealed class TranscriptRoundTripTests : IDisposable
         var steered = dividers.Single(row => row.Card.UserMessage!.Text == "second question").Card;
         var notice = Assert.IsType<TurnNoticeViewModel>(Assert.Single(steered.Blocks.OfType<TurnNoticeViewModel>()));
         Assert.Contains("[插话] more detail", notice.Text, StringComparison.Ordinal);
+
+        // The capped line keeps the whole words within reach: the notice's own hover carries them uncapped.
+        Assert.Equal("[插话] more detail", notice.FullText);
     }
 
     /// <summary>

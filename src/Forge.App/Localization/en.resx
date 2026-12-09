@@ -4586,6 +4586,9 @@ Try again once it is idle.</value>
   <data name="notifications.title.terminalExited" feature="notifications" xml:space="preserve">
     <value>Terminal process exited</value>
   </data>
+  <data name="notifications.title.subAgentFailed" feature="notifications" xml:space="preserve">
+    <value>Sub-agent failed</value>
+  </data>
   <data name="notifications.title.saveFailed" feature="notifications" xml:space="preserve">
     <value>Save failed</value>
   </data>
@@ -4609,6 +4612,9 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · exit code {1}</value>
+  </data>
+  <data name="notifications.body.subAgentFailed" feature="notifications" xml:space="preserve">
+    <value>{0}: {1}</value>
   </data>
   <data name="notifications.body.pluginWorkflowTerminated" feature="notifications" xml:space="preserve">
     <value>“{0}” was revoked or disabled; {1} in-flight workflow run(s) were terminated.</value>

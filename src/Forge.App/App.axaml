@@ -663,7 +663,8 @@
         <Border Grid.Column="1" Classes="notice" Classes.error="{Binding IsError}" Margin="0,2,0,4">
           <!-- A note that carries the user's own words (an interjection) reads at body size and in the primary colour,
                like the message bubble it stands for; every other note stays a muted caption. -->
-          <TextBlock Classes="caption" Classes.user="{Binding FromUser}" Text="{Binding Text}" TextWrapping="Wrap" />
+          <TextBlock Classes="caption" Classes.user="{Binding FromUser}" Text="{Binding Text}" TextWrapping="Wrap"
+                     ToolTip.Tip="{Binding FullText}" />
         </Border>
       </Grid>
     </DataTemplate>

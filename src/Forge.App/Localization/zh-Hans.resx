@@ -4592,6 +4592,9 @@
   <data name="notifications.title.terminalExited" feature="notifications" xml:space="preserve">
     <value>终端进程退出</value>
   </data>
+  <data name="notifications.title.subAgentFailed" feature="notifications" xml:space="preserve">
+    <value>子 Agent 失败</value>
+  </data>
   <data name="notifications.title.saveFailed" feature="notifications" xml:space="preserve">
     <value>保存失败</value>
   </data>
@@ -4615,6 +4618,9 @@
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · 退出码 {1}</value>
+  </data>
+  <data name="notifications.body.subAgentFailed" feature="notifications" xml:space="preserve">
+    <value>{0}：{1}</value>
   </data>
   <data name="notifications.body.pluginWorkflowTerminated" feature="notifications" xml:space="preserve">
     <value>「{0}」被撤销或停用，{1} 个在途工作流运行已终止。</value>
