@@ -9,25 +9,48 @@ namespace Forge.HostClient;
 /// The inner calls of one <c>run_code</c> run, in the order they ended, kept on the main-program side so the record survives
 /// whatever happens to the executor (a throw, a timeout, a killed process). Appended to every result the run returns, so the
 /// model always knows which edits already landed - a script has partial effects even when it fails.
+/// <para>The header carries the totals of every outcome; the lines carry every call that did not succeed and, in the room
+/// left, the successful ones. A failure is the line a reader needs, so it is never the number that got dropped: a script
+/// that makes thousands of calls keeps its failures named and loses only successful noise.</para>
 /// </summary>
 internal sealed class RunLedger
 {
-    /// <summary>Lines kept in the appended ledger; the rest are counted, not listed.</summary>
+    /// <summary>Lines kept in the appended ledger; the rest are counted in the header, not listed.</summary>
     internal const int MaxLines = 50;
 
-    // At most MaxLines entries are kept and every later call is only counted: a script that calls a tool in a loop can make
-    // thousands of calls, and the ledger is updated once per call, so the list must not grow with the call count.
-    private readonly List<InnerToolCall> calls = [];
+    private readonly object gate = new();
+    private readonly List<InnerToolCall> notOk = [];
+    private readonly List<InnerToolCall> ok = [];
     private int total;
+    private int failed;
+    private int denied;
+    private int refused;
 
     internal void Add(InnerToolCall call)
     {
-        lock (calls)
+        ArgumentNullException.ThrowIfNull(call);
+        lock (gate)
         {
             total++;
-            if (calls.Count < MaxLines)
+            switch (call.Outcome)
             {
-                calls.Add(call);
+                case InnerCallOutcome.Failed:
+                    failed++;
+                    break;
+                case InnerCallOutcome.Denied:
+                    denied++;
+                    break;
+                case InnerCallOutcome.Refused:
+                    refused++;
+                    break;
+            }
+
+            // Both lists are bounded: a script that calls a tool in a loop must not grow the record with the call count. The
+            // header keeps the exact totals either way, so a call cut off the list is counted, never lost.
+            var kept = call.Outcome == InnerCallOutcome.Ok ? ok : notOk;
+            if (kept.Count < MaxLines)
+            {
+                kept.Add(call);
             }
         }
     }
@@ -35,12 +58,20 @@ internal sealed class RunLedger
     /// <summary><paramref name="content"/> with the ledger appended, or unchanged when the script made no call.</summary>
     internal string AppendTo(string content)
     {
-        InnerToolCall[] kept;
+        InnerToolCall[] failures;
+        InnerToolCall[] successes;
         int count;
-        lock (calls)
+        int fails;
+        int denials;
+        int refusals;
+        lock (gate)
         {
-            kept = [.. calls];
+            failures = [.. notOk];
+            successes = [.. ok];
             count = total;
+            fails = failed;
+            denials = denied;
+            refusals = refused;
         }
 
         if (count == 0)
@@ -48,17 +79,23 @@ internal sealed class RunLedger
             return content;
         }
 
-        var text = new StringBuilder(content.Length + 64 + (kept.Length * 48));
+        var listedFailures = Math.Min(failures.Length, MaxLines);
+        var listedOk = Math.Min(successes.Length, MaxLines - listedFailures);
+        var listed = listedFailures + listedOk;
+
+        var text = new StringBuilder(content.Length + 96 + (listed * 48));
         text.Append(content);
         if (content.Length > 0 && content[^1] != '\n')
         {
             text.Append('\n');
         }
 
-        text.Append("[calls] ").Append(count.ToString(CultureInfo.InvariantCulture)).Append('\n');
-        for (var index = 0; index < kept.Length; index++)
+        text.Append("[calls] ").Append(count.ToString(CultureInfo.InvariantCulture));
+        AppendCounts(text, fails, "failed", denials, "denied", refusals, "refused");
+        text.Append('\n');
+        for (var index = 0; index < listed; index++)
         {
-            var call = kept[index];
+            var call = index < listedFailures ? failures[index] : successes[index - listedFailures];
             text.Append(call.Name).Append(" · ").Append(InnerCallText.Word(call.Outcome));
             var summary = InnerCallText.Summary(call);
             if (summary.Length > 0)
@@ -69,12 +106,45 @@ internal sealed class RunLedger
             text.Append('\n');
         }
 
-        if (count > kept.Length)
+        if (count > listed)
         {
-            text.Append("... ").Append((count - kept.Length).ToString(CultureInfo.InvariantCulture)).Append(" more\n");
+            text.Append("... ").Append((count - listed).ToString(CultureInfo.InvariantCulture)).Append(" more\n");
         }
 
         return text.ToString();
+    }
+
+    /// <summary>One parenthesised tail of non-zero outcome counts, or nothing when every call succeeded.</summary>
+    private static void AppendCounts(
+        StringBuilder text, int failed, string failedWord, int denied, string deniedWord, int refused, string refusedWord)
+    {
+        if (failed == 0 && denied == 0 && refused == 0)
+        {
+            return;
+        }
+
+        text.Append(" (");
+        var first = true;
+        Append(failed, failedWord);
+        Append(denied, deniedWord);
+        Append(refused, refusedWord);
+        text.Append(')');
+
+        void Append(int value, string word)
+        {
+            if (value == 0)
+            {
+                return;
+            }
+
+            if (!first)
+            {
+                text.Append(", ");
+            }
+
+            text.Append(value.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(word);
+            first = false;
+        }
     }
 }
 

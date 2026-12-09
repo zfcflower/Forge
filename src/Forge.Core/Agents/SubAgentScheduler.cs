@@ -44,16 +44,10 @@ public sealed record BackgroundChildReport(
     string AgentId,
     string ChildSessionId,
     string Kind,
-    string TaskLabel,
+    long PromptSeq,
     SessionReplyStatus Status,
     string? Reason,
     string Report);
-
-/// <summary>
-/// What a background child's report is delivered as when the tool that started it says so (<see cref="SubAgentScheduler.StartBackgroundAsync"/>):
-/// the receipt's short task label and the text the parent reads.
-/// </summary>
-public sealed record ShapedReport(string TaskLabel, string Text);
 
 /// <summary>Who drives an instance: the model (<c>spawn_agent</c> and its control tools) or the user (a session the user opened under a root).</summary>
 public enum AgentOwner
@@ -490,8 +484,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// </summary>
     /// <param name="shapeReport">
     /// Read when the child ends, before the report is delivered: the tool that started it says what the parent is handed - the
-    /// receipt's task label and its text, which is where a tool puts its own contract lines and where it records what the report
-    /// has to be read against. Null delivers the child's own text under the task's first line.
+    /// text the receipt carries, which is where a tool puts its own contract lines and where it records what the report has to be
+    /// read against. Null delivers the child's own text.
     /// </param>
     public async Task<BackgroundSpawn> StartBackgroundAsync(
         string kind,
@@ -503,7 +497,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentOwner owner = AgentOwner.Model,
         ModelSettings? model = null,
         bool reuse = true,
-        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport = null,
+        Func<SubAgentOutcome, ValueTask<string>>? shapeReport = null,
         Action? onCompleted = null,
         CancellationToken ct = default)
     {
@@ -750,7 +744,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         Stopwatch watch,
         bool reused,
         ToolContext context,
-        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport,
+        Func<SubAgentOutcome, ValueTask<string>>? shapeReport,
         long run,
         Action? onCompleted)
     {
@@ -760,7 +754,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             // that can surface here is a run torn down under it. Reported as stopped either way, never as an unobserved fault.
             var outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, CancellationToken.None)
                 .ConfigureAwait(false);
-            await ReportAsync(instance, outcome, task, parentId, context, shapeReport).ConfigureAwait(false);
+            await ReportAsync(instance, outcome, parentId, context, shapeReport).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -792,22 +786,18 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private async Task ReportAsync(
         AgentInstance instance,
         SubAgentOutcome outcome,
-        string task,
         string parentId,
         ToolContext context,
-        Func<SubAgentOutcome, ValueTask<ShapedReport>>? shapeReport)
+        Func<SubAgentOutcome, ValueTask<string>>? shapeReport)
     {
         // Shaped first and unconditionally: what the tool records about its child (a review's verdict, the step ledger) is the
         // tool's business, not the delivery's - a host with no report sink (a bench, a bare test) must still see it happen.
-        var label = task;
         var text = outcome.Text;
         if (shapeReport is not null)
         {
             try
             {
-                var shaped = await shapeReport(outcome).ConfigureAwait(false);
-                label = shaped.TaskLabel;
-                text = shaped.Text;
+                text = await shapeReport(outcome).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -828,7 +818,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             instance.Id,
             instance.SessionId,
             instance.Definition.Name,
-            label,
+            context.MessageSeq,
             StatusOf(outcome),
             outcome.Reason,
             text);

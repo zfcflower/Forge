@@ -27,7 +27,7 @@ public sealed record HostOptions
     public const int MaxScriptWorkers = 16;
 
     /// <summary>Blank script executors kept pre-started in the Take-only pool (clamped to <see cref="ScriptWorkerCount"/>).</summary>
-    public const int DefaultPrewarmedScriptExecutors = 2;
+    public const int DefaultPrewarmedScriptExecutors = 1;
 
     /// <summary>How long idle pre-warmed blank executors stay alive before being drained back to 0.</summary>
     public static readonly TimeSpan DefaultPrewarmIdleTimeout = TimeSpan.FromMinutes(3);

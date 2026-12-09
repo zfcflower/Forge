@@ -4,6 +4,7 @@ using Forge.App.Composition;
 using Forge.App.Preferences;
 using Forge.App.Services;
 using Forge.Core.Agents;
+using Forge.IO.Tools;
 using Forge.Workspace;
 using Xunit;
 using Sdk = Forge.Plugin.Sdk;
@@ -11,9 +12,9 @@ using Sdk = Forge.Plugin.Sdk;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The session decides placement from the extension host's state: while scripts can run, every work tool except
-/// <c>read</c> is offered only through <c>run_code</c>; once the host is gone the direct surface comes back whole, because
-/// a script-only tool with no way to run scripts would be a tool nobody can call.
+/// The session decides placement from the extension host's state: while scripts can run, the work tools that are not one of
+/// the ten file and shell tools are offered only through <c>run_code</c>; once the host is gone the direct surface comes back
+/// whole, because a script-only tool with no way to run scripts would be a tool nobody can call.
 /// </summary>
 public sealed class ScriptPlacementRuntimeTests : IDisposable
 {
@@ -52,7 +53,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await using var host = await accept();
             await waiting;
 
-            Assert.Equal(["edit", "web_fetch"], runtime.BuildTools().ScriptOnly.Order(StringComparer.Ordinal));
+            Assert.Equal(["web_fetch"], runtime.BuildTools().ScriptOnly.Order(StringComparer.Ordinal));
         }
     }
 
@@ -88,11 +89,22 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await client.DisposeAsync();
             var stopped = runtime.BuildTools();
 
-            // The file and shell tools are script-only while the host runs, like every other work tool except read.
-            Assert.Equal(["bash", "edit", "web_fetch"], running.ScriptOnly.Order(StringComparer.Ordinal));
+            // The ten file and shell tools are direct even while the host runs; a web tool is what a script saves.
+            Assert.Equal(["web_fetch"], running.ScriptOnly.Order(StringComparer.Ordinal));
             Assert.Contains(running.Conditional, tool => tool.Definition.Name == "run_code");
             Assert.Empty(stopped.ScriptOnly);
         }
+    }
+
+    [Fact]
+    public void The_always_direct_set_is_exactly_the_file_and_shell_tools()
+    {
+        // The names are spelled out in code (the session cannot tell a file tool from a web tool once they arrive as one
+        // list), so this holds the spelling to the set FileTools actually builds. A tool added there either joins both or
+        // fails here - never silently becomes script-only.
+        Assert.Equal(
+            new FileTools().All.Select(static tool => tool.Definition.Name).Order(StringComparer.Ordinal),
+            CodeModeTools.AlwaysDirect.Order(StringComparer.Ordinal));
     }
 
     [Fact]

@@ -52,6 +52,14 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     public string? AgentName { get; init; }
 
     /// <summary>
+    /// The seq the store gave the assistant message that carries this call; 0 when there is none (a host without a store, or a
+    /// call a seam drives directly, with no message of its own). A tool that leaves a later reader something to look up - the
+    /// dispatch a receipt answers, say - records this seq and prints the <c>read_history</c> call it feeds, so the reader gets the
+    /// whole message back instead of a shortened copy of it.
+    /// </summary>
+    public long MessageSeq { get; init; }
+
+    /// <summary>
     /// Where a long-running tool reports what it is doing: each call carries the <em>latest tail</em> of its live output (a
     /// snapshot, not a delta, so a listener may drop calls without losing state). Bounded by the producer, throttled by the
     /// producer, callable from any thread. Null when nobody watches; a tool must not require it.

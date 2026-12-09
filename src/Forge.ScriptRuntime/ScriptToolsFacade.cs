@@ -142,15 +142,6 @@ public sealed class ToolsFacade : IDisposable
         return DeserializeCallAsync<T>(toolName, InvokeElementAsync(toolName, ToArgumentsElement(toolName, arguments)));
     }
 
-    /// <summary>Invokes a main-program tool by name and returns its text result; the arguments must be a JSON object.</summary>
-    public async Task<string> CallJson(string toolName, string? argumentsJson)
-    {
-        ArgumentNullException.ThrowIfNull(toolName);
-        ValidateToolName(toolName);
-        var arguments = ParseArguments(toolName, argumentsJson);
-        return await InvokeElementAsync(toolName, arguments).ConfigureAwait(false);
-    }
-
     private async Task<string> CallElementAsync(string toolName, JsonElement arguments)
     {
         ValidateToolName(toolName);
@@ -209,9 +200,6 @@ public sealed class ToolsFacade : IDisposable
         }
     }
 
-    public Task<T> CallJson<T>(string toolName, string? argumentsJson) =>
-        DeserializeCallAsync<T>(toolName, CallJson(toolName, argumentsJson));
-
     private static async Task<T> DeserializeCallAsync<T>(string toolName, Task<string> callTask)
     {
         var text = await callTask.ConfigureAwait(false);
@@ -228,7 +216,7 @@ public sealed class ToolsFacade : IDisposable
         {
             throw new ToolCallException(
                 toolName,
-                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Use CallJson and parse it yourself.");
+                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with Tools.Json<T>.");
         }
     }
 
@@ -259,29 +247,6 @@ public sealed class ToolsFacade : IDisposable
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
             throw new ToolCallException("json", $"Text is not JSON that fits {typeof(T).Name}: {ex.Message}");
-        }
-    }
-
-    private static JsonElement ParseArguments(string toolName, string? argumentsJson)
-    {
-        if (string.IsNullOrWhiteSpace(argumentsJson))
-        {
-            return EmptyObjectElement;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                throw new ToolCallException(toolName, $"Arguments for '{toolName}' must be a JSON object.");
-            }
-
-            return document.RootElement.Clone();
-        }
-        catch (JsonException ex)
-        {
-            throw new ToolCallException(toolName, $"Arguments for '{toolName}' are not valid JSON: {ex.Message}");
         }
     }
 
@@ -317,7 +282,6 @@ public sealed class ToolsFacade : IDisposable
             JsonElement element = arguments switch
             {
                 null => EmptyObjectElement,
-                string text => ParseArguments(toolName, text),
                 JsonElement existing => existing.Clone(),
                 JsonDocument document => document.RootElement.Clone(),
                 JsonNode node => JsonSerializer.SerializeToElement(node, JsonOptions),

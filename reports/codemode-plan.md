@@ -147,4 +147,4 @@
 ---
 
 ## 每阶段完工清单（AGENTS §8 摘要）
-构建通过 · 测试按 run-tests skill 执行 · 新测试过 test-anti-patterns 无 Critical/High · 不变量回归与工作流回归集全过 · SPEC 同步 · 基线对比附前后数据 · 收工清理。
+构建通过 · 测试按 AGENTS.md §4 的命令执行 · 新测试过 test-anti-patterns 无 Critical/High · 不变量回归与工作流回归集全过 · SPEC 同步 · 基线对比附前后数据 · 收工清理。

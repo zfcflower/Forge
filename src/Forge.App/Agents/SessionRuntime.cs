@@ -2935,9 +2935,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
-    /// admits, except <c>read</c> (it shows images and PDFs, and a script's text answer cannot carry them). Empty while
-    /// scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is then exactly the
-    /// direct one.
+    /// admits, except the ten file and shell tools (<see cref="CodeModeTools.AlwaysDirect"/>) - a step of its own is a direct
+    /// call. Empty while scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is
+    /// then exactly the direct one.
     /// </summary>
     private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)
     {
@@ -2951,7 +2951,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         foreach (var tool in candidates)
         {
             var name = tool.Definition.Name;
-            if (!string.Equals(name, ReadToolName, StringComparison.Ordinal) && settings.Allows(name))
+            if (!CodeModeTools.IsAlwaysDirect(name) && settings.Allows(name))
             {
                 names.Add(name);
             }
@@ -2959,8 +2959,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         return names;
     }
-
-    private const string ReadToolName = "read";
 
     /// <summary>
     /// Scripts can run (the extension host is connected) and the user has not switched <c>run_code</c> off: only then is a

@@ -60,7 +60,7 @@ Update after each round. Exactly five sections:
 
 **Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request).
 
-In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — then delete the task spec.
+In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its "Seed the project's AGENTS.md" section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound.
 
 ## Bug-fix fast path
 

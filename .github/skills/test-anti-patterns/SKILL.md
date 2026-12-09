@@ -7,7 +7,7 @@ description: >
   duplication, or magic values. Polyglot. DO NOT USE for direct edits:
   writing-mstest-tests owns supplied MSTest assertions/attributes/lifecycle;
   code-testing owns new tests. Exclude running tests, migration, assertion
-  metrics (assertion-quality), raw .NET coverage collection (run-tests),
+  metrics (assertion-quality), raw .NET coverage collection,
   non-.NET coverage collection/analysis (native tooling), project-wide .NET coverage/CRAP
   (coverage-analysis), named-target .NET CRAP
   (crap-score), behavioral/pseudo-mutation gaps (test-gap-analysis), test-mix/
@@ -39,9 +39,9 @@ Quick, pragmatic analysis of test code in any supported language for anti-patter
 - User wants direct implementation fixes rather than a diagnostic review (use the relevant write/edit skill)
 - User asks to fix swapped `Assert.AreEqual` argument order in MSTest (use `writing-mstest-tests`)
 - User asks to convert MSTest `DynamicData` from `IEnumerable<object[]>` to `ValueTuple` (use `writing-mstest-tests`)
-- User wants to run or execute tests (use `run-tests` for .NET)
+- User wants to run or execute tests (use the repository's own test command)
 - User wants to migrate between test frameworks or versions (use migration skills)
-- User wants raw .NET coverage collection (use `run-tests`), non-.NET coverage collection or analysis (use native tooling), project-wide .NET coverage/CRAP metrics (use `coverage-analysis`), or named-target .NET CRAP (use `crap-score`)
+- User wants raw .NET coverage collection (use `dotnet test`), non-.NET coverage collection or analysis (use native tooling), project-wide .NET coverage/CRAP metrics (use `coverage-analysis`), or named-target .NET CRAP (use `crap-score`)
 - User asks whether tests would catch a bug or wants behavioral/pseudo-mutation gaps (use `test-gap-analysis`)
 - User wants test-mix or happy-vs-error-path classification, standardized tagging, or trait/category distributions (use `test-tagging`)
 - User wants a deep formal test smell audit with academic taxonomy and extended catalog (use `test-smell-detection`)
