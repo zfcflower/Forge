@@ -46,7 +46,7 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 
 **脚本编译产出可装载产物。** 用 `CSharpCompilation` + `Emit(Embedded PDB, deterministic)` 发出 PE 映像,而不是 `CSharpScript` 提交/委托。
 
-- **入口形态。** `ScriptSourceBuilder` 生成唯一入口类型 `ForgeScriptEntry : ScriptGlobals`(私有构造从传入的 globals 初始化 `Tools`/`Log`/`Cancellation`)、`static Task<object?> Run(ScriptGlobals, CancellationToken)` 与 `async Task<object?> RunScriptAsync()`;脚本正文原样落在后者的方法体里,前面加 `#line <脚本行> "script.csx"`,因此诊断行列与栈帧都与脚本自己的坐标一致。脚本自带的 `using` 指令被提升到文件头,正文用补偿的 `#line` 保持原有行号。
+- **入口形态。** `ScriptSourceBuilder` 生成唯一入口类型 `ForgeScriptEntry : ScriptGlobals`(私有构造从传入的 globals 初始化 `Tools`/`Log`/`Cancellation`)、`static Task<object?> Run(ScriptGlobals, CancellationToken)` 与 `async Task<object?> RunScriptAsync()`;脚本正文原样落在后者的方法体里,前面加 `#line <脚本行> "script.csx"`,因此诊断行列与栈帧都与脚本自己的坐标一致。脚本自带的 `using` 指令被提升到文件头,正文用补偿的 `#line` 保持原有行号;**只提升解析无诊断的指令**——文件首行的 `using var x = …;` 是语句而 Roslyn 在文件开头会先把 `using` 读成指令,提升它会把一条语句搬到文件作用域并让脚本报两条指向包装器的语法错,所以遇到第一条带诊断的 `using` 就停下,从这里起全部留在方法体里。
 - **语义等价。** 顶层语句、顶层 `await`、`return`、末尾表达式(改写为 `return (object?)…`)、返回 `Task` 由运行回路解包。末尾表达式的判定**只看语义模型给出的类型**:第一次编译把末尾语句表达式当作语句编出语义模型,`GetTypeInfo(...).Type` 非 `void` 即改写成 `return (object?)(…)` 再编一次,只有真正的 `void` 或 **ref-like 类型**(`IsRefLikeType`)才保持语句并让脚本结果为 `null`——旧引擎对这两类同样返回 `null`。
 - **已知差异。** 脚本里**声明类型**(class/struct)不再允许——旧引擎允许,新形态是方法体。末尾非 void 语句表达式被改写后,该行的诊断**列**会偏移 17 个字符,行号不受影响。
 - **产物描述。** `AssemblyName`/`SourceHash`/`CacheKey`/`ContractVersion`/`RuntimeVersion`/`EntryPointType`/`EntryPointMethod`/`GlobalsMvid`/`PeSha256`/`PeLength` 随映像一起产出。

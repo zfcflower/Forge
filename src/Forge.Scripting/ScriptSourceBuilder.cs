@@ -94,7 +94,10 @@ internal static class ScriptSourceBuilder
     }
 
     /// <summary>Splits the leading using directives off the script and reports the 1-based script line the body starts
-    /// on, so the body keeps its own line numbers.</summary>
+    /// on, so the body keeps its own line numbers. Only directives that parsed cleanly are lifted: at the very start of a
+    /// file Roslyn reads a top-level <c>using var x = …;</c> as a using directive, and lifting that statement to file scope
+    /// fails the script with two syntax errors that name the wrapper - so the run stops at the first directive that carries
+    /// a diagnostic and everything from there stays in the body.</summary>
     private static (string Usings, string Body, int BodyLine) SplitUsings(string code, SyntaxNode scriptRoot)
     {
         if (scriptRoot is not CompilationUnitSyntax unit || unit.Usings.Count == 0)
@@ -102,7 +105,23 @@ internal static class ScriptSourceBuilder
             return (string.Empty, code, 1);
         }
 
-        var end = unit.Usings[^1].FullSpan.End;
+        var last = -1;
+        for (var index = 0; index < unit.Usings.Count; index++)
+        {
+            if (unit.Usings[index].ContainsDiagnostics)
+            {
+                break;
+            }
+
+            last = index;
+        }
+
+        if (last < 0)
+        {
+            return (string.Empty, code, 1);
+        }
+
+        var end = unit.Usings[last].FullSpan.End;
         if (end <= 0 || end >= code.Length)
         {
             return (string.Empty, code, 1);

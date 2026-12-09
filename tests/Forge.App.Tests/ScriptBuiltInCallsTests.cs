@@ -34,6 +34,34 @@ public sealed class ScriptBuiltInCallsTests
 
     private static ToolDeclaration Declared(string name) => new(name, name, "{}", Forge.Plugin.Sdk.ToolSideEffect.Write);
 
+    /// <summary>A host whose answer is as long as a tool's own budget allows, so the script-side cut is what shows.</summary>
+    private sealed class LongAnswerHost(int length) : IHostFacade
+    {
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct) =>
+            Task.FromResult(new HostToolResult(new string('r', length)));
+    }
+
+    /// <summary>
+    /// The inner result cap is the same number the file tools cap themselves with. A smaller one cuts a `read` the tool's own
+    /// schema promised 32000 characters for, and the script pays a second request for text it had already asked for.
+    /// </summary>
+    [Fact]
+    public async Task An_inner_answer_is_cut_at_the_same_budget_its_tool_promises()
+    {
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            """
+            var text = await Tools.Call("echo", new { });
+            return text.Contains("kept 32000 of 40000") ? "cut at 32000" : "not cut at 32000";
+            """,
+            new LongAnswerHost(40_000),
+            [Declared("echo")],
+            new CodeExecutionOptions());
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("cut at 32000", result.Content);
+    }
+
     // forge-script-runtime/R6: the facade's JSON helpers are reached as `Tools.Json<T>(...)`, i.e. through an *instance*
     // property (`ScriptGlobals.Tools`). A static member there would be CS0176 for every script that follows the tool
     // description, so this compiles and runs one of those scripts.
@@ -193,6 +221,51 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal("done\n[log]\n" + new string('a', 30_000) + "\ntail", result.Content);
+    }
+
+    /// <summary>
+    /// One bound for the value and the log together. They used to get one each, twice the transport bound, and the proxy's
+    /// guard then cut the log off the tail - so the reader lost both the answer and what the script said about it.
+    /// </summary>
+    // forge-script-runtime/R5
+    [Fact]
+    public async Task A_value_and_a_log_share_one_transport_bound()
+    {
+        var options = new CodeExecutionOptions { MaxResultChars = 200 };
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            """
+            Log("first line");
+            Log("tail");
+            return new string('v', 5_000);
+            """,
+            new RecordingHost(),
+            [],
+            options);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.Content.Length <= options.MaxResultChars, result.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Contains("result truncated", result.Content, StringComparison.Ordinal);
+        Assert.EndsWith("\n[log]\nfirst line\ntail", result.Content, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A runtime error names the frames the script wrote. The wrapper's own entry frame carries <c>script.csx</c> only because
+    /// the body is line-mapped into it, and its fixed line number is a line no script has.
+    /// </summary>
+    [Fact]
+    public async Task A_runtime_error_drops_the_wrapper_frame_and_names_the_script_line()
+    {
+        var result = await RunAsync(
+            """
+            throw new InvalidOperationException("boom");
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.True(result.IsError);
+        Assert.Contains("script.csx:line 1", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("ForgeScriptEntry.Run(", result.Content, StringComparison.Ordinal);
     }
 
     // forge-scripting/R6

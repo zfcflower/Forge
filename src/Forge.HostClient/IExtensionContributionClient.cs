@@ -7,7 +7,7 @@ public sealed record PluginPromptReference(string PluginId, string ContributorId
 
 public sealed record RunCodeProxyOptions
 {
-    public TimeSpan DefaultTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    public TimeSpan DefaultTimeout { get; init; } = TimeSpan.FromSeconds(180);
     public TimeSpan MaxTimeout { get; init; } = TimeSpan.FromSeconds(600);
 
     /// <summary>The execution bounds used when <see cref="ExecutionProvider"/> is null.</summary>

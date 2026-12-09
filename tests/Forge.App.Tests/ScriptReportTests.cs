@@ -66,7 +66,7 @@ public sealed class ScriptReportTests
     }
 
     [Fact]
-    public void A_ledger_longer_than_its_listed_lines_counts_every_call_and_says_how_many_are_not_listed()
+    public void A_ledger_longer_than_its_listed_lines_keeps_every_failure_and_counts_the_rest()
     {
         var ledger = new RunLedger();
         for (var index = 0; index < RunLedger.MaxLines; index++)
@@ -83,8 +83,12 @@ public sealed class ScriptReportTests
 
         row.Complete(new ToolResult(ledger.AppendTo("done")));
 
+        // Sixty calls, fifty lines: the ten failures are all listed and all ten are counted in the header, so a failure is
+        // never the number a long ledger drops - only successful noise is.
         Assert.StartsWith(SessionStrings.TurnScriptStatCalls(TextFormat.Number(RunLedger.MaxLines + 10)), row.CardBody, StringComparison.Ordinal);
-        Assert.Equal(("read", RunLedger.MaxLines), (row.ScriptCallGroups.Single().Tool, row.ScriptCallGroups.Single().Count));
+        Assert.Equal(10, row.ScriptFailedCalls.Count);
+        Assert.Equal(("read", RunLedger.MaxLines - 10), (row.ScriptCallGroups.Single().Tool, row.ScriptCallGroups.Single().Count));
+        Assert.StartsWith(SessionStrings.TurnScriptStatFailed(TextFormat.Number(10)), row.ScriptFailedStat, StringComparison.Ordinal);
         Assert.True(row.HasUnlistedCalls);
         Assert.Equal(SessionStrings.TurnScriptUnlisted("10"), row.UnlistedCallsText);
 
