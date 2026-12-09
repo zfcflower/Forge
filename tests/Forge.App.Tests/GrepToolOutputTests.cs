@@ -137,17 +137,6 @@ public sealed class GrepToolOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task A_coverage_parameter_out_of_range_is_still_refused_with_the_value_that_arrived()
-    {
-        Make("a.txt", "needle\n");
-
-        var result = await RunAsync(("pattern", "needle"), ("limit", 20000));
-
-        Assert.True(result.IsError);
-        Assert.Equal("grep: 'limit' is 20000; it must be between 1 and 10000.", result.Content);
-    }
-
-    [Fact]
     public async Task A_cut_result_says_how_to_see_the_rest()
     {
         Make("a.txt", "needle\nneedle\nneedle\n");
@@ -226,5 +215,30 @@ public sealed class GrepToolOutputTests : IDisposable
         Assert.StartsWith("a.txt:1:hit 1 ", lines[0], StringComparison.Ordinal);
         Assert.DoesNotContain(lines, line => line.StartsWith("a.txt:5:", StringComparison.Ordinal));
         Assert.EndsWith("more line(s) left out; raise total_chars or narrow with glob)", lines[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_budget_above_its_ceiling_is_capped_and_the_answer_names_each_one()
+    {
+        Make("a.txt", "needle\n");
+
+        var lines = Lines(await RunAsync(
+            ("pattern", "needle"),
+            ("limit", 50_000),
+            ("max_per_file", 50_000),
+            ("total_chars", 100_000),
+            ("context", 10)));
+
+        // Four capped budgets in one call: the answer still comes back, and every line says which value actually applied.
+        // Refusing instead cost a turn each, which is what these lines replace.
+        Assert.Equal(
+            [
+                "a.txt:1:needle",
+                "limit 50000 requested, capped at 10000",
+                "max_per_file 50000 requested, capped at 10000",
+                "total_chars 100000 requested, capped at 32000",
+                "context 10 requested, capped at 5",
+            ],
+            lines);
     }
 }

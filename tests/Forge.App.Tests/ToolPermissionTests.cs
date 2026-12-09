@@ -246,12 +246,14 @@ public sealed class ToolPermissionTests : IDisposable
         }
     }
 
+    // forge-io/R17: the target sits beside the test assembly rather than beside the temp workspace, for the same reason the
+    // write above does - a temporary path is refused even for an allowed call, and this test is about the approval gate alone.
     [Fact]
     public async Task A_delete_outside_the_workspace_runs_only_for_an_allowed_call()
     {
-        var target = Path.Combine(root, "gone.txt");
+        var target = Path.Combine(AppContext.BaseDirectory, $"gone-{Guid.NewGuid():n}.txt");
         await File.WriteAllTextAsync(target, "x", TestContext.Current.CancellationToken);
-        var arguments = """{"path":"../gone.txt"}""";
+        var arguments = JsonSerializer.Serialize(new { path = target });
 
         var denied = await new DeleteTool().InvokeAsync(
             new ToolCall("call", "delete", arguments),

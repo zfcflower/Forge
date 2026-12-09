@@ -590,7 +590,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         // 1. Passing text with trailing newline differs from approved hash -> PlanApproval refuses on first attempt and
         //    must NOT mutate the stored summary in forge.db.
         var trailingArgs =
-            $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress","text":"## Summary\nOriginal summary\n"}""";
+            $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress","plan_summary":"## Summary\nOriginal summary\n"}""";
         var trailingRefusal = await tool.InvokeAsync(new ToolCall("c1", TodoTool.Name, trailingArgs), new ToolContext(Session, Workspace), ct);
         Assert.True(trailingRefusal.IsError);
         Assert.Equal(originalSummary, (await todos.GetPlanSummaryAsync(Session, ct))!.Text);
@@ -598,13 +598,13 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
 
         // 2. Starting the step with the exact approved text passes PlanApproval without invalidating approval.
         var exactArgs =
-            $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress","text":"## Summary\nOriginal summary"}""";
+            $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress","plan_summary":"## Summary\nOriginal summary"}""";
         var started = await tool.InvokeAsync(new ToolCall("c2", TodoTool.Name, exactArgs), new ToolContext(Session, Workspace), ct);
         Assert.False(started.IsError);
 
         // 3. Finishing while StepGate refuses must NOT persist mutated summary text.
         var doneArgs =
-            $$"""{"operation":"update","id":"{{step.Id}}","status":"done","verification":"dotnet test ok","text":"## Summary\nMutated summary"}""";
+            $$"""{"operation":"update","id":"{{step.Id}}","status":"done","verification":"dotnet test ok","plan_summary":"## Summary\nMutated summary"}""";
         var stepGateRefusal = await tool.InvokeAsync(new ToolCall("c3", TodoTool.Name, doneArgs), new ToolContext(Session, Workspace), ct);
         Assert.True(stepGateRefusal.IsError);
         Assert.Equal(originalSummary, (await todos.GetPlanSummaryAsync(Session, ct))!.Text);

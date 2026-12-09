@@ -94,6 +94,65 @@ public sealed class WorkspaceArtifactsTests : IDisposable
         Assert.Equal("text", File.ReadAllText(Path.Combine(workspace, "notes.md")));
     }
 
+    // forge-io/R17
+    [Fact]
+    public async Task Deleting_a_file_in_a_temporary_folder_is_refused()
+    {
+        var target = Path.Combine(Path.GetTempPath(), $"forge-delete-{Guid.NewGuid():n}.md");
+        await File.WriteAllTextAsync(target, "not read yet", TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await new DeleteTool().InvokeAsync(
+                new ToolCall("call", "delete", JsonSerializer.Serialize(new { path = target })),
+                ContextOf(workspace, outside: true),
+                TestContext.Current.CancellationToken);
+
+            // The destroying side takes the same rule as the writing side: a file deleted out of temp is gone before anyone
+            // read it. (Taking a file *out* of temp stays allowed - see the copy test below.)
+            Assert.True(result.IsError, result.Content);
+            Assert.Contains(WorkspaceLayout.ContextDirectory, result.Content, StringComparison.Ordinal);
+            Assert.True(File.Exists(target), "the guard must refuse before deleting");
+        }
+        finally
+        {
+            File.Delete(target);
+        }
+    }
+
+    // forge-io/R17
+    [Fact]
+    public async Task Copying_a_file_out_of_a_temporary_folder_is_allowed()
+    {
+        var source = Path.Combine(Path.GetTempPath(), $"forge-rescue-{Guid.NewGuid():n}.md");
+        await File.WriteAllTextAsync(source, "rescued", TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await new CopyTool().InvokeAsync(
+                new ToolCall("call", "copy", JsonSerializer.Serialize(new { from = source, to = "rescued.md" })),
+                ContextOf(workspace, outside: true),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.Equal("rescued", File.ReadAllText(Path.Combine(workspace, "rescued.md")));
+        }
+        finally
+        {
+            File.Delete(source);
+        }
+    }
+
+    [Fact]
+    public void The_artifacts_section_names_the_per_session_scratch_and_the_temp_variables_that_point_at_it()
+    {
+        // The redirect is only useful if the model knows about it: a command's own temporary files land in the workspace, and
+        // the model must look for them there instead of in the OS temp folder the write tools refuse.
+        var scratch = $"{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>";
+
+        Assert.Contains(scratch, BuildInPromptsArtifacts, StringComparison.Ordinal);
+        Assert.Contains("$TMPDIR", BuildInPromptsArtifacts, StringComparison.Ordinal);
+        Assert.Contains("%TEMP%", BuildInPromptsArtifacts, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_composed_prompt_carries_the_artifacts_section_between_the_system_layer_and_the_agent_layers()
     {

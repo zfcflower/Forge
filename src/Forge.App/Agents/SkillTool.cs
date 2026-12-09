@@ -22,9 +22,6 @@ internal sealed class SkillTool : ITool
 {
     public const string Name = "skill";
 
-    /// <summary>Cap on one skill's text; past this the file is not a playbook any more and the result says it was cut.</summary>
-    internal const int MaxTextChars = 64_000;
-
     private const string SchemaJson =
         """{"type":"object","properties":{"name":{"type":"string","description":"Skill name as the skill index or the / picker lists it."}},"required":["name"],"additionalProperties":false}""";
 
@@ -115,21 +112,9 @@ internal sealed class SkillTool : ITool
             return new ToolResult($"Skill '{found.Name}' could not be read: {exception.Message}", IsError: true);
         }
 
-        if (text.Length <= MaxTextChars)
-        {
-            return new ToolResult(text);
-        }
-
-        // A cut that lands inside a surrogate pair would leave a lone surrogate in the result; step back one char then.
-        var cut = MaxTextChars;
-        if (char.IsHighSurrogate(text[cut - 1]))
-        {
-            cut--;
-        }
-
-        return new ToolResult(
-            text[..cut]
-            + $"\n\n[… {text.Length - cut} characters truncated; this skill is longer than one {Name} result.]",
-            IsError: false);
+        // No cut of its own: the whole SKILL.md comes back and the loop moves anything over the session's inline budget into
+        // an artifact, where read_artifact continues it by line. A private 64,000-character cut was the one place a result
+        // could be shortened with nothing to read back - the model saw "truncated" and had no file to ask for.
+        return new ToolResult(text);
     }
 }

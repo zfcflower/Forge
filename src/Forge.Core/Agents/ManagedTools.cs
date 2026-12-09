@@ -114,14 +114,10 @@ public sealed class ReadContextTool : ITool
         {
             // An argument the model can copy as it stands, and the same bound it asked for: a pointer that dropped an explicit
             // to_turn would read past it to the newest turn, turning a bounded read into a wider one.
-            builder.Append("\n… more turns: next read_context {\"from_turn\":")
-                .Append(continuation.ToString(CultureInfo.InvariantCulture));
-            if (toTurn is { } upper)
-            {
-                builder.Append(",\"to_turn\":").Append(upper.ToString(CultureInfo.InvariantCulture));
-            }
-
-            builder.Append('}');
+            // One shape for every continuable tool: `next: <tool> {json}`, printed so it can be sent as it stands.
+            builder.Append("\n… ").Append(Continuation.Next(Name, toTurn is { } upper
+                ? Continuation.Arguments(Continuation.Json("from_turn", continuation), Continuation.Json("to_turn", upper))
+                : Continuation.Arguments(Continuation.Json("from_turn", continuation))));
         }
 
         return count == 0
@@ -243,7 +239,7 @@ public sealed class SearchContextTool : ITool
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(context);
         string query;
-        int limit;
+        ToolNumber limit;
         try
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
@@ -254,12 +250,16 @@ public sealed class SearchContextTool : ITool
             }
 
             query = queryElement.GetString()!;
-            limit = (int)Math.Clamp(
-                root.TryGetProperty("limit", out var limitElement) && limitElement.ValueKind == JsonValueKind.Number
-                    ? limitElement.GetInt64()
-                    : DefaultLimit,
-                1,
-                MaxLimit);
+            // Above the ceiling the request is clamped and reported; below 1 it is a malformed call, not a small one.
+            var requestedLimit = root.TryGetProperty("limit", out var limitElement) && limitElement.ValueKind == JsonValueKind.Number
+                ? limitElement.GetInt64()
+                : DefaultLimit;
+            if (requestedLimit < 1)
+            {
+                throw new InvalidOperationException($"'limit' is {requestedLimit}; it must be at least 1.");
+            }
+
+            limit = ToolNumber.Capped("limit", (int)Math.Min(requestedLimit, int.MaxValue), MaxLimit);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
@@ -276,7 +276,7 @@ public sealed class SearchContextTool : ITool
             return new ToolResult("This agent has no session to search.", IsError: true);
         }
 
-        var hits = await store.SearchAsync(context.SessionId, query, limit, ct).ConfigureAwait(false);
+        var hits = await store.SearchAsync(context.SessionId, query, limit.Value, ct).ConfigureAwait(false);
         if (hits.Count == 0)
         {
             return new ToolResult($"No finished turn matches '{query}'.");
@@ -292,6 +292,11 @@ public sealed class SearchContextTool : ITool
                 .Append('-').Append(hit.ToSeq.ToString(CultureInfo.InvariantCulture))
                 .Append(" · ").Append(hit.Score.ToString("0.00", CultureInfo.InvariantCulture)).Append(": ")
                 .Append(hit.Snippet).Append('\n');
+        }
+
+        if (limit.Note is { } capNote)
+        {
+            builder.Append(capNote).Append('\n');
         }
 
         return new ToolResult(builder.ToString());

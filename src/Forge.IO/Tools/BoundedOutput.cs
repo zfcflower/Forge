@@ -3,24 +3,32 @@ using System.Text;
 namespace Forge.IO.Tools;
 
 /// <summary>
-/// Caps a line-oriented tool result at the size the loop would otherwise spill, cutting at a line boundary and saying how to
-/// narrow the call. A result this size stays in the conversation, so the model never needs a second call to read it back.
+/// Caps a line-oriented tool result at the session's inline budget, cutting at a line boundary and saying how to narrow the
+/// call. The budget is the caller's (<see cref="ToolOptions.ReadMaxChars"/>), never a constant of this class: a tool that cut
+/// at its own number returned more than the loop was willing to keep, which is how a "bounded" answer ends up larger than
+/// the answer it was bounding.
 /// </summary>
 internal static class BoundedOutput
 {
-    internal const int MaxChars = 32_000;
+    /// <summary>The narrowest budget worth honoring: below it the cut marker and the hint alone would not fit.</summary>
+    private const int MinimumChars = 1_000;
 
-    public static string Join(IReadOnlyList<string> lines, string narrowingHint)
+    public static string Join(IReadOnlyList<string> lines, string narrowingHint, int budget, int reservedTail = 0)
     {
+        // The budget covers the cut marker and the hint that follow the lines: a listing of exactly the budget plus its own
+        // tail line was a "bounded" answer larger than the bound. The last lines are the tool's own explanation (which capped
+        // budget lost what) and they survive the cut - losing them is worse than showing fewer hits.
+        var limit = Math.Max(MinimumChars, budget - narrowingHint.Length - 100);
+        var body = Math.Clamp(reservedTail, 0, lines.Count);
         var total = 0;
         var shown = 0;
-        while (shown < lines.Count && total + lines[shown].Length + 1 <= MaxChars)
+        while (shown < lines.Count - body && total + lines[shown].Length + 1 <= limit)
         {
             total += lines[shown].Length + 1;
             shown++;
         }
 
-        if (shown == lines.Count)
+        if (shown == lines.Count - body)
         {
             return string.Join('\n', lines);
         }
@@ -32,6 +40,11 @@ internal static class BoundedOutput
         }
 
         text.Append("… (output cut after ").Append(shown).Append(" lines; ").Append(lines.Count - shown).Append(" more not shown) ").Append(narrowingHint);
+        for (var index = lines.Count - body; index < lines.Count; index++)
+        {
+            text.Append('\n').Append(lines[index]);
+        }
+
         return text.ToString();
     }
 }

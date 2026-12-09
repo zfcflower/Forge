@@ -2,14 +2,15 @@ using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.IO;
 using ZLogger;
 
 namespace Forge.App.Automations;
 
 /// <summary>
 /// <see cref="BuiltInAutomations.Housekeeping"/> (daily at 04:00): prunes stale worktree records of every repository project,
-/// removes empty General scratch folders no session uses, trims the run history, and archives the root sessions the
-/// configured <see cref="IdleArchiveSettings"/> selects (by default automation-created ones idle for
+/// removes empty General scratch folders and stale per-session scratch folders, trims the run history, and archives the root
+/// sessions the configured <see cref="IdleArchiveSettings"/> selects (by default automation-created ones idle for
 /// <see cref="ArchiveAfter"/>) that are not open. Every step is best effort: one failing step does not stop the others.
 /// </summary>
 internal sealed class HousekeepingRunner(
@@ -26,7 +27,9 @@ internal sealed class HousekeepingRunner(
     /// <summary>The default idle window of the archive step; a configured <see cref="IdleArchiveSettings.After"/> replaces it.</summary>
     public static readonly TimeSpan ArchiveAfter = TimeSpan.FromDays(7);
 
-    /// <summary>A scratch folder younger than this is never removed: a run that just created it may not have its catalog row yet.</summary>
+    /// <summary>
+    /// A scratch folder younger than this is never removed: a run that just created it may not have its catalog row yet.
+    /// </summary>
     public static readonly TimeSpan ScratchMinAge = TimeSpan.FromHours(1);
 
     public const int RunsPerAutomation = 200;
@@ -65,9 +68,108 @@ internal sealed class HousekeepingRunner(
             folders = await RemoveEmptyScratchAsync(general.RootPath, sessions, ct).ConfigureAwait(false);
         }
 
+        var sessionScratches = RemoveStaleSessionScratch(all, sessions);
+
         var trimmed = await runs.TrimAsync(RunsPerAutomation, RunsTotal, ct).ConfigureAwait(false);
         var archived = await ArchiveIdleAsync(sessions, ct).ConfigureAwait(false);
-        return AutomationRunOutcome.Completed(AutomationStrings.AutomationsHousekeepingSummary(            pruned.ToString(CultureInfo.InvariantCulture),             folders.ToString(CultureInfo.InvariantCulture),             trimmed.ToString(CultureInfo.InvariantCulture),             archived.ToString(CultureInfo.InvariantCulture)));
+        return AutomationRunOutcome.Completed(AutomationStrings.AutomationsHousekeepingSummary(            pruned.ToString(CultureInfo.InvariantCulture),             folders.ToString(CultureInfo.InvariantCulture),             sessionScratches.ToString(CultureInfo.InvariantCulture),             trimmed.ToString(CultureInfo.InvariantCulture),             archived.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// Reclaims the per-session temporary folders (<c>WorkspaceLayout.SessionScratchPath</c>) of sessions that are no longer
+    /// open: a session's release deletes its own folder, so what is left here is the residue of a crash, of a sub-agent that
+    /// outlived its parent, or of a file a child process still held at release time. The same threshold and the same
+    /// "unused" test as the general scratch folders, but recursive - a session's scratch is where temporary files live, so
+    /// "empty" would never be true. Only folders named like a session id are touched, so a draft folder an agent put in
+    /// <c>_work/</c> itself is left alone.
+    /// </summary>
+    private int RemoveStaleSessionScratch(IReadOnlyList<ProjectInfo> projects, IReadOnlyList<SessionInfo> sessions)
+    {
+        var open = openSessions();
+        var live = LiveSessionIds(sessions, open);
+        var now = time.GetUtcNow();
+        var removed = 0;
+        foreach (var project in projects)
+        {
+            var scratchRoot = Path.Combine(WorkspaceLayout.ContextPath(project.RootPath), WorkspaceLayout.ScratchFolder);
+            if (!Directory.Exists(scratchRoot))
+            {
+                continue;
+            }
+
+            string[] folders;
+            try
+            {
+                folders = Directory.GetDirectories(scratchRoot);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Housekeeping.ZLogWarning($"session scratch folders kept: {exception.Message}");
+                continue;
+            }
+
+            foreach (var folder in folders)
+            {
+                var sessionId = Path.GetFileName(folder);
+                if (!Guid.TryParseExact(sessionId, "N", out _) || live.Contains(sessionId))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (IsYoung(folder, now) || !SessionScratch.Remove(folder))
+                    {
+                        continue;
+                    }
+
+                    removed++;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    AppLogs.Housekeeping.ZLogWarning($"session scratch folder kept: {exception.Message}");
+                }
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// The sessions whose scratch folder is still in use: an open session, and every session below one - a sub-agent writes
+    /// into its own folder while the session that spawned it is open, and its own tab is not necessarily open at all.
+    /// </summary>
+    private static HashSet<string> LiveSessionIds(IReadOnlyList<SessionInfo> sessions, IReadOnlySet<string> open)
+    {
+        var byId = new Dictionary<string, SessionInfo>(StringComparer.Ordinal);
+        foreach (var session in sessions)
+        {
+            byId[session.Id] = session;
+        }
+
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var session in sessions)
+        {
+            if (live.Contains(session.Id))
+            {
+                continue;
+            }
+
+            // A chain longer than the tree is deep means a cycle in the store; stop rather than loop.
+            SessionInfo? current = session;
+            for (var hops = 0; current is not null && hops <= 64; hops++)
+            {
+                if (open.Contains(current.Id))
+                {
+                    live.Add(session.Id);
+                    break;
+                }
+
+                current = current.ParentSessionId is { Length: > 0 } parent && byId.TryGetValue(parent, out var next) ? next : null;
+            }
+        }
+
+        return live;
     }
 
     /// <summary>

@@ -1,3 +1,5 @@
+using Forge.Abstractions;
+
 namespace Forge.IO.Tools;
 
 /// <summary>
@@ -16,7 +18,7 @@ public sealed record ToolOptions
     /// (<c>AgentOptions.ArtifactThresholdChars</c>): the same number the user edits in settings governs how much a read, a
     /// listing or a command prints into the conversation before the rest moves to an artifact.
     /// </summary>
-    public const int DefaultReadMaxChars = 32_000;
+    public const int DefaultReadMaxChars = OutputBudget.DefaultInlineChars;
     public const int MinReadMaxChars = 4_000;
     public const int MaxReadMaxChars = 256_000;
 

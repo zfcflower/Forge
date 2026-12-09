@@ -8,7 +8,8 @@ namespace Forge.App.Tests;
 public sealed class GitDiffCoverageTests : IDisposable
 {
     private const string Session = "s1";
-    private const int MaxChars = 24_000;
+    // The one budget the diff read shares with every other tool answer.
+    private const int MaxChars = OutputBudget.DefaultInlineChars;
     private readonly string repo = TempDirectories.Create("forge-diffcap-");
     private readonly GitReviewLedger ledger = new();
     private readonly GitTools tools;

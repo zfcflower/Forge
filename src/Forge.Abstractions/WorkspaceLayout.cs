@@ -47,6 +47,15 @@ public static class WorkspaceLayout
         Path.Combine(workspaceRoot, ForgeDirectory, "context");
 
     /// <summary>
+    /// One session's own temporary folder: <c>&lt;workspace&gt;/.forge/context/_work/&lt;sessionId&gt;</c>. It is the workspace's
+    /// answer to the OS temp folder - the shell tool points the child's <c>TMPDIR</c>/<c>TMP</c>/<c>TEMP</c> at it, so what a
+    /// compiler, a package manager or <c>mktemp</c> writes there is readable by the agent, and gone when the session is. The
+    /// context folder's seeded <c>.gitignore</c> already covers it.
+    /// </summary>
+    public static string SessionScratchPath(string workspaceRoot, string sessionId) =>
+        Path.Combine(workspaceRoot, ForgeDirectory, "context", ScratchFolder, sessionId);
+
+    /// <summary>
     /// The path the prompt shows for one subfolder (<c>.forge/context/reports</c>): always <c>/</c>-separated, because it is
     /// text the model reads and copies into tool calls, not a platform path.
     /// </summary>

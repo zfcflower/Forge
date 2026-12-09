@@ -108,7 +108,7 @@ public sealed class TranscriptRoundsTests
         // The tool joins the picked labels with ", ", so a comma-separated answer must mark every pick.
         var multi = new ToolRowViewModel(
             "ask_user",
-            """{"questions":[{"header":"Files","question":"Which?","multiSelect":true,"options":[{"label":"a.cs"},{"label":"b.cs"},{"label":"c.cs"}]}]}""");
+            """{"questions":[{"header":"Files","question":"Which?","multi_select":true,"options":[{"label":"a.cs"},{"label":"b.cs"},{"label":"c.cs"}]}]}""");
         multi.Complete(new ToolResult([new TextBlock("Files: a.cs, c.cs")]));
         var picks = Assert.Single(multi.QuestionItems).Options;
         Assert.True(picks[0].IsChosen);

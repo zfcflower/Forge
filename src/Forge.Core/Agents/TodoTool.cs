@@ -24,7 +24,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     private const int ListErrorLimit = 200;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get"],"description":"list reads the checklist; add, update, remove and promote change it; plan_summary_get reads the session's plan summary, which is written with the 'text' of add or update."},"id":{"type":"string","description":"Item id from a previous list; required by remove and promote, optional for update (an update without id only rewrites the plan summary)."},"title":{"type":"string","description":"Item title for add, or the new title for update; for promote the group title when it should differ from the item title."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status for update."},"note":{"type":"string","description":"Short note for add or update."},"group":{"type":"string","description":"Title of the plan group an added step belongs to: an existing group with that title is reused, a missing one is created. Without group the item joins the loose queue."},"commit_subject":{"type":"string","description":"Commit subject line, in the repo's commit style; the item title when absent. Update only; an empty string clears it."},"summary":{"type":"string","description":"What the step changed. Update only; an empty string clears it."},"verification":{"type":"string","description":"How the step was verified (tests run, checks made); required for a step that changed code. Update only; an empty string clears it."},"text":{"type":"string","description":"The plan summary, with Summary, Changes and Testing sections; it becomes the PR description. add: required when this session has no summary yet and the item goes into a group. update: rewrites the summary, with or without id."},"after_id":{"type":"string","description":"Insert a new item right after this item of the same layer (the same group, or the loose queue); default appends."}},"required":["operation"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get"],"description":"list reads the checklist; add, update, remove and promote change it; plan_summary_get reads the session's plan summary, which is written with the 'plan_summary' of add or update."},"id":{"type":"string","description":"Item id from a previous list; required by remove and promote, optional for update (an update without id only rewrites the plan summary)."},"title":{"type":"string","description":"Item title for add, or the new title for update; for promote the group title when it should differ from the item title."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status for update."},"note":{"type":"string","description":"Short note for add or update."},"group":{"type":"string","description":"Title of the plan group an added step belongs to: an existing group with that title is reused, a missing one is created. Without group the item joins the loose queue."},"commit_subject":{"type":"string","description":"Commit subject line, in the repo's commit style; the item title when absent. Update only; an empty string clears it."},"summary":{"type":"string","description":"What the step changed. Update only; an empty string clears it."},"verification":{"type":"string","description":"How the step was verified (tests run, checks made); required for a step that changed code. Update only; an empty string clears it."},"plan_summary":{"type":"string","description":"The plan summary, with Summary, Changes and Testing sections; it becomes the PR description. add: required when this session has no summary yet and the item goes into a group. update: rewrites the summary, with or without id."},"after_id":{"type":"string","description":"Insert a new item right after this item of the same layer (the same group, or the loose queue); default appends."}},"required":["operation"],"additionalProperties":false}""";
 
     private const string Description =
         "Read and update this session's shared checklist (plan groups + loose user queue) and plan summary. Operations: `list`, `add`, `update`, `remove`, `promote`, `plan_summary_get`. "
@@ -117,7 +117,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             commitSubject = JsonArguments.OptionalString(root, "commit_subject");
             summary = JsonArguments.OptionalString(root, "summary");
             verification = JsonArguments.OptionalString(root, "verification");
-            text = JsonArguments.OptionalString(root, "text");
+            text = JsonArguments.OptionalString(root, "plan_summary");
         }
         catch (JsonException exception)
         {
@@ -291,7 +291,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             && await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null)
         {
             return new ToolResult(
-                $"{Name} add into a group requires 'text' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
+                $"{Name} add into a group requires 'plan_summary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
                 IsError: true);
         }
 
@@ -301,7 +301,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             : null;
 
         // Summary first, item second: an add that then fails leaves "a summary and no step", which is harmless and lets the
-        // retry go without 'text'.
+        // retry go without 'plan_summary'.
         var summaryNote = string.Empty;
         if (!string.IsNullOrWhiteSpace(text))
         {
@@ -373,7 +373,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             }
 
             return string.IsNullOrWhiteSpace(text)
-                ? new ToolResult($"{Name} update requires the 'id' of an item, or a non-empty 'text' for the plan summary.", IsError: true)
+                ? new ToolResult($"{Name} update requires the 'id' of an item, or a non-empty 'plan_summary' for the plan summary.", IsError: true)
                 : await PlanSummarySetAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 

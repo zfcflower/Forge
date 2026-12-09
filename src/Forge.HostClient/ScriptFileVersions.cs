@@ -40,20 +40,26 @@ internal sealed class ScriptFileVersions(IFileVersionLedger agent)
             return run.agent.TryGet(path, out version);
         }
 
-        public void Record(string path, FileVersion version)
+        public void Record(string path, FileVersion version) => Forward(path, version, static (agent, p, v) => agent.Record(p, v));
+
+        public void RecordWrite(string path, FileVersion version) =>
+            Forward(path, version with { Complete = true }, static (agent, p, v) => agent.RecordWrite(p, v));
+
+        public void RecordRead(string path, FileVersion version, int first, int last, bool reachedEnd)
         {
-            bool throughToAgent;
+            // The run keeps its own coverage so a script that read a file whole may then write it whole; only a read of the
+            // whole file counts, and the agent is credited nothing a script alone saw.
+            var whole = reachedEnd && first == 1;
+            var own = version with { Complete = whole };
+            bool forward;
             lock (run.seen)
             {
-                run.seen[path] = version;
-                if (writes)
+                run.seen[path] = own;
+                // A read the agent itself has not made leaves the path script-only: a later script write over it must not credit
+                // the agent with lines it never saw, or its own whole-file write would pass a gate it should fail.
+                if (!writes)
                 {
-                    throughToAgent = !run.scriptOnly.Contains(path);
-                }
-                else
-                {
-                    throughToAgent = false;
-                    if (run.agent.TryGet(path, out var known) && known == version)
+                    if (run.agent.TryGet(path, out var known) && known.SameFileAs(version))
                     {
                         run.scriptOnly.Remove(path);
                     }
@@ -62,11 +68,68 @@ internal sealed class ScriptFileVersions(IFileVersionLedger agent)
                         run.scriptOnly.Add(path);
                     }
                 }
+
+                forward = writes && !run.scriptOnly.Contains(path);
             }
 
-            if (throughToAgent)
+            if (forward)
             {
-                run.agent.Record(path, version);
+                run.agent.RecordRead(path, version, first, last, reachedEnd);
+            }
+        }
+
+        public IReadOnlyList<(int First, int Last)> UnreadLines(string path)
+        {
+            lock (run.seen)
+            {
+                if (run.seen.ContainsKey(path))
+                {
+                    // A line read only by the script does not count for the agent, so neither does its coverage.
+                    return run.agent.UnreadLines(path);
+                }
+            }
+
+            return run.agent.UnreadLines(path);
+        }
+
+        public void Forget(string path)
+        {
+            lock (run.seen)
+            {
+                run.seen.Remove(path);
+                run.scriptOnly.Remove(path);
+            }
+
+            run.agent.Forget(path);
+        }
+
+        /// <summary>Marks the state as seen by this run and says whether it may reach the agent's ledger.</summary>
+        private bool Note(string path, FileVersion version)
+        {
+            lock (run.seen)
+            {
+                run.seen[path] = version;
+                if (writes)
+                {
+                    return !run.scriptOnly.Contains(path);
+                }
+
+                if (run.agent.TryGet(path, out var known) && known.SameFileAs(version))
+                {
+                    run.scriptOnly.Remove(path);
+                    return false;
+                }
+
+                run.scriptOnly.Add(path);
+                return false;
+            }
+        }
+
+        private void Forward(string path, FileVersion version, Action<IFileVersionLedger, string, FileVersion> record)
+        {
+            if (Note(path, version))
+            {
+                record(run.agent, path, version);
             }
         }
     }

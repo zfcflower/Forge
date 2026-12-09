@@ -24,7 +24,10 @@ public sealed record GrepRequest
 
     public required string Pattern { get; init; }
 
-    /// <summary>An optional glob a file's workspace-relative path has to match; <see cref="GlobMatcher.IsPathMatch(string)"/> semantics.</summary>
+    /// <summary>
+    /// An optional glob a file's workspace-relative path has to match; <see cref="GlobSet.IsPathMatch(string)"/> semantics, so
+    /// <c>{a,b}</c> works here exactly as it does in <c>find</c>.
+    /// </summary>
     public string? Glob { get; init; }
 
     /// <summary>
@@ -33,6 +36,13 @@ public sealed record GrepRequest
     /// underneath, while naming <c>obj</c> still searches it. Both backends honour it, so their result sets stay equal.
     /// </summary>
     public IReadOnlyList<string> IgnoredDirectories { get; init; } = ToolOptions.DefaultIgnoredDirectories;
+
+    /// <summary>
+    /// Search what the project ignores: both <see cref="IgnoredDirectories"/> and every <c>.gitignore</c> rule stand down for
+    /// this call (see <see cref="SearchFilter.ForSearch(string, string, IReadOnlyList{string}, bool)"/>). <c>.git</c> is still
+    /// never entered and links are still not followed.
+    /// </summary>
+    public bool IncludeIgnored { get; init; }
 
     /// <summary>Treat <see cref="Pattern"/> as a .NET regular expression instead of a literal string.</summary>
     public bool Regex { get; init; }
@@ -127,7 +137,7 @@ public static class GrepEngine
         private readonly CancellationToken external;
         private readonly Regex? regex;
         private readonly StringComparison comparison;
-        private readonly GlobMatcher? glob;
+        private readonly GlobSet? glob;
         private readonly bool singleFile;
         private readonly byte[]? literalBytes;
         private readonly List<GrepLine> lines = [];
@@ -151,7 +161,7 @@ public static class GrepEngine
                     MatchTimeout)
                 : null;
             comparison = request.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-            glob = string.IsNullOrEmpty(request.Glob) ? null : GlobMatcher.Compile(request.Glob);
+            glob = string.IsNullOrEmpty(request.Glob) ? null : GlobSet.Compile(request.Glob, dotNames: true);
             singleFile = File.Exists(request.StartPath);
 
             // A case-sensitive literal with no context is searched on the UTF-8 bytes themselves: one vectorized pass over the
@@ -208,7 +218,11 @@ public static class GrepEngine
                 yield break;
             }
 
-            var filter = SearchFilter.ForSearch(request.Root, request.StartPath, request.IgnoredDirectories);
+            var filter = SearchFilter.ForSearch(
+                request.Root,
+                request.StartPath,
+                request.IgnoredDirectories,
+                request.IncludeIgnored);
             foreach (var entry in FileWalker.Walk(request.Root, request.StartPath, int.MaxValue, filter, external))
             {
                 if (entry.IsDirectory)

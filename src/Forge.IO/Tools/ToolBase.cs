@@ -209,7 +209,11 @@ public static class ToolJson
 
         if (number < minimum || number > maximum)
         {
-            throw new ToolArgumentException($"'{name}' is {number}; it must be between {minimum} and {maximum}.");
+            // A ceiling of int.MaxValue is the parse limit, not a contract: the tool clamps the real budget itself
+            // (ToolNumber), so naming 2147483647 here would teach the model a bound that means nothing.
+            throw new ToolArgumentException(maximum == int.MaxValue
+                ? $"'{name}' is {number}; it must be at least {minimum}."
+                : $"'{name}' is {number}; it must be between {minimum} and {maximum}.");
         }
 
         return number;
@@ -229,7 +233,9 @@ public static class ToolJson
 
         if (number < minimum || number > maximum)
         {
-            throw new ToolArgumentException($"'{name}' is {number}; it must be between {minimum} and {maximum}.");
+            throw new ToolArgumentException(maximum == long.MaxValue
+                ? $"'{name}' is {number}; it must be at least {minimum}."
+                : $"'{name}' is {number}; it must be between {minimum} and {maximum}.");
         }
 
         return number;

@@ -37,7 +37,7 @@ See `run_code`'s tool description for live limits and the one-line helpers. Ever
 
 ## Landmines
 
-- `Read` returns the file's own text — no line numbers, no tool-written file-info line; a cut answer ends with `… [continue with offset=N]` and, when a line itself was cut, `line N truncated at col K`.
+- `Read` returns the file's own text — no line numbers, no tool-written file-info line; a cut answer ends with `… [next: read {"path":"…","offset":N}]` and, when a line itself was cut, `line N truncated at col K`.
 - Whole-file `Write` over an existing file requires a prior `Read` (in this script or earlier); prefer `Edit`.
 - Failed/denied inner calls throw `ToolCallException` — catch it if the script should continue.
 - Non-trivial `Bash` commands serialize per workspace (`Task.WhenAll` queues them).

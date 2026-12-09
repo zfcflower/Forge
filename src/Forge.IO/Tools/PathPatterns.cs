@@ -1,4 +1,3 @@
-using System.Text;
 using Forge.Abstractions;
 
 namespace Forge.IO.Tools;
@@ -9,10 +8,17 @@ namespace Forge.IO.Tools;
 /// <c>cp</c>, <c>mv</c> or <c>rm</c> saw it. <c>*</c>, <c>?</c>, <c>[..]</c>, <c>**</c> and <c>{a,b}</c> are understood; a name
 /// that starts with a dot is only matched by a segment that itself starts with a dot, and the .git directory is never
 /// matched or entered. A match below another match is dropped (the directory already covers it).
+/// <para>The pattern syntax is <see cref="GlobSet"/>'s, not a second dialect: the brace groups are expanded there and each
+/// alternative is compiled by <see cref="GlobMatcher"/> with the shell's hidden-name rule. What stays here is the walk —
+/// where a pattern's literal prefix lets it start, and how deep it descends.</para>
 /// </summary>
 internal static class PathPatterns
 {
+    /// <summary>What makes an argument a pattern at all, as <see cref="CallScope"/> also reads it.</summary>
     private static readonly char[] Wildcards = ['*', '?', '[', '{'];
+
+    /// <summary>What survives brace expansion as a wildcard inside one alternative: a leftover <c>{</c> is literal text.</summary>
+    private static readonly char[] SegmentWildcards = ['*', '?', '['];
 
     internal static bool IsPattern(string argument) => argument.AsSpan().IndexOfAny(Wildcards) >= 0;
 
@@ -99,12 +105,13 @@ internal static class PathPatterns
     private static List<string> Match(string root, string pattern, bool includeLinks, bool allowOutside, CancellationToken ct)
     {
         var matches = new List<string>();
-        foreach (var alternative in ExpandBraces(Path.DirectorySeparatorChar == '/' ? pattern : pattern.Replace(Path.DirectorySeparatorChar, '/')))
+        var normalized = Path.DirectorySeparatorChar == '/' ? pattern : pattern.Replace(Path.DirectorySeparatorChar, '/');
+        foreach (var alternative in GlobSet.Expand(normalized))
         {
             var anchor = Path.IsPathRooted(alternative) ? Path.GetPathRoot(alternative.Replace('/', Path.DirectorySeparatorChar)) ?? string.Empty : string.Empty;
             var segments = alternative[anchor.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
             var literal = 0;
-            while (literal < segments.Length - 1 && segments[literal].AsSpan().IndexOfAny(['*', '?', '[']) < 0)
+            while (literal < segments.Length - 1 && segments[literal].AsSpan().IndexOfAny(SegmentWildcards) < 0)
             {
                 literal++;
             }
@@ -117,10 +124,14 @@ internal static class PathPatterns
             }
 
             var rest = segments.Skip(literal).ToArray();
-            var matcher = GlobMatcher.Compile(string.Join('/', rest));
+            var matcher = GlobMatcher.Compile(string.Join('/', rest), dotNames: false);
             var deep = rest.Contains("**");
-            var allowDot = rest.Any(segment => segment.StartsWith('.'));
-            Walk(baseDirectory, string.Empty, deep ? 64 : rest.Length, matcher, allowDot, includeLinks, matches, ct);
+
+            // The hidden-name rule itself lives in the matcher, per segment. The walk only applies its consequence to
+            // descent: when no segment of this alternative can start with a dot, no hidden entry below can match, so walking
+            // into one would cost a subtree for nothing (and `*` in a repository is where that subtree is largest).
+            var mayMatchDotNames = rest.Any(static segment => segment.StartsWith('.'));
+            Walk(baseDirectory, string.Empty, deep ? 64 : rest.Length, matcher, mayMatchDotNames, includeLinks, matches, ct);
         }
 
         return matches;
@@ -131,7 +142,7 @@ internal static class PathPatterns
         string relative,
         int depthLeft,
         GlobMatcher matcher,
-        bool allowDot,
+        bool mayMatchDotNames,
         bool includeLinks,
         List<string> matches,
         CancellationToken ct)
@@ -140,7 +151,7 @@ internal static class PathPatterns
         foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
         {
             var name = entry.Name;
-            if (name.Equals(".git", WorkspacePath.Comparison) || (!allowDot && name.StartsWith('.')))
+            if (name.Equals(".git", WorkspacePath.Comparison) || (!mayMatchDotNames && name.StartsWith('.')))
             {
                 continue;
             }
@@ -155,64 +166,8 @@ internal static class PathPatterns
 
             if (isDirectory && !isLink && depthLeft > 1)
             {
-                Walk(entry.FullName, path, depthLeft - 1, matcher, allowDot, includeLinks, matches, ct);
+                Walk(entry.FullName, path, depthLeft - 1, matcher, mayMatchDotNames, includeLinks, matches, ct);
             }
         }
-    }
-
-    /// <summary>Expands every <c>{a,b}</c> group (nested groups too) into the patterns it stands for.</summary>
-    internal static List<string> ExpandBraces(string pattern)
-    {
-        var open = pattern.IndexOf('{');
-        if (open < 0)
-        {
-            return [pattern];
-        }
-
-        var depth = 0;
-        var close = -1;
-        var commas = new List<int>();
-        for (var index = open; index < pattern.Length; index++)
-        {
-            switch (pattern[index])
-            {
-                case '{':
-                    depth++;
-                    break;
-                case '}':
-                    depth--;
-                    break;
-                case ',' when depth == 1:
-                    commas.Add(index);
-                    break;
-            }
-
-            if (depth == 0)
-            {
-                close = index;
-                break;
-            }
-        }
-
-        if (close < 0 || commas.Count == 0)
-        {
-            return [pattern];
-        }
-
-        var head = pattern[..open];
-        var tail = pattern[(close + 1)..];
-        var result = new List<string>();
-        var start = open + 1;
-        foreach (var stop in commas.Append(close))
-        {
-            foreach (var item in ExpandBraces(pattern[start..stop]))
-            {
-                result.AddRange(ExpandBraces(new StringBuilder(head).Append(item).Append(tail).ToString()));
-            }
-
-            start = stop + 1;
-        }
-
-        return result;
     }
 }

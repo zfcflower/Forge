@@ -6,12 +6,12 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>Shows what the branch changes against its base plus everything not committed yet, for self-review.</summary>
-internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolBase(
+internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int>? inlineChars = null) : GitToolBase(
     git,
     GitTools.DiffName,
     "Show the changes of this branch: git diff <base>...HEAD followed by the uncommitted working-tree diff, with " +
-    "untracked files included. base defaults to the repository's default branch. A read shows whole-file diffs up to " +
-    "about 24,000 characters and names every file it left out; read those with paths. Pass stat_only for just the file " +
+    "untracked files included. base defaults to the repository's default branch. One read carries as much diff as this " +
+    "session's answer budget holds and names every file it left out; read those with paths. Pass stat_only for just the file " +
     "list. PR creation requires that every changed file was shown at the current HEAD (reads with paths count), " +
     "starting from one read without paths.",
     """
@@ -19,16 +19,11 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolB
     """,
     ToolSideEffect.ReadOnly)
 {
-    /// <summary>The most diff text one read shows; a single file larger than this is still shown whole when it comes first.</summary>
-    internal const int MaxChars = 24_000;
-
     /// <summary>
-    /// A file whose diff is longer than this is moved out of the tool result into an artifact by the agent loop (its default
-    /// <c>ArtifactThresholdChars</c>), so the model sees only a preview and the gate cannot tell what it read afterwards. Such
-    /// a file is still shown first, but it is neither counted as covered nor required: it is named in the output so the model
-    /// reads the whole artifact, and the gate does not wait for a coverage it can never observe.
+    /// The session's inline answer budget, read per call: the most diff text one read shows. The git tools have no number of
+    /// their own - a read that showed more than one answer holds would hand the model text the loop then has to move out.
     /// </summary>
-    internal const int SpillChars = 32_000;
+    private readonly Func<int> inlineChars = inlineChars ?? (static () => OutputBudget.DefaultInlineChars);
 
     private const int MaxListed = 100;
 
@@ -176,13 +171,15 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolB
         Add(false, stagedTask.Result);
         Add(false, uncommittedTask.Result);
 
+        // One number for the whole call: the answer budget of this session, read now so a settings change reaches the next read.
+        var budget = Math.Max(1, inlineChars());
         var blocks = new List<string>(units.Count);
         var used = 0;
         var fit = 0;
         for (; fit < units.Count; fit++)
         {
             var block = RenderUnit(units[fit], range);
-            if (fit > 0 && used + block.Length > MaxChars)
+            if (fit > 0 && used + block.Length > budget)
             {
                 break;
             }
@@ -196,8 +193,8 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolB
         while (fit < units.Count)
         {
             footer.Clear();
-            AppendLeftOut(footer, fit, units.Count, units.GetRange(fit, units.Count - fit));
-            if (fit <= 1 || used + footer.Length <= MaxChars)
+            AppendLeftOut(footer, fit, units.Count, units.GetRange(fit, units.Count - fit), budget);
+            if (fit <= 1 || used + footer.Length <= budget)
             {
                 break;
             }
@@ -212,11 +209,11 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolB
         string? oversized = null;
         for (var i = 0; i < fit; i++)
         {
-            if (blocks[i].Length > SpillChars)
+            if (blocks[i].Length > budget)
             {
                 oversized = units[i].Path;
                 text.Append("# ").Append(oversized).Append(": this diff is longer than ")
-                    .Append(SpillChars.ToString(CultureInfo.InvariantCulture))
+                    .Append(budget.ToString(CultureInfo.InvariantCulture))
                     .Append(" characters, so it may arrive as a preview with an artifact id; read the whole artifact with read_artifact. It is not tracked as covered by the pull-request gate.\n");
             }
             else
@@ -252,7 +249,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolB
         return block.ToString();
     }
 
-    private static void AppendLeftOut(StringBuilder text, int shownCount, int totalCount, List<Unit> left)
+    private static void AppendLeftOut(StringBuilder text, int shownCount, int totalCount, List<Unit> left, int budget)
     {
         if (text.Length > 0 && text[^1] != '\n')
         {
@@ -261,7 +258,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger) : GitToolB
 
         text.Append("\n# ").Append(shownCount.ToString(CultureInfo.InvariantCulture)).Append(" of ")
             .Append(totalCount.ToString(CultureInfo.InvariantCulture))
-            .Append(" files shown; this read is capped at about ").Append(MaxChars.ToString(CultureInfo.InvariantCulture))
+            .Append(" files shown; this read is capped at about ").Append(budget.ToString(CultureInfo.InvariantCulture))
             .Append(" characters. Not shown yet (read them with git_diff and paths; a file is covered once its diff was shown):\n");
         var listed = 0;
         foreach (var unit in left)

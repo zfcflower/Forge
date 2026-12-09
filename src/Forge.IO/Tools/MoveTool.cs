@@ -104,6 +104,11 @@ public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideE
                 {
                     File.Move(source, target, overwrite);
                 }
+
+                // The old path no longer exists and the new one holds bytes the agent supplied: a later write over it needs no
+                // read, and a record left behind at the old path would refuse a file that is simply new.
+                FileVersionCheck.RememberGone(context, source);
+                FileVersionCheck.RememberWrite(context, target);
             }
         }
 

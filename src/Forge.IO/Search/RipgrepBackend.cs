@@ -51,7 +51,11 @@ public static class RipgrepBackend
             return RipgrepOutcome.Skipped($"'{executablePath}' is not an existing file");
         }
 
-        var filter = SearchFilter.ForSearch(request.Root, request.StartPath, request.IgnoredDirectories);
+        var filter = SearchFilter.ForSearch(
+            request.Root,
+            request.StartPath,
+            request.IgnoredDirectories,
+            request.IncludeIgnored);
         var process = new ProcessRequest
         {
             FileName = executablePath,

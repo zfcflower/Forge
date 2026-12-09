@@ -330,9 +330,14 @@ internal static class UnifiedDiffText
 
         if (diff.IsTruncated)
         {
-            text.Append("… [truncated: ")
-                .Append(path)
-                .Append(" is larger than the untracked-file read limit; only the first part is shown]\n");
+            // The rest of the file is in the working tree, so the cut names the call that reads it. A truncation with no way
+            // back is the one shape the loop's "single cutter" rule forbids, and this was one of them.
+            var next = Continuation.Next("read", Continuation.Arguments(
+                Continuation.Json("path", path),
+                Continuation.Json("offset", diff.Hunks.Sum(static hunk => hunk.Lines.Count) + 1)));
+            text.Append("… [truncated: ").Append(path)
+                .Append(" is larger than the untracked-file read limit; only the first part is shown · ")
+                .Append(next).Append("]\n");
         }
 
         return text.ToString();

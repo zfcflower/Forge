@@ -11,7 +11,7 @@ public sealed class ExtensionDisableTool : ITool
     public const string Name = ExtensionToolNames.Disable;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["id","version"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"extension_id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extension_id","version"],"additionalProperties":false}""";
 
     private const string Description =
         "Disable one installed extension version: its tools stop being registered and can no longer be called, and the user can enable it again later from settings. Takes the id and version exactly as extension_list reports them. Needs no approval of its own.";
@@ -64,7 +64,7 @@ public sealed class ExtensionDeleteTool : ITool
     public const string Name = ExtensionToolNames.Delete;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["id","version"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"extension_id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extension_id","version"],"additionalProperties":false}""";
 
     private const string Description =
         "Delete one installed extension version for good: the user is asked to confirm this call, its files are removed and its tools unregister. Afterwards the same id and version stay blocked, so a later draft must use a new version. Only delete when the user asked for it.";

@@ -105,6 +105,7 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
                 }
 
                 File.Copy(source, target, overwrite);
+                FileVersionCheck.RememberWrite(context, target);
                 total = new TreeStats(total.Files + 1, total.Directories, total.Bytes + new FileInfo(target).Length, total.Skipped);
             }
 

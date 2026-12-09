@@ -1905,13 +1905,15 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // restarted session can hand its task to the child that already did it (forge-core "子 Agent 复用").
         await RestoreSubAgentsOnceAsync(built).ConfigureAwait(false);
 
-        // Once per runtime: the artifacts tree the prompt tells the model to write into (forge-core "Artifacts"). Best effort
-        // on purpose - a read-only checkout must not fail a session over a folder it can also do without, and the write that
-        // needed it reports its own failure.
+        // Once per runtime: the artifacts tree the prompt tells the model to write into (forge-core "Artifacts") and this
+        // session's own scratch folder, which `bash` hands its children as their temp root. Best effort on purpose - a
+        // read-only checkout must not fail a session over a folder it can also do without, and the write that needed it
+        // reports its own failure.
         if (!seededArtifacts)
         {
             seededArtifacts = true;
             WorkspaceSeed.EnsureArtifacts(Session.WorkspacePath);
+            SessionScratch.Ensure(ScratchDirectory);
         }
 
         return (built, agent);
@@ -1956,6 +1958,15 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>Whether this runtime already offered the workspace its artifacts folder (one attempt per runtime).</summary>
     private bool seededArtifacts;
+
+    /// <summary>
+    /// The scratch folder this session's <c>bash</c> children write their temporary files into
+    /// (<see cref="WorkspaceLayout.SessionScratchPath"/>). Null when the context has no workspace to put it under, which is the
+    /// one case where the tool would have nothing to point the child's <c>TMPDIR</c> at.
+    /// </summary>
+    internal string? ScratchDirectory => string.IsNullOrWhiteSpace(Session.WorkspacePath)
+        ? null
+        : WorkspaceLayout.SessionScratchPath(Session.WorkspacePath, SessionId);
 
     /// <summary>
     /// Runs the recovery for this runtime and awaits the same task afterwards. It is bound to the host it recovered into: a
@@ -2397,7 +2408,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var compaction = services.CurrentCompaction();
         var defaults = new AgentOptions();
         var artifactLimits = services.ArtifactLimits?.Invoke()
-                             ?? (defaults.ArtifactThresholdChars, defaults.ArtifactPreviewChars);
+                             ?? (defaults.Budget.InlineChars, defaults.Budget.PreviewChars);
         var toolSegments = BuildTools();
         var built = new AgentHost(
             new AgentHostOptions
@@ -2458,8 +2469,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     // compaction (feature B): thresholds relative to each model's effective window. Later saves reach
                     // this host through ApplyCompaction.
                     Compaction = compaction.ToPolicy(services.ContextWindow, services.MaxOutputTokens, services.WireMaxOutputTokens),
-                    ArtifactThresholdChars = artifactLimits.Item1,
-                    ArtifactPreviewChars = artifactLimits.Item2,
+                    Budget = OutputBudget.Create(artifactLimits.Item1, artifactLimits.Item2),
                     SendToolImagesToModel = services.SendToolImages ?? (static () => true),
                     ModelInputs = services.ModelInputs,
                 },
@@ -3216,6 +3226,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // and only then hands its gate over. Both fields usually name the same host; disposing it twice is a no-op.
         hostToRelease?.Dispose();
         builtToRelease?.Dispose();
+
+        // The session's own temporary folder goes with it: what a compiler or a package manager left there is exactly what
+        // nobody will read again. Best effort - a child that still holds a file keeps the folder alive, and the housekeeping
+        // automation collects it once nothing uses it.
+        if (!SessionScratch.Remove(ScratchDirectory))
+        {
+            AppLogs.Session.ZLogWarning($"{SessionId}: the session scratch folder could not be removed and is left for housekeeping");
+        }
     }
 
     /// <summary>

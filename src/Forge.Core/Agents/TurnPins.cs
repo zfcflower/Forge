@@ -352,7 +352,7 @@ public sealed class PinContextTool : ITool
     public const string Name = "pin_context";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["pin","unpin","clear","list"],"description":"Operation: pin (default), unpin, clear (remove all pins of this turn), or list."},"key":{"type":"string","description":"Short label for a working note pinned in the live tail for this turn (or to unpin). Updating an existing key replaces it."},"content":{"type":"string","description":"Concise text to keep pinned in view for this turn (at most 8 notes, 8,000 characters total across all notes)."},"seq":{"type":"integer","description":"Stored message sequence number from this turn to exempt from in-turn elision/collapse (or to unpin)."},"call_id":{"type":"string","description":"Tool call id from this turn whose tool result message should be exempted from in-turn elision/collapse (or unpinned)."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["pin","unpin","clear","list"],"description":"Operation: pin (default), unpin, clear (remove all pins of this turn), or list."},"key":{"type":"string","description":"Short label for a working note pinned in the live tail for this turn (or to unpin). Updating an existing key replaces it."},"content":{"type":"string","description":"Concise text to keep pinned in view for this turn (at most 8 notes, 8,000 characters total across all notes)."},"seq":{"type":"integer","description":"Stored message sequence number from this turn to exempt from in-turn elision/collapse (or to unpin)."},"call_id":{"type":"string","description":"Tool call id from this turn whose tool result message should be exempted from in-turn elision/collapse (or unpinned)."}},"additionalProperties":false}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
@@ -387,7 +387,7 @@ public sealed class PinContextTool : ITool
                 return ValueTask.FromResult(new ToolResult("pin_context arguments must be a JSON object.", IsError: true));
             }
 
-            action = JsonArguments.OptionalText(root, "action") ?? "pin";
+            action = JsonArguments.OptionalText(root, "operation") ?? "pin";
             key = JsonArguments.OptionalText(root, "key");
             content = JsonArguments.OptionalText(root, "content");
             seq = null;

@@ -102,7 +102,7 @@ public static class PlanApproval
     public static string Status(PlanApprovalState state) => state switch
     {
         PlanApprovalState.NoSummary =>
-            "plan approval is required and there is no summary yet: no step can start - write it with the 'text' of an add into a group, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
+            "plan approval is required and there is no summary yet: no step can start - write it with the 'plan_summary' of an add into a group, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
         PlanApprovalState.Pending =>
             "plan approval is required and the plan is not approved: no step can start - tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
         PlanApprovalState.Approved =>

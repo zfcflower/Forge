@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
 
@@ -49,6 +50,14 @@ public sealed class DeleteTool() : ToolBase("delete", Description, Schema, ToolS
                 return new ToolResult("delete: the .git directory is not deletable.", IsError: true);
             }
 
+            // The one accident worth refusing outright, on the same terms as `write` and `edit`: a file deleted from a
+            // temporary folder is gone, unread, when the process is. Taking a file *out* of temp (`copy`/`move` source) stays
+            // allowed - that is a rescue, not a loss.
+            if (TemporaryFolders.Swallows(path, root))
+            {
+                return new ToolResult(TemporaryRefusal.Text(Definition.Name, display), IsError: true);
+            }
+
             if (!recursive && !FileOps.IsLink(path) && Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
             {
                 return new ToolResult($"delete: directory '{display}' is not empty; pass recursive to delete it with its contents.", IsError: true);
@@ -58,6 +67,12 @@ public sealed class DeleteTool() : ToolBase("delete", Description, Schema, ToolS
         using (await FileOps.AcquireAllAsync(paths, ct).ConfigureAwait(false))
         {
             var stats = FileOps.DeleteMany(paths, ct);
+            // A deleted path has no state left to compare against: keeping its record would refuse the file a later write
+            // creates at the same path, claiming it changed after a read that read something else entirely.
+            foreach (var path in paths)
+            {
+                FileVersionCheck.RememberGone(context, path);
+            }
             var shown = paths.Count == 1
                 ? FileOps.Display(root, paths[0])
                 : $"{paths.Count.ToString(CultureInfo.InvariantCulture)} items";

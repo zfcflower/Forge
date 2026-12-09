@@ -18,7 +18,7 @@ internal sealed class RunCodeProxyTool : ITool
     internal const string Name = "run_code";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body. Top-level await/var/return are allowed and the final expression is the result."},"timeout_seconds":{"type":"number","description":"Wall-clock budget for the whole script; clamped to the maximum stated in the description."}},"required":["code"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body. Top-level await/var/return are allowed and the final expression is the result."},"timeout_seconds":{"type":"integer","minimum":1,"description":"Whole seconds of wall-clock budget for the whole script; a larger value is clamped to the maximum, and a run that hits it says so."}},"required":["code"],"additionalProperties":false}""";
 
     private readonly ExtensionHostClient client;
     private readonly IToolRegistry registry;
@@ -306,7 +306,7 @@ internal static class RunCodeDescription
     [
         ("""await Tools.Call("tool_name", new { arg = 1 })""", "tool result text; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("tool_name", new { arg = 1 })""", "result deserialized from JSON into T"),
-        ("""await Edit(path, oldString, newString, replaceAll: true)""", "built-in tools as one-line calls under the tool's own schema argument names in camelCase, the tool's own text back: Read(path, offset?, limit?), Edit(path, oldString, newString, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?, depth?, limit?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?), Bash(command, timeoutSeconds?, workdir?), WebFetch(url, maxChars?), WebSearch(query, count?); positional, in the schema's order; each throws unless Tools.List() names its tool"),
+        ("""await Edit(path, oldString, newString, replaceAll: true)""", "built-in tools as one-line calls under the tool's own schema argument names in camelCase, the tool's own text back: Read(path, offset?, limit?), Edit(path, oldString, newString, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(glob, path?, depth?, limit?, includeIgnored?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?, includeIgnored?), Bash(command, timeoutSeconds?, workdir?), WebFetch(url, max_chars?), WebSearch(query, limit?); positional, in the schema's order; each throws unless Tools.List() names its tool"),
         ("Tools.List()", "names of the tools this script may call"),
         ("""Tools.Describe("tool_name")""", "one tool's side effect, description and argument schema"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -341,7 +341,7 @@ internal static class RunCodeDescription
         // description, so what the model must know to call it right is said here.
         text.Append("Built-in rules (their direct descriptions are hidden when reached only here):\n");
         text.Append("  - Read: returns the file's own text - no line numbers, no tool-written file-info line; `offset`/`limit` page by line; a cut answer ends with `… [continue with offset=N]`, and a line cut inside itself also says `line N truncated at col K`.\n");
-        text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ 32000, `limit` lines); `filesOnly: true` returns paths only.\n");
+        text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ the session's inline budget, `limit` lines); `filesOnly: true` returns paths only.\n");
         text.Append("  - Edit: `oldString` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
         text.Append("  - Write: overwriting an existing file requires reading it first; prefer `Edit`.\n");
         text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (`depth` ≤ 64, `limit` ≤ 10000; applies `.gitignore` and ignored dirs below `path`, not to `path` itself), `Grep` searches file contents.\n");

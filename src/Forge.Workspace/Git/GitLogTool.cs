@@ -16,7 +16,7 @@ internal sealed class GitLogTool(GitCli git) : GitToolBase(
     "before resolving conflicts, inspect both sides via `revision` \"<branch>..origin/<base>\" and \"origin/<base>..<branch>\" " +
     "with `paths: [\"<file>\"]` and `patch: true`.",
     """
-    {"type":"object","properties":{"revision":{"type":"string","description":"Revision or range to log, e.g. HEAD or main..HEAD; default HEAD."},"paths":{"type":"array","items":{"type":"string"},"description":"Only commits that touch these paths; with patch, only their diffs."},"patch":{"type":"boolean","description":"Show each commit's diff after its line; default false."},"limit":{"type":"integer","description":"Commits to list; default 20, at most 200."}},"additionalProperties":false}
+    {"type":"object","properties":{"revision":{"type":"string","description":"Revision or range to log, e.g. HEAD or main..HEAD; default HEAD."},"paths":{"type":"array","items":{"type":"string"},"description":"Only commits that touch these paths; with patch, only their diffs."},"patch":{"type":"boolean","description":"Show each commit's diff after its line; default false."},"limit":{"type":"integer","description":"Commits to list; default 20, at most 200 (a larger value is capped, and the answer says so).","minimum":1}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {
@@ -31,17 +31,30 @@ internal sealed class GitLogTool(GitCli git) : GitToolBase(
         GitToolJson.EnsureObject(arguments, "revision", "paths", "patch", "limit");
 
         var revision = GitToolJson.String(arguments, "revision");
+        // Above the ceiling the request is clamped and reported; below 1 it is a malformed call.
+        var requested = GitToolJson.Integer(arguments, "limit", DefaultLimit);
+        if (requested < 1)
+        {
+            return new ToolResult($"{GitTools.LogName}: 'limit' must be at least 1, got {requested}.", IsError: true);
+        }
+
+        var limit = ToolNumber.Capped("limit", (int)Math.Min(requested, int.MaxValue), MaxLimit);
         var options = new GitLogOptions
         {
             Revision = string.IsNullOrWhiteSpace(revision) ? null : revision,
             Paths = GitToolJson.Strings(arguments, "paths"),
-            Limit = Math.Clamp(GitToolJson.Integer(arguments, "limit", DefaultLimit), 1, MaxLimit),
+            Limit = limit.Value,
         };
 
         if (GitToolJson.Boolean(arguments, "patch", false))
         {
             var patches = await Git.GetLogPatchAsync(context.WorkingDirectory, options, ct).ConfigureAwait(false);
-            return new ToolResult(patches.Length == 0 ? "No commits matched." : patches.TrimEnd('\n'));
+            if (patches.Length == 0)
+            {
+                return new ToolResult("No commits matched.");
+            }
+
+            return new ToolResult(limit.Note is { } patchCap ? patches.TrimEnd('\n') + "\n" + patchCap : patches.TrimEnd('\n'));
         }
 
         var commits = await Git.GetLogAsync(context.WorkingDirectory, options, ct).ConfigureAwait(false);
@@ -55,6 +68,11 @@ internal sealed class GitLogTool(GitCli git) : GitToolBase(
         foreach (var commit in commits)
         {
             text.Append(commit.ShortId).Append(' ').Append(commit.Subject).Append('\n');
+        }
+
+        if (limit.Note is { } capNote)
+        {
+            text.Append(capNote).Append('\n');
         }
 
         return new ToolResult(text.ToString(0, text.Length - 1));

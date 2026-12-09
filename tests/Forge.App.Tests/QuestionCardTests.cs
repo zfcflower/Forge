@@ -69,7 +69,7 @@ public sealed class QuestionCardTests
         var row = new ToolRowViewModel(
             "ask_user",
             """
-            {"questions":[{"header":"Files","question":"Which?","about":"Decides the review's reach.","multiSelect":true,"options":[
+            {"questions":[{"header":"Files","question":"Which?","about":"Decides the review's reach.","multi_select":true,"options":[
               {"label":"a.cs"},{"label":"b.cs"},{"label":"c.cs"}]}]}
             """);
         row.Complete(new ToolResult(

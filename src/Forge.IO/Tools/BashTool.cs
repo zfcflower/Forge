@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
     private const string Schema = """
-        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600, default 120)."},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call."}},"required":["command"],"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600, default 120; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call."}},"required":["command"],"additionalProperties":false}
         """;
 
     /// <summary>
@@ -32,6 +32,9 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         ["TERM"] = "dumb",
         ["NO_COLOR"] = "1",
     };
+
+    /// <summary>The names a tool and a library read the OS temp folder from; all of them move together.</summary>
+    private static readonly string[] TempVariables = ["TMPDIR", "TMP", "TEMP"];
 
     /// <summary>How long a command waits for the workspace before it gives up and says who is holding it.</summary>
     internal static readonly TimeSpan MaxExecutionWait = TimeSpan.FromMinutes(10);
@@ -61,7 +64,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             "Run a command in the workspace and return exit code, duration, stdout, and stderr (exit 0 with empty stdout means no output; only startup/policy failures are tool errors). " +
             "Shell dialect: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix — for multi-line scripts or complex quoting, write a file and run it. " +
             "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`pr_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, repo/PR writes require holding matching git/pr tools, and git aliases/add-ons are refused. " +
-            $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming an OS temp path (`/tmp`, `/var/tmp`, `$TEMP`/`%TEMP%`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead). " +
+            $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming the OS temp folder (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead; the child's `TMPDIR`/`TMP`/`TEMP` already point at this session's folder there, so `mktemp` and the tools that follow it stay inside the workspace). " +
             "Throwaway programs are C# (never python/node/long shell scripts): compute over files in `run_code`, or run a one-file C# app via `dotnet run --file` (skill `csharp-file-apps`, stating its side effects first). " +
             "Non-trivial commands serialize per workspace (queue wait does not count toward `timeout_seconds`).",
             Schema,
@@ -113,9 +116,19 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             throw new ToolArgumentException("'command' is required.");
         }
 
-        // Clamped rather than rejected: a model asking for 1000 seconds gets the longest allowed run, not an argument error.
-        var requestedSeconds = ToolJson.OptionalInt(arguments, "timeout_seconds", bounds.ShellTimeoutSeconds, int.MinValue, int.MaxValue);
-        var seconds = Math.Clamp(requestedSeconds, ToolOptions.MinShellTimeoutSeconds, ToolOptions.MaxShellTimeoutSeconds);
+        // Above the ceiling it is clamped rather than rejected (a model asking for 1000 seconds gets the longest allowed run),
+        // and the result declares the value that actually applied; below the floor it is a malformed call, because a run of
+        // zero seconds is not a shorter run, it is no command at all.
+        var timeout = ToolNumber.Capped(
+            "timeout_seconds",
+            ToolJson.OptionalInt(
+                arguments,
+                "timeout_seconds",
+                bounds.ShellTimeoutSeconds,
+                ToolOptions.MinShellTimeoutSeconds,
+                int.MaxValue),
+            ToolOptions.MaxShellTimeoutSeconds);
+        var seconds = timeout.Value;
         var captureBytes = Math.Clamp(bounds.ShellCaptureBytes, 1, ToolOptions.MaxShellCaptureBytes);
 
         // A line that only reads may read anywhere, the way the read tools do: its work directory may be outside the workspace
@@ -126,8 +139,11 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         var workingDirectory = ResolveWorkingDirectory(Root(context), requestedWorkdir, context.OutOfWorkspaceAllowed || readOnly);
 
         // A shell is the one tool whose writes the path guards cannot see: the command text is what gets checked, and naming a
-        // temporary path at all is the signal (a write there is lost with the process).
-        if (!readOnly && TemporaryCommand.Names(command, Root(context)) is { } temporary)
+        // temporary path at all is the signal (a write there is lost with the process). This call's child has its temp variables
+        // pointed at the session's scratch folder inside the workspace, so `$TMPDIR/x` names a workspace path and only the OS
+        // temp folder's own spellings are refused.
+        var scratch = ScratchDirectory(context);
+        if (!readOnly && TemporaryCommand.Names(command, Root(context), tempVariablesInWorkspace: scratch is not null) is { } temporary)
         {
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, temporary), IsError: true);
         }
@@ -185,7 +201,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         var note = BashPolicy.ScriptingHint(commands, command) is { } scripting
             ? preferred is null ? scripting : preferred + "\nnote: " + scripting
             : preferred;
-        return new ToolResult(Format(command, mode, lease?.QueuedNote, note, result, seconds));
+        return new ToolResult(Format(command, mode, lease?.QueuedNote, note, timeout.Note, result, seconds));
 
         (ProcessRequest Request, string Mode) Script()
         {
@@ -201,9 +217,39 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             Timeout = TimeSpan.FromSeconds(seconds),
             MaxStdoutBytes = captureBytes,
             MaxStderrBytes = captureBytes,
-            Environment = ChildEnvironment,
+            Environment = EnvironmentFor(scratch),
             OnOutput = context.Progress,
         };
+    }
+
+    /// <summary>
+    /// The session's scratch folder for this call, or null when the context has none (a script's nested call, a bridge) or the
+    /// file system refused to create it. Null is the plain behaviour: the child inherits the ambient temp folder.
+    /// </summary>
+    private static string? ScratchDirectory(ToolContext context) =>
+        !string.IsNullOrEmpty(context.ScratchDirectory) && SessionScratch.Ensure(context.ScratchDirectory)
+            ? context.ScratchDirectory
+            : null;
+
+    /// <summary>
+    /// The environment of one call: <see cref="ChildEnvironment"/> plus the session's scratch folder as the child's temp root.
+    /// A command's temporary files then land in the workspace, where the agent can read them and the session's release deletes
+    /// them, instead of in the OS temp folder the write tools refuse to name (<see cref="TemporaryFolders"/>).
+    /// </summary>
+    private static IReadOnlyDictionary<string, string?> EnvironmentFor(string? scratch)
+    {
+        if (scratch is null)
+        {
+            return ChildEnvironment;
+        }
+
+        var environment = new Dictionary<string, string?>(ChildEnvironment, StringComparer.Ordinal);
+        foreach (var name in TempVariables)
+        {
+            environment[name] = scratch;
+        }
+
+        return environment;
     }
 
     /// <summary>
@@ -304,7 +350,14 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         return tail;
     }
 
-    private static string Format(string command, string mode, string? queuedNote, string? note, ProcessResult result, int timeoutSeconds)
+    private static string Format(
+        string command,
+        string mode,
+        string? queuedNote,
+        string? note,
+        string? capNote,
+        ProcessResult result,
+        int timeoutSeconds)
     {
         var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 128);
         text.Append("$ ").Append(command).Append('\n');
@@ -312,6 +365,12 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         if (queuedNote is not null)
         {
             text.Append(queuedNote).Append('\n');
+        }
+
+        if (capNote is not null)
+        {
+            // The cap is declared next to the mode because it is the other half of how this run was set up.
+            text.Append(capNote).Append('\n');
         }
 
         if (note is not null)
