@@ -31,10 +31,7 @@ internal static class ToolPreferences
                 ToolOptions.MaxGrepMaxResults),
             // One number for the inline answer budget: the read tool caps at it, and the loop spills anything longer (ls/
             // find/bash included) at the same point, so the user edits one setting instead of two that can disagree.
-            ReadMaxChars = Math.Clamp(
-                preferences.ChatArtifactSpillChars,
-                ToolOptions.MinReadMaxChars,
-                ToolOptions.MaxReadMaxChars),
+            ReadMaxChars = ReadMaxChars(preferences),
             IgnoredDirectories = ToolOptions.ParseIgnoredDirectories(preferences.ToolsIgnoredDirectories),
             ShellPath = Empty(preferences.ToolsShellPath),
             RipgrepPath = Empty(preferences.ToolsRipgrepPath),
@@ -42,4 +39,18 @@ internal static class ToolPreferences
     }
 
     private static string? Empty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    /// <summary>
+    /// The inline answer budget this session's tools page at: <c>chatArtifactSpillChars</c> inside the tool's own hard limits.
+    /// One expression, because three readers need the same number - the tools above, the loop's spill threshold (the same
+    /// preference, read at host build) and the floor of a script's inner result bound.
+    /// </summary>
+    public static int ReadMaxChars(AppPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        return Math.Clamp(
+            preferences.ChatArtifactSpillChars,
+            ToolOptions.MinReadMaxChars,
+            ToolOptions.MaxReadMaxChars);
+    }
 }

@@ -102,9 +102,10 @@ public sealed partial record CodeExecutionOptions
     /// conversation is bounded by the agent loop's spill (preview + artifact), like any other tool result.</summary>
     [Key(2)]
     public int MaxResultChars { get; init; } = 1_000_000;
-    /// <summary>What one inner tool call may return into the script. The same number the file tools cap themselves
-    /// with (<c>read</c>'s own result, <c>grep</c>'s <c>total_chars</c>), so a script is not cut twice: a smaller value
-    /// here would silently overrule the budget the tool schemas promise.</summary>
+    /// <summary>What one inner tool call may return into the script. Never below the number the file tools cap
+    /// themselves with (<c>read</c>'s own result, <c>grep</c>'s <c>total_chars</c>): the App raises a smaller configured
+    /// value to the session's inline budget, because otherwise the same text is cut twice and a script has no artifact to
+    /// read the rest back from. The default here bounds a run that has no session settings at all.</summary>
     [Key(3)]
     public int MaxInnerResultChars { get; init; } = 32_000;
     [Key(5)]
