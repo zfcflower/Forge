@@ -95,8 +95,6 @@ public readonly record struct SessionTurnChanges(int Files, long Added, long Rem
 /// </summary>
 public sealed class SessionMessenger : IDisposable
 {
-    private const int TaskLabelLimit = 80;
-
     /// <summary>Why a delivery ended when this root's sessions were stopped before its turn started.</summary>
     private const string StoppedReason = "会话已停止";
 
@@ -322,7 +320,7 @@ public sealed class SessionMessenger : IDisposable
             target.SessionId,
             target.Name,
             text,
-            ShortLabel(text));
+            context.MessageSeq);
         bool queued;
         bool start;
         Mailbox box;
@@ -494,7 +492,7 @@ public sealed class SessionMessenger : IDisposable
     private sealed record Resolved(Target? Target, string? Error);
 
     /// <summary>One delivery waiting in a mailbox: what it says, who asked for it (id and name, as the target's card shows it)
-    /// and what the receipt will call it.</summary>
+    /// and the dispatch call the receipt points back at.</summary>
     private sealed record PendingDelivery(
         long DispatchId,
         string InitiatorSessionId,
@@ -502,7 +500,7 @@ public sealed class SessionMessenger : IDisposable
         string TargetSessionId,
         string TargetName,
         string Message,
-        string TaskLabel)
+        long PromptSeq)
     {
         /// <summary>
         /// Whether this delivery was answered; read and written under the messenger's gate, because <see cref="CancelPending"/> and
@@ -971,7 +969,7 @@ public sealed class SessionMessenger : IDisposable
                 delivery.TargetName,
                 outcome.Status,
                 outcome.Reason,
-                delivery.TaskLabel,
+                delivery.PromptSeq,
                 files,
                 added,
                 removed,
@@ -988,7 +986,7 @@ public sealed class SessionMessenger : IDisposable
                     delivery.TargetName,
                     outcome.Status,
                     outcome.Reason,
-                    delivery.TaskLabel,
+                    delivery.PromptSeq,
                     files,
                     added,
                     removed,
@@ -999,7 +997,7 @@ public sealed class SessionMessenger : IDisposable
                     delivery.TargetName,
                     outcome.Status,
                     outcome.Reason,
-                    delivery.TaskLabel,
+                    delivery.PromptSeq,
                     files,
                     added,
                     removed,
@@ -1053,7 +1051,7 @@ public sealed class SessionMessenger : IDisposable
         var line = reportText;
         try
         {
-            return SessionReplies.BuildChildReport(report.Kind, agentId, report.Status, report.Reason, report.TaskLabel, 0, 0, 0, line);
+            return SessionReplies.BuildChildReport(report.Kind, agentId, report.Status, report.Reason, report.PromptSeq, 0, 0, 0, line);
         }
         catch (ArgumentException)
         {
@@ -1065,7 +1063,7 @@ public sealed class SessionMessenger : IDisposable
                 agentId,
                 report.Status,
                 report.Reason,
-                report.TaskLabel,
+                report.PromptSeq,
                 0,
                 0,
                 0,
@@ -1180,25 +1178,11 @@ public sealed class SessionMessenger : IDisposable
             delivery.TargetName,
             outcome.Status,
             outcome.Reason,
-            delivery.TaskLabel,
+            delivery.PromptSeq,
             changes?.Files ?? 0,
             changes?.Added ?? 0,
             changes?.Removed ?? 0,
             outcome.Report ?? string.Empty);
-
-    /// <summary>The short task label the receipt header carries: the message's first line, bounded by <see cref="SessionReplies.Build"/>.</summary>
-    private static string ShortLabel(string message)
-    {
-        var line = message;
-        var newline = line.IndexOfAny(['\r', '\n']);
-        if (newline >= 0)
-        {
-            line = line[..newline];
-        }
-
-        line = line.Trim();
-        return line.Length <= TaskLabelLimit ? line : string.Concat(line.AsSpan(0, TaskLabelLimit), "…");
-    }
 
     private static ToolResult Error(string text) => new(text, IsError: true);
 }

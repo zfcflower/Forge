@@ -380,7 +380,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     return new AgentRunResult(answerText, instance.Usage, stop);
                 }
 
-                var execution = await ExecuteToolsAsync(instance, tools, calls, control, repeats, sink, ct).ConfigureAwait(false);
+                var execution = await ExecuteToolsAsync(instance, tools, calls, control, repeats, sink, lastSeq, ct).ConfigureAwait(false);
                 // The turn's evidence grows with every batch the model ran, and it reads the batch's own results: the
                 // spec ids come out of the result text already in memory, so no file is ever opened for them. A batch
                 // that never returned (the turn was cancelled mid-run) pins nothing - its calls never happened.
@@ -2078,6 +2078,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         SubAgentRun? control,
         Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
+        long messageSeq,
         CancellationToken ct)
     {
         var results = new ContentBlock?[calls.Length];
@@ -2086,6 +2087,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             AgentId = instance.Id,
             AgentName = instance.Definition.Name,
+            MessageSeq = messageSeq,
             ReceiptTurn = instance.ReceiptTurn,
             Tools = tools.Current(),
             YieldSlot = _ => YieldCurrentSlot(ct),
