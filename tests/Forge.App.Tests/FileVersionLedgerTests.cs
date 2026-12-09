@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
@@ -154,6 +155,51 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.True(written.IsError);
         Assert.Contains("was read only in part", written.Content);
         Assert.Equal(content, File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task A_line_cut_inside_itself_is_a_whole_read_only_once_the_column_continues_it()
+    {
+        // A minified file is one line, so line coverage alone would call the prefix the whole file: the answer carries the
+        // line's first characters and the column that continues it, and the gate must not accept the rest as seen.
+        var content = new string('x', 40_000);
+        var path = Make("min.txt", content);
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+
+        var head = await InvokeAsync(new ReadTool(), context, ("path", "min.txt"));
+        Assert.False(head.IsError, head.Content);
+        var column = ContinuationColumn(head.Content);
+
+        var refused = await InvokeAsync(new WriteTool(), context, ("path", "min.txt"), ("content", "short"));
+        Assert.True(refused.IsError);
+        Assert.Contains("was read only in part", refused.Content);
+        Assert.Equal(content, File.ReadAllText(path));
+
+        // The pointer the answer printed is the call that finishes the line; it is enough, and it does not lock the file.
+        var tail = await InvokeAsync(
+            new ReadTool(), context, ("path", "min.txt"), ("offset", 1), ("column", column));
+        Assert.False(tail.IsError, tail.Content);
+        var allowed = await InvokeAsync(new WriteTool(), context, ("path", "min.txt"), ("content", "short"));
+
+        Assert.False(allowed.IsError, allowed.Content);
+        Assert.Equal("short", File.ReadAllText(path));
+    }
+
+    /// <summary>The column the answer's own pointer names, so the case needs no number of its own.</summary>
+    private static int ContinuationColumn(string answer)
+    {
+        const string Marker = "\"column\":";
+        var at = answer.LastIndexOf(Marker, StringComparison.Ordinal);
+        Assert.True(at >= 0, answer);
+        var start = at + Marker.Length;
+        var end = start;
+        while (end < answer.Length && char.IsAsciiDigit(answer[end]))
+        {
+            end++;
+        }
+
+        return int.Parse(answer[start..end], CultureInfo.InvariantCulture);
     }
 
     // forge-io/R6
