@@ -732,6 +732,7 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.ClaimsOfficialIdentity = () => providers.Catalog.ClaimsOfficialIdentity;
         runtimeServices.ReviewTools = reviewTools;
         runtimeServices.Projects = projects;
+        runtimeServices.SubAgentCheckpoint = checkpoints;
         // Compaction thresholds follow each model's effective window: the same resolution chain the context gauge shows
         // (catalog snapshot → provider report → default context window → per-model override).
         runtimeServices.ContextWindow = model => providers.Catalog.MetadataFor(model.Model, model.ProviderId).ContextWindow;

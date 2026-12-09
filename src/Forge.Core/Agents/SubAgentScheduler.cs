@@ -624,6 +624,17 @@ public sealed class SubAgentScheduler : ISubAgentControl
     internal Action<AgentEvent>? SessionEvents { get; set; }
 
     /// <summary>
+    /// Snapshots the worktree around a model-spawned child run that can modify files (<see cref="AgentHostOptions.SubAgentCheckpoint"/>).
+    /// </summary>
+    internal ISubAgentCheckpoint? SubAgentCheckpoint { get; set; }
+
+    /// <summary>Whether a child instance holds any mutating tool beyond <c>run_code</c>; read-only children skip git snapshots.</summary>
+    internal Func<AgentInstance, bool>? CanMutateWorkspace { get; set; }
+
+    /// <summary>Decorates a user-driven session's role text (e.g. proactive delegation when <c>spawn_agent</c> is enabled).</summary>
+    internal Func<AgentDefinition, string?>? UserSessionRole { get; set; }
+
+    /// <summary>
     /// Stops the background children spawned from <paramref name="parentSessionId"/> - every one of them when it is null, which is
     /// what a root's stop means (the whole tree). A background run no longer dies with the turn that started it, so this registry
     /// walk is what ends it; the same control surface the model's stop tool and a sub-agent's own stop button use, so each run
@@ -704,7 +715,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     {
         try
         {
-            var outcome = await DriveAsync(instance, ChatMessage.User(task), task, sink, parentId, watch, ct).ConfigureAwait(false);
+            var outcome = await DriveAsync(instance, ChatMessage.User(task), task, sink, parentId, watch, ct, captureCheckpoint: true).ConfigureAwait(false);
             return reused ? outcome with { Resumed = true } : outcome;
         }
         catch (OperationCanceledException)
@@ -1360,12 +1371,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
         IAgentEventSink sink,
         string? parentId,
         Stopwatch watch,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool captureCheckpoint = false)
     {
         SubAgentRun? run = null;
         var usageBefore = instance.Usage;
         var completed = false;
         string? failure = null;
+        var checkpointTurn = 0;
+        var checkpoint = captureCheckpoint && !instance.IsUserSession ? SubAgentCheckpoint : null;
         try
         {
             instance.ResetText();
@@ -1382,6 +1396,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     DateTimeOffset.UtcNow,
                     instance.Definition.Model.ProviderId,
                     instance.Definition.Model.Thinking));
+            }
+
+            if (checkpoint is not null && (CanMutateWorkspace?.Invoke(instance) ?? false))
+            {
+                checkpointTurn = await checkpoint
+                    .BeginAsync(instance.SessionId, instance.OwningSession, instance.WorkingDirectory, run.Token)
+                    .ConfigureAwait(false);
             }
 
             var result = await Runner(instance, message, sink, run.Token).ConfigureAwait(false);
@@ -1404,6 +1425,20 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         finally
         {
+            if (checkpointTurn > 0 && checkpoint is not null)
+            {
+                try
+                {
+                    await checkpoint
+                        .CompleteAsync(instance.SessionId, checkpointTurn, instance.WorkingDirectory, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn("sub-agent", $"checkpoint completion failed for '{instance.Id}': {exception.Message}");
+                }
+            }
+
             if (run is not null)
             {
                 var (status, error) = FinishState(completed, run, failure, ct);
@@ -1596,7 +1631,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
             sessionId,
             workingDirectory,
             depth,
-            composer.Compose(new PromptInput(layers, definition.Prompt)))
+            composer.Compose(new PromptInput(
+                layers,
+                owner == AgentOwner.User && UserSessionRole is { } roleForUser
+                    ? roleForUser(definition)
+                    : definition.Prompt)))
         {
             // The tool surface reads this: only a user-driven session may deliver session messages (its root may too).
             IsUserSession = owner == AgentOwner.User,

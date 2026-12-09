@@ -83,6 +83,12 @@ public sealed record AgentHostOptions
     public IWorkingTreeChanges? WorkingTree { get; init; }
 
     /// <summary>
+    /// Snapshots the worktree around a model-spawned sub-agent run that can modify files (Core has no git; the app implements
+    /// it over <c>TurnCheckpointService</c>). Null skips child checkpointing, which is what a host without git wants.
+    /// </summary>
+    public ISubAgentCheckpoint? SubAgentCheckpoint { get; init; }
+
+    /// <summary>
     /// Reads the <c>stepReviewRequired</c> preference before every attempt to mark a step done, so a settings change
     /// applies to the next attempt. Null means the gate is always on when <see cref="StepChanges"/> is set.
     /// </summary>
@@ -371,6 +377,9 @@ public sealed class AgentHost : IDisposable
         // A background child outlives the turn that started it, so its events go to the session that shows it - the same seam
         // every other session event takes - instead of a turn channel that may already be gone.
         scheduler.SessionEvents = options.SessionEvents;
+        scheduler.SubAgentCheckpoint = options.SubAgentCheckpoint;
+        scheduler.CanMutateWorkspace = instance => CanMutateWorkspace(instance.Definition, instance.Depth, instance.IsUserSession);
+        scheduler.UserSessionRole = definition => RoleWithDelegation(definition, SubAgentScheduler.UserSessionDepth, isUserSession: true);
         builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels));
         builtIns.Add(new SubAgentSteerTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentFollowUpTool(scheduler.ModelControl));
@@ -1001,7 +1010,7 @@ public sealed class AgentHost : IDisposable
             sessionId,
             directory,
             0,
-            ComposePrompt(kind.Prompt))
+            ComposePrompt(RoleWithDelegation(kind, 0, isUserSession: false)))
         {
             OwningSession = sessionId,
         };
@@ -1022,6 +1031,44 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>The prompt of one agent of this tree: the host's layers and role, through the host's own composer.</summary>
     private ComposedPrompt ComposePrompt(string? role) => composer.Compose(new PromptInput(layers, role));
+
+    /// <summary>
+    /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root or user-driven session when <c>spawn_agent</c>
+    /// is in its selected tools. Model-spawned sub-agents never receive it: they do not wake on idle receipts and do not own
+    /// commits.
+    /// </summary>
+    private string? RoleWithDelegation(AgentDefinition kind, int depth, bool isUserSession)
+    {
+        var role = kind.Prompt;
+        if ((depth != 0 && !isUserSession) || !SelectTools(kind, depth, isUserSession).TryGet(SpawnAgentTool.Name, out _))
+        {
+            return role;
+        }
+
+        return string.IsNullOrWhiteSpace(role)
+            ? BuiltInPrompts.Delegation
+            : role + "\n\n" + BuiltInPrompts.Delegation;
+    }
+
+    private bool CanMutateWorkspace(AgentDefinition? definition, int depth, bool isUserSession)
+    {
+        var selected = SelectTools(definition, depth, isUserSession);
+        return HasMutatingTool(selected.Tools) || HasMutatingTool(selected.Scripted);
+    }
+
+    private static bool HasMutatingTool(IReadOnlyList<ITool> tools)
+    {
+        foreach (var tool in tools)
+        {
+            if (tool.SideEffect != ToolSideEffect.ReadOnly
+                && !string.Equals(tool.Definition.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Root agent of a stored session, with its history rebuilt from the store the way the compactor leaves it

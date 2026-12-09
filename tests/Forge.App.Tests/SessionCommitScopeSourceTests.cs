@@ -1,11 +1,15 @@
 // forge-core-sessions/R3: root sessions isolate their own turn paths from pre-existing worktree WIP,
 // and uncommitted step re-reviews read a true tree-to-tree incremental diff.
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Git;
 using Forge.App.Lifecycle;
 using Forge.App.Services;
 using Forge.App.ViewModels;
+using Forge.Core.Agents;
+using Forge.Core.Prompts;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
 using Forge.Workspace;
@@ -430,5 +434,265 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Run("checkout", "--", "a.txt");
         var cleanProbe = await new GitStepChangeProbe(git, scopes).ProbeAsync(root.Id, repo, ct);
         Assert.Equal(StepChangeState.Clean, cleanProbe.State);
+    }
+
+    private sealed class WriteFileTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new(
+            "write",
+            "Write text to a relative path.",
+            """{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}""");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.Write;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            using var doc = JsonDocument.Parse(call.ArgumentsJson);
+            var path = doc.RootElement.GetProperty("path").GetString()!;
+            var content = doc.RootElement.GetProperty("content").GetString()!;
+            File.WriteAllText(Path.Combine(context.WorkingDirectory, path), content);
+            return ValueTask.FromResult(new ToolResult("wrote " + path));
+        }
+    }
+
+    private sealed class ScriptedSubAgentProvider(Func<ChatRequest, CancellationToken, Task<ChatMessage>> handler) : IChatProvider
+    {
+        public string Id => "scripted-scope";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            var message = await handler(request, ct).ConfigureAwait(false);
+            var reason = message.Content.OfType<ToolCallBlock>().Any() ? StopReason.ToolUse : StopReason.EndTurn;
+            yield return new MessageCompleted(message, TokenUsage.Empty, reason);
+        }
+    }
+
+    private sealed class CallbackSink(Action<AgentEvent> onEvent) : IAgentEventSink
+    {
+        public void Emit(AgentEvent value) => onEvent(value);
+    }
+
+    // forge-core-sessions/R3 — background Worker edits finishing after the parent's turn ended stay inside the parent's
+    // commit scope, step-gate probe, review change set, and step commit (while unrelated WIP stays excluded).
+    [Fact]
+    public async Task Background_worker_edits_after_root_turn_ends_stay_in_roots_scope_review_probe_and_commit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
+        await using var checkpoints = new SqliteTurnCheckpointStore(Path.Combine(dir, "db"));
+        await using var metrics = new SqliteTurnMetricsStore(Path.Combine(dir, "db"));
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var rootRow = await sessions.CreateAsync(new SessionCreate(repo, "Root") { WorktreePath = repo }, ct);
+
+        // Pre-existing dirty WIP in the worktree before Turn 1 starts.
+        File.WriteAllText(Path.Combine(repo, "wip.txt"), "user-wip-before-spawn\n");
+
+        var scopes = new SessionCommitScopeSource(sessions, checkpoints, git);
+        var checkpointService = new TurnCheckpointService(
+            git,
+            checkpoints,
+            metrics,
+            onBeginFailed: (sessionId, reason) => scopes.NoteCheckpointFailure(sessionId, reason));
+
+        var allowWorkerEdit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var workerStarted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var workerFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var rootTurnCalls = 0;
+        var workerCalls = 0;
+        var provider = new ScriptedSubAgentProvider(async (request, token) =>
+        {
+            var isWorker = request.SystemPrompt.Contains("You are Worker", StringComparison.Ordinal);
+            if (!isWorker)
+            {
+                if (Interlocked.Increment(ref rootTurnCalls) == 1)
+                {
+                    return new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ToolCallBlock("spawn-1", SpawnAgentTool.Name, """{"kind":"Worker","task":"update a.txt"}""")]);
+                }
+
+                return new ChatMessage(MessageRole.Assistant, [new TextBlock("spawned worker; waiting for reply")]);
+            }
+
+            if (Interlocked.Increment(ref workerCalls) == 1)
+            {
+                await allowWorkerEdit.Task.WaitAsync(token).ConfigureAwait(false);
+                return new ChatMessage(
+                    MessageRole.Assistant,
+                    [new ToolCallBlock("write-a", "write", """{"path":"a.txt","content":"from-background-worker\n"}""")]);
+            }
+
+            return new ChatMessage(MessageRole.Assistant, [new TextBlock("worker done")]);
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new WriteFileTool()],
+            Agents = BuiltInAgents.All,
+            Store = sessions,
+            SubAgentCheckpoint = checkpointService,
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+            SessionEvents = ev =>
+            {
+                if (ev is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started)
+                {
+                    workerStarted.TrySetResult(started.ChildSessionId);
+                }
+                else if (ev is AgentSubAgentFinished)
+                {
+                    workerFinished.TrySetResult();
+                }
+            },
+        });
+        var root = host.CreateRoot(rootRow.Id, repo);
+
+        // Turn 1: Root begins checkpoint, spawns background Worker, and ends Turn 1 BEFORE Worker writes a.txt.
+        await checkpointService.BeginAsync(rootRow.Id, 1, repo, ct);
+        await foreach (var _ in host.RunAsync(root, "delegate a.txt", ct))
+        {
+        }
+
+        await checkpointService.CompleteAsync(rootRow.Id, 1, repo, ct);
+        var workerSessionId = await workerStarted.Task.WaitAsync(ct);
+
+        // Release Worker while Root is idle; Worker writes a.txt and completes its checkpoint before finishing.
+        allowWorkerEdit.TrySetResult();
+        await workerFinished.Task.WaitAsync(ct);
+
+        // Turn 2: Root wakes on the receipt (TreeBefore already includes Worker's a.txt edit) and edits nothing itself.
+        await checkpointService.BeginAsync(rootRow.Id, 2, repo, ct);
+        await checkpointService.CompleteAsync(rootRow.Id, 2, repo, ct);
+
+        var rootScope = await scopes.ResolveAsync(rootRow.Id, ct);
+        Assert.Equal(SessionCommitScopeKind.Own, rootScope.Kind);
+        Assert.Equal(["a.txt"], rootScope.Paths);
+
+        var workerScope = await scopes.ResolveAsync(workerSessionId, ct);
+        Assert.Equal(SessionCommitScopeKind.None, workerScope.Kind);
+        Assert.Equal(SessionCommitScopeSource.ModelChildReason, workerScope.Reason);
+
+        var probe = await new GitStepChangeProbe(git, scopes).ProbeAsync(rootRow.Id, repo, ct);
+        Assert.Equal(StepChangeState.Dirty, probe.State);
+        Assert.False(string.IsNullOrEmpty(probe.Tree));
+
+        var review = await new ReviewChangeSetSource(git, scopes).BuildAsync(
+            new ReviewChangeSetRequest { WorkingDirectory = repo, SessionId = rootRow.Id, Base = "HEAD" },
+            ct);
+        Assert.False(review.IsError, review.Error);
+        Assert.Equal(["a.txt"], review.ChangeSet!.Files.Select(static f => f.Path));
+
+        var step = await todos.AddAsync(new TodoAddRequest(rootRow.Id, "Apply worker change"), ct);
+        var commitResult = await new StepCommitter(git, todos, scopes, () => true)
+            .CommitStepAsync(step with { Status = TodoStatus.Done }, ct);
+        Assert.Equal(StepCommitOutcome.Committed, commitResult.Outcome);
+        Assert.Equal("a.txt", await GitOutputAsync("show", "--name-only", "--format=", "HEAD"));
+        Assert.Equal("M wip.txt", await GitOutputAsync("status", "--porcelain"));
+    }
+
+    // forge-core-sessions/R3 — user-driven child sessions keep their own Worker edits isolated from root,
+    // and read-only Scout runs skip checkpointing so concurrent external WIP is never swept into root's scope.
+    [Fact]
+    public async Task User_child_worker_stays_isolated_from_root_and_readonly_scout_skips_checkpointing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
+        await using var checkpoints = new SqliteTurnCheckpointStore(Path.Combine(dir, "db"));
+        await using var metrics = new SqliteTurnMetricsStore(Path.Combine(dir, "db"));
+        var rootRow = await sessions.CreateAsync(new SessionCreate(repo, "Root") { WorktreePath = repo }, ct);
+
+        var scopes = new SessionCommitScopeSource(sessions, checkpoints, git);
+        var checkpointService = new TurnCheckpointService(git, checkpoints, metrics);
+
+        var userWorkerFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var userSessionIdSource = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var userTurnCalls = 0;
+        var modelWorkerCalls = 0;
+
+        var provider = new ScriptedSubAgentProvider((request, _) =>
+        {
+            if (request.SystemPrompt.Contains("You are Scout", StringComparison.Ordinal))
+            {
+                // External WIP modified while read-only Scout is running must not be swept into Root's scope.
+                File.WriteAllText(Path.Combine(repo, "wip.txt"), "external-edit-during-scout\n");
+                return Task.FromResult(new ChatMessage(MessageRole.Assistant, [new TextBlock("scout report")]));
+            }
+
+            if (request.SystemPrompt.Contains(BuiltInPrompts.Delegation, StringComparison.Ordinal))
+            {
+                // User-driven Worker session spawns its own model Worker to edit b.txt.
+                if (Interlocked.Increment(ref userTurnCalls) == 1)
+                {
+                    return Task.FromResult(new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ToolCallBlock("spawn-u", SpawnAgentTool.Name, """{"kind":"Worker","task":"update b.txt"}""")]));
+                }
+
+                return Task.FromResult(new ChatMessage(MessageRole.Assistant, [new TextBlock("user child done")]));
+            }
+
+            // Model-spawned Worker under the user-driven session edits b.txt.
+            if (Interlocked.Increment(ref modelWorkerCalls) == 1)
+            {
+                return Task.FromResult(new ChatMessage(
+                    MessageRole.Assistant,
+                    [new ToolCallBlock("write-b", "write", """{"path":"b.txt","content":"from-user-child-worker\n"}""")]));
+            }
+
+            return Task.FromResult(new ChatMessage(MessageRole.Assistant, [new TextBlock("model worker done")]));
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new WriteFileTool()],
+            Agents = BuiltInAgents.All,
+            Store = sessions,
+            SubAgentCheckpoint = checkpointService,
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+            SessionEvents = ev =>
+            {
+                if (ev is AgentSubAgentFinished finished && finished.AgentId.StartsWith("worker-", StringComparison.OrdinalIgnoreCase))
+                {
+                    userWorkerFinished.TrySetResult();
+                }
+            },
+        });
+        var root = host.CreateRoot(rootRow.Id, repo);
+
+        // 1. Read-only Scout runs under Root while external wip.txt changes -> Root's Own scope stays empty.
+        var scoutOutcome = await host.SpawnChildAsync(root, "Scout", "inspect repo", new CallbackSink(_ => { }), ct);
+        Assert.False(scoutOutcome.IsError, scoutOutcome.Text);
+        Assert.Empty((await scopes.ResolveAsync(rootRow.Id, ct)).Paths!);
+
+        // 2. User-driven Worker session spawns its own background Worker editing b.txt -> attributed ONLY to user session.
+        var userOutcome = await host.StartUserChildAsync(
+            BuiltInAgents.Worker,
+            ChatMessage.User("delegate b.txt"),
+            "User Worker",
+            new CallbackSink(ev =>
+            {
+                if (ev is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started
+                    && started.ChildId.StartsWith("session-", StringComparison.Ordinal))
+                {
+                    userSessionIdSource.TrySetResult(started.ChildSessionId);
+                }
+            }),
+            ct);
+        Assert.False(userOutcome.IsError, userOutcome.Text);
+        var userSessionId = await userSessionIdSource.Task.WaitAsync(ct);
+        await userWorkerFinished.Task.WaitAsync(ct);
+
+        var userScope = await scopes.ResolveAsync(userSessionId, ct);
+        Assert.Equal(SessionCommitScopeKind.Own, userScope.Kind);
+        Assert.Equal(["b.txt"], userScope.Paths);
+
+        // Root's scope never includes user-driven child's Worker edits or external wip.txt.
+        var rootScope = await scopes.ResolveAsync(rootRow.Id, ct);
+        Assert.Equal(SessionCommitScopeKind.Own, rootScope.Kind);
+        Assert.Empty(rootScope.Paths!);
     }
 }
