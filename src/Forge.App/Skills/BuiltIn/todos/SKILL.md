@@ -15,10 +15,11 @@ The checklist is shared live with the user (they can reorder, add loose items, a
 1. **Read before acting**: call `todo {"operation": "list"}` before picking a step, after mid-work user messages, and before finishing. Trust the stored list, not memory.
 2. **Groups vs. loose queue**:
    - Group titles name an outcome ("Skill source badge in settings"), not a process ("step 2").
-   - Each step should be independently verifiable and roughly one commit. Use `after_id` to insert out of order.
+   - **A step is a unit of review and commit, not a unit of activity.** Split where a reviewer could approve one part and reject another, and where the commit would stand on its own. Do not split by file, by layer, or by mechanical action ("add the field", "wire it up", "update the docs"): a slice that cannot fail, be reviewed, or be committed alone belongs to the step around it. A plan written after the code already exists is one step — never mark a step done with "carried by step N". Use `after_id` to insert out of order.
    - To take on a loose user item, `promote` it into a group first, then `add` steps under that group. Never execute a loose item directly, and leave unrelated loose items untouched.
    - The **first `add` into a group** on a session with no plan summary **requires `text`** (`## Summary` / `## Changes` / `## Testing`) in the same call.
 3. **One step `in_progress` at a time**: marking a step `in_progress` returns any previous `in_progress` step to `pending`. `in_progress` and `paused` (waiting on external input/review/dependency) never commit. Finish one step before starting the next.
+4. **Parallelize inside the step**: when the `in_progress` step splits into pieces that touch disjoint files and do not depend on each other (or needs independent read-only investigations first), spawn one `Worker` (or `Scout` for read-only research) per piece in the same response (`spawn_agent`) instead of doing them serially. Wait for every sub-agent's report, then integrate and verify before marking the step `done` — `done` commits the whole worktree, so finishing while a Worker is still editing commits half its work.
 
 ## Operations quick reference
 
