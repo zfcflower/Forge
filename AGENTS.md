@@ -104,7 +104,8 @@ dotnet run --project src/Forge.App
 - 优先复用现有测试和手写替身，禁止过度 Mock。
 - 不得为了通过测试而削弱断言或迁就错误实现。
 - 删除测试必须确认其不再保护重要契约，并说明理由。
-- 测试执行、命令、过滤器及验证报告规范统一遵循 `.github/skills/run-tests/SKILL.md`；测试质量评审遵循 `.github/skills/test-anti-patterns/SKILL.md`，不得在本文件重复维护。
+- 测试命令固定为 xUnit v3 的 native MTP 形态（`global.json` 的 `test.runner`，测试项目 `tests/Forge.App.Tests`）：`dotnet test --project tests/Forge.App.Tests --filter-class "<命名空间.类>"`；单个方法用 `--filter-method "<类.方法>"`，已构建过加 `--no-build`。
+- 测试质量评审遵循 `.github/skills/test-anti-patterns/SKILL.md`，严重度口径不在本文件重复维护。
 
 ## 5. 依赖约束
 
@@ -126,7 +127,7 @@ dotnet run --project src/Forge.App
 ## 7. Skills 使用
 
 - 实现、测试、构建排错或性能工作前，读取对应 Skill。
-- 测试执行必须遵循 `.github/skills/run-tests/SKILL.md`；新增或修改测试前先按 `.github/skills/test-anti-patterns/SKILL.md` 自审。
+- 测试执行按 §4 的命令与过滤口径；新增或修改测试前先按 `.github/skills/test-anti-patterns/SKILL.md` 自审。
 - 涉及 UI 或 Avalonia 控件行为的测试使用 Avalonia.Headless 宿主（`tests/Forge.App.Tests` 的 `SharedUi`）。
 - 涉及性能或内存分配时，同时遵循 `.github/skills/blazing-fast-dotnet/SKILL.md`。
 
