@@ -204,6 +204,29 @@ public sealed class FileVersionLedgerTests : IDisposable
 
     // forge-io/R6
     [Fact]
+    public async Task A_column_no_answer_named_does_not_authorise_a_whole_file_overwrite()
+    {
+        // The tail of a line whose beginning this agent never saw is not the file, however much of it the answer carries:
+        // the pointer a cut answer prints names a line and a column together, and only that pair continues what was
+        // started.
+        var content = new string('y', 40_000);
+        var path = Make("tail.txt", content);
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+
+        var tail = await InvokeAsync(new ReadTool(), context, ("path", "tail.txt"), ("column", 10_000));
+
+        Assert.False(tail.IsError, tail.Content);
+        // The answer itself was complete - nothing was cut - and still says nothing about the 10,000 characters before it.
+        Assert.DoesNotContain("next: read {", tail.Content, StringComparison.Ordinal);
+        var refused = await InvokeAsync(new WriteTool(), context, ("path", "tail.txt"), ("content", "short"));
+
+        Assert.True(refused.IsError);
+        Assert.Contains("was read only in part", refused.Content);
+        Assert.Equal(content, File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
     public async Task A_read_past_the_end_says_nothing_about_the_lines_a_partial_read_missed()
     {
         var path = Make("lines.txt", "first\nsecond\nthird\n");

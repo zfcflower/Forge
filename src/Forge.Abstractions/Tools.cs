@@ -154,6 +154,17 @@ public readonly record struct FileVersion(long Length, long LastWriteTicks)
     /// </summary>
     public ulong ContentHash { get; init; }
 
+    /// <summary>
+    /// The line an answer was cut inside, and the column that continues it; 0/0 when the last read of this file was not cut.
+    /// It lives in the record because the tool has to know whether a read that starts inside a line is the continuation it
+    /// itself handed out: a whole-file overwrite may count that line only when the prefix was delivered by the answer that
+    /// named this column. The next read replaces the record, so the marker survives exactly one call.
+    /// </summary>
+    public int CutLine { get; init; }
+
+    /// <summary>See <see cref="CutLine"/>: the column the answer said to continue at, 0 when nothing was cut.</summary>
+    public int CutColumn { get; init; }
+
     /// <summary>The same file's identity regardless of how much of it was read.</summary>
     public bool SameFileAs(FileVersion other) =>
         Length == other.Length && LastWriteTicks == other.LastWriteTicks;

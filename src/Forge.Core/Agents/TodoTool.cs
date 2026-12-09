@@ -28,7 +28,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
 
     private const string Description =
         "Read and update this session's shared checklist (plan groups + loose user queue) and plan summary. Operations: `list`, `add`, `update`, `remove`, `promote`, `plan_summary_get`. "
-        + "`add` with `group` adds a step to that group (creating it if missing) and REQUIRES `text` (plan summary: `## Summary`, `## Changes`, `## Testing`) on the session's first grouped `add` when no summary exists yet; without `group` adds to the loose queue. `promote` turns a loose item into a group before adding its steps. "
+        + "`add` with `group` adds a step to that group (creating it if missing) and REQUIRES `plan_summary` (plan summary: `## Summary`, `## Changes`, `## Testing`) on the session's first grouped `add` when no summary exists yet; without `group` adds to the loose queue. `promote` turns a loose item into a group before adding its steps. "
         + "At most one step is `in_progress` (starting one returns any previous one to `pending`). `in_progress` and `paused` never commit. "
         + "Setting `done` commits this session's uncommitted changes as that step (`commit_subject` in repo style from `git_log`, `summary` as commit body and PR plan text, `verification` stored on step/PR only); if the commit fails, the step stays `done` — fix and set `done` again. "
         + "When step review is enabled, marking a code-changing step `done` requires: (1) an approving `request_review` (`step_id`, without `paths`) matching current worktree content, (2) non-empty real `verification`, and (3) zero open `blocking`/`major` review findings (`review_comment_resolve`). Reopening a `done` step clears its approval. "

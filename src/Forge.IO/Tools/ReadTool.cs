@@ -102,18 +102,25 @@ public sealed class ReadTool : ToolBase
             var window = await TextFileReader
                 .ReadWindowAsync(path, firstLine, lines.Value, WindowBytes(maxChars), ct)
                 .ConfigureAwait(false);
-            var page = Format(window, firstLine, maxChars, display, lines.Note, column, out var shown, out var cut);
+            var page = Format(window, firstLine, maxChars, display, lines.Note, column, out var shown, out var cutLine, out var cutColumn);
             // The ledger's coverage is what this answer delivered, not what the reader scanned: the reader's byte window holds up
             // to four times the characters an answer carries, so a file that fits the window is still a file the model has not
-            // seen. A line the answer cut inside itself is not coverage either - the model has a prefix of it, and the pointer
-            // says which column continues it. A window that delivered no line certifies nothing about a file that has lines
-            // (an offset past its end).
-            var covered = firstLine + shown - 1 - (cut ? 1 : 0);
+            // seen. Two shapes deliver less than a whole line and neither counts: the line the answer cut inside itself, and the
+            // line a `column` read enters in the middle - unless that column is the one the previous answer's pointer named,
+            // because then the model holds the prefix and this call the rest of it. A window that delivered no line certifies
+            // nothing about a file that has lines (an offset past its end).
+            var continued = column > 0
+                && context.FileVersions is { } known
+                && known.TryGet(path, out var seen)
+                && seen.CutLine == firstLine
+                && seen.CutColumn == column;
+            var from = column > 0 && !continued ? firstLine + 1 : firstLine;
+            var covered = firstLine + shown - 1 - (cutLine > 0 ? 1 : 0);
             var reachedEnd = !window.Truncated
                 && shown == window.Lines.Length
-                && !cut
-                && (shown > 0 || state is { Length: 0 });
-            Record(context, path, state, firstLine, covered, reachedEnd, window.ContentHash);
+                && cutLine == 0
+                && (covered >= from || state is { Length: 0 });
+            Record(context, path, state, from, covered, reachedEnd, window.ContentHash, cutLine, cutColumn);
             return new ToolResult(page);
         }
         catch (NotTextFileException exception)
@@ -129,7 +136,8 @@ public sealed class ReadTool : ToolBase
     /// continue. Nothing else is added: the source is what the model copies, edits and reasons about.
     /// </summary>
     /// <param name="shown">The lines the answer actually carries, which is the coverage this call can claim.</param>
-    /// <param name="cut">True when the last line it carries was cut inside itself, so that line is not coverage either.</param>
+    /// <param name="cutLine">The line the answer cut inside itself, 0 when it cut none: that line is not coverage either.</param>
+    /// <param name="cutColumn">The column the pointer names for <paramref name="cutLine"/>, 0 when nothing was cut.</param>
     private static string Format(
         in TextFileWindow window,
         int firstLine,
@@ -138,10 +146,12 @@ public sealed class ReadTool : ToolBase
         string? capNote,
         int column,
         out int shown,
-        out bool cut)
+        out int cutLine,
+        out int cutColumn)
     {
         shown = 0;
-        cut = false;
+        cutLine = 0;
+        cutColumn = 0;
         var lines = window.Lines;
         if (column > 0 && lines.Length > 0)
         {
@@ -159,8 +169,6 @@ public sealed class ReadTool : ToolBase
         }
 
         var text = new StringBuilder(Math.Min(maxChars, 64 * 1024));
-        var cutLine = 0;
-        var cutColumn = 0;
         for (var index = 0; index < lines.Length && text.Length < maxChars; index++)
         {
             var line = lines[index];
@@ -192,7 +200,6 @@ public sealed class ReadTool : ToolBase
         }
 
         var more = shown < lines.Length || window.Truncated;
-        cut = cutLine > 0;
         // The cap rides the pointer and never gains a line of its own: this answer is the file's own text, so nothing else may
         // be added to it (forge-io R14). A capped limit the file never reached cut nothing, and then there is nothing to say.
         if (cutLine > 0)
@@ -271,7 +278,9 @@ public sealed class ReadTool : ToolBase
         int first,
         int last,
         bool reachedEnd,
-        ulong contentHash)
+        ulong contentHash,
+        int cutLine,
+        int cutColumn)
     {
         if (context.FileVersions is not { } ledger)
         {
@@ -289,6 +298,13 @@ public sealed class ReadTool : ToolBase
             contentHash = seen.ContentHash;
         }
 
-        ledger.RecordRead(path, state with { ContentHash = contentHash }, first, last, reachedEnd);
+        // The cut marker rides the record: it is how the next call knows whether a read starting inside a line is the
+        // continuation this answer handed out, and every read replaces the record, so it lives exactly one call.
+        ledger.RecordRead(
+            path,
+            state with { ContentHash = contentHash, CutLine = cutLine, CutColumn = cutColumn },
+            first,
+            last,
+            reachedEnd);
     }
 }
