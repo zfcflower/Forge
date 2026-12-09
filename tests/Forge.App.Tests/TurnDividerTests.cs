@@ -199,7 +199,7 @@ public sealed class TurnDividerTests
     }
 
     [Fact]
-    public void A_cancelled_turn_keeps_its_status_with_unknown_tokens()
+    public void A_cancelled_turn_keeps_its_status_and_shows_the_tokens_it_spent()
     {
         var transcript = MainTranscript();
         transcript.AddUserMessage("hi", At0);
@@ -210,7 +210,10 @@ public sealed class TurnDividerTests
         var divider = Assert.IsType<TurnDividerViewModel>(transcript.FlatRows()[^1]);
         Assert.Same(card, divider.Card);
         Assert.True(divider.HasFailed);
-        Assert.Contains("—", divider.Line);
+        // A stopped turn's spend is still a spend: the status is Stopped, the tokens are the ones it burned first.
+        Assert.Contains(TextFormat.Number(100), divider.Line);
+        Assert.Contains(TextFormat.Number(50), divider.Line);
+        // No stream time was recorded, so the rate stays unknown rather than falling back to the wall clock.
         Assert.DoesNotContain("tok/s", divider.Line);
     }
 
@@ -271,6 +274,89 @@ public sealed class TurnDividerTests
     }
 
     [Fact]
+    public void A_failed_turns_row_seeds_the_tokens_the_messages_could_not_carry()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("hi", At0);
+        var card = transcript.BeginTurn(At0);
+        card.AppendText("partial");
+        transcript.EndTurn(TimeSpan.FromSeconds(4.2), SessionStrings.SessionStoppedText());
+
+        // No stored message carries this turn's usage (its requests never completed), so the metrics row is the only record
+        // of what it spent. A reopened divider shows it instead of "—".
+        card.SeedReplayMetrics(new TurnMetric(
+            "s",
+            card.Round,
+            At0,
+            At0.AddSeconds(4.2),
+            TurnMetricStatus.Stopped,
+            InputTokens: 12_000,
+            OutputTokens: 400));
+
+        Assert.Equal(12_000, card.ReportedUsage?.InputTokens);
+        Assert.Equal(400, card.ReportedUsage?.OutputTokens);
+        var divider = Assert.Single(transcript.FlatRows().OfType<TurnDividerViewModel>());
+        Assert.Contains(TextFormat.Number(12_000), divider.Line);
+    }
+
+    [Fact]
+    public void A_completed_turn_keeps_the_usage_its_messages_already_replayed()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("hi", At0);
+        var card = transcript.BeginTurn(At0);
+        card.AppendText("done");
+        card.AddUsage(new TokenUsage(1_000, 200), StopReason.EndTurn);
+        transcript.EndTurn(null, null);
+
+        // The completed turn's messages already summed the same spend; seeding the row again would double it.
+        card.SeedReplayMetrics(new TurnMetric(
+            "s",
+            card.Round,
+            At0,
+            At0.AddSeconds(4),
+            TurnMetricStatus.Completed,
+            InputTokens: 999,
+            OutputTokens: 99));
+
+        Assert.Equal(1_000, card.ReportedUsage?.InputTokens);
+        Assert.Equal(200, card.ReportedUsage?.OutputTokens);
+    }
+
+    [Fact]
+    public void A_failed_rows_position_pairs_the_card_and_shows_its_tokens_after_reopen()
+    {
+        // A failed run has no AgentTurnCompleted, so its position comes from the terminal event and the metrics row is the
+        // only record of its spend; the row must pair with the card by that position, not be skipped as positionless.
+        var at = At0;
+        var messages = new List<StoredMessage>
+        {
+            new(1, ChatMessage.User("task"), null, at),
+            new(2, ChatMessage.Assistant("partial"), null, at.AddSeconds(1)),
+        };
+
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        TranscriptReplay.Apply(
+            transcript,
+            messages,
+            [new TurnMetric(
+                "s",
+                1,
+                at,
+                at.AddSeconds(4),
+                TurnMetricStatus.Failed,
+                Error: "boom",
+                InputTokens: 100,
+                OutputTokens: 20,
+                LastSeq: 2)]);
+
+        var divider = Assert.Single(transcript.FlatRows().OfType<TurnDividerViewModel>());
+        Assert.Equal(TurnEndStatus.Failed, divider.Card.EndStatus);
+        Assert.Equal(100, divider.Card.ReportedUsage?.InputTokens);
+        Assert.Equal(20, divider.Card.ReportedUsage?.OutputTokens);
+    }
+
+    [Fact]
     public void A_row_that_names_a_position_no_card_consumed_keeps_the_round_reading_unknown()
     {
         var at = At0;
@@ -295,18 +381,31 @@ public sealed class TurnDividerTests
     }
 
     [Fact]
-    public void A_failed_turn_shows_unknown_tokens_and_the_tool_count_in_their_own_slots()
+    public void A_failed_turn_shows_its_tokens_before_the_tool_count_slots()
     {
         var failed = TurnDividerText.Line(
             TurnEndStatus.Failed, TimeSpan.FromSeconds(12.8), TimeSpan.FromSeconds(9), 100, 50, 7, "glm-5.3");
 
-        // Both templates put the token slots (—) before the tool slot, so a swapped argument order — the tool count
-        // landing in the token slots with "—" as the tool count — fails this.
-        Assert.Contains(TextFormat.None, failed);
+        // The failed template puts the token slots before the tool slot, so a swapped argument order — the tool count
+        // landing in the token slots — fails this.
+        Assert.Contains(TextFormat.Number(100), failed);
+        Assert.Contains(TextFormat.Number(50), failed);
         Assert.Contains(TextFormat.Number(7), failed);
         Assert.True(
-            failed.IndexOf(TextFormat.None, StringComparison.Ordinal) < failed.IndexOf(TextFormat.Number(7), StringComparison.Ordinal),
-            $"the unknown-token placeholder must come before the tool count: {failed}");
+            failed.IndexOf(TextFormat.Number(100), StringComparison.Ordinal) < failed.IndexOf(TextFormat.Number(7), StringComparison.Ordinal),
+            $"the input token must come before the tool count: {failed}");
+        Assert.True(
+            failed.IndexOf(TextFormat.Number(50), StringComparison.Ordinal) < failed.IndexOf(TextFormat.Number(7), StringComparison.Ordinal),
+            $"the output token must come before the tool count: {failed}");
+        Assert.True(
+            failed.IndexOf(TextFormat.Number(100), StringComparison.Ordinal)
+            < failed.IndexOf(TextFormat.Number(50), StringComparison.Ordinal),
+            $"the input token must come before the output token: {failed}");
+
+        // A turn whose provider reported nothing still reads unknown on both sides, never zero.
+        var unknown = TurnDividerText.Line(
+            TurnEndStatus.Failed, TimeSpan.FromSeconds(12.8), TimeSpan.FromSeconds(9), null, null, 7, null);
+        Assert.Contains(TextFormat.None, unknown);
     }
 
     [Fact]

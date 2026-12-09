@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
 using Forge.HostClient;
+using Forge.IO.Tools;
 using Forge.Plugin.Sdk;
 using Forge.Scripting;
 using Forge.ScriptRuntime;
@@ -10,7 +11,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The one-line built-in calls a script makes (<c>await Edit(...)</c>, <c>await Sh(...)</c>): compiled through the real
+/// The one-line built-in calls a script makes (<c>await Edit(...)</c>, <c>await Bash(...)</c>): compiled through the real
 /// whitelist and run through the real harness, they must reach the host as the tool's own name and argument names - a
 /// wrong argument name would be a call the tool rejects, and an omitted default must not be sent at all.
 /// </summary>
@@ -61,12 +62,12 @@ public sealed class ScriptBuiltInCallsTests
             """
             var edited = await Edit("src/a.cs", "maxAttempts: 3", "maxAttempts: 5");
             var all = await Edit("src/b.cs", "x", "y", replaceAll: true);
-            var listed = await Sh("dotnet test", timeoutSeconds: 120);
+            var listed = await Bash("dotnet test", timeoutSeconds: 120);
             var found = await Grep("retryPolicy", path: "src", regex: true, totalChars: 4000);
             var positional = await Grep("Retry", "src", "*.cs", true, false, 2);
-            var around = await Read("src/a.cs", pattern: "maxAttempts", context: 2, maxChars: 4000);
+            var around = await Read("src/a.cs", offset: 3, limit: 40);
             var files = await Find("*.cs", "src", 3, 50);
-            var built = await Sh("dotnet build", workdir: "src");
+            var built = await Bash("dotnet build", workdir: "src");
             var page = await WebFetch("https://example.com/docs", maxChars: 5000);
             var results = await WebSearch("script tool surface", count: 7);
             var entries = await Ls("src", 1);
@@ -85,7 +86,7 @@ public sealed class ScriptBuiltInCallsTests
                 ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"total_chars":4000}"""),
                 // Positions follow the grep schema (pattern, path, glob, regex, case_sensitive, context, ...).
                 ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"case_sensitive":false,"context":2}"""),
-                ("read", """{"path":"src/a.cs","pattern":"maxAttempts","context":2,"max_chars":4000}"""),
+                ("read", """{"path":"src/a.cs","offset":3,"limit":40}"""),
                 // The appended calls prove the new parameters travel under the tool's own names, and that the optionals
                 // the script did not give (bash timeout_seconds here) are absent from the JSON.
                 ("find", """{"pattern":"*.cs","path":"src","depth":3,"limit":50}"""),
@@ -97,75 +98,80 @@ public sealed class ScriptBuiltInCallsTests
             host.Calls);
     }
 
-    // forge-script-runtime/R6: a parameter the description does not name is a call the model cannot write from the
-    // schema it knows, so every public tool method and parameter of ScriptGlobals appears in the run_code description.
+    // forge-script-runtime/R6: a one-line call the description does not name is a call the model cannot know exists. The
+    // description no longer repeats each signature: every helper takes the tool's own schema argument names, so
+    // `Tools.Describe` is the one source and a second copy here would only drift.
     [Fact]
-    public void Every_one_line_call_and_its_parameters_are_documented_in_the_run_code_description()
+    public void Every_one_line_call_is_named_in_the_run_code_description()
     {
         var text = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
 
-        // The proof is per signature, not per whole text: short names like "path" or "to" appear all over the
-        // prose, so a whole-text Contains stays green while a signature loses one - and the model writes the call from
-        // that signature. One signature span "Name( ... )" must name every parameter; the row "Copy/Move(from, to,
-        // overwrite?)" lets Copy share Move's span, and the least-documented span is what gets reported.
-        var missing = new List<string>();
-        foreach (var method in typeof(ScriptGlobals).GetMethods(
-                     BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+        var missing = typeof(ScriptGlobals)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(static method => !method.IsSpecialName)
+            .Select(static method => method.Name)
+            .Where(name => !text.Contains(name, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.True(missing.Count == 0, "not in the run_code description: " + string.Join(", ", missing));
+        // The hand-written-JSON entry point is the trap that cost a real session 25 compile failures.
+        Assert.DoesNotContain("Tools.CallJson", text, StringComparison.Ordinal);
+    }
+
+    // forge-script-runtime/R6: one vocabulary, in the same order. Every helper parameter is the camelCase form of its
+    // tool's schema property at the same position; a renamed parameter (the old `oldText`) or a swapped pair turns this red.
+    [Fact]
+    public void Every_one_line_call_takes_the_schema_names_of_its_tool()
+    {
+        var tools = RunCodeToolSurface
+            .Snapshot(new FileTools().All)
+            .ToDictionary(static entry => entry.Name, StringComparer.Ordinal);
+        var gaps = new List<string>();
+
+        foreach (var (name, tool) in tools)
         {
-            // The compiler-generated property accessors (get_Tools, get_Cancellation) are not script-facing calls;
-            // IsSpecialName is the cut. The properties themselves are listed as members in the description's table.
-            if (method.IsSpecialName)
+            var methodName = char.ToUpperInvariant(name[0]) + name[1..];
+            var method = typeof(ScriptGlobals).GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance);
+            if (method is null)
             {
+                gaps.Add($"{name}: no one-line call {methodName}");
                 continue;
             }
-            var documented = false;
-            string? leastAbsent = null;
-            var fewestAbsent = int.MaxValue;
-            for (var at = text.IndexOf(method.Name, StringComparison.Ordinal); at >= 0;
-                 at = text.IndexOf(method.Name, at + 1, StringComparison.Ordinal))
+
+            using var schema = JsonDocument.Parse(tool.SchemaJson);
+            var properties = schema.RootElement.GetProperty("properties").EnumerateObject()
+                .Select(static property => property.Name)
+                .ToArray();
+            var parameters = method.GetParameters()
+                .Select(static parameter => Snake(parameter.Name!))
+                .ToArray();
+
+            if (!parameters.SequenceEqual(properties, StringComparer.Ordinal))
             {
-                // Only a name followed by "(" - or "/" for the shared Copy/Move row - opens a signature.
-                var after = at + method.Name.Length;
-                if (after >= text.Length || (text[after] != '(' && text[after] != '/'))
-                {
-                    continue;
-                }
-
-                var close = text.IndexOf(')', at);
-                if (close < 0)
-                {
-                    break;
-                }
-
-                documented = true;
-                var absent = method.GetParameters()
-                    .Select(parameter => parameter.Name ?? "")
-                    .Where(name => !text[at..close].Contains(name, StringComparison.Ordinal))
-                    .ToList();
-                if (absent.Count == 0)
-                {
-                    leastAbsent = null;
-                    break;
-                }
-
-                if (absent.Count < fewestAbsent)
-                {
-                    fewestAbsent = absent.Count;
-                    leastAbsent = method.Name + "'s parameter(s) " + string.Join(", ", absent);
-                }
-            }
-
-            if (!documented)
-            {
-                missing.Add(method.Name);
-            }
-            else if (leastAbsent is not null)
-            {
-                missing.Add(leastAbsent);
+                gaps.Add(
+                    $"{methodName}: parameters [{string.Join(", ", parameters)}] vs schema [{string.Join(", ", properties)}]");
             }
         }
 
-        Assert.True(missing.Count == 0, "not in the run_code description: " + string.Join(", ", missing));
+        Assert.True(gaps.Count == 0, string.Join("; ", gaps));
+
+        // The one naming rule the helpers follow: the schema's name in camelCase (`old_string` -> `oldString`, `max-per` is
+        // not a shape). Written here so a helper renamed to a different word fails the comparison above.
+        static string Snake(string name)
+        {
+            var text = new System.Text.StringBuilder(name.Length + 4);
+            foreach (var character in name)
+            {
+                if (char.IsUpper(character) && text.Length > 0)
+                {
+                    text.Append('_');
+                }
+
+                text.Append(char.ToLowerInvariant(character));
+            }
+
+            return text.ToString();
+        }
     }
 
     /// <summary>

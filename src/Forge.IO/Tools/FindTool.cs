@@ -10,7 +10,7 @@ namespace Forge.IO.Tools;
 /// blanket-ignored directory searches inside it (still pruning deeper ignored subdirectories and nested ignore rules).
 /// Directories are printed with a trailing <c>/</c>. The listing stops at the requested limit and says so.
 /// </summary>
-public sealed class FindTool : ToolBase, IBoundedOutputTool
+public sealed class FindTool : ToolBase
 {
     private const string DefaultPattern = "*";
 
@@ -126,7 +126,9 @@ public sealed class FindTool : ToolBase, IBoundedOutputTool
                 : $"no entry matched '{pattern}' (walked {walked} entries)");
         }
 
-        return new ValueTask<ToolResult>(new ToolResult(BoundedOutput.Join(lines, "Narrow with `pattern` or `path`.")));
+        // The full listing goes to the loop, which spills at the configured inline limit and keeps the whole thing in the
+        // artifact; the entry cap above is the tool's own memory guard.
+        return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;

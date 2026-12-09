@@ -10,7 +10,7 @@ namespace Forge.IO.Tools;
 /// apply: an explicitly listed directory shows what is on disk (<see cref="FileWalker"/> still refuses to enter the
 /// version control directory). The listing stops at <see cref="ToolOptions.ListMaxEntries"/> entries and says so.
 /// </summary>
-public sealed class ListTool : ToolBase, IBoundedOutputTool
+public sealed class ListTool : ToolBase
 {
     private const int DefaultDepth = 1;
     private const int MaxDepth = 5;
@@ -98,7 +98,9 @@ public sealed class ListTool : ToolBase, IBoundedOutputTool
             lines.Add("(empty)");
         }
 
-        return new ValueTask<ToolResult>(new ToolResult(BoundedOutput.Join(lines, "List a subdirectory with `path` instead.")));
+        // The full listing goes to the loop: it spills at the configured inline limit and stores the whole thing, so a
+        // `read_artifact` can recover the last path. The entry cap above is the tool's own memory guard.
+        return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;

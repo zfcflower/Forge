@@ -119,7 +119,7 @@ public sealed class FileVersionLedgerTests : IDisposable
             new ReadTool(), context,
             ("path", "lines.txt"), ("offset", 2), ("limit", 1));
         Assert.False(read.IsError, read.Content);
-        Assert.Contains("2→second", read.Content);
+        Assert.Equal("second\n\n… [continue with offset=3]", read.Content);
 
         var written = await InvokeAsync(new WriteTool(), context, ("path", "lines.txt"), ("content", "replacement after partial read"));
 

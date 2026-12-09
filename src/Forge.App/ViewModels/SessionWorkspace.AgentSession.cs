@@ -73,6 +73,13 @@ internal sealed partial class SessionWorkspaceViewModel
     private string? agentChildSessionId;
 
     /// <summary>
+    /// The child session id this running turn is registered under in <see cref="WorktreeActivity"/>, written by the start event
+    /// (or before a later turn) and read by the request tail on the run thread. Null outside a running turn: a draft before
+    /// its start event has no id to name, so the shared-worktree line waits for the second request rather than guessing one.
+    /// </summary>
+    private string? agentNoticeSessionId;
+
+    /// <summary>
     /// The child's session row as the run announced it, completed on the run's thread by the start event: the draft's
     /// checkpoint has to be keyed by that id, and the run only names it after it has begun (see
     /// <see cref="RunAgentSessionTurnAsync"/>). Null outside the one turn that creates the row.
@@ -484,6 +491,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 // The child's own turn number, the one its checkpoint and metrics row are keyed by; the ledger row keys by
                 // the same one, set here before the run so the loop never has to guess.
                 child.TurnSequence = turnNo;
+                EnterSharedWorktree(child.SessionId);
                 await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note, prompt.Receipt).ConfigureAwait(true);
             }
         }
@@ -551,6 +559,7 @@ internal sealed partial class SessionWorkspaceViewModel
             }
             finally
             {
+                LeaveSharedWorktree();
                 Interlocked.Exchange(ref agentChildCreated, null);
                 Volatile.Write(ref agentNamingEligible, 0);
                 if (Interlocked.Exchange(ref agentNamingSessionId, null) is { } named)
@@ -572,6 +581,33 @@ internal sealed partial class SessionWorkspaceViewModel
                 ScheduleNext();
             }
         }
+    }
+
+    /// <summary>
+    /// Registers this child's running turn under the same worktree key the root uses, so each request's dynamic tail can see
+    /// the other session. The title is the child's own tab name (the kind and ordinal until the user renames it); a draft's
+    /// start event supplies the session id before the run's first model request.
+    /// </summary>
+    private void EnterSharedWorktree(string? sessionId)
+    {
+        if (sessionId is not { Length: > 0 } id)
+        {
+            return;
+        }
+
+        Volatile.Write(ref agentNoticeSessionId, id);
+        WorktreeActivity.Enter(WorktreeKey(), id, agentName ?? Info.Title);
+    }
+
+    /// <summary>Unregisters the running turn; a turn that never got a session id registered nothing.</summary>
+    private void LeaveSharedWorktree()
+    {
+        if (Interlocked.Exchange(ref agentNoticeSessionId, null) is not { Length: > 0 } id)
+        {
+            return;
+        }
+
+        WorktreeActivity.Leave(WorktreeKey(), id);
     }
 
     /// <summary>
@@ -820,6 +856,8 @@ internal sealed partial class SessionWorkspaceViewModel
                     Interlocked.Exchange(ref namingRequests, 0);
                     runtime?.OpenNamingWindow(started.ChildSessionId);
                 }
+
+                EnterSharedWorktree(started.ChildSessionId);
             }
 
             Forge.App.Approval.UiThreadDispatcher.Instance.Post(() => MaterializeAgentSession(started.ChildSessionId));

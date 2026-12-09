@@ -139,9 +139,10 @@ public sealed class TurnMetricsRowTests
     }
 
     [Fact]
-    public void A_failed_turn_keeps_its_row_with_null_tokens_whatever_usage_reached_the_counter()
+    public void A_failed_turn_keeps_the_tokens_it_spent_before_it_failed()
     {
-        // Usage can arrive before the failure; the row refuses it anyway — the red line is the row's, not the caller's.
+        // A failure after three requests spent those requests' tokens; the row records the same snapshot difference a
+        // completed turn would, because the cost panel and the averages have nowhere else to read that spend.
         var row = Build(
             error: LocText.Literal("provider refused the key"),
             turnStartUsage: new TokenUsage(9000, 180, 4800, 100, 0),
@@ -149,11 +150,30 @@ public sealed class TurnMetricsRowTests
 
         Assert.Equal(TurnMetricStatus.Failed, row.Status);
         Assert.Equal("provider refused the key", row.Error);
-        Assert.Null(row.InputTokens);
-        Assert.Null(row.OutputTokens);
-        Assert.Null(row.CacheReadTokens);
-        Assert.Null(row.CacheWriteTokens);
-        Assert.Null(row.CacheWrite1hTokens);
+        Assert.Equal(500, row.InputTokens);
+        Assert.Equal(120, row.OutputTokens);
+        Assert.Equal(500, row.CacheReadTokens);
+        Assert.Equal(50, row.CacheWriteTokens);
+        Assert.Equal(20, row.CacheWrite1hTokens);
+    }
+
+    [Fact]
+    public void A_stopped_turn_records_its_spend_too_and_a_turn_with_no_snapshots_stays_unknown()
+    {
+        var stopped = Build(
+            error: SessionStrings.SessionStoppedText(),
+            turnStartUsage: new TokenUsage(0, 0, 0, 0, 0),
+            instanceUsage: new TokenUsage(12_000, 400, 0, 0, 0));
+
+        Assert.Equal(TurnMetricStatus.Stopped, stopped.Status);
+        Assert.Equal(12_000, stopped.InputTokens);
+        Assert.Equal(400, stopped.OutputTokens);
+
+        // A rebuilt instance hands in empty snapshots for both sides (they do not belong to one counter): the row says
+        // unknown instead of subtracting a different instance's lifetime from this one.
+        var rebuilt = Build(error: LocText.Literal("boom"));
+        Assert.Null(rebuilt.InputTokens);
+        Assert.Null(rebuilt.OutputTokens);
     }
 
     [Fact]

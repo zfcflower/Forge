@@ -640,12 +640,53 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public SessionInstrumentsViewModel Instruments { get; }
 
     /// <summary>
-    /// The trailing line one request carries: while the session that request belongs to still has its naming window open, the
-    /// one line telling the model it may name it. Each view answers for its own instance only - the root tab for the root, an
-    /// agent-session tab for its own child - so neither decides what the other's requests say. The cap keeps an ignoring model
-    /// from being asked on every request of that turn.
+    /// The trailing line one request carries: the naming nudge while the session that request belongs to still has its
+    /// naming window open, plus a line when another session is running in the same worktree. Each view answers for its own
+    /// instance only - the root tab for the root, an agent-session tab for its own child - so neither decides what the other's
+    /// requests say. The naming cap keeps an ignoring model from being asked on every request of that turn.
     /// </summary>
     private string? DynamicContext(string agentId)
+    {
+        var naming = NamingNudge(agentId);
+
+        // Only this view's own turn answers: a model-spawned child shares the worktree through its parent, and repeating the
+        // line on every Reviewer/Scout request would only add noise to a read-only run.
+        var own = agentSession is null
+            ? string.Equals(agentId, "root", StringComparison.Ordinal)
+            : string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal);
+        if (!own)
+        {
+            return naming;
+        }
+
+        // Shared-worktree visibility: the model never sees the other tab, so the request says another session is running in
+        // this same tree. Read live (once per request), not captured at turn start - a session that joined after this turn
+        // began is exactly the one that surprises it. A root tab is its runtime's session; an agent-session tab is the child
+        // that turn announced (the root runtime serves both, so `runtime.SessionId` would name the parent).
+        var sessionId = agentSession is null ? runtime?.SessionId : Volatile.Read(ref agentNoticeSessionId);
+        var notice = sessionId is { Length: > 0 } id
+            ? WorktreeActivity.Notice(WorktreeKey(), id)
+            : null;
+        if (notice is null)
+        {
+            return naming;
+        }
+
+        return naming is null ? notice : string.Concat(naming, "\n", notice);
+    }
+
+    /// <summary>
+    /// The occupancy key of the worktree this view's turns run in. A root tab and an agent-session tab share the root runtime,
+    /// so both read the root session's paths - the child's own row may carry the same tree under a different spelling, and two
+    /// spellings of one key would make the shared-worktree line invisible.
+    /// </summary>
+    private string WorktreeKey() =>
+        runtime?.Session is { } session
+            ? OccupancyKey.Compute(session.WorktreePath, session.WorkspacePath)
+            : OccupancyKey.Compute(Info.WorktreePath, Info.WorkspacePath);
+
+    /// <summary>The one line that opens this session's naming window, while it is open (see <see cref="DynamicContext"/>).</summary>
+    private string? NamingNudge(string agentId)
     {
         if (agentSession is null)
         {
@@ -2652,7 +2693,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // AgentFailed), so without this the turn would close as *completed* and the one sentence the user needs
                 // would be a red line above a green checkmark. The metrics row keeps reading `error` itself, so what is
                 // stored stays the provider's own text.
-                Transcript.EndTurn(turnElapsed, error ?? TurnFailureFootnote());
+                var footnote = error ?? TurnFailureFootnote();
+                // A turn that ended without its completion event (failed, stopped) has no event to carry its spend: hand the
+                // card the counter difference before closing it, so the divider shows what the turn actually cost.
+                if (!footnote.IsEmpty)
+                {
+                    NoteUncompletedTurnUsage(live);
+                }
+
+                Transcript.EndTurn(turnElapsed, footnote);
                 FinishMentionDelivery();
 
                 // The turn's own numbers, handed over as one struct channel write: no await, no query, no formatting, and a
@@ -3646,6 +3695,88 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
+    /// The live card's share of a turn that ended without an <c>AgentTurnCompleted</c>: the usage and stream time the turn's own
+    /// counter moved since its baseline. Called only for a failed or stopped turn, where no completion event will add them;
+    /// a rebuilt instance's counter is not comparable to the baseline and contributes nothing (the row says unknown).
+    /// </summary>
+    private void NoteUncompletedTurnUsage(SessionRuntime live)
+    {
+        if (Transcript.Current is not { } card)
+        {
+            return;
+        }
+
+        var end = live.ReadRootCounters();
+        var baseline = live.TurnBaseline;
+        if (!ReferenceEquals(end.Instance, baseline.Instance))
+        {
+            return;
+        }
+
+        var delta = Since(end.Usage, baseline.Usage);
+        if (!IsNothing(delta))
+        {
+            card.AddUsage(delta, StopReason.EndTurn);
+        }
+
+        var stream = end.Stream - baseline.Stream;
+        if (stream > TimeSpan.Zero)
+        {
+            card.NoteStream(stream);
+        }
+    }
+
+    /// <summary>
+    /// One metrics row for a child run that failed or was stopped mid-turn: it has no <c>AgentTurnCompleted</c>, so without
+    /// this the tokens it burned before dying never reach the table the cost panel and the averages read. The usage is
+    /// <c>turnUsage</c> — the part of the run this turn spent (the run remainder the card was just handed), never the whole
+    /// run: a follow-up run can already have written a row for an earlier completed turn, and counting the run total again
+    /// would bill that turn twice. A run that reported nothing stays unknown. The row names the run's last persisted position,
+    /// the key a reopened transcript pairs it with its card by; a completed run already wrote its row through
+    /// <c>CloseSubAgentTurn</c> and is skipped here.
+    /// </summary>
+    private void RecordUncompletedSubAgentMetrics(
+        SubAgentViewModel agent,
+        TurnCardViewModel card,
+        TokenUsage turnUsage,
+        AgentSubAgentFinished finished)
+    {
+        if (finished.Status == SubAgentStatus.Completed || metricsRecorder is not { Enabled: true } recorder)
+        {
+            return;
+        }
+
+        var tools = subAgentToolCalls.TryGetValue(agent.AgentId, out var calls) ? calls : 0;
+        // The card is created on the UI thread and may be late; a start after the end would make the row's duration negative
+        // and `SessionTurnHistory.From` would drop it. Fall back to the run's own elapsed start in that case.
+        var startedAt = card.StartedAt <= finished.At ? card.StartedAt : finished.At - finished.Elapsed;
+        try
+        {
+            recorder.Record(TurnMetricsRowFactory.BuildForOutcome(
+                agent.ChildSessionId,
+                card.Round,
+                startedAt,
+                finished.At,
+                finished.Status == SubAgentStatus.Stopped ? TurnMetricStatus.Stopped : TurnMetricStatus.Failed,
+                finished.Error,
+                turnUsage,
+                TokenUsage.Empty,
+                TimeSpan.Zero,
+                TimeSpan.Zero,
+                tools,
+                agent.ProviderId,
+                agent.Model.Length == 0 ? null : agent.Model,
+                effort: null,
+                lastSeq: finished.LastSeq is > 0 ? finished.LastSeq : null));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The writer promises never to throw; the row is never worth the ending that carries it.
+            AppLogs.Usage.ZLogWarning($"uncompleted sub-agent turn metrics row not queued: {exception.GetType().Name}: {exception.Message}");
+        }
+    }
+
+    /// <summary>
     /// The model the turn about to start runs on: the automation agent's own model when it overrides the chip for this one
     /// turn, else the composer's pick. A definition that pins no provider keeps the composer's, which is where the host routes
     /// an unpinned model.
@@ -3686,7 +3817,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // rebuilt mid-turn starts from zero, so the old reading means nothing against it.
             var end = runtime?.ReadRootCounters() ?? RootCounters.None;
             var baseline = runtime?.TurnBaseline ?? RootCounters.None;
-            var start = ReferenceEquals(end.Instance, baseline.Instance) ? baseline : RootCounters.None;
+            var same = ReferenceEquals(end.Instance, baseline.Instance);
+            var start = same ? baseline : RootCounters.None;
             recorder.Record(TurnMetricsRowFactory.Build(
                 SessionId,
                 turn,
@@ -3694,15 +3826,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 DateTimeOffset.UtcNow,
                 error,
                 turnRootFailure,
-                end.Usage,
-                start.Usage,
+                // Both snapshots or neither: a rebuilt instance's counter restarts from zero, and subtracting the old
+                // reading from the new counter would invent a turn that never spent that much. The row then reads unknown.
+                same ? end.Usage : TokenUsage.Empty,
+                same ? start.Usage : TokenUsage.Empty,
                 end.Stream,
                 start.Stream,
                 turnToolCalls,
                 turnModel.ProviderId is { Length: > 0 } provider ? provider : null,
                 turnModel.Model is { Length: > 0 } model ? model : null,
                 turnModel.Thinking,
-                TurnMetricsRowFactory.TurnLastSeq(end.LastSeq, start.LastSeq, ReferenceEquals(end.Instance, start.Instance))));
+                TurnMetricsRowFactory.TurnLastSeq(end.LastSeq, start.LastSeq, same)));
             LogTurnToolUsage(turn);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -3938,13 +4072,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             Math.Max(0, reported.CacheReadTokens - runStart.CacheReadTokens),
             Math.Max(0, reported.CacheWriteTokens - runStart.CacheWriteTokens),
             Math.Max(0, reported.CacheWrite1hTokens - runStart.CacheWrite1hTokens));
-        // The cache columns ride along (the terminal event carries them; its hour-lived share it does not), so a failed
-        // run's partial cache read still reaches the cumulative reading's hit rate.
+        // The cache columns ride along, the hour-lived write included: a failed run's partial cache read still reaches the
+        // cumulative reading's hit rate, and the row prices the 1h share at its own rate.
         return new TokenUsage(
             Math.Max(0, runUsage.InputTokens - thisRun.InputTokens),
             Math.Max(0, runUsage.OutputTokens - thisRun.OutputTokens),
             Math.Max(0, runUsage.CacheReadTokens - thisRun.CacheReadTokens),
-            Math.Max(0, runUsage.CacheWriteTokens - thisRun.CacheWriteTokens));
+            Math.Max(0, runUsage.CacheWriteTokens - thisRun.CacheWriteTokens),
+            Math.Max(0, runUsage.CacheWrite1hTokens - thisRun.CacheWrite1hTokens));
     }
 
     /// <summary>The instruments that own an agent's events: the session's own strip for the root, the child's tab otherwise.</summary>
@@ -4108,7 +4243,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var runStart = subAgentRunStart.TryGetValue(finishedEvent.AgentId, out var baseline) ? baseline : default;
         var reported = agentUsage.TryGetValue(finishedEvent.AgentId, out var counter) ? counter : TokenUsage.Empty;
         var delta = UnreportedRunUsage(finishedEvent.Usage, reported, runStart.Card);
-        if (delta.InputTokens > 0 || delta.OutputTokens > 0)
+        if (!IsNothing(delta))
         {
             (agent.Transcript.Current ?? (subAgentLastCards.TryGetValue(finishedEvent.AgentId, out var lastCard) ? lastCard : null))
                 ?.AddUsage(delta, StopReason.EndTurn);
@@ -4125,6 +4260,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (agent.Transcript.Current is { } openCard)
         {
             agent.Instruments.NoteTurnEnded(openCard.Round, finishedEvent.Elapsed);
+            RecordUncompletedSubAgentMetrics(agent, openCard, delta, finishedEvent);
         }
 
         agent.Finish(finishedEvent.Status, finishedEvent.Elapsed, finishedEvent.Error, finishedEvent.At);

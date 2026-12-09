@@ -230,6 +230,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var repeats = new Dictionary<string, ToolResult>(StringComparer.Ordinal);
         var noEvidenceLimit = services.Options.NoEvidenceTurnLimit;
         var noEvidenceTurns = 0;
+        // A single turn can run for a long time; a quiet clock keeps the model from drifting away from the task. The first
+        // reminder comes at ten minutes, later ones at least ten minutes apart, for every agent kind.
+        var nextElapsedReminder = TimeSpan.FromMinutes(ElapsedReminderMinutes);
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
 
         try
@@ -426,6 +429,23 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 if (recentBatches.Count > RecentBatchCount)
                 {
                     recentBatches.Dequeue();
+                }
+
+                var elapsed = services.Options.CacheTtlClock.GetUtcNow() - meterStartedAt;
+                if (elapsed < TimeSpan.Zero)
+                {
+                    elapsed = TimeSpan.Zero;
+                }
+
+                if (elapsed >= nextElapsedReminder
+                    && WithNote(execution.Results, ElapsedReminder((int)elapsed.TotalMinutes)) is { } reminder
+                    && Array.Find(calls, call => call.Id == reminder.CallId) is { } reminded)
+                {
+                    sink.Emit(new AgentToolResultAmended(
+                        instance.Id,
+                        new ToolCall(reminded.Id, reminded.Name, reminded.ArgumentsJson),
+                        new ToolResult(reminder.Blocks, reminder.IsError)));
+                    nextElapsedReminder = elapsed + TimeSpan.FromMinutes(ElapsedReminderMinutes);
                 }
 
                 await PersistAsync(instance, new ChatMessage(MessageRole.Tool, execution.Results), null, CancellationToken.None)
@@ -1850,19 +1870,19 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     internal static string ScriptOnlyMessage(string name) =>
         $"'{name}' is not a direct tool in this session: call it inside run_code - the built-in tools as one-line calls such as "
-        + "`await Edit(path, oldText, newText)`, `await Sh(command)`, `await Grep(pattern)`; any other tool as "
+        + "`await Edit(path, oldString, newString)`, `await Bash(command)`, `await Grep(pattern)`; any other tool as "
         + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from `Tools.Describe(\"{name}\")`.";
 
     /// <summary>
     /// Whether a call can change files its arguments do not name: <c>bash</c>, and a script whose code reaches a command
-    /// (<c>Sh(...)</c> or a call to <c>bash</c>). A plain-text check of the script is enough: it decides only whether the
-    /// working tree is looked at, never what counts.
+    /// (<c>Bash…</c> in any spacing, or a call to <c>bash</c>). A plain-text check of the script is enough: it decides only
+    /// whether the working tree is looked at, never what counts; a false positive costs one snapshot.
     /// </summary>
     private bool RunsCommands(ToolCall call) =>
         services.WorkingTree is not null
         && (string.Equals(call.Name, "bash", StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
-                && (call.ArgumentsJson.Contains("Sh(", StringComparison.Ordinal)
+                && (call.ArgumentsJson.Contains("Bash", StringComparison.Ordinal)
                     || call.ArgumentsJson.Contains("bash", StringComparison.Ordinal))));
 
     /// <summary>Paths one <c>[changed]</c> block lists; the rest are counted.</summary>
@@ -2030,6 +2050,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     private static string NoEvidenceNudge(int turns) =>
         $"[harness: the last {turns} steps brought nothing new - searches that matched nothing, or calls repeating earlier ones "
         + "with the same results. Change the approach, or answer with what you have: one more step like these ends the turn.]";
+
+    /// <summary>
+    /// How long one turn may run before the harness reminds the model of the task. It is a reminder, not a stop: every agent kind
+    /// (a read-only reviewer as much as an implementer) can spend a long turn, and the only message is how long it has been and
+    /// not to drift away from the task.
+    /// </summary>
+    internal const int ElapsedReminderMinutes = 10;
+
+    private static string ElapsedReminder(int minutes) =>
+        $"[harness: you have been working in this single-turn session for over {minutes} minutes. Stay on the task's main line; "
+        + "do not drift into unrelated work.]";
 
     private static string NoEvidenceText(AgentInstance instance, int turns)
     {

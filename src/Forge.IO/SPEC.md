@@ -24,6 +24,7 @@ parent: forge-architecture
 - **R11** 同一工作区的非廉价命令串行执行。
 - **R12** `bash` 只拒绝 Agent 缺少对应写能力的命令,读一律放行。
 - **R13** 泵的读异常不静默:结果里标明哪一路流因读错误而不完整(`bash` 头写 `cut by a read error`),上限丢字节仍只写 `truncated`。
+- **R14** `read` 的成功结果就是文件原文:不写行号,也不加工具自己的文件信息行;超内联上限时用 `… [continue with offset=N]` 续读,单行被截时附 `line N truncated at col K`;`read`/`grep` 自限,`ls`/`find`/`bash` 超同一阈值转存 artifact。
 
 ## 边界
 
@@ -61,7 +62,8 @@ parent: forge-architecture
 
 ### 读与写
 
-- **`read` 有界且按字节算。** 默认窗口与硬上限见「工具实现的常量」。行窗口流式跳过与截取:读 100 行不会把 100 MiB 读进内存(本机实测分配 14–16 KB)。行号右对齐;表头只在**整读**时写 `<path>: N lines`(N 就是文件行数),带 `offset` 或被 `limit`/`max_bytes` 截断时改写 `<path>: lines 600–729`,`offset` 越过末尾时写 `<path>: the file ends before line N`——窗口读从不声称文件总行数。单次返回另有 32,000 字符上限(等于循环的 spill 阈值,`read` 不会被转成 artifact):按整行截断,尾部给出已显示的行范围和续读的 `offset`;首行超过上限时只截这一行。`read`、`find`、`ls`、`grep` 都实现 `IBoundedOutputTool`,循环不再对它们的结果做 spill。
+- **`read` 返回文件原文,按行分页。** 成功结果里**没有行号、没有工具自己写的文件信息行(旧版首行 `path: N lines` / `path: lines A–B`)、没有额外装饰**:行按 `
+` 连接,模型看到的就是源码文本,复制回 `write` 不会带上行号槽。行窗口流式跳过与截取:读 100 行不会把 100 MiB 读进内存(本机实测分配 14–16 KB)。`offset` 是 1-based 首行,`limit` 是行数;越过末尾返回 `… [the file ends before line N]`。单次返回上限是 `ToolOptions.ReadMaxChars`(由 `chatArtifactSpillChars` 写入,默认 32,000,4,000–256,000):整行放不下就停在下一行,尾部一行 `… [continue with offset=N]`;首行本身超过上限时返回它的前缀,尾部写 `… [continue with offset=N+1; line N truncated at col K]`(K 为已返回的字符列)。`read` 与 `grep` 实现 `IBoundedOutputTool`(自己分页,不转 artifact);`ls`/`find`/`bash` 超过同一上限时由循环转存 artifact(头尾预览 + `read_artifact` 回读)。
 - **临时目录一律拒绝,写工具与 shell 都算。** 判定集中在 `TemporaryFolders.Swallows(path, workspaceRoot)`(目标在工作区内时不拦——自动化会话的工作区本身就可能落在临时根里)与 `TemporaryCommand.Names(command, workspaceRoot)`;路径判定覆盖工作区外、落在 `Path.GetTempPath()`/`TMPDIR`/`TEMP`/`TMP`(POSIX 另加 `/tmp`、`/var/tmp`)之下的目标。每个根按**原始拼写**与 `WorkspacePath.ResolveRealPath` 解出的真实路径各记一份(macOS 的临时根经 `/var` → `/private/var` 链接后两者才会重合,而命令文本里是用户敲的原始拼写)。
   - **内置写工具**:`write`(解析路径之后、拿 `PathGate` 租约之前)、`edit`(解析之后)、`copy`/`move` 的**目标**。四者返回同一段文案(`TemporaryRefusal.Text`):原因 + 该用 `.forge/context/_work/`、交付物放 `.forge/context/` + "路径就是用户点开的入口"。这是唯一"批准了也照样拒绝"的写:批准换不来一个不会消失的文件。
   - **`bash`**:命令文本里**点名**了临时路径就在启动前拒绝(只读行除外:读临时目录里的日志不会丢任何东西;`TemporaryCommand`:`/tmp`、`/var/tmp` 按路径分量边界匹配;`%TEMP%`/`%TMP%`/`%TMPDIR%`/`$TEMP`/`$TMP`/`$TMPDIR`/`${…}`、`AppData/Local/Temp` 直接命中;其余临时根按分隔符归一后比对)。扫描前先抹掉命令里出现的**本工作区根**,工作区自己在临时目录时不受影响;测试靠 `RecordingRunner` 断言“被拒的请求根本没启动”。
@@ -69,7 +71,6 @@ parent: forge-architecture
   - **够不到的地方,明写**:裸 `mktemp`、语言运行时自己的临时文件、命令里算出来的路径(`$(… | base64 -d)`)、工具自己展开的变量。
 - **工作区产物目录的 seed(`WorkspaceSeed`)。** `EnsureArtifacts(root)` 建 `.forge/context/` 与 `reports/`、`mockups/`、`data/`、`attachments/`、`_work/`,并在 `.forge/context/.gitignore` 写 `*`:整棵子树不进 git,且不碰仓库自己的 `.gitignore`。幂等:已存在的 `.gitignore` 不重写。尽力而为:`.forge/context` 被文件占位、目录只读或写入被拒时返回 false 而不抛——会话不因一个可有可无的目录失败,真正需要它的那次写入自己会报错。目录名与 `WorkspaceLayout` 同源,提示词 `# Artifacts` 段插的也是它。
 
-- **`read` 的整形参数。** `paths[]`(≤64,一次读多文件)、`pattern`(字面、大小写敏感的行过滤器)+ `context`(0–5,超出截到 5 并自报)、`max_chars`(1000–32000,整份答案的预算)。规则:①`path` 与 `paths` 只能二选一,都缺或都多报错;②单 `path` 且无 `pattern` 时输出与不带整形参数时逐字节相同;③多文件/`pattern` 模式下每文件一块,块头写 `<path>: N matching lines`(pattern 模式;窗口被截断时补 `in lines A–B`)或沿用 `<path>: N lines` / `<path>: lines A–B`,每行 `N→text`,非连续片段之间用一行 `…` 隔开;④读不到的文件**就地写一行**(`<path>: does not exist` / `is a directory` / 二进制),其余照常返回,全部失败才是 `IsError`;⑤预算用尽时在该文件内截断并写 `… (cut at line N by max_chars; continue that file with offset=N+1)`,其后未读到的文件汇总成 `… (K more files not returned: a, b, c; raise max_chars, read them in a smaller group, or narrow with pattern)`。`pattern` 不做仓库发现,那是 `grep` 的职责。每个被读文件在读之前照旧 stat 并记入版本账本。
 - **编码策略明确。** 嗅探 BOM(UTF-8 / UTF-16LE / UTF-16BE);无 BOM 时按 UTF-8 **严格**解码,且只严格校验前 8 KiB(此后按宽松解码,半行截断本就会切在多字节字符中间)。首 8 KiB 含 `0x00` 或严格解码失败的判为二进制/非 UTF-8 并报错(带字节数),不返回乱码。
 - **`edit` 要求唯一匹配。** 0 次出现、多于 1 次又没给 `replace_all` 都返回错误,并给出文件行数与前两处行号:猜一处是最坏的结果。匹配在归一 LF 之后做(见下行尾契约)。读-改-写整段持同一把 `PathGate` 租约,写回走 `AtomicFile`。
 - **读取与匹配用 LF 视图,写回保留已有文件行尾与 UTF-8 BOM(新建文件默认 LF 无 BOM)。** `read` 交给模型的是 LF 视图(`TextFileReader` 删掉 CRLF 的 `\r` 再按 `\n` 连接;裸 `\r` 不裁也不当换行),`edit` 的匹配因此在同一空间里做:`LineEndings.Normalize` 把正文与 `old_string` 的 `\r\n`、裸 `\r` 都归一成 `\n` 再找。写回时,`edit` 与 `write`(覆盖/追加)保留既有文件的主导行尾(`LineEndings.Detect`/`DetectFromUtf8`:LF/CRLF/CR)与 UTF-8 BOM(`0xEF 0xBB 0xBF`),不把别的仓库的 CRLF/BOM 文件整份洗成 LF/无 BOM;新建文件一律写无 BOM UTF-8 + LF。
@@ -96,13 +97,12 @@ parent: forge-architecture
 - **隐藏项默认可搜。** `.github`、`.editorconfig` 必须搜得到,所以不套用 rg 的“跳过隐藏项”默认。
 - **一条规则给整个产品,`grep`/`find` 与规格扫描同一个过滤器。** `SearchFilter` = `.gitignore` 加目录名列表 `ToolOptions.IgnoredDirectories`(设置页可编辑,默认 `bin`、`obj`、`.vs`、`node_modules`、`target`、`.gradle`、`.venv`、`__pycache__` 等,含 `.forge` 与 `.forge-worktrees`,不含 `build`/`dist`/`out`);`grep`、`find`、ripgrep、工作树事件、`FileIndex` 与 `forge-workspace` 的规格扫描都走它,“什么不算项目的一部分”只有一处定义。只过滤起点之下的条目:搜 `src` 剪掉 `src/**/obj`,而直接点名已忽略文件、已忽略目录或其下任意路径(含整目录忽略如 `.gitignore` 写 `*`/`**/*` 的 `.forge/context/` 或无关联 `!other` 并存的 `dir/**`)时,通过 `SearchFilter.ForSearch` 只放行命中起点自身或祖先的规则,起点**之下**更深层的 `IgnoredDirectories` 与子级 `.gitignore` 规则仍照常剪除(仍始终跳过 `.git` 与符号链接);名字不区分大小写,空列表不剪。`ls` 不用过滤器,列目录就是回答“这里有什么”。
 - **两个搜索后端必须给同一集合。** 托管后端是默认实现;`RipgrepPath` 非空时用 rg,并以 `--no-ignore-vcs --no-ignore-parent --no-ignore-global --no-ignore-dot --no-ignore-exclude --hidden` 关掉它自己的忽略判断,每条结果再经**同一个** `SearchFilter`(含祖先语义)过滤,rg 另收 `--glob !<name>/` 让它自己不扫这些目录。等价性由 fixture 仓库的 parity 测试固定(本机 rg 15.2.0,含“NUL 在探针窗之外”的二进制用例)。托管后端到达 `limit` 后**不停止**,继续只计数不存行,`GrepResult.TotalMatches` 是真实命中行数(代价:截断的查询也要扫完全部文件;本仓库 1306 个文件实测约 15 ms);rg 后端在 `limit` 处停止,`TotalMatches` 为 null,输出写“至少 limit+1”。大小写敏感、无上下文行的字面量在 UTF-8 字节上整缓冲区向量化搜索,只解码命中的行,结果与逐行字符串路径逐条相等。已知不等价:rg 的 globset 不支持 `[!...]` 取反字符类;`limit` 的截断位置两后端不同(集合一致、顺序不保证);`FilesSkippedTooLarge` 在 rg 侧拿不到时保持 0;`FilesSkippedBinary` 在 rg 侧只统计“NUL 之前产生过输出”的二进制文件,数字因此偏小。
-- **整形后的实测(`tools/Forge.Bench` 的 `shaping.*`,i9-14900HX/Win11/Release,n=20)。** 一次 `read{paths:20,max_chars:32000}` 5.57 ms vs 20 次单文件 `read` 10.85 ms(0.51×),返回 **32,174 字符** vs 约 16.6 万;一次 `read{paths:3,pattern,context:2}` 1.19 ms vs 3 次整文件读 1.45 ms(0.82×),**1,127 字符** vs 约 2.5 万;一次 `grep{max_per_file:3,total_chars:4000}` 1.35 ms vs 未整形 1.51 ms(0.90×),**4,109 字符** vs 32,000(工具自身上限)。差别在进上下文的字符数,工具侧都在毫秒级。
 
 - **`grep` 空结果要能判定。** 无命中时输出固定为 `no matches` + `scanned N file(s)`(0 个时改写成“路径空或全被 .gitignore 排除,用 ls 核对”)、`regex` 未开而 pattern 带正则语法时的一行提示(保守判定:`|`、首 `^`/尾 `$`、`(?`、`.*`、`[^`、`\s`/`\d`/`\w`/`\b`/`\\` 这类只有正则才这么读的转义;单独的 `.` `*` `+` `[` 不触发),以及 pattern 含**大写字母**且 `case_sensitive` 为 true 时的一句口径提示。命中结果不加这些行。`FilesScanned` 是后端各自的读数(托管侧是打开的字节流数,rg 侧取 `stats.searches`),**不承诺两侧相等**;承诺相等的是命中集合。
 - **`find`/`ls` 的空结果与截断同样要能判定。** `find` 的否定结果带走过的条目数:一个都没走到时写 `no entries: the directory is empty or excluded by .gitignore — verify with ls`,走了 N 个但 glob 不匹配时写 `no entry matched '<glob>' (walked N entries)`;两个工具的 limit 截断都补 `: raise limit or narrow pattern`。裸 `(empty)` 分不清“glob 没匹配”和“目录被剪空”。
 - **命中行按路径与行号排序输出。** 后端并发跑文件,`GrepResult.Lines` 仍是完成顺序(内存不变),但 `grep` 拼装文本时按 `path`(平台比较)+ 行号排一次。未排序时模型看不出哪个文件里有什么,于是又发一次 grep。排序让一次调用就能从上往下读,两后端的输出顺序也因此一致。
 - **`grep` 的整形参数。** `files_only` 只要文件名单(`<path>: N matching lines`,无行文本);`max_per_file`(1–10000)按文件封顶匹配行,被丢弃匹配的上下文行随之丢弃、保留匹配的上下文照旧保留,不会留下孤立片段;`total_chars`(1000–32000)是整份答案的预算,裁剪顺序**按文件行数从多到少**,密集文件吃不掉全部预算。两种截断各自自报:`… (max_per_file=N: K matching line(s) left out)` 与 `… (total_chars=N: K more line(s) left out; raise total_chars or narrow with glob)`。`files_only` 也受 `total_chars` 限制并自报未列出的文件数。未给这三个参数时输出与不带整形参数时逐字节相同。
-- **数值参数两种策略,取舍标准是“越界会不会改变答案含义”。** 只影响呈现的参数**截到边界并在结果里写明**(`context` 超过 5 就按 5 搜并输出 `context 10 requested, capped at 5`;`bash` 的 `timeout_seconds` 同样截到 1–600);影响“看到了多少东西”的参数**越界即报错**并写明收到的值与合法区间(`limit`、`depth`、`read` 的 `offset`/`limit`/`max_bytes`)。把 10 悄悄当 5 用会让模型以为自己看到了 10 行上下文,把 `limit 2000` 当 1000 用会让它以为这就是全部命中。
+- **数值参数两种策略,取舍标准是“越界会不会改变答案含义”。** 只影响呈现的参数**截到边界并在结果里写明**(`context` 超过 5 就按 5 搜并输出 `context 10 requested, capped at 5`;`bash` 的 `timeout_seconds` 同样截到 1–600);影响“看到了多少东西”的参数**越界即报错**并写明收到的值与合法区间(`limit`、`depth`、`read` 的 `offset`/`limit`)。把 10 悄悄当 5 用会让模型以为自己看到了 10 行上下文,把 `limit 2000` 当 1000 用会让它以为这就是全部命中。
 - **二进制口径两边一致。** 第一个 NUL 落在**前 8 KiB**内的文件整体跳过(不产生任何命中);NUL 在探针之外时,只保留 NUL **之前**的命中并停在那儿(托管引擎把扫描截在 NUL,rg 在 `end.binary_offset` 处停止,并丢弃 `absolute_offset >= binary_offset` 的条目)。两种情形都计入 `FilesSkippedBinary`;没有这条,同一查询换后端就会给出不同结果。
 - **rg 只是加速,失败就退回。** 未配置、启动失败、退出码 ≥2、输出超过采集上限而没到 `limit`,都回退托管实现并在结果尾部写出原因:宁可慢,也不给模型半截结果。退出码 1 是“没有匹配”,不是错误。
 - **并发有界。** 托管 grep 用容量 2×并发 的有界 Channel,消费者固定 `clamp(SearchConcurrency, 1, 8)`;字面量用 `MemoryExtensions.IndexOf`,正则用 `CultureInvariant` + 2 秒 `MatchTimeout`(超时的文件丢弃并列入跳过表),不为每个文件创建 Task。
@@ -143,7 +143,7 @@ parent: forge-architecture
 
 - **`ResolveRealPath` 对不存在的尾段原样追加**(不返回最深的已存在祖先):`a/b/c.txt` 全不存在时结果是 `.../a/b/c.txt`,否则 `write` 建新目录会写到错误的位置。
 - **`Resolve(root, requested)` 是工具路径校验的唯一入口:** `GetFullPath` → 逐段解析已存在组件的链接 → 结果必须等于 root 或在 root 之下(Windows 不区分大小写);越界抛 `WorkspacePathException`,工具转成错误结果。两处例外:读走 `ResolveReadable`(域外按 `GetFullPath` + `ResolveRealPath` 取);写侧 `allowOutside` 只关掉包含性检查,链接照旧解析。工具看到的根也必须是真实路径(`ToolBase.Root` 做 `ResolveRealPath`),否则工作区本身经过链接时(macOS 的 `/var`、junction、subst 盘)受守卫的工具会全部失败。逐段解析让链接无法跨出工作区,但挡不住 TOCTOU。
-- **无边界的一侧是读,不是写。** 四个只读工具(`read`/`ls`/`find`/`grep`)的起点都走 `WorkspacePath.ResolveReadable`:工作区内的相对路径仍走 `Resolve`(`read` 与 `edit` 的版本账本是同一个键),工作区外的路径按 `GetFullPath` + `ResolveRealPath` 解析。域外时报告的路径是**绝对路径**(`read` 本来如此;`ls`/`find` 每行、`grep` 的 `path:line` 都带绝对路径),因为这些名字要能直接交给 `read`/`edit`,相对拼写会读到别处去。`ls`/`find`/`grep` 的起点在域外时用它自己的目录作锚(`FileOps.ReadAnchor`):`.gitignore` 与构建目录名只看那棵树,报告路径再冠上该目录。代价:读取等于进程权限,模型可以读任意可读文件。
+- **无边界的一侧是读,不是写。** 四个只读工具(`read`/`ls`/`find`/`grep`)的起点都走 `WorkspacePath.ResolveReadable`:工作区内的相对路径仍走 `Resolve`(`read` 与 `edit` 的版本账本是同一个键),工作区外的路径按 `GetFullPath` + `ResolveRealPath` 解析。域外时报告的路径是**绝对路径**(`read` 本来如此;`ls`/`find` 每行、`grep` 的 `path:line` 都带绝对路径),因为这些名字要能直接交给 `read`/`edit`,相对拼写会读到别处去。**`ls`/`find` 只按条目封顶,不再自己按字符截断**:完整列表交给循环,超过内联上限时转存 artifact,`read_artifact` 能取回最后一条路径;内存护栏是 `ListMaxEntries`/`FindMaxResults`。`ls`/`find`/`grep` 的起点在域外时用它自己的目录作锚(`FileOps.ReadAnchor`):`.gitignore` 与构建目录名只看那棵树,报告路径再冠上该目录。代价:读取等于进程权限,模型可以读任意可读文件。
 - **逐段解析的开销:** 每段只做一次目录项读取(存在性与是否链接同一次得到)。调用方已持有真实根时用 `Resolve(root, requested, rootIsReal: true)`:根不再重走,位于根下的路径只解析根以下的段;不在根下仍整条解析。`copy`/`move`/`delete` 的单文件三连调用实测 9.9 ms → 2.6 ms(bench `copy.single`,基线为裸 `File.*` 0.9 ms)。
 - **同一个路径的写串行。** `PathGate` 用引用计数门,条目归零即移除,长会话不会积累百万条目;跨会话共享一个实例,两个会话可能指向同一个目录。
 
@@ -172,7 +172,7 @@ parent: forge-architecture
 - **构建与分析器**:`IsAotCompatible` 打开,AOT/裁剪分析器零告警;序列化只走调用方提供的 `JsonTypeInfo<T>`。
 ### 工具实现的常量
 
-上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 256 KiB / 2000 行(上限 1 MiB / 20000 行);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`bash` 每流 512 KiB(硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 1000 条命中(硬上限 10000)、单文件 8 MiB、并发 `min(核数, 8)`;`find` 1000 条(硬上限 10000);`ls` 10000 条;遍历深度上限 64。
+上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 32,000 字符 / 2000 行(字符上限 4,000–256,000、行上限 20000);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`bash` 每流 512 KiB(硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 1000 条命中(硬上限 10000)、单文件 8 MiB、并发 `min(核数, 8)`;`find` 1000 条(硬上限 10000);`ls` 10000 条;遍历深度上限 64。
 
 读路径的探测窗 8 KiB、读块 64 KiB;进程的退出等待 10 s、泵等待 3 s + 1 s;rg 的 stdout 采集上限按 512 B/命中 缩放并夹在 1–16 MiB。这些都是安全默认,不是性能最优值。
 

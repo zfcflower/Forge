@@ -37,10 +37,8 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
     /// <see cref="MaxRequests"/> it answers instead: a turn has no request cap, so a loop the breaker missed shows up as a
     /// wrong count rather than a test that never ends.
     /// </summary>
-    private sealed class ScriptedProvider(Func<int, ChatMessage> script) : IChatProvider
+    private sealed class ScriptedProvider(Func<int, ChatMessage> script, int maxRequests = 20) : IChatProvider
     {
-        private const int MaxRequests = 20;
-
         private int calls;
 
         public int Calls => Volatile.Read(ref calls);
@@ -56,7 +54,7 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
             await Task.CompletedTask;
             Requests.Add(request);
             var index = Interlocked.Increment(ref calls);
-            var message = index > MaxRequests ? Says("ran away") : script(index);
+            var message = index > maxRequests ? Says("ran away") : script(index);
             foreach (var block in message.Content)
             {
                 if (block is TextBlock text)
@@ -76,14 +74,15 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
     private async Task<(ScriptedProvider Provider, List<AgentEvent> Events)> RunAsync(
         ScriptedProvider provider,
         IEnumerable<ITool> tools,
-        int noEvidenceTurnLimit)
+        int noEvidenceTurnLimit,
+        TimeProvider? clock = null)
     {
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
             Tools = tools,
             Layers = new PromptLayers("sys", null, null),
-            Options = new AgentOptions { NoEvidenceTurnLimit = noEvidenceTurnLimit },
+            Options = new AgentOptions { NoEvidenceTurnLimit = noEvidenceTurnLimit, CacheTtlClock = clock ?? TimeProvider.System },
         });
         var root = host.CreateRoot("session-no-evidence", workspace);
 
@@ -119,6 +118,112 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
         var text = string.Concat(events.OfType<AgentTextDelta>().Select(delta => delta.Text));
         Assert.Contains("stopped: 4 consecutive steps brought no new evidence", text, StringComparison.Ordinal);
         Assert.Empty(events.OfType<AgentFailed>());
+    }
+
+    private static readonly DateTimeOffset StartedAt = new(2026, 12, 9, 8, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task A_single_turn_is_reminded_after_ten_minutes_whatever_the_agent_kind()
+    {
+        // A read-only agent (no write tool) is reminded too: the clock, not the tool set, is what this guard watches.
+        var clock = new ManualClock(StartedAt);
+        var grep = new ProbeTool("grep", "src/a.cs:1: x");
+        var provider = new ScriptedProvider(
+            index =>
+            {
+                if (index == 2)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(10));
+                }
+
+                return index <= 3
+                    ? CallsTool(new ToolCallBlock($"c{index}", "grep", $$"""{"pattern":"v{{index}}"}"""))
+                    : Says("done");
+            },
+            maxRequests: 40);
+
+        var (_, events) = await RunAsync(provider, [grep], noEvidenceTurnLimit: 0, clock);
+
+        Assert.DoesNotContain("single-turn session", LastToolResult(provider.Requests[1]), StringComparison.Ordinal);
+        Assert.Equal(
+            "src/a.cs:1: x\n[harness: you have been working in this single-turn session for over 10 minutes. Stay on the task's "
+            + "main line; do not drift into unrelated work.]",
+            LastToolResult(provider.Requests[2]));
+        Assert.Empty(events.OfType<AgentFailed>());
+    }
+
+    [Fact]
+    public async Task Reminders_are_ten_minutes_apart_and_name_the_elapsed_minutes()
+    {
+        var clock = new ManualClock(StartedAt);
+        var grep = new ProbeTool("grep", "src/a.cs:1: x");
+        var provider = new ScriptedProvider(
+            index =>
+            {
+                if (index == 2)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(10));
+                }
+
+                if (index == 3)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(9));
+                }
+
+                if (index == 4)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(11));
+                }
+
+                return index <= 4
+                    ? CallsTool(new ToolCallBlock($"c{index}", "grep", $$"""{"pattern":"n{{index}}"}"""))
+                    : Says("done");
+            },
+            maxRequests: 40);
+
+        var (_, _) = await RunAsync(provider, [grep], noEvidenceTurnLimit: 0, clock);
+
+        // Request 3 carries batch 2 (10 min), request 4 batch 3 (19 min, too soon), request 5 batch 4 (30 min).
+        Assert.Contains("over 10 minutes", LastToolResult(provider.Requests[2]), StringComparison.Ordinal);
+        Assert.DoesNotContain("single-turn session", LastToolResult(provider.Requests[3]), StringComparison.Ordinal);
+        Assert.Contains("over 30 minutes", LastToolResult(provider.Requests[4]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_turn_under_ten_minutes_is_never_reminded()
+    {
+        var clock = new ManualClock(StartedAt);
+        var grep = new ProbeTool("grep", "src/a.cs:1: x");
+        var provider = new ScriptedProvider(
+            index =>
+            {
+                if (index == 2)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(9));
+                }
+
+                return index <= 3
+                    ? CallsTool(new ToolCallBlock($"c{index}", "grep", $$"""{"pattern":"s{{index}}"}"""))
+                    : Says("done");
+            },
+            maxRequests: 40);
+
+        var (_, _) = await RunAsync(provider, [grep], noEvidenceTurnLimit: 0, clock);
+
+        foreach (var request in provider.Requests.Skip(1))
+        {
+            Assert.DoesNotContain("single-turn session", LastToolResult(request), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A clock the test moves by hand: the turn's elapsed time is the only thing this guard reads.</summary>
+    private sealed class ManualClock(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset now = start;
+
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public void Advance(TimeSpan by) => now += by;
     }
 
     private static string LastToolResult(ChatRequest request) =>

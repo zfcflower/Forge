@@ -306,8 +306,7 @@ internal static class RunCodeDescription
     [
         ("""await Tools.Call("tool_name", new { arg = 1 })""", "tool result text; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("tool_name", new { arg = 1 })""", "result deserialized from JSON into T"),
-        ("""await Tools.CallJson("tool_name", "{\"arg\":1}")""", "same as Call, for hand-written JSON"),
-        ("""await Edit(path, oldText, newText)""", "built-in tools as one-line calls, the tool's own text back: Read(path, offset?, limit?, maxBytes?, pattern?, context?, maxChars?), Edit(path, oldText, newText, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?, depth?, limit?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?), Sh(command, timeoutSeconds?, workdir?), WebFetch(url, maxChars?), WebSearch(query, count?); each throws unless Tools.List() names its tool"),
+        ("""await Edit(path, oldString, newString, replaceAll: true)""", "built-in tools as one-line calls under the tool's own schema argument names in camelCase, the tool's own text back: Read(path, offset?, limit?), Edit(path, oldString, newString, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(pattern, path?, depth?, limit?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?), Bash(command, timeoutSeconds?, workdir?), WebFetch(url, maxChars?), WebSearch(query, count?); positional, in the schema's order; each throws unless Tools.List() names its tool"),
         ("Tools.List()", "names of the tools this script may call"),
         ("""Tools.Describe("tool_name")""", "one tool's side effect, description and argument schema"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -332,24 +331,24 @@ internal static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(2048);
         text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
-        text.Append("Use for tools you hold that are not offered directly (`await Edit(...)`, `await Sh(...)`, MCP tools) and for ")
+        text.Append("Use for tools you hold that are not offered directly (`await Edit(...)`, `await Bash(...)`, MCP tools) and for ")
             .Append("dependent multi-step chains (search → read hits → edit → build, cross-file aggregations) so only the compact answer ")
-            .Append("(with `path:line`) enters context. Keep directly offered independent tools as direct calls.\n");
+            .Append("(with `path:line`) enters context. The script sees only what `Tools.List()` names.\n");
         text.Append("Scripts have no direct file/process/network APIs; every effect runs through inner tool calls (each approval-checked). ")
             .Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
-            .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Sh(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
+            .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Bash(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
         // The rules a built-in tool's own description carries: a tool reached only through scripts is never shown with that
-        // description, so what the model must know to call it right is said here (measured: tools/Forge.Eval).
+        // description, so what the model must know to call it right is said here.
         text.Append("Built-in rules (their direct descriptions are hidden when reached only here):\n");
-        text.Append("  - Read: 1-based positive `offset`; `pattern` keeps literal matching lines; lines render as `N→text`.\n");
+        text.Append("  - Read: returns the file's own text - no line numbers, no tool-written file-info line; `offset`/`limit` page by line; a cut answer ends with `… [continue with offset=N]`, and a line cut inside itself also says `line N truncated at col K`.\n");
         text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ 32000, `limit` lines); `filesOnly: true` returns paths only.\n");
-        text.Append("  - Edit: `oldText` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
+        text.Append("  - Edit: `oldString` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
         text.Append("  - Write: overwriting an existing file requires reading it first; prefer `Edit`.\n");
         text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (`depth` ≤ 64, `limit` ≤ 10000; applies `.gitignore` and ignored dirs below `path`, not to `path` itself), `Grep` searches file contents.\n");
-        text.Append("  - Copy/Move/Delete: use these instead of `cp`/`mv`/`rm` in `Sh` when listed in `Tools.List()`.\n");
-        text.Append("  - Sh: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix; prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-read-only commands naming an OS temp path (`/tmp`, `$TEMP`/`%TEMP%`) are refused (use `.forge/context/_work/`); non-trivial commands serialize per workspace.\n");
+        text.Append("  - Copy/Move/Delete: use these instead of `cp`/`mv`/`rm` in `Bash` when listed in `Tools.List()`.\n");
+        text.Append("  - Bash: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix; prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-read-only commands naming an OS temp path (`/tmp`, `$TEMP`/`%TEMP%`) are refused (use `.forge/context/_work/`); non-trivial commands serialize per workspace.\n");
         text.Append("  - Read-only git (`git_status`, `git_log`, `git_fetch`): call via `await Tools.Call(\"git_log\", new { revision = ..., paths = new[] { ... }, patch = true, limit = 20 })` when in `Tools.List()` (`git_diff` stays direct).\n");
-        text.Append("  - One-line helpers mirror tool schemas in parameter order using camelCase (`max_chars` → `maxChars`, except `Edit`: `old_string`/`new_string` → `oldText`/`newText`). Pass array arguments (`read.paths`, multi-source `copy`/`move`/`delete`) via `Tools.Call`.\n");
+        text.Append("  - One-line helpers take the tool's schema argument names in camelCase (`old_string` → `oldString`), in the schema's order; pass array arguments (`copy`/`move`/`delete` multi-source) via `Tools.Call`.\n");
         text.Append("  - `Tools.Describe(\"grep\")` takes the snake_case tool name and is synchronous (no `await`).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
@@ -357,7 +356,8 @@ internal static class RunCodeDescription
             text.Append("  ").Append(form.PadRight(SurfaceWidth)).Append(meaning).Append('\n');
         }
 
-        text.Append("  Last expression or top-level `return` is the result; top-level `await`/`var` work; use `Task.WhenAll(...)` for parallel calls.\n\n");
+        text.Append("  Last expression or top-level `return` is the result; top-level `await`/`var` work; use `Task.WhenAll(...)` for parallel calls. ")
+            .Append("Pass array arguments (multi-source `copy`/`move`/`delete`) through `Tools.Call`, whose names come from the tool's schema.\n\n");
         text.Append("Runtime: C# 15 on .NET 11 (LINQ, collections, `Task.WhenAll`, `System.Text.Json`, `System.Text.RegularExpressions`, pure `Path.*`). ")
             .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, threads, P/Invoke, `unsafe`, `#r`/`#load`.\n");
         text.Append("Limits: timeout default ")

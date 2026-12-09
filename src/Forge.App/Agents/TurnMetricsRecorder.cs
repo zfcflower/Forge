@@ -182,8 +182,11 @@ internal static class TurnMetricsRowFactory
     /// <see cref="LocText"/> in hand and no view to read one from, only the status its receipt carries, so the status is
     /// handed over instead of derived — a failed or stopped delivery must not read as a completed turn.
     /// <paramref name="error"/> is what came with that outcome and null when it came with nothing: the App never makes an
-    /// error up. The token columns follow the same rule as <see cref="Build"/> (a turn that did not complete measured no
-    /// tokens worth keeping), and the streaming time is written whatever the outcome.
+    /// error up. The token columns are the difference of two instance snapshots and are written whatever the outcome: a turn
+    /// that was stopped or failed after spending still spent it, and the cost panel and the averages have nowhere else to read
+    /// it. A turn the provider reported nothing for keeps every column null (unknown is never zero); a rebuilt instance's two
+    /// snapshots do not belong to the same counter, so the caller hands in empty ones and the row stays unknown. The streaming
+    /// time is written whatever the outcome too.
     /// </summary>
     public static TurnMetricsRow BuildForOutcome(
         string sessionId,
@@ -263,21 +266,18 @@ internal static class TurnMetricsRowFactory
         long? lastSeq)
     {
         int? input = null, output = null, cacheRead = null, cacheWrite = null, cacheWrite1h = null;
-        if (status is TurnMetricStatus.Completed)
+        // Two snapshots of the same counter, one at the turn's start and one at its end: what the turn spent, whatever ended
+        // it. A stop or a failure after three requests spent those requests' tokens, and the cost panel and the averages are
+        // the one place that spend is visible. Empty snapshots (an instance rebuilt mid-turn, an unreported turn) yield all
+        // zeroes, which become null - unknown is never zero.
+        input = Math.Max(0, rootInstanceUsage.InputTokens - turnStartUsage.InputTokens);
+        output = Math.Max(0, rootInstanceUsage.OutputTokens - turnStartUsage.OutputTokens);
+        cacheRead = Math.Max(0, rootInstanceUsage.CacheReadTokens - turnStartUsage.CacheReadTokens);
+        cacheWrite = Math.Max(0, rootInstanceUsage.CacheWriteTokens - turnStartUsage.CacheWriteTokens);
+        cacheWrite1h = Math.Max(0, rootInstanceUsage.CacheWrite1hTokens - turnStartUsage.CacheWrite1hTokens);
+        if (input is 0 && output is 0 && cacheRead is 0 && cacheWrite is 0 && cacheWrite1h is 0)
         {
-            // The turn's tokens are the instance counter's difference since the turn began — two snapshots taken on the
-            // event thread, immune to when the UI coalescer happens to flush AgentTurnCompleted. A turn the provider
-            // reported nothing for keeps every column null (unknown is never zero), and a failed turn keeps them null
-            // whatever usage reached the counter before the failure.
-            input = Math.Max(0, rootInstanceUsage.InputTokens - turnStartUsage.InputTokens);
-            output = Math.Max(0, rootInstanceUsage.OutputTokens - turnStartUsage.OutputTokens);
-            cacheRead = Math.Max(0, rootInstanceUsage.CacheReadTokens - turnStartUsage.CacheReadTokens);
-            cacheWrite = Math.Max(0, rootInstanceUsage.CacheWriteTokens - turnStartUsage.CacheWriteTokens);
-            cacheWrite1h = Math.Max(0, rootInstanceUsage.CacheWrite1hTokens - turnStartUsage.CacheWrite1hTokens);
-            if (input is 0 && output is 0 && cacheRead is 0 && cacheWrite is 0 && cacheWrite1h is 0)
-            {
-                input = output = cacheRead = cacheWrite = cacheWrite1h = null;
-            }
+            input = output = cacheRead = cacheWrite = cacheWrite1h = null;
         }
 
         return new TurnMetricsRow(

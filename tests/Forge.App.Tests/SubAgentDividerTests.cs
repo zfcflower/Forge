@@ -192,5 +192,11 @@ public class SubAgentDividerTests
         Assert.Equal(
             new TokenUsage(25, 0),
             SessionWorkspaceViewModel.UnreportedRunUsage(new TokenUsage(25, 0), afterRunTwo, afterRunTwo));
+
+        // The hour-lived cache write is a column of its own and rides the same difference.
+        Assert.Equal(
+            new TokenUsage(0, 0, 0, 0, 7),
+            SessionWorkspaceViewModel.UnreportedRunUsage(
+                new TokenUsage(0, 0, 0, 0, 7), TokenUsage.Empty, TokenUsage.Empty));
     }
 }

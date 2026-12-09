@@ -112,28 +112,10 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
             body text
             """);
 
-        // The result the real tool produced: a header line, then every line prefixed with its number and the arrow.
+        // The result the real tool produced: the file's own text, frontmatter first, with no header and no line numbers.
         var result = await ReadResultAsync("spec.md");
-        Assert.StartsWith("spec.md: 7 lines", result, StringComparison.Ordinal);
-        Assert.DoesNotContain($"{Environment.NewLine}---{Environment.NewLine}", result, StringComparison.Ordinal);
+        Assert.StartsWith("---\nid: " + SpecId, result, StringComparison.Ordinal);
 
-        Assert.Equal([SpecId], SpecsOf(result));
-    }
-
-    [Fact]
-    public async Task A_wider_file_still_yields_its_id_with_the_numbers_right_aligned()
-    {
-        // Ten-plus lines, so the tool right-aligns the numbers and pads the first body line with a space - the prefix
-        // strip has to see through the padding, not just a bare digit.
-        var frontmatter = $"---\nid: {SpecId}\n---\n\nbody\n";
-        File.WriteAllText(
-            Path.Combine(workspace, "spec.md"),
-            frontmatter + string.Join("\n", Enumerable.Range(0, 10).Select(static index => $"line {index}")));
-
-        var result = await ReadResultAsync("spec.md");
-
-        Assert.StartsWith("spec.md: 15 lines", result, StringComparison.Ordinal);
-        Assert.Contains("\n 1→---", result, StringComparison.Ordinal);
         Assert.Equal([SpecId], SpecsOf(result));
     }
 

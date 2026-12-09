@@ -17,10 +17,11 @@ public static partial class ProviderQuota
     private const int MaxMessageLength = 500;
 
     // Substrings that name a spent quota or balance unambiguously (an error code or a fixed sentence). One source per line.
+    // These outrank every reading of a stated wait: a code that says the account is out of money is not made a rate limit by
+    // a short Retry-After. Wording that a per-minute limit reuses stays out of this list (see WordedMarkers).
     private static readonly string[] DefiniteMarkers =
     [
         "insufficient_quota",                 // OpenAI: error.code on 429
-        "exceeded your current quota",        // OpenAI: error.message
         "exceeded_current_quota",             // Kimi / Moonshot: exceeded_current_quota_error
         "usage_limit_reached",                // Codex / ChatGPT
         "usage limit reached",                // Claude subscription ("Claude AI usage limit reached", sent as rate_limit_error)
@@ -30,9 +31,11 @@ public static partial class ProviderQuota
     ];
 
     // Wording that usually means a spent quota but also appears in per-minute rate limits ("Quota exceeded for metric:
-    // ..._per_minute"); it counts only when the message does not describe a rate (see RateWordingRegex).
+    // ..._per_minute"); it counts only when the message does not describe a rate (see RateWordingRegex) and the server did not
+    // state a wait short enough to be its minute window. Gemini reuses "You exceeded your current quota" for both shapes.
     private static readonly string[] WordedMarkers =
     [
+        "exceeded your current quota",        // OpenAI and Gemini: error.message, per-minute reused
         "quota exceeded",                     // Gemini / generic OpenAI-compatible
         "usage limit",                        // Claude subscription / Codex: "usage limit reached"
         "使用上限",                            // GLM / Zhipu: usage cap reached
@@ -46,6 +49,9 @@ public static partial class ProviderQuota
 
         var status = exception.StatusCode;
         var message = exception.Message ?? string.Empty;
+        // The body is where a provider names the window: Gemini's quotaId ("...InputTokensPerModelPerMinute") and its
+        // retryDelay live in error.details, not in the sentence a reader sees.
+        var evidence = ProviderErrors.MatchText(exception);
         var hasRetryAfter = ProviderErrors.TryGetRetryAfter(exception, out var retryAfter) && retryAfter > TimeSpan.Zero;
 
         // The response's own reading outranks every inference from status and wording: the server states which window is in
@@ -61,11 +67,15 @@ public static partial class ProviderQuota
                 Trim(message));
         }
 
+        // A 429 is a spent window only when a code says so, when the server states a wait longer than a rate-limit blip, or
+        // when its wording says quota and nothing says rate. A stated wait of seconds is the server answering the rate-limit
+        // question itself: retrying inside it is the retry layer's job, not a reason to kill the run.
         var quota = status switch
         {
             402 => true,
-            429 => HasMarker(message) || (hasRetryAfter && retryAfter > LongRetryAfter),
-            400 or 403 => HasMarker(message),
+            429 => IsDefiniteQuota(evidence)
+                || (hasRetryAfter ? retryAfter > LongRetryAfter : HasWordedQuota(evidence)),
+            400 or 403 => IsDefiniteQuota(message) || HasWordedQuota(message),
             _ => false,
         };
         if (!quota)
@@ -89,7 +99,8 @@ public static partial class ProviderQuota
     /// </summary>
     public static bool IsRateWording(string message) => RateWordingRegex().IsMatch(message);
 
-    private static bool HasMarker(string message)
+    /// <summary>A code or a fixed sentence that means the balance or the plan window is spent, whatever wait it states.</summary>
+    private static bool IsDefiniteQuota(string message)
     {
         foreach (var marker in DefiniteMarkers)
         {
@@ -100,11 +111,12 @@ public static partial class ProviderQuota
         }
 
         // GLM / Zhipu business codes: 1113 insufficient balance, 1308 usage limit, 1310 weekly/monthly cap.
-        if (ZhipuCodeRegex().IsMatch(message))
-        {
-            return true;
-        }
+        return ZhipuCodeRegex().IsMatch(message);
+    }
 
+    /// <summary>Wording that means a spent window only when nothing in the text says rate.</summary>
+    private static bool HasWordedQuota(string message)
+    {
         // A short rate limit ("Rate limit reached ... tokens per min", "..._per_minute", 请求过于频繁) is the retry layer's.
         if (IsRateWording(message))
         {

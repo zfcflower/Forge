@@ -30,31 +30,16 @@ public class ScriptGlobals
 
     // The built-in tools as one-line calls, so a single edit in a script is no longer than the direct call it replaces:
     // `await Edit("a.cs", "3", "5")`. Fixed text (no per-run generation), so the run_code description and the compile cache
-    // never vary with them; each is exactly Tools.CallJson with the tool's own argument names, omitting what was not given.
-    // Every call takes every scalar argument of its tool's schema, in the schema's order and under its camelCase name;
-    // the array arguments (read's paths, the several sources of copy/move/delete) stay on Tools.Call. A model writes
-    // these calls from the schema it knows, and a subset or a reordering was a compile error per turn.
+    // never vary with them; every parameter is the schema's own name in camelCase (`old_string` -> `oldString`), a purely
+    // mechanical conversion with no word-level exceptions - the model reads the schema and writes the same word. Every call
+    // takes every scalar argument of its tool's schema, in the schema's order; the array arguments (read's paths, the several
+    // sources of copy/move/delete) stay on Tools.Call. A subset or a reordering was a compile error per turn.
 
-    public Task<string> Read(
-        string path,
-        int? offset = null,
-        int? limit = null,
-        int? maxBytes = null,
-        string? pattern = null,
-        int? context = null,
-        int? maxChars = null) =>
-        Call(
-            "read",
-            ("path", path),
-            ("offset", offset),
-            ("limit", limit),
-            ("max_bytes", maxBytes),
-            ("pattern", pattern),
-            ("context", context),
-            ("max_chars", maxChars));
+    public Task<string> Read(string path, int? offset = null, int? limit = null) =>
+        Call("read", ("path", path), ("offset", offset), ("limit", limit));
 
-    public Task<string> Edit(string path, string oldText, string newText, bool replaceAll = false) =>
-        Call("edit", ("path", path), ("old_string", oldText), ("new_string", newText), ("replace_all", replaceAll ? true : null));
+    public Task<string> Edit(string path, string oldString, string newString, bool replaceAll = false) =>
+        Call("edit", ("path", path), ("old_string", oldString), ("new_string", newString), ("replace_all", replaceAll ? true : null));
 
     public Task<string> Write(string path, string content, bool append = false) =>
         Call("write", ("path", path), ("content", content), ("append", append ? true : null));
@@ -98,10 +83,10 @@ public class ScriptGlobals
             ("max_per_file", maxPerFile),
             ("total_chars", totalChars));
 
-    public Task<string> Sh(string command, int? timeoutSeconds = null, string? workdir = null) =>
+    public Task<string> Bash(string command, int? timeoutSeconds = null, string? workdir = null) =>
         Call("bash", ("command", command), ("timeout_seconds", timeoutSeconds), ("workdir", workdir));
 
-    // web_fetch caps its answer as "maxChars" - already camelCase in its own schema, so it is forwarded under that name.
+    // web_fetch caps its answer as "maxChars" - already camelCase in its own schema, so the helper repeats it verbatim.
     public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("maxChars", maxChars));
 
     public Task<string> WebSearch(string query, int? count = null) => Call("web_search", ("query", query), ("count", count));

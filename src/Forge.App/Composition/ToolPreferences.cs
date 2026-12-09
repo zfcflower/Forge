@@ -29,6 +29,12 @@ internal static class ToolPreferences
                 preferences.ToolsGrepMaxResults,
                 ToolOptions.MinGrepMaxResults,
                 ToolOptions.MaxGrepMaxResults),
+            // One number for the inline answer budget: the read tool caps at it, and the loop spills anything longer (ls/
+            // find/bash included) at the same point, so the user edits one setting instead of two that can disagree.
+            ReadMaxChars = Math.Clamp(
+                preferences.ChatArtifactSpillChars,
+                ToolOptions.MinReadMaxChars,
+                ToolOptions.MaxReadMaxChars),
             IgnoredDirectories = ToolOptions.ParseIgnoredDirectories(preferences.ToolsIgnoredDirectories),
             ShellPath = Empty(preferences.ToolsShellPath),
             RipgrepPath = Empty(preferences.ToolsRipgrepPath),

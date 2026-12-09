@@ -7327,7 +7327,7 @@
     <value>{0} · ↑{1} ↓{2} · 工具 {3} · {4}</value>
   </data>
   <data name="turn.divider.failed" feature="session" xml:space="preserve">
-    <value>{0} · {1} · ↑{2} ↓{2} · 工具 {3}</value>
+    <value>{0} · {1} · ↑{2} ↓{3} · 工具 {4}</value>
   </data>
   <data name="turn.status.completed" feature="session" xml:space="preserve">
     <value>完成</value>
@@ -7875,10 +7875,10 @@
     <value>按目录名跳过构建产物，逗号分隔。只作用于搜索起点之下的目录：直接搜 obj 仍然搜它。默认 bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea。</value>
   </data>
   <data name="tools.limits.spill" feature="toolsLimits" xml:space="preserve">
-    <value>artifact 溢出阈值（字符）</value>
+    <value>内联输出上限（read 单次 / spill）</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回。只管不自限长度的工具（bash、web、MCP 等）；read/grep/ls/find 自己分页。默认 16000。改动在下一个会话宿主生效。</value>
+    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回；read 的单次返回（原 max_chars）也按此值截断并用 offset 续读。read/grep 自己分页（read 不再二次溢出），ls/find/bash/web/MCP 超过即溢出。默认 32000。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。</value>
   </data>
   <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
     <value>artifact 预览（字符）</value>

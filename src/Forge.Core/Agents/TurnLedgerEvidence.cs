@@ -73,14 +73,11 @@ internal sealed class TurnLedgerEvidence
             if (string.Equals(call.Name, "read", StringComparison.Ordinal))
             {
                 var single = StringArguments(call.ArgumentsJson, "path");
-                var many = StringArguments(call.ArgumentsJson, "paths");
                 AddFiles(readFiles, single);
-                AddFiles(readFiles, many);
 
-                // Only a single-file read result can be one file's frontmatter; an error result says why the file
-                // could not be read, so it is never scanned either.
-                if (many.Count == 0
-                    && single.Count == 1
+                // The result's own text is the file's text: a complete frontmatter block at its head carries the spec id.
+                // An error result says why the file could not be read, so it is never scanned either.
+                if (single.Count == 1
                     && index < results.Length
                     && results[index] is ToolResultBlock { IsError: false } result)
                 {
@@ -229,13 +226,10 @@ internal sealed class TurnLedgerEvidence
 
     /// <summary>
     /// The spec id of a single-file <c>read</c> result, when the result's own text carries a complete frontmatter block.
-    /// The production <c>read</c> answer is not the file's raw text: it opens with a header line (<c>path: N lines</c>, or
-    /// the range a window covered) and every body line is prefixed <c>N→</c> with the digits right-aligned, so the scan
-    /// skips the header, strips each line's prefix and reads the block the file itself would show - an opening
-    /// <c>---</c>, the key lines, a closing <c>---</c> before any blank-separated body. A block that closes without an
-    /// <c>id</c>, never closes, or is cut by the scan bound pins nothing, and a result whose first body line is not the
-    /// opening <c>---</c> is left without a copy of any of it. Bounded in-memory work only: the file's head is already
-    /// in the result, no file is ever opened.
+    /// The production <c>read</c> answer is the file's raw text: an opening <c>---</c>, the key lines, a closing <c>---</c>
+    /// before any blank-separated body. A block that closes without an <c>id</c>, never closes, or is cut by the scan bound
+    /// pins nothing, and a result whose first line is not the opening <c>---</c> is left without a copy of any of it. Bounded
+    /// in-memory work only: the file's head is already in the result, no file is ever opened.
     /// </summary>
     private static IReadOnlyList<string> SpecIdOfReadResult(string content)
     {
@@ -245,20 +239,14 @@ internal sealed class TurnLedgerEvidence
             text = text[..MaxResultScanChars];
         }
 
-        // The header line first: the file's own opening line is the first numbered one under it.
         var position = 0;
-        if (!TryReadLine(text, ref position, out _))
-        {
-            return [];
-        }
-
-        if (!TryReadNumberedLine(text, ref position, out var opening) || !opening.Trim().SequenceEqual("---"))
+        if (!TryReadLine(text, ref position, out var opening) || !opening.Trim().SequenceEqual("---"))
         {
             return [];
         }
 
         string? id = null;
-        while (TryReadNumberedLine(text, ref position, out var line))
+        while (TryReadLine(text, ref position, out var line))
         {
             var trimmed = line.Trim();
             if (trimmed.Length == 0)
@@ -294,41 +282,6 @@ internal sealed class TurnLedgerEvidence
         return [];
     }
 
-    /// <summary>
-    /// One line of a read answer: the <c>N→</c> prefix (right-aligned digits, then the arrow) stripped, so the line reads
-    /// as the file's own text. A line without the prefix - the ellipsis of a pattern gap, the truncation note - fails, and
-    /// the block it sat in ends incomplete.
-    /// </summary>
-    private static bool TryReadNumberedLine(ReadOnlySpan<char> text, ref int position, out ReadOnlySpan<char> line)
-    {
-        if (!TryReadLine(text, ref position, out var raw))
-        {
-            line = default;
-            return false;
-        }
-
-        var index = 0;
-        while (index < raw.Length && raw[index] == ' ')
-        {
-            index++;
-        }
-
-        var digits = index;
-        while (index < raw.Length && char.IsDigit(raw[index]))
-        {
-            index++;
-        }
-
-        if (index == digits || index >= raw.Length || raw[index] != '→')
-        {
-            line = default;
-            return false;
-        }
-
-        line = raw[(index + 1)..];
-        return true;
-    }
-
     private static bool TryReadLine(ReadOnlySpan<char> text, ref int position, out ReadOnlySpan<char> line)
     {
         if (position >= text.Length)
@@ -353,12 +306,7 @@ internal sealed class TurnLedgerEvidence
     }
 
     /// <summary>The files one <c>read</c> names: its <c>path</c> and the entries of its <c>paths</c> array.</summary>
-    internal static List<string> ReadPaths(string argumentsJson)
-    {
-        var paths = StringArguments(argumentsJson, "path");
-        paths.AddRange(StringArguments(argumentsJson, "paths"));
-        return paths;
-    }
+    internal static List<string> ReadPaths(string argumentsJson) => StringArguments(argumentsJson, "path");
 
     /// <summary>One string argument of a call: a single string, or the strings of an array (delete and copy take arrays).</summary>
     private static List<string> StringArguments(string argumentsJson, string name)

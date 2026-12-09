@@ -10,7 +10,7 @@
 - 工具调用按副作用分批：连续**只读**调用并发执行，**有副作用**的调用依序逐个执行；所有结果按调用顺序写成一条 Tool 消息。
 - 审批看**本次调用的边界**加设置页 `tools` 的全局档位（「工作区授权」默认 / 「全部授权」）：读一律免问（含工作区外）；网络收发都不限制；写与执行在工作区内免问——工作区的范围包括它的 git 远端、PR 平台与配置的 MCP 服务器，远程写入不弹卡——只有参数里点名了本机上工作区外的路径（绝对路径、`~`、`..` 逃逸）才弹一张卡，允许后工具才真的越过边界；插件、MCP 与网络类工具按同一规则（批准即授权），只剩插件审批与删除确认仍必问。档位每次求值现读，改完从下一次调用生效。一文件 C# 应用的运行（`dotnet run --file`）与其他程序一样按命令行判边界、读不出的不问，细则与后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。
 - 取消回合时，每个待决调用都补一条“已取消”结果，历史始终合法。
-- 不自限长度的工具（bash、web、git、MCP 等）的超长输出（>16,000 字符，设置页可调 4,000–256,000）转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 32,000 字节，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
+- 工具结果超过内联上限（默认 32,000 字符，设置页可调 4,000–256,000；`ls`/`find`/`bash`/web/git/MCP 等适用）时转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 32,000 字节，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
 - 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`bash` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表），模型能调的 `request_review` 也一样。**模型回合里不再有等子 Agent 的阻塞路径**：还在用阻塞的 `SubAgentScheduler.SpawnAsync` 的只有自动化（`AgentHost.SpawnChildAsync`，它要的正是孩子的结论，且不发生在模型回合里）。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
 - 事件通道无界、不丢事件；UI 合并由 `FrameCoalescer` 完成（`DispatcherPriority.Background`，单次 flush 上限 2048 项）。
 
@@ -22,7 +22,7 @@
 
 | 组 | 工具 | 副作用 | 说明 |
 |---|---|---|---|
-| 文件/搜索/shell | `read` | 只读 | 有界窗口读：默认 2000 行 / 256 KiB，上限 20000 行 / 1 MiB；BOM 嗅探 + 严格 UTF-8 前 8 KiB；二进制即报错 |
+| 文件/搜索/shell | `read` | 只读 | 纯文本窗口读：返回文件原文（无行号、无工具写入的文件信息行），`offset`/`limit` 按行分页，默认 2000 行；单次内联上限默认 32,000 字符（4,000–256,000，与转存阈值同一个设置），超限用 `continue with offset=N` 续读，单行超限时附 `line N truncated at col K`；BOM 嗅探 + 严格 UTF-8 前 8 KiB；二进制即报错 |
 | | `write` | 写 | 整写走原子替换（临时文件 + fsync + 改名）；`append` 为普通追加 |
 | | `edit` | 写 | 要求唯一匹配；0 次或多于 1 次且未 `replace_all` 即报错并给行号；同路径串行 |
 | | `copy` / `move` | 写 | `from` 收路径/glob（`* ? [..] ** {a,b}`）/数组，单个普通路径时 `to` 是确切新路径，多源或含 glob 时 `to` 以 `/` 结尾表示目标目录；`copy` 的源可在工作区外（读不问），只有目标在工作区外才出卡；全部校验后再执行；目标已存在默认报错，`overwrite` 才替换文件/合并目录；目录树 ≥64 文件时并行复制；不复制链接与 `.git` |
@@ -103,7 +103,7 @@
 - 指针块固定三行：`[compacted: turns a–b · seq x–y · n turns · body not in context]` / `retrieve: read_context {"from_turn":…,"to_turn":…}` / `originals: read_history {"from_seq":…,"to_seq":…}`。`body not in context` 说明这些轮的正文已不在上下文里，两个 lookup 就是取回入口。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除；entry 也不承载“每轮记忆字段”，持久信息由回复本身与仓库（SPEC / TODO / `reports/`）承担。
 - 回合内撞窗口：折到只留最新 1 轮后重发一遍（普通折叠仍按配置的 N 轮）；仍不够（本回合自身超窗口）按原错误失败。没有第二级压缩。
 - 手动 `/compact`：折叠到只剩最新 N 轮，忽略阈值与开关，不再接受“关注点”（折叠是确定性的，没有可steer的余地）；命令词必须整词匹配，`/compact` 后跟任何文本（含 `/compactfoo`）都不算命令，按普通消息发出。
-- 找回：entry 收据里的 `seq` 与折叠块的 `originals:` 指向 `read_history`；不自限长度的工具的超长输出（>16k）仍在 artifact 里，用 `read_artifact`。`read_context` 取回被折叠轮的 entry，`search_context` 查 `turn_ledger` 的全文索引。
+- 找回：entry 收据里的 `seq` 与折叠块的 `originals:` 指向 `read_history`；超过内联上限的工具输出仍在 artifact 里，用 `read_artifact`。`read_context` 取回被折叠轮的 entry，`search_context` 查 `turn_ledger` 的全文索引。
 - 旧会话（无 ledger 行，或宿主没配 ledger）继续走 `summaries` 摘要视图 + 原始尾部；新会话不再写摘要。摘要级与收据级的代码、`compaction.summarizer` 槽位都随本变更删除。
 - 计划摘要（`plan_summaries`）与此无关，另存：每次替换把旧文本记一条修订，每会话保留最新 50 条。
 

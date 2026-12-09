@@ -7,11 +7,18 @@ namespace Forge.IO.Tools;
 /// </summary>
 public sealed record ToolOptions
 {
-    public const int DefaultReadMaxBytes = 256 * 1024;
-    public const int MaxReadMaxBytes = 1024 * 1024;
     public const int DefaultReadMaxLines = 2000;
     public const int MaxReadMaxLines = 20000;
     public const int DefaultReadLineOffset = 1;
+
+    /// <summary>
+    /// The inline text one tool answer may carry. It is also the loop's spill threshold
+    /// (<c>AgentOptions.ArtifactThresholdChars</c>): the same number the user edits in settings governs how much a read, a
+    /// listing or a command prints into the conversation before the rest moves to an artifact.
+    /// </summary>
+    public const int DefaultReadMaxChars = 32_000;
+    public const int MinReadMaxChars = 4_000;
+    public const int MaxReadMaxChars = 256_000;
 
     /// <summary>An <c>edit</c> reads and rewrites the whole file; past this size it refuses instead of doubling memory.</summary>
     public const int DefaultEditMaxFileBytes = 8 * 1024 * 1024;
@@ -60,9 +67,10 @@ public sealed record ToolOptions
 
     public static ToolOptions Default { get; } = new();
 
-    public int ReadMaxBytes { get; init; } = DefaultReadMaxBytes;
-
     public int ReadMaxLines { get; init; } = DefaultReadMaxLines;
+
+    /// <summary>The character budget of one read answer; see <see cref="DefaultReadMaxChars"/>.</summary>
+    public int ReadMaxChars { get; init; } = DefaultReadMaxChars;
 
     public int EditMaxFileBytes { get; init; } = DefaultEditMaxFileBytes;
 

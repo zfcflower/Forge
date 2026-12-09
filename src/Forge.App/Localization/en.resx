@@ -7335,7 +7335,7 @@ Try again once it is idle.</value>
     <value>{0} · ↑{1} ↓{2} · {3} tools · {4}</value>
   </data>
   <data name="turn.divider.failed" feature="session" xml:space="preserve">
-    <value>{0} · {1} · ↑{2} ↓{2} · {3} tools</value>
+    <value>{0} · {1} · ↑{2} ↓{3} · {4} tools</value>
   </data>
   <data name="turn.status.completed" feature="session" xml:space="preserve">
     <value>Done</value>
@@ -7875,10 +7875,10 @@ This folder is not a git repository. Run git init here?</value>
     <value>Build output skipped by directory name, comma separated. It applies below the path a search was given: searching obj itself still searches it. Defaults to bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea.</value>
   </data>
   <data name="tools.limits.spill" feature="toolsLimits" xml:space="preserve">
-    <value>Artifact spill threshold (characters)</value>
+    <value>Inline output limit (read / spill)</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. Applies to tools that do not bound themselves (bash, web, MCP…); read/grep/ls/find page on their own. Default 16000. A change applies to the next session host.</value>
+    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. It is also the cap on one read answer (the old max_chars), which pages with offset instead; read/grep page on their own, everything else (ls/find/bash/web/MCP) spills past it. Default 32000. The read cap applies immediately; the spill threshold applies to the next session host.</value>
   </data>
   <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
     <value>Artifact preview (characters)</value>

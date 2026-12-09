@@ -837,6 +837,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             turnBaseline = new RootCounters(baselineUsage, baselineStream, agent, agent.LastPersistedSeq);
         }
 
+        // Two root or user-driven sessions can share this worktree; register this turn so each request's dynamic tail can say
+        // so. A model-spawned child never passes here (AgentHost runs it), which is right: its edits are its parent's turn.
+        var worktreeKey = OccupancyKey.Compute(Session.WorktreePath, Session.WorkspacePath);
+        WorktreeActivity.Enter(worktreeKey, SessionId, Session.Title);
         try
         {
             await Task.Run(
@@ -853,6 +857,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
         finally
         {
+            WorktreeActivity.Leave(worktreeKey, SessionId);
             // The window belongs to the turn that is ending, whatever became of it: the next turn asks the store again.
             CloseNamingWindow(SessionId);
             // Interject and this hand-back share the lock, so a message is either delivered by the loop or handed back.
@@ -2920,8 +2925,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
-    /// admits, except <c>read</c> (it shows images and PDFs, and reading never depends on the JIT host). Empty while scripts
-    /// cannot run - the host starting, failed or absent, or run_code switched off - so the surface is then exactly the direct one.
+    /// admits, except <c>read</c> (it shows images and PDFs, and a script's text answer cannot carry them). Empty while
+    /// scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is then exactly the
+    /// direct one.
     /// </summary>
     private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)
     {

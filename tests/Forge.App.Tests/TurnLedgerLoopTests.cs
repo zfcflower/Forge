@@ -207,11 +207,8 @@ public sealed class TurnLedgerLoopTests : IDisposable
 
         protected override ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
         {
-            var shaped = arguments.TryGetProperty("paths", out _);
-            return ValueTask.FromResult(new ToolResult(
-                shaped
-                    ? "a/x.md: 3 lines\n1→one\n2→two\n3→three\n\na/y.md: 2 lines\n1→un\n2→deux"
-                    : $"spec.md: 5 lines\n1→---\n2→id: {SpecId}\n3→---\n4→\n5→body text"));
+            _ = arguments;
+            return ValueTask.FromResult(new ToolResult($"---\nid: {SpecId}\ntype: module-design\n---\n\nbody text"));
         }
     }
 
@@ -513,8 +510,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
             [
                 new TextBlock("Reading the specs first."),
                 new ToolCallBlock("c1", "read", "{\"path\":\"missing/spec.md\"}"),
-                new ToolCallBlock("c2", "read", "{\"paths\":[\"a/x.md\",\"a/y.md\"]}"),
-                new ToolCallBlock("c3", "spec_get", "{\"id\":\"forge-core\"}"),
+                new ToolCallBlock("c2", "spec_get", "{\"id\":\"forge-core\"}"),
                 new ToolCallBlock("c4", "spec_get", "{\"path\":\"src/a.cs\"}"),
             ]);
         var (host, root, provider, ledger) = Host(
@@ -528,16 +524,11 @@ public sealed class TurnLedgerLoopTests : IDisposable
         // pinned, which is only possible because the evidence never opened it.
         Assert.False(File.Exists(Path.Combine(workspace, "missing/spec.md")));
         Assert.Contains("missing/spec.md", completion.Evidence.ReadFiles);
-        Assert.Equal(
-            ["a/x.md", "a/y.md"],
-            completion.Evidence.ReadFiles.Where(static file => file.StartsWith("a/", StringComparison.Ordinal)));
         // A turn that only read files changed none.
         Assert.Empty(completion.Evidence.ChangedFiles);
-        // The single-file read's own result text carries the spec id; the multi-file result is not frontmatter-scanned,
-        // so it contributes paths but no id; spec_get's id argument is pinned as given, and a lookup by path pins the spec
-        // its answer names.
+        // The read's own result text carries the spec id (raw frontmatter, no header to strip); spec_get's id argument is
+        // pinned as given, and a lookup by path pins the spec its answer names.
         Assert.Equal(["forge-core", ScriptedReadTool.SpecId, ScriptedSpecGetTool.OwnerId], completion.Evidence.Specs);
-        Assert.False(File.Exists(Path.Combine(workspace, "a/x.md")));
     }
     /// <summary>A stand-in for <c>run_code</c>: reports the inner calls its script made, the way the host client does.</summary>
     private sealed class ScriptTool(params InnerToolCall[] inner) : ITool
@@ -580,13 +571,13 @@ public sealed class TurnLedgerLoopTests : IDisposable
     [Fact]
     public async Task A_script_that_scans_many_files_pins_its_writes_but_not_its_reads()
     {
-        // One more file than the limit, over only as many calls as the limit: a multi-file read counts by the files it names.
-        var reads = Enumerable.Range(1, AgentLoop.ScanReadLimit - 1)
+        // One more read call than the limit: a script that opens that many files is scanning, so its reads are not pinned
+        // as the turn's evidence (its writes still are).
+        var reads = Enumerable.Range(1, AgentLoop.ScanReadLimit + 1)
             .Select(index => new InnerToolCall("read", $$"""{"path":"scan/f{{index:D2}}.cs"}""", InnerCallOutcome.Ok, "1→x"));
         var script = new ScriptTool(
         [
             .. reads,
-            new InnerToolCall("read", """{"paths":["scan/g1.cs","scan/g2.cs"]}""", InnerCallOutcome.Ok, "1→x"),
             new InnerToolCall("edit", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "edited"),
         ]);
         var (host, root, provider, ledger) = Host(

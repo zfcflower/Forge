@@ -60,13 +60,12 @@ public sealed record AgentOptions
     public CompactionPolicy Compaction { get; init; } = new();
 
     /// <summary>
-    /// Output of a tool that does not bound itself, longer than this many characters, moves into the artifact store. 16,000:
-    /// the lowest threshold whose extra read-back requests stay within a few percent of the best one across every read-back rate
-    /// a model plausibly has, replayed over 186 real tool results of this repository's agent sessions (see forge-core
-    /// "转存阈值"). Self-bounding tools (<see cref="IBoundedOutputTool"/>) are not governed by it: their rest costs a continuation
-    /// of the same tool, not a second tool, and a model that asked for a file wants the file.
+    /// The inline budget of one tool answer, in characters. An unbounded tool's longer output moves into the artifact store
+    /// at this point (see forge-core "转存阈值"); <c>read</c> caps itself at the same number and hands back a continuation
+    /// pointer instead. The default matches the settings default (32,000) so a host built without preferences behaves like
+    /// one that never touched the field.
     /// </summary>
-    public int ArtifactThresholdChars { get; init; } = 16_000;
+    public int ArtifactThresholdChars { get; init; } = 32_000;
 
     public int ArtifactPreviewChars { get; init; } = 2_000;
 
@@ -101,6 +100,6 @@ public sealed record AgentOptions
     /// <summary>How long a gap makes <c>"auto"</c> move to the hour; the short lifetime's own expiry, with a little slack.</summary>
     public TimeSpan CacheTtlPromotionGap { get; init; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>Clock for the cache-lifetime decision only.</summary>
+    /// <summary>Clock for the turn meter, the elapsed-time reminder and the cache-lifetime decision.</summary>
     public TimeProvider CacheTtlClock { get; init; } = TimeProvider.System;
 }
