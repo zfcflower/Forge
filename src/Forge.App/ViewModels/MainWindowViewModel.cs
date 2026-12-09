@@ -2808,7 +2808,26 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     private void OnAgentTreeChanged() => Dispatcher.UIThread.Post(RefreshTreeAgents);
 
-    private void OnSubAgentToolRequested(SubAgentViewModel agent) => OpenSubAgentTab(agent);
+    private void OnSubAgentToolRequested(SubAgentViewModel agent)
+    {
+        // A child belongs to the session that spawned it. The bottom group can only ever show the active session's
+        // children, so a background session's spawning agent may not dock a tab there: it would surface under an
+        // unrelated session and stay until that session's own sync pruned it. Nothing is lost - the tab is docked the
+        // moment the user switches to the session it belongs to, because SyncSubAgentRegion docks everything on the
+        // roster. A child of the session on screen docks as it always has.
+        if (OwnsSubAgentTab(activeSession, agent))
+        {
+            OpenSubAgentTab(agent);
+        }
+    }
+
+    /// <summary>
+    /// Whether the bottom group is this child's to enter right now: the group serves the session on screen, so only that
+    /// session's own sub-agents may open a tab in it. A child of any other session waits for the switch instead of
+    /// appearing under a session it does not belong to.
+    /// </summary>
+    internal static bool OwnsSubAgentTab(SessionWorkspaceViewModel? active, SubAgentViewModel agent) =>
+        active is not null && string.Equals(agent.SessionId, active.SessionId, StringComparison.Ordinal);
 
     /// <summary>Opens (or re-binds) the bottom-group tab of one sub-agent.</summary>
     private void OpenSubAgentTab(SubAgentViewModel agent, bool activate = true)

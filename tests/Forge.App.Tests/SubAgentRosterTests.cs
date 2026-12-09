@@ -5,6 +5,8 @@ using Avalonia.Threading;
 using Forge.App.Views;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
+using Forge.App.Localization;
+using Forge.App.Notifications;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
 using Forge.Core.Storage;
@@ -185,7 +187,8 @@ public sealed class SubAgentRosterTests : IDisposable
 
     private async Task<SessionWorkspaceViewModel> SessionAsync(
         TimeProvider clock,
-        Func<string, IReadOnlyList<SessionInfo>>? childRows = null)
+        Func<string, IReadOnlyList<SessionInfo>>? childRows = null,
+        INotifications? notifications = null)
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -205,7 +208,8 @@ public sealed class SubAgentRosterTests : IDisposable
             runtime: null,
             checkpoints: null,
             store: TempDirectories.Sessions(directory),
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
+            notifications: notifications)
         {
             Clock = clock,
             ChildQuery = query,
@@ -374,6 +378,67 @@ public sealed class SubAgentRosterTests : IDisposable
         view.Dispose();
         window.Close();
     });
+
+    [Fact]
+    public Task Only_the_session_on_screen_owns_a_child_s_tab() => SharedUi.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var session = await SessionAsync(clock);
+        Start(session, clock.GetUtcNow());
+        var child = Assert.Single(session.SubAgents);
+
+        // The session on screen docks the tab of its own child.
+        Assert.True(MainWindowViewModel.OwnsSubAgentTab(session, child));
+
+        // Any other session - a background tab whose agent spawned this child - may not: the group shows what the main
+        // area shows, so the tab would surface under a session the child has nothing to do with.
+        Assert.False(MainWindowViewModel.OwnsSubAgentTab(session, Foreign(session.SessionId)));
+
+        // With nothing on screen there is no group to belong to.
+        Assert.False(MainWindowViewModel.OwnsSubAgentTab(null, child));
+
+        session.Dispose();
+    });
+
+    /// <summary>A child that belongs to some other session than <paramref name="sessionId"/>.</summary>
+    private static SubAgentViewModel Foreign(string sessionId) => new(
+        sessionId + "-elsewhere", "Worker-1", "child-elsewhere", "Worker", "Do the thing.", "test-model", stopRequested: null);
+
+    [Fact]
+    public Task A_run_that_ends_raises_no_notification() => SharedUi.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var notifications = new RecordingNotifications();
+        var session = await SessionAsync(clock, notifications: notifications);
+        var startedAt = clock.GetUtcNow();
+        Start(session, startedAt);
+
+        // A failure is the ending the user most needs to hear about, and the tab says it: the ending is read off the
+        // child's own row, not off a toast. Counted as a delta, because the session raises notifications of its own
+        // that this test is not about (an unconfigured provider, say).
+        var before = notifications.Shown.Count;
+        session.OnAgentEvent(new AgentSubAgentFinished(
+            "Worker-1", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromMinutes(1), "boom", startedAt.AddMinutes(1)));
+        Pump();
+
+        var row = Assert.Single(session.SubAgents);
+        Assert.Equal(SubAgentStatus.Failed, row.Status);
+        Assert.Equal("boom", row.Error);
+        Assert.Equal(before, notifications.Shown.Count);
+
+        session.Dispose();
+    });
+
+    private sealed class RecordingNotifications : INotifications
+    {
+        public List<(NotificationLevel Level, string Title, string Body)> Shown { get; } = [];
+
+        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, CancellationToken ct = default)
+        {
+            Shown.Add((level, title.Resolve(), body.Resolve()));
+            return Task.CompletedTask;
+        }
+    }
 
     private async Task<SessionInfo> RootInfoAsync()
     {

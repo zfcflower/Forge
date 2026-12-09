@@ -13,7 +13,7 @@ parent: forge-app
 
 - **R1** 转录按轮虚拟化,行控件有池;卡片不整屏重建。(manual)
 - **R2** 一张卡片是一个文本选择域,选择不跨卡片。(manual)
-- **R3** 子 Agent 标签携带所属主会话,绝不跨会话;关标签不丢在跑的那一轮。(manual)
+- **R3** 子 Agent 标签携带所属主会话,绝不跨会话,且只在主区正显示该会话时才打开;关标签不丢在跑的那一轮;子 Agent 结束不发通知。(manual)
 - **R4** 审批卡与提问卡按会话串行;无人值守的回合直接拒绝,不等人。(manual)
 - **R5** 一次工具调用在卡片上只有一行,开始与结果的到达顺序不改变行数与计数。
 - **R6** 子 Agent 的事件恰好投一次,投给拥有它的那个标签;没有标签就不再投(记录由存储与回执承担),不缓存、不并联。
@@ -179,7 +179,7 @@ parent: forge-app
 **回执与名单分层。** 后台子 Agent 的**回复**不走上面这条链路:它经 `SessionMessenger` 的回执交给会话——有标签就起一轮或排队,没标签就由 App **先把那个会话的标签打开**再按同样规则处理(与 `message_session` 投递同一条打开路径:`Active` 才开、把用户当前会话放回前台、失败只记日志),归档/删除/读不出/窗口正在关闭才写进存储、重开回放。(manual:窗口级的“打开标签”这一跳没有自动化宿主可用,由人工验证)
 
 **子 Agent 区。** 每个活名单上的子 Agent 一个标签,无输入框;标签携带所属主会话、绝不跨会话。**没有底部状态行**:状态(圆点 + 状态词 + 单行备注)与运行中的"停止"(→ `SubAgentControl.Stop`)全在顶部面包屑行右侧,运行中圆点品牌色、其余灰;面包屑右侧没有单独的「已结束」徽标(它和状态词说的是同一件事)。**标签标题就是可说出的 id,不带前缀符号**,状态由标签图标颜色表达(主会话组与子 Agent 组同一实现):`TabHeaderView` 按内容判三态——运行中(`SessionWorkspaceViewModel.IsRunning` 或子 Agent `Status == Running`)用 `BrandActionBrush`,只读历史标签用 `TextMutedBrush`,其余随标签前景;三态切换即时生效,不重建标签。
-  - **活名单窗口**:子 Agent 最后一轮结束后 1 小时(`AgentOptions.DefaultSubAgentReuseWindow`)内仍算活,到点由外壳的一秒时钟(`SessionWorkspace.Tick`)自动搬进「SubAgents 历史 (n)」;手动关掉**已结束**子 Agent 的标签即收进历史菜单(Core 仍可续跑,续跑时重新拉出标签);**活名单上的子 Agent 标签(排队或运行中)对用户不可关闭**(`TabModel.BlocksUserClose` = 内容 `IsLive`):关闭箱隐藏、右键菜单把它当不可关跳过、`ContentCloseGuard` 对残余关闭路径(中键等)静默否决——标签是这轮运行的唯一窗口。**用户主动停止的立即可关**:`Stopped` → `IsLive` 翻 false;结束后关闭即走既有 `RetireSubAgent` 收进历史菜单——它只认已结束的孩子,对运行中的孩子直接返回。浮出不受此限;外壳自己的关闭(切会话 prune、退役)走无条件 `CloseTab`。补标签的同步循环(`SyncSubAgentRegion`)一律 `activate: false`。
+  - **活名单窗口**:子 Agent 最后一轮结束后 1 小时(`AgentOptions.DefaultSubAgentReuseWindow`)内仍算活,到点由外壳的一秒时钟(`SessionWorkspace.Tick`)自动搬进「SubAgents 历史 (n)」;手动关掉**已结束**子 Agent 的标签即收进历史菜单(Core 仍可续跑,续跑时重新拉出标签);**活名单上的子 Agent 标签(排队或运行中)对用户不可关闭**(`TabModel.BlocksUserClose` = 内容 `IsLive`):关闭箱隐藏、右键菜单把它当不可关跳过、`ContentCloseGuard` 对残余关闭路径(中键等)静默否决——标签是这轮运行的唯一窗口。**用户主动停止的立即可关**:`Stopped` → `IsLive` 翻 false;结束后关闭即走既有 `RetireSubAgent` 收进历史菜单——它只认已结束的孩子,对运行中的孩子直接返回。浮出不受此限;外壳自己的关闭(切会话 prune、退役)走无条件 `CloseTab`。补标签的同步循环(`SyncSubAgentRegion`)一律 `activate: false`。**后台会话派生出的孩子不往底部组放标签**:标签的打开是「主区正显示该会话」才成立的动作(`MainWindowViewModel.OwnsSubAgentTab`),否则组里会出现一行属于别的会话的标签并一直留到那会话切回/切走时才被 prune;孩子本身不丢——用户切到它的会话时同步循环把它连同其余在册孩子一起停靠,项目树点行与历史菜单选行本就先激活会话再开标签。**结束不另发通知**:失败与停止只体现在孩子标签的状态行与树行的状态点上,切过去即见。
   - 重启恢复的子 Agent 直接进历史、只读、不可复用。标签与面包屑的名称是**可说出的 id**(`SubAgentViewModel.DisplayName`):活子代理的 id 本身就带种类(Core 的发号器按 `<种类>-<序号>` 生成,`Worker-3`),标签、面包屑与模型口中的「派 Worker-3 去」三者同一词;种类名被净化成非字母的 id(如中文种类)则退回「种类 · id」;**重启后恢复的历史行只剩种类**(活 id 只活在进程内)。任务文字不进标签与面包屑,由 tooltip 承载;历史菜单的行仍带任务摘要,实时耗时归资源窗口(`ElapsedText`)。
   - **子 Agent 的读数就是条带那套读数**:每个 `SubAgentViewModel` 持有自己的 `SessionInstrumentsViewModel`(首次使用才构建,历史行恢复不付查询;渲染抽成 `Views/InstrumentReadingsView`,两个宿主共用),事件按 `AgentId` 路由(`InstrumentsOf`);`CompactCommand` 由宿主给(子代理不给,其压缩走自动策略)。`AgentSubAgentStarted` 带 `ProviderId`(额度窗口与成本按它自己模型所在的提供商,轮数/耗时读子会话自己的 `turn_metrics`)与 `Thinking`(该 run 的推理级别,存储行取 `SubAgentState.Model`);活标签的任务文本在事件到达时直接 `AddUserMessage` 进转录。会话关闭时逐个释放各子代理的 instruments。
   - **子 Agent 的轮末统计行与主转录区完全一致,一轮一条**:`AgentTurnCompleted` 自带该轮的墙钟(`StartedAt`/`EndedAt`,Core 在取得运行槽之后起表——排队等待不进任何一轮的耗时),App 据此在该轮完成时关掉当前这轮的卡(`TranscriptViewModel.EndIsolatedTurn`:关掉即忘,下一轮开新卡;**run 终局同样走它**——失败/被停的轮没有完成事件,只关不清会把内容灌进带错误脚注的旧卡;根不走它),每轮一条分隔行、各自的耗时与 token 差值。模型名经 `TranscriptViewModel.StampTurnModel` 钩子盖在 `BeginTurn` 里——子代理的卡全是懒建的,只有挂进 `BeginTurn` 才盖得全。

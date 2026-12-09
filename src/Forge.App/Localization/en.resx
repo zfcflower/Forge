@@ -4541,9 +4541,6 @@ Try again once it is idle.</value>
   <data name="notifications.title.providerMissing" feature="notifications" xml:space="preserve">
     <value>Provider unavailable</value>
   </data>
-  <data name="notifications.title.subAgentFinished" feature="notifications" xml:space="preserve">
-    <value>Sub-agent finished</value>
-  </data>
   <data name="notifications.title.withdrawRefused" feature="notifications" xml:space="preserve">
     <value>Cannot withdraw</value>
   </data>
@@ -4609,9 +4606,6 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.body.approvalRestored" feature="notifications" xml:space="preserve">
     <value>{0} is waiting for approval</value>
-  </data>
-  <data name="notifications.body.subAgentFinished" feature="notifications" xml:space="preserve">
-    <value>{0} · {1}</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · exit code {1}</value>
