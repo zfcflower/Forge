@@ -114,7 +114,7 @@ public class ScriptGlobals
             }
         }
 
-        return Tools.CallJson(toolName, json.ToJsonString());
+        return Tools.Call(toolName, json);
     }
 }
 

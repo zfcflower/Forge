@@ -1,22 +1,23 @@
 ---
 name: codemode
 description: >-
-  Use when calling tools you hold that are not offered directly (`edit`, `write`, `bash`, `grep`, MCP tools...)
-  inside `run_code`, or when chaining data-dependent tool calls (inventories, counts, groupings, fan-outs,
-  edit-then-build) so only the answer enters conversation context. For standalone programs on the machine (bulk
-  file rewrites, data conversion, Roslyn refactors), use `csharp-file-apps`. Does not apply if `run_code` is not
-  in your tools.
+  Use when one script replaces several round trips - chaining data-dependent tool calls (inventories, counts,
+  groupings, fan-outs, edit-then-build) or calling MCP and plugin tools, which are never offered directly -
+  so only the answer enters conversation context. Every file and shell tool is offered directly: do not wrap a
+  single isolated call in a script. For standalone programs on the machine (bulk file rewrites, data conversion,
+  Roslyn refactors), use `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
 ---
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for non-direct tools and for **control flow across dependent tool calls** (loops, branches, filtering, aggregation). Keep directly offered independent calls (the `read` tool) as direct tool calls.
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for tools that are never direct (MCP, plugins). Every file and shell tool - `read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `bash` - is also offered directly, so a single isolated call stays a direct call.
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
-| Single call to a non-direct tool | One-line `run_code` (`await Edit(path, oldString, newString)`) |
+| Single isolated call | The direct tool; a one-call script only adds a compile |
+| MCP or plugin tool | One-line `run_code` (`await Tools.Call("name", new { … })`) - it has no direct form unless the settings list it |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |
 | Standalone machine work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (skill `csharp-file-apps`) via `await Bash("dotnet run --file <path>")` |

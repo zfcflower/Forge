@@ -146,4 +146,20 @@ public sealed class RunCodeApiWhitelistTests
         Assert.False(debugger.Ok);
         Assert.Contains("banned API: System.Diagnostics.Debugger.Break", Error(debugger), StringComparison.Ordinal);
     }
+
+    // forge-scripting/R7
+    [Fact]
+    public async Task Path_uri_and_json_nodes_compile_without_a_using_of_their_own()
+    {
+        // The three natural spellings that used to fail with CS0103/CS1069: the import table carries System.IO and
+        // System.Text.Json.Nodes, the reference set carries System.Private.Uri. The ban still lands on the File members above.
+        var path = await CompileAsync("""return Path.Combine("src", "Forge.IO");""");
+        Assert.True(path.Ok, path.Error);
+
+        var uri = await CompileAsync("""return new Uri("https://example.invalid/a").Host;""");
+        Assert.True(uri.Ok, uri.Error);
+
+        var nodes = await CompileAsync("""return JsonNode.Parse("{\"a\":1}")!.ToJsonString();""");
+        Assert.True(nodes.Ok, nodes.Error);
+    }
 }
