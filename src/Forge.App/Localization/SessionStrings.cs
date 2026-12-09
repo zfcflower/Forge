@@ -87,14 +87,19 @@ internal static partial class SessionStrings
     public static LocText SessionComposerInterjectedNoticeText(string text, IReadOnlyList<ContentBlock> attachments)
     {
         ArgumentNullException.ThrowIfNull(attachments);
+        // The notice is one line on the turn card, not the message's archive: an interjection can be a receipt another
+        // session handed back (thousands of characters), so its words are capped the way the steered note caps its
+        // instruction. The full text stays on the notice's own hover (the view model carries it) and with the chip's
+        // tooltip while it waits - once delivered, the card is where the words live.
+        var shown = string.IsNullOrWhiteSpace(text) ? text : ToolRowViewModel.Compact(text, 160);
         if (attachments.Count == 0)
         {
-            return SessionComposerInterjectedNoticeText(text);
+            return SessionComposerInterjectedNoticeText(shown);
         }
 
         return string.IsNullOrWhiteSpace(text)
             ? SessionComposerInterjectedAttachmentsText(attachments.Count, new AttachmentNames(attachments))
-            : SessionComposerInterjectedTextAttachmentsText(attachments.Count, text);
+            : SessionComposerInterjectedTextAttachmentsText(attachments.Count, shown);
     }
 
     /// <summary>

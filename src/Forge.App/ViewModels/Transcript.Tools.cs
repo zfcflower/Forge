@@ -690,8 +690,17 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
                 continue;
             }
 
-            if (builder.Length >= limit)
+            // The space a run of whitespace owes counts against the cap before the next character is admitted: without
+            // it the space and the character together could push the line past the cap before the ellipsis lands.
+            if (builder.Length + (pendingSpace ? 1 : 0) >= limit)
             {
+                // A cut inside a surrogate pair would end the line on half a character; the orphan half is dropped so
+                // the ellipsis renders next to a whole one.
+                if (builder.Length > 0 && char.IsHighSurrogate(builder[builder.Length - 1]))
+                {
+                    builder.Length--;
+                }
+
                 builder.Append('…');
                 break;
             }

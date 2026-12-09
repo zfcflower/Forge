@@ -283,8 +283,11 @@ internal sealed class QueuedMessageViewModel : ObservableObject
     /// <summary>The orchestration the message was composed with; it is applied when the message is finally sent.</summary>
     public OrchestrationChoice Orchestration { get; }
 
-    /// <summary>Single-line preview for the chip.</summary>
-    public string Preview => Text.ReplaceLineEndings(" ");
+    /// <summary>
+    /// Single-line preview for the chip: collapsed and capped. A receipt another session left here can run to
+    /// thousands of characters; the chip is a pill, not the message's archive, and the tooltip keeps the whole text.
+    /// </summary>
+    public string Preview => ToolRowViewModel.Compact(Text, 120);
 
     /// <summary>Handed to the running agent already; it leaves for the model at the next tool-batch boundary.</summary>
     public bool IsInterjection { get; }

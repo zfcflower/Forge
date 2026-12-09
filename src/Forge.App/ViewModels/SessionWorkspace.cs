@@ -3413,9 +3413,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         // Marked as the user's own words: the note reads at body size in the primary colour, not as a muted caption.
+        // The line on the card is capped, so the whole text rides along for the note's hover - the only place it stays
+        // readable once the chip has left the strip.
         (card ?? Card(interjected.AgentId))?.AddNotice(
             SessionStrings.SessionComposerInterjectedNoticeText(interjected.Text, attachments),
-            fromUser: true);
+            fromUser: true,
+            fullText: string.IsNullOrWhiteSpace(interjected.Text) ? null : interjected.Text);
     }
 
     /// <summary>
@@ -4128,8 +4131,23 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         subAgentToolCalls.TryRemove(finishedEvent.AgentId, out _);
         subAgentLastCards.TryRemove(finishedEvent.AgentId, out _);
 
-        // A run ending is reported on the child's own tab and its tree row - status, ending stamp and error - and
-        // nowhere else: no toast is raised for it.
+        // A clean finish is already visible in the child's own tab; a failure is what the user has to be told about
+        // wherever they are. The toast is where the reason lives - the stats row and the tree row say the state in one
+        // word each, and the child's footnote is only readable once its tab is open.
+        if (finishedEvent.Status == SubAgentStatus.Failed)
+        {
+            // The child's speakable id names the toast (its kind alone cannot tell three workers apart), and the run's
+            // terminal moment makes the toast its own: a resumed child that fails again gets a fresh toast with the new
+            // reason, not a repeat count on the first one. An event with an empty reason falls back to the status word
+            // rather than ending the body on a bare separator.
+            notifications.Notify(
+                NotificationLevel.Error,
+                NotificationsStrings.NotificationsTitleSubAgentFailedText(),
+                NotificationsStrings.NotificationsBodySubAgentFailedText(
+                    agent.DisplayName,
+                    finishedEvent.Error is { Length: > 0 } rawReason ? ToolRowViewModel.Compact(rawReason, 160) : agent.StatusText),
+                "subagent:" + finishedEvent.AgentId + ":" + finishedEvent.At.UtcTicks.ToString(CultureInfo.InvariantCulture));
+        }
         FinishToolsOf(finishedEvent.AgentId);
         // The child keeps its tab and stays on the roster until its reuse window closes (Tick retires it): the job just
         // finished is still the best context for the next one of the same kind, so it is not history the moment its report
@@ -4643,7 +4661,9 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         FinishedAt = at;
         elapsed = finalElapsed;
         error = finalError is null ? default : LocText.Literal(finalError);
-        SetStatusNote(error);
+        // The terminal reason is the turn footnote's material, not the stats row's: the row says the state in one
+        // word, and a failure's reason is the toast's to carry (see FinishSubAgent).
+        SetStatusNote(default);
         // Isolated: the run is over, nothing more may append to its turn's card - a resumed run's next content must
         // begin a fresh one instead of piling into the closed (and possibly failed) card that "current" still names.
         Transcript.EndIsolatedTurn(finalElapsed, error);
