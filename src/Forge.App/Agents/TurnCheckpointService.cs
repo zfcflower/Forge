@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Forge.Abstractions;
+using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Forge.Workspace;
 using Forge.App.Logging;
@@ -13,7 +14,7 @@ namespace Forge.App.Agents;
 /// therefore never touches the user's index, HEAD or stash. A directory that is not a git repository, or whose snapshot
 /// fails, is skipped with a diagnostic line instead of failing the turn.
 /// </summary>
-internal sealed class TurnCheckpointService
+internal sealed class TurnCheckpointService : ISubAgentCheckpoint
 {
     private readonly GitCli git;
     private readonly ITurnCheckpointStore store;
@@ -56,24 +57,47 @@ internal sealed class TurnCheckpointService
     }
 
     /// <summary>Snapshots the tree the turn starts from; cheap enough to await before the model call.</summary>
-    public async Task BeginAsync(string sessionId, int turn, string workingDirectory, CancellationToken ct)
+    public async Task BeginAsync(string sessionId, int turn, string workingDirectory, CancellationToken ct) =>
+        await BeginCoreAsync(sessionId, sessionId, turn, workingDirectory, ct).ConfigureAwait(false);
+
+    async Task<int> ISubAgentCheckpoint.BeginAsync(
+        string childSessionId,
+        string owningSessionId,
+        string workingDirectory,
+        CancellationToken ct)
+    {
+        var turn = await NextTurnNumberAsync(childSessionId, ct).ConfigureAwait(false);
+        var recorded = await BeginCoreAsync(childSessionId, owningSessionId, turn, workingDirectory, ct).ConfigureAwait(false);
+        return recorded ? turn : 0;
+    }
+
+    Task ISubAgentCheckpoint.CompleteAsync(string childSessionId, int turn, string workingDirectory, CancellationToken ct) =>
+        turn <= 0 ? Task.CompletedTask : CompleteAsync(childSessionId, turn, workingDirectory, ct);
+
+    private async Task<bool> BeginCoreAsync(
+        string sessionId,
+        string failureOwnerSessionId,
+        int turn,
+        string workingDirectory,
+        CancellationToken ct)
     {
         var (tree, failure) = await SnapshotWithReasonAsync(workingDirectory, ct).ConfigureAwait(false);
         if (tree is null)
         {
             if (failure is not null)
             {
-                ReportBeginFailure(sessionId, failure);
+                ReportBeginFailure(failureOwnerSessionId, failure);
             }
             else
             {
                 Report(false, "skipped turn " + turn.ToString(System.Globalization.CultureInfo.InvariantCulture) + ": no git tree in " + workingDirectory);
             }
 
-            return;
+            return false;
         }
 
         await store.BeginAsync(sessionId, turn, workingDirectory, tree, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        return true;
     }
 
     internal void ReportBeginFailure(string sessionId, string reason)

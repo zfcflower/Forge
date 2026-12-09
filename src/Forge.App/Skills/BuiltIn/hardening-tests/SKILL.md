@@ -55,6 +55,7 @@ If the project cannot build or tests cannot run in isolation, skip probes and la
 - Write one focused test per gap group, matching repository framework, assertions, fixtures, and existing property-test libraries.
 - Derive expected values from specs, docs, hand calculation, or an independent model — **never** from current code output.
 - Execute edits through `todo` steps and `request_review` like any other code change.
+- When confirmed gaps span disjoint test files, spawn one `Worker` per independent file in parallel inside the `todo` step (have concurrent Workers skip shared full builds/tests that contend on build outputs), wait for every report, and verify the combined run before `request_review`.
 
 ## 5. Stop conditions (exactly one)
 

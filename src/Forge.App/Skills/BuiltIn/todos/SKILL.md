@@ -19,7 +19,7 @@ The checklist is shared live with the user (they can reorder, add loose items, a
    - To take on a loose user item, `promote` it into a group first, then `add` steps under that group. Never execute a loose item directly, and leave unrelated loose items untouched.
    - The **first `add` into a group** on a session with no plan summary **requires `text`** (`## Summary` / `## Changes` / `## Testing`) in the same call.
 3. **One step `in_progress` at a time**: marking a step `in_progress` returns any previous `in_progress` step to `pending`. `in_progress` and `paused` (waiting on external input/review/dependency) never commit. Finish one step before starting the next.
-4. **Parallelize inside the step**: when the `in_progress` step splits into pieces that touch disjoint files and do not depend on each other (or needs independent read-only investigations first), spawn one `Worker` (or `Scout` for read-only research) per piece in the same response (`spawn_agent`) instead of doing them serially. Wait for every sub-agent's report, then integrate and verify before marking the step `done` — `done` commits the whole worktree, so finishing while a Worker is still editing commits half its work.
+4. **Parallelize inside the step**: when the `in_progress` step splits into pieces that touch disjoint files and do not depend on each other (or needs independent read-only investigations first), spawn one `Worker` (or `Scout` for read-only research) per piece in the same response (`spawn_agent`) instead of doing them serially. Have concurrent Workers sharing one worktree skip shared full builds/tests. Each sub-agent wakes you with its own report as it finishes — wait until every spawned id has reported, then integrate and run the combined verification before marking the step `done` (`done` commits this session's owned changes, including its Workers' edits, so finishing early commits incomplete work).
 
 ## Operations quick reference
 
@@ -34,7 +34,7 @@ The checklist is shared live with the user (they can reorder, add loose items, a
 
 ## Completing a step (`status: "done"`)
 
-Marking a step `done` **commits every uncommitted change in the worktree** as that step. Pass all receipt fields in the **same `update` call**:
+Marking a step `done` **commits this session's uncommitted changes** (its own turns plus any `Worker` sub-agents it spawned; unrelated worktree WIP stays untouched) as that step. Pass all receipt fields in the **same `update` call**:
 
 - `summary`: what changed and why (key decisions the diff cannot show) — becomes the commit body and PR plan entry.
 - `verification`: concrete `check → result` entries (command + outcome; Markdown list for multiple checks; never `"tests pass"`). Write `not verified` honestly if nothing was run. Kept on the step/PR, excluded from commit message.

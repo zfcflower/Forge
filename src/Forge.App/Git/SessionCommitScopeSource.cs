@@ -131,33 +131,55 @@ internal sealed class SessionCommitScopeSource(
     }
 
     /// <summary>
-    /// The paths this session's own turns touched, in no particular order. Completed turns use the tree they recorded (without
-    /// letting an orphaned unclosed earlier turn hide later completed turns); if the newest turn is still running (no
-    /// after-tree), it is measured against the current worktree at most once per answer.
+    /// The paths this session's own turns — plus its model-spawned (<c>child_driver IS NULL</c>) descendants' runs — touched,
+    /// in no particular order. Completed turns use the tree they recorded (without letting an orphaned unclosed earlier turn
+    /// hide later completed turns); if a tracked session's newest turn is still running (no after-tree), it is measured against
+    /// the current worktree at most once per directory per answer. User-driven child sessions (<c>child_driver = user</c>) own
+    /// their own scopes and are never traversed here.
     /// </summary>
     private async Task<IReadOnlyList<string>> OwnPathsAsync(string sessionId, string worktree, CancellationToken ct)
     {
-        var stored = await checkpoints.ListAsync(sessionId, ct).ConfigureAwait(false);
-        if (stored.Count == 0)
-        {
-            return [];
-        }
-
-        var completed = new List<TurnCheckpoint>(stored.Count);
+        var tracked = await OwnedCheckpointSessionsAsync(sessionId, ct).ConfigureAwait(false);
+        var completed = new List<TurnCheckpoint>();
+        var open = new List<TurnCheckpoint>();
         var keyBuilder = new StringBuilder();
-        foreach (var checkpoint in stored)
+        foreach (var trackedSessionId in tracked)
         {
-            if (string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
+            var stored = await checkpoints.ListAsync(trackedSessionId, ct).ConfigureAwait(false);
+            if (stored.Count == 0)
             {
                 continue;
             }
 
-            completed.Add(checkpoint);
-            keyBuilder
-                .Append(checkpoint.Turn.ToString(CultureInfo.InvariantCulture))
-                .Append(':')
-                .Append(checkpoint.TreeAfter)
-                .Append(';');
+            foreach (var checkpoint in stored)
+            {
+                if (string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
+                {
+                    continue;
+                }
+
+                completed.Add(checkpoint);
+                keyBuilder
+                    .Append(checkpoint.SessionId)
+                    .Append(':')
+                    .Append(checkpoint.Turn.ToString(CultureInfo.InvariantCulture))
+                    .Append(':')
+                    .Append(checkpoint.TreeAfter)
+                    .Append(';');
+            }
+
+            // Only the newest checkpoint of each tracked session can represent a turn/run still in flight: an older row left
+            // unclosed by an earlier crash or snapshot failure must not sweep later external edits into the session.
+            var latest = stored[^1];
+            if (string.IsNullOrWhiteSpace(latest.TreeAfter) && !string.IsNullOrWhiteSpace(latest.TreeBefore))
+            {
+                open.Add(latest);
+            }
+        }
+
+        if (completed.Count == 0 && open.Count == 0)
+        {
+            return [];
         }
 
         var paths = new List<string>();
@@ -200,23 +222,111 @@ internal sealed class SessionCommitScopeSource(
             }
         }
 
-        // Only the newest checkpoint can represent the turn still running: an older row left unclosed by an earlier crash or
-        // snapshot failure must not sweep later external edits into the session.
-        var latest = stored[^1];
-        if (string.IsNullOrWhiteSpace(latest.TreeAfter) && !string.IsNullOrWhiteSpace(latest.TreeBefore))
+        if (open.Count > 0)
         {
-            var directory = string.IsNullOrWhiteSpace(latest.WorktreePath) ? worktree : latest.WorktreePath;
-            var currentTree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
-            foreach (var path in await git.GetTreeDiffPathsAsync(directory, latest.TreeBefore, currentTree, ct).ConfigureAwait(false))
+            var currentTrees = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var latest in open)
             {
-                if (seen.Add(path))
+                var directory = string.IsNullOrWhiteSpace(latest.WorktreePath) ? worktree : latest.WorktreePath;
+                if (!currentTrees.TryGetValue(directory, out var currentTree))
                 {
-                    paths.Add(path);
+                    currentTree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
+                    currentTrees[directory] = currentTree;
+                }
+
+                foreach (var path in await git.GetTreeDiffPathsAsync(directory, latest.TreeBefore, currentTree, ct).ConfigureAwait(false))
+                {
+                    if (seen.Add(path))
+                    {
+                        paths.Add(path);
+                    }
                 }
             }
         }
 
         return paths;
+    }
+
+    /// <summary>
+    /// <paramref name="sessionId"/> followed by all of its model-spawned (<c>child_driver IS NULL</c>) descendant session ids
+    /// in deterministic ordinal order. Stops at user-driven child sessions (<c>child_driver = user</c>), which own their own
+    /// commit scope and their own model-spawned descendants.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> OwnedCheckpointSessionsAsync(string sessionId, CancellationToken ct)
+    {
+        var descendants = new List<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal) { sessionId };
+        var queue = new Queue<string>();
+        queue.Enqueue(sessionId);
+
+        if (sessions is ISessionCatalog catalog)
+        {
+            while (queue.Count > 0)
+            {
+                var parent = queue.Dequeue();
+                var children = await catalog.QueryAsync(new SessionQuery { ParentSessionId = parent }, ct).ConfigureAwait(false);
+                foreach (var child in children)
+                {
+                    if (!string.IsNullOrEmpty(child.ChildDriver) || !visited.Add(child.Id))
+                    {
+                        continue;
+                    }
+
+                    descendants.Add(child.Id);
+                    queue.Enqueue(child.Id);
+                }
+            }
+        }
+        else
+        {
+            var all = await sessions.ListSessionsAsync(workspacePath: null, ct).ConfigureAwait(false);
+            var byParent = new Dictionary<string, List<SessionInfo>>(StringComparer.Ordinal);
+            foreach (var candidate in all)
+            {
+                if (string.IsNullOrEmpty(candidate.ParentSessionId) || !string.IsNullOrEmpty(candidate.ChildDriver))
+                {
+                    continue;
+                }
+
+                if (!byParent.TryGetValue(candidate.ParentSessionId, out var list))
+                {
+                    list = [];
+                    byParent[candidate.ParentSessionId] = list;
+                }
+
+                list.Add(candidate);
+            }
+
+            while (queue.Count > 0)
+            {
+                var parent = queue.Dequeue();
+                if (!byParent.TryGetValue(parent, out var children))
+                {
+                    continue;
+                }
+
+                foreach (var child in children)
+                {
+                    if (!visited.Add(child.Id))
+                    {
+                        continue;
+                    }
+
+                    descendants.Add(child.Id);
+                    queue.Enqueue(child.Id);
+                }
+            }
+        }
+
+        if (descendants.Count == 0)
+        {
+            return [sessionId];
+        }
+
+        descendants.Sort(StringComparer.Ordinal);
+        var result = new List<string>(descendants.Count + 1) { sessionId };
+        result.AddRange(descendants);
+        return result;
     }
 
     private bool TryGetFinished(string sessionId, string key, out IReadOnlyList<string> paths)

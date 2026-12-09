@@ -102,6 +102,11 @@ internal sealed record AgentRuntimeServices(
     /// runs a command so the files it changed are pinned in the turn's evidence. Null = argument-named files only.</summary>
     public Forge.Core.Agents.IWorkingTreeChanges? WorkingTreeChanges { get; set; }
 
+    /// <summary>Snapshots the worktree around a model-spawned sub-agent run that can modify files (handed to
+    /// <c>AgentHostOptions.SubAgentCheckpoint</c>), so background <c>Worker</c> edits stay in their parent's commit scope.
+    /// Null skips child checkpointing.</summary>
+    public Forge.Core.Agents.ISubAgentCheckpoint? SubAgentCheckpoint { get; set; }
+
     /// <summary>
     /// Whether completing a checklist step that changed code needs an approving review (<c>preferences.stepReviewRequired</c>),
     /// read on every attempt by the step gate. Null = on.
@@ -2411,6 +2416,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 AgentReview = gitToolsOn ? services.ReviewToolEnabled : null,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
                 WorkingTree = services.WorkingTreeChanges,
+                SubAgentCheckpoint = gitToolsOn ? services.SubAgentCheckpoint : null,
                 StepGatesEnabled = services.StepReviewRequired,
                 PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,

@@ -76,7 +76,7 @@
 
 1. **写工作流技能**：放进 `.forge/skills/<name>/SKILL.md`（项目）或 `~/.forge/skills/<name>/SKILL.md`（全局），frontmatter 写 `workflow: true`。带这个标记的技能（产品内置的 `brainstorming`、`hardening-tests`、`shipping-a-pr` 也带）会出现在输入区“编排”选择器里，可为下一条消息单独选用；选中后该消息头部带指令“跳过路由，用 `skill` 工具读它并照做”。没有标记的技能照常进技能索引，只是不进选择器；路由技能和 `todos` 不是工作流，不要标。
 2. **让自动路由认识它**：路由规则写在 `choosing-a-workflow` 里，目前没有登记表；要让 Auto 模式也选它，需用同名技能整体覆盖 `choosing-a-workflow`（在决策表里加一行）。只靠选择器手选则不用覆盖。
-3. **谁执行**：工作流正文自己写。主会话默认自己执行；要委派，在正文里写“用 `spawn_agent` 派 Worker 做某步、`request_review` 让 Reviewer 评”。子 Agent 能用哪些工具由它的 Agent 文件（`tools` 白名单）决定，技能里不能声明；子 Agent 不会收到编排，也不会再去路由。Reviewer 同名 Agent 文件可覆盖其提示词与白名单。
+3. **谁执行**：工作流正文自己写。主会话遇到彼此无依赖的调研或实现会主动并行派出子 Agent（口径见 `forge-core-loop` R12）；要指定委派，在正文里写“用 `spawn_agent` 派 Worker 做某步、`request_review` 让 Reviewer 评”。子 Agent 能用哪些工具由它的 Agent 文件（`tools` 白名单）决定，技能里不能声明；子 Agent 不会收到编排，也不会再去路由。Reviewer 同名 Agent 文件可覆盖其提示词与白名单。
 4. **门禁**：步骤完成门禁（改了代码的步骤标 done 要过 `request_review`）是代码强制的，工作流技能不能新增或放宽；它按 02.7 的三个设置分别开关。
 
 ## 9.7 两种“工作流”形态

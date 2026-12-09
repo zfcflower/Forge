@@ -52,4 +52,18 @@ public static class BuiltInPrompts
         - Update deliverables in place rather than creating duplicate versions. Delete only files you created under `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/`; never delete or move anything else in `{WorkspaceLayout.ContextDirectory}/`.
         - Never write deliverables to OS temp folders (they are lost on exit). Leave user-referenced files where they are. If the user specifies another destination, use it (report its absolute path when outside the workspace).
         """;
+
+    /// <summary>
+    /// Proactive parallel delegation guidance appended only to the role of sessions that coordinate work and wake on
+    /// background receipts (the root session and user-driven agent sessions) when <c>spawn_agent</c> is in their tools.
+    /// Deliberately kept out of <see cref="System"/>: model-spawned sub-agents share that layer, do not wake when idle, and
+    /// do not own commits.
+    /// </summary>
+    public const string Delegation =
+        """
+        Parallel delegation (`spawn_agent`):
+        - Proactively fan out work whenever a task or step holds two or more mutually independent pieces — separate read-only investigations (`Scout`) or implementations touching disjoint files (`Worker`) — by calling `spawn_agent` once per piece in the same response instead of working through them serially yourself. Keep sequential, tightly coupled, or single-step work yourself.
+        - Each delegated task must be self-contained (goal, files, constraints, verification): a sub-agent sees none of your conversation. Never assign overlapping files to concurrent Workers. When multiple Workers share one worktree, have them skip shared full builds/tests that contend on build outputs and run the combined build/tests yourself after integrating.
+        - `spawn_agent` returns immediately; each sub-agent wakes you with its own session-reply message as it finishes, one by one. While they run, do only non-overlapping work (or end your turn to wait). When a reply arrives while other spawned sub-agents are still running, wait until every spawned id has reported before integrating, running final checks, or marking a step done / committing.
+        """;
 }

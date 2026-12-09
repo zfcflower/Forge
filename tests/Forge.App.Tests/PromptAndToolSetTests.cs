@@ -103,4 +103,102 @@ public sealed class PromptAndToolSetTests
         Assert.Contains("grep", offered, StringComparer.Ordinal);
         Assert.DoesNotContain("bash", offered, StringComparer.Ordinal);
     }
+
+    private sealed class CapturingProvider : IChatProvider
+    {
+        public List<ChatRequest> Requests { get; } = [];
+
+        public string Id => "capturing";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            lock (Requests)
+            {
+                Requests.Add(request);
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("ok")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    private sealed class CapturingSink : IAgentEventSink
+    {
+        public void Emit(AgentEvent value)
+        {
+        }
+    }
+
+    // forge-core-loop/R12
+    [Fact]
+    public async Task Parallel_delegation_guidance_reaches_root_and_user_sessions_only_when_spawn_is_enabled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workspace = Directory.GetCurrentDirectory();
+
+        // Shared system prompt never carries delegation/commit guidance (depth-1 sub-agents share it).
+        Assert.DoesNotContain("spawn_agent", BuiltInPrompts.System, StringComparison.Ordinal);
+        Assert.DoesNotContain(BuiltInPrompts.Delegation, BuiltInPrompts.System, StringComparison.Ordinal);
+
+        // Enabled host: root and user-driven sessions get BuiltInPrompts.Delegation; model-spawned depth-1 children do not.
+        var enabledProvider = new CapturingProvider();
+        using var enabledHost = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => enabledProvider,
+            Tools = [],
+            Agents = BuiltInAgents.All,
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+        });
+        var root = enabledHost.CreateRoot("session-r12-enabled", workspace);
+        Assert.Contains(BuiltInPrompts.Delegation, root.Prompt.StablePrefix, StringComparison.Ordinal);
+
+        var userOutcome = await enabledHost.StartUserChildAsync(
+            BuiltInAgents.Worker,
+            ChatMessage.User("user worker task"),
+            "User Worker",
+            new CapturingSink(),
+            ct);
+        Assert.False(userOutcome.IsError, userOutcome.Text);
+        var userRequest = Assert.Single(enabledProvider.Requests);
+        Assert.Contains(BuiltInPrompts.Delegation, userRequest.SystemPrompt, StringComparison.Ordinal);
+
+        var modelOutcome = await enabledHost.SpawnChildAsync(
+            root,
+            "Worker",
+            "scoped child task",
+            new CapturingSink(),
+            ct);
+        Assert.False(modelOutcome.IsError, modelOutcome.Text);
+        var modelRequest = enabledProvider.Requests[1];
+        Assert.Contains(modelRequest.Tools, tool => tool.Name == SpawnAgentTool.Name);
+        Assert.DoesNotContain(BuiltInPrompts.Delegation, modelRequest.SystemPrompt, StringComparison.Ordinal);
+
+        // Disabled host: spawn_agent is switched off, so neither root nor user-driven session receives delegation guidance.
+        var disabledProvider = new CapturingProvider();
+        using var disabledHost = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => disabledProvider,
+            Tools = [],
+            Agents = BuiltInAgents.All,
+            DisabledTools = [SpawnAgentTool.Name],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+        });
+        var disabledRoot = disabledHost.CreateRoot("session-r12-disabled", workspace);
+        Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledRoot.Prompt.StablePrefix, StringComparison.Ordinal);
+
+        var disabledUserOutcome = await disabledHost.StartUserChildAsync(
+            BuiltInAgents.Worker,
+            ChatMessage.User("user worker task"),
+            "User Worker Disabled",
+            new CapturingSink(),
+            ct);
+        Assert.False(disabledUserOutcome.IsError, disabledUserOutcome.Text);
+        var disabledUserRequest = Assert.Single(disabledProvider.Requests);
+        Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledUserRequest.SystemPrompt, StringComparison.Ordinal);
+    }
 }
