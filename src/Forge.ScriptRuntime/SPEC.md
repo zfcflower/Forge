@@ -21,7 +21,7 @@ depends-on: [forge-plugin-sdk]
 
 ## 责任
 
-- **脚本可见表面。** `ScriptGlobals`(`Tools`/`Log`/`Cancellation`)、`ToolsFacade`(`Call`/`Call<T>`/`CallJson`/`CallJson<T>`/`List`/`Describe(name)`/`Json`/`Json<T>`,实现 `IDisposable` 并在运行结束后释放,被放弃的运行除外)、`ToolCallException`。类型仍在 `Forge.Scripting` 命名空间,脚本源码与旧引擎兼容;`ScriptGlobals` 不 `sealed`,`Log`/`Tools`/`Cancellation` 是脚本自己的成员。`List`/`Describe` 只读本次运行的 `ToolDeclaration`、不发 IPC,是主程序提示不再逐工具列 schema 的另一半。
+- **脚本可见表面。** `ScriptGlobals`(`Tools`/`Log`/`Cancellation`)、`ToolsFacade`(`Call`/`Call<T>`/`List`/`Describe(name)`/`Json`/`Json<T>`,实现 `IDisposable` 并在运行结束后释放,被放弃的运行除外)、`ToolCallException`。类型仍在 `Forge.Scripting` 命名空间,脚本源码与旧引擎兼容;`ScriptGlobals` 不 `sealed`,`Log`/`Tools`/`Cancellation` 是脚本自己的成员。`List`/`Describe` 只读本次运行的 `ToolDeclaration`、不发 IPC,是主程序提示不再逐工具列 schema 的另一半。
 - **内置工具的一行调用**:`ScriptGlobals` 带固定的 `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Bash`/`WebFetch`/`WebSearch`,各自以该工具自己的参数名调 `Tools.Call`,返回工具原文;每个一行调用收齐该工具 schema 的全部标量参数,数组参数只经 `Tools.Call`,顺序与 schema 一致、**名字是 schema 名字的 camelCase 机械转换**(`old_string`→`oldString`、`max_per_file`→`maxPerFile`)，没有换词例外—模型照 `Tools.Describe` 写调用；子集或换序仍是一个编译失败回合。它们是固定源码、不按声明生成,所以不进编译缓存键、不移诊断行号、`run_code` 描述字节稳定。存在理由:脚本里的单点操作写成一行,与直调同一个参数名。
 - **运行回路。** `ScriptHarness.RunAsync(entry, host, settings, ct)`:每次运行新建 facade/log/令牌,在 `Task.Run` 上启动入口委托,`WaitAsync(runToken)` 收口预算,1 秒宽限后仍未停下即判"被放弃"并置 `RequiresTermination`;脚本返回 `Task` 时在同一预算下等待并解包 `Result`;结果按 `MaxResultChars` 截断,日志附在结果之后、共用同一上界。
 - **产物校验。** `ScriptArtifact`:格式版本、`MaxAssemblyBytes`(8 MiB)、`MaxLoadFrameBytes`(映像 + 描述 + 帧开销上界,用于证明仍低于 Ipc 16 MiB 帧)、`EnsureImageWithinBounds`、`ValidateDescriptor`/`Validate`、`GlobalsMvid`/`RuntimeVersion`/`Sha256`。
