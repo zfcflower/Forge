@@ -232,9 +232,9 @@ internal sealed record AgentRuntimeServices(
     /// <see cref="ToolContext"/>. Empty without the composition root, where an agent therefore cannot touch files at all. The read-only
     /// ones pass through the policy's read-only rule; <c>write</c>/<c>edit</c>/<c>copy</c>/<c>move</c>/<c>delete</c> and <c>bash</c>
     /// (as <see cref="ToolSideEffect.Execute"/>) answer their own scope, so a call that names a path outside the workspace asks
-    /// once and one that stays inside needs no card. The read-only four are also the file half of a
-    /// <c>run_code</c> script's tool surface (wave W14: read-only is the rule, so nothing a script reaches ever needed a
-    /// card the model's own call would have raised); <c>write</c>, <c>edit</c> and <c>bash</c> stay out of it entirely.
+    /// once and one that stays inside needs no card. All ten are the file half of a <c>run_code</c> script's tool surface
+    /// (full Code Mode): a script may call every one its own agent holds, and each inner call goes through the same
+    /// approval path a direct call does, so reaching a writer or <c>bash</c> from a script grants nothing new.
     /// </summary>
     public IReadOnlyList<ITool> FileTools { get; set; } = [];
 
