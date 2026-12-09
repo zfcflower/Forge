@@ -102,6 +102,14 @@ internal static class ScriptOutput
         return text.ToString();
     }
 
+    /// <summary>
+    /// The wrapper's entry frame. It carries <c>script.csx</c> only because the body is line-mapped into its caller, so it
+    /// reports a line the script never wrote (the fixed line of the generated <c>Run</c> method); dropping it leaves the
+    /// frames that are the script's own.
+    /// </summary>
+    private static readonly string WrapperFrame =
+        Forge.ScriptRuntime.ScriptArtifact.DefaultEntryPointType + "." + Forge.ScriptRuntime.ScriptArtifact.DefaultEntryPointMethod + "(";
+
     private static void Append(StringBuilder text, Exception exception)
     {
         text.Append(exception.GetType().Name);
@@ -116,7 +124,8 @@ internal static class ScriptOutput
         {
             var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith("---", StringComparison.Ordinal) ||
-                line.Contains("System.Runtime.CompilerServices", StringComparison.Ordinal))
+                line.Contains("System.Runtime.CompilerServices", StringComparison.Ordinal) ||
+                line.Contains(WrapperFrame, StringComparison.Ordinal))
             {
                 continue;
             }

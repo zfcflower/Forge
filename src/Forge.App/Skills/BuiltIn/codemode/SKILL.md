@@ -34,7 +34,7 @@ Never callable inside `run_code` (always call directly if held):
 
 See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Bash(command, timeoutSeconds: 120)` — so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
 - Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON; `Log(value)` to append diagnostics.
-- Any run that invokes tools ends with a `[calls]` ledger (`ok`/`failed`/`denied`/`refused`, up to 50 lines) showing what landed before any failure.
+- Any run that invokes tools ends with a `[calls]` ledger: the header counts every outcome (`[calls] 12 (1 failed)`) and the lines list the calls that did not succeed first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines. A call cut off by the run ending is listed too - it may have half-run.
 
 ## Landmines
 

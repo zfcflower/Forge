@@ -11,6 +11,7 @@ internal sealed class ExtensionRun
 {
     private readonly CancellationTokenSource source;
     private readonly Lock state = new();
+    private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int ended;
     private int leases = 1;
     private bool cancelling;
@@ -96,6 +97,13 @@ internal sealed class ExtensionRun
 
     internal bool IsActive => Volatile.Read(ref ended) == 0 && !Token.IsCancellationRequested;
 
+    /// <summary>
+    /// Completes once the run ended and no callback of it is in flight any more: after <see cref="End"/> the in-flight calls
+    /// are cancelled, and each one still records itself before it lets go - so a reader that waits here sees the last
+    /// cancelled call in <see cref="Ledger"/>, instead of a record that stops one call short of what really happened.
+    /// </summary>
+    internal Task Drained => drained.Task;
+
     /// <summary>Starts this script's budget and returns it; a run gets one (the code-execute path is its only caller).</summary>
     internal RunBudget AttachBudget(TimeSpan budget)
     {
@@ -140,6 +148,11 @@ internal sealed class ExtensionRun
         {
             DisposeResources();
         }
+
+        if (Volatile.Read(ref ended) != 0)
+        {
+            drained.TrySetResult();
+        }
     }
 
     /// <summary>Marks the run over: later callbacks are refused and in-flight children are cancelled. Resources are
@@ -164,15 +177,23 @@ internal sealed class ExtensionRun
         finally
         {
             bool release;
+            int remaining;
             lock (state)
             {
                 cancelling = false;
                 release = leases == 0 && !disposed;
+                remaining = leases;
             }
 
             if (release)
             {
                 DisposeResources();
+            }
+
+            // Cancelled callbacks record themselves on their way out; the signal waits for the last of them.
+            if (remaining == 0)
+            {
+                drained.TrySetResult();
             }
         }
     }

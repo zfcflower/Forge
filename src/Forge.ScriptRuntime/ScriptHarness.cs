@@ -137,7 +137,7 @@ public static class ScriptHarness
             // tool call fail with ObjectDisposedException instead of the cancellation it should see. The host kills the
             // process anyway.
             return new CodeExecutionResult(
-                AppendLog(AbandonedMessage(ct.IsCancellationRequested, timeout), log),
+                Compose(AbandonedMessage(ct.IsCancellationRequested, timeout), log, options.MaxResultChars),
                 IsError: true,
                 RequiresTermination: true);
         }
@@ -147,14 +147,13 @@ public static class ScriptHarness
 
         if (outcome.Error is null)
         {
-            var text = TextBounds.Truncate(ScriptOutput.Format(outcome.Value), options.MaxResultChars, "result");
-            return new CodeExecutionResult(AppendLog(text, log));
+            return new CodeExecutionResult(Compose(ScriptOutput.Format(outcome.Value), log, options.MaxResultChars));
         }
 
         var stopped = runToken.IsCancellationRequested
             ? StoppedMessage(ct.IsCancellationRequested, timeout)
             : "The script threw " + ScriptOutput.Describe(outcome.Error);
-        return new CodeExecutionResult(AppendLog(stopped, log), IsError: true);
+        return new CodeExecutionResult(Compose(stopped, log, options.MaxResultChars), IsError: true);
     }
 
     /// <summary>
@@ -278,11 +277,33 @@ public static class ScriptHarness
         return property.GetValue(task);
     }
 
-    private static string AppendLog(string text, ScriptLog log)
+    /// <summary>
+    /// The value and the log under <em>one</em> bound instead of one each: the log is the half a cut-back answer still needs -
+    /// it is what the script chose to say - so the value is what gives way, and the note that says it was cut fits in the same
+    /// bound. Without this, "value + log" was twice the transport bound and the proxy's guard cut the log off the tail, which
+    /// left the reader with neither the answer nor what the script said about it.
+    /// </summary>
+    private static string Compose(string text, ScriptLog log, int limit)
     {
         var captured = log.Snapshot();
-        return captured.Length == 0 ? text : text + "\n[log]\n" + captured;
+        if (captured.Length == 0)
+        {
+            return TextBounds.Truncate(text, limit, "result");
+        }
+
+        var block = "\n[log]\n" + captured;
+        if (block.Length + NoteAllowance >= limit)
+        {
+            // The log alone fills the bound: it is the tail the reader keeps, cut with the note that says so.
+            return TextBounds.Truncate(block.TrimStart('\n'), limit, "log");
+        }
+
+        var room = limit - block.Length - NoteAllowance;
+        return (text.Length <= room ? text : TextBounds.Truncate(text, room, "result")) + block;
     }
+
+    /// <summary>Room kept for the note <see cref="TextBounds.Truncate"/> appends, so the composed text stays inside the bound.</summary>
+    private const int NoteAllowance = 96;
 
     private static string AbandonedMessage(bool cancelled, TimeSpan timeout) => cancelled
         ? "The run was cancelled while the script was still executing: it did not stop when cancellation was requested, so it was abandoned. The executor process must be terminated; the partial log below is all that was captured."

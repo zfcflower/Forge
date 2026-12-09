@@ -604,7 +604,18 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(execution);
         ct.ThrowIfCancellationRequested();
-        var active = RequireRunning();
+        IpcPeer active;
+        try
+        {
+            active = RequireRunning();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IpcConnectionClosedException)
+        {
+            // The same answer the command path gives: a host that is gone is a tool result, not an exception out of run_code.
+            Diagnose($"code.execute refused: {ex.Message}");
+            return new ToolResult($"The script was not run: {ex.Message}", IsError: true);
+        }
+
 
         if (!TryGetCallOrigin(context.AgentDepth, ct, out var origin, out var originProblem))
         {
@@ -666,7 +677,19 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (IpcTimeoutException)
             {
-                return WithLedger(run, CodeTimeoutText(timeout, budget.Waited), isError: true);
+                return await EndAndLedgerAsync(run, CodeTimeoutText(timeout, budget.Waited), isError: true).ConfigureAwait(false);
+            }
+            catch (IpcConnectionClosedException ex)
+            {
+                // The executor or the host died mid-script: the calls that already landed are still in the ledger, and the
+                // model has to know about them - an edit whose script then died is a real edit.
+                return await EndAndLedgerAsync(
+                        run, $"The script run failed: the Extension Host connection closed ({ex.Message}).", isError: true)
+                    .ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                return await EndAndLedgerAsync(run, $"The script run failed: {ex.Message}", isError: true).ConfigureAwait(false);
             }
 
             if (!HostAnswerRules.TryRead<Sdk.CodeExecutionResult>(response, out var result, out var detail))
@@ -683,6 +706,18 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         {
             EndRun(run);
         }
+    }
+
+    /// <summary>
+    /// Ends a run that stopped early - the budget fired, or the connection went away - and waits for the calls it cut off to
+    /// record themselves before the ledger is taken: the call that was running when the script died is the one the reader
+    /// most needs, and it is recorded by its own handler on the way out.
+    /// </summary>
+    private static async Task<ToolResult> EndAndLedgerAsync(ExtensionRun run, string content, bool isError)
+    {
+        run.End();
+        await run.Drained.ConfigureAwait(false);
+        return WithLedger(run, content, isError);
     }
 
     /// <summary>A script's result with its call ledger appended: whichever way the run ended, the calls that already
@@ -1729,6 +1764,9 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (OperationCanceledException)
             {
+                await RecordEndedCallAsync(
+                        active, request.Id, run, call, "the run ended before this call started", InnerCallOutcome.Refused)
+                    .ConfigureAwait(false);
                 return;
             }
 
@@ -1758,6 +1796,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
+                    // The run ended while the card was up: the call never started, and the ledger says so - a script that
+                    // lost its approval to a timeout would otherwise read as if it had made one call fewer.
+                    await RecordEndedCallAsync(
+                            active, request.Id, run, call, "the run ended while this call waited for approval", InnerCallOutcome.Refused)
+                        .ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex)
@@ -1824,6 +1867,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
+                    // It may have changed the workspace before the run ended, so it cannot be left out of the ledger: failed,
+                    // with the reason, is the honest record of a call whose effects are unknown.
+                    await RecordEndedCallAsync(
+                            active, request.Id, run, call, "the run ended while this call was running", InnerCallOutcome.Failed)
+                        .ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex)
@@ -1852,6 +1900,22 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         finally
         {
             run.ReleaseLease();
+        }
+    }
+
+    /// <summary>A call the run's end cut off: recorded like any other, with the reply best effort - the connection may be
+    /// the very thing that ended.</summary>
+    private async Task RecordEndedCallAsync(
+        IpcPeer active, long requestId, ExtensionRun run, BoundToolCall call, string content, InnerCallOutcome outcome)
+    {
+        try
+        {
+            await AnswerInnerCallAsync(active, requestId, run, call, content, outcome).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IpcConnectionClosedException or IOException or ObjectDisposedException)
+        {
+            // The ledger entry was written before the reply: what mattered is kept, and there is nobody left to answer.
+            Diagnose($"host.tool_call '{call.Name}' was recorded but not answered: {ex.Message}");
         }
     }
 

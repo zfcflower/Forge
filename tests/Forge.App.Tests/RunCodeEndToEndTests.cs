@@ -89,16 +89,101 @@ public sealed class RunCodeEndToEndTests : IDisposable
             var result = await RunAsync(client, new Registry(write), held: new Registry(write), reported.Add);
 
             Assert.True(result.IsError);
+            // The header counts what did not succeed and the lines lead with those calls: a reader sees the failure before
+            // the successes, and no failure is left to a "... N more" that cannot name it.
             Assert.Equal(
-                "boom\n[calls] 3\n"
-                + "write · ok · a.txt\n"
+                "boom\n[calls] 3 (1 denied, 1 refused)\n"
                 + "write · denied · The main program denied 'write'.\n"
-                + "bash · refused · Unknown tool 'bash'.\n",
+                + "bash · refused · Unknown tool 'bash'.\n"
+                + "write · ok · a.txt\n",
                 result.Content);
             Assert.Equal(
                 [InnerCallOutcome.Ok, InnerCallOutcome.Denied, InnerCallOutcome.Refused],
                 reported.Select(call => call.Outcome));
             Assert.Equal(["""{"path":"a.txt"}"""], write.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task A_host_that_is_gone_answers_the_call_instead_of_throwing_out_of_the_tool()
+    {
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            _ => Task.FromResult(new Sdk.CodeExecutionResult("unused", IsError: false)),
+            AllowAll);
+        await using (host)
+        await using (client)
+        {
+            await client.StopAsync(TestContext.Current.CancellationToken);
+
+            var tool = client.CreateRunCodeTool(new Registry());
+            var context = new ToolContext("session", workspace);
+            var result = await tool.InvokeAsync(
+                    new ToolCall("call-1", "run_code", """{"code":"return 1;"}"""), context, CancellationToken.None)
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+            // A host that is gone is a failed tool result with the reason, not an exception thrown out of run_code.
+            Assert.True(result.IsError);
+            Assert.StartsWith("The script was not run:", result.Content, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_call_the_budget_cut_off_is_still_named_with_why_it_ended()
+    {
+        var probe = new BlockingTool();
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            async run =>
+            {
+                try
+                {
+                    await run.CallAsync("probe", "{}");
+                }
+                catch (Exception)
+                {
+                    // The budget ended the run under the call; the script's own result is never read.
+                }
+
+                return new Sdk.CodeExecutionResult("partial", IsError: true);
+            },
+            AllowAll);
+        await using (host)
+        await using (client)
+        {
+            var options = new RunCodeProxyOptions
+            {
+                DefaultTimeout = TimeSpan.FromMilliseconds(500),
+                MaxTimeout = TimeSpan.FromSeconds(10),
+            };
+            var tool = client.CreateRunCodeTool(new Registry(probe), options);
+            var context = new ToolContext("session", workspace) { Tools = new Registry(probe) };
+            var result = await tool.InvokeAsync(
+                new ToolCall("call-1", "run_code", """{"code":"return 1;"}"""), context, CancellationToken.None)
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+            // The call was inside the tool when the budget fired: it may have half-run, so the ledger names it and says why.
+            Assert.True(result.IsError);
+            Assert.Contains("[calls] 1", result.Content, StringComparison.Ordinal);
+            Assert.Contains("the run ended while this call was running", result.Content, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A tool that runs until its caller cancels it, standing in for a command the budget cuts off.</summary>
+    private sealed class BlockingTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("probe", "probe", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using (ct.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), cancelled))
+            {
+                await cancelled.Task.ConfigureAwait(false);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            return new ToolResult("ok");
         }
     }
 
