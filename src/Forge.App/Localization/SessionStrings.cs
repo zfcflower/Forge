@@ -155,10 +155,11 @@ internal static partial class SessionStrings
         TurnDivider(elapsed, input, output, TextFormat.Number(tools), rate);
 
     /// <summary>
-    /// The divider of a turn that did not complete: its status with the tokens as unknown, never zero.
+    /// The divider of a turn that did not complete: its status with the tokens it spent before it ended. A turn the provider
+    /// reported nothing for keeps <see cref="TextFormat.None"/> on both sides (unknown, never zero).
     /// </summary>
-    public static string TurnDividerFailed(string status, string elapsed, int tools) =>
-        TurnDividerFailed(status, elapsed, TextFormat.None, TextFormat.Number(tools));
+    public static string TurnDividerFailed(string status, string elapsed, string input, string output, int tools) =>
+        TurnDividerFailed(status, elapsed, input, output, TextFormat.Number(tools));
 
     /// <summary>
     /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model line above a sub-agent round's task bubble - the reference the

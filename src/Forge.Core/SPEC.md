@@ -18,7 +18,7 @@ Agent 循环、模型提供商、提示词合成、SubAgent 调度与会话存�
 - **R4** 系统提示词只含字节稳定前缀;工具定义的内置固定段按声明顺序(`bash` 在文件工具之后),条件段与外部段按名称排序,外部工具增减只改尾部。
 - **R5** 动态信息只作为末尾一条临时 user 消息,不落库、不进历史。
 - **R6** 取消时每个待决工具调用都补一条“已取消”结果,历史始终合法。
-- **R7** 不自限长度的工具结果超过当前转存阈值(`chatArtifactSpillChars`,4,000–256,000,默认 16,000 字符)时转存 Artifact,上下文留头尾预览与可直接照抄的读取收据;`IBoundedOutputTool` 与 `read_artifact` 不转存。
+- **R7** 不自限长度的工具结果超过当前转存阈值(`chatArtifactSpillChars`,4,000–256,000,默认 32,000 字符)时转存 Artifact,上下文留头尾预览与可直接照抄的读取收据;`IBoundedOutputTool` 与 `read_artifact` 不转存。
 - **R8** `spawn_agent` 拒绝没有 `tools` 列表的 Agent;深度 2 的 Agent 不再派生。
 - **R9** `extension_*` 工具只对根 Agent 可见、可调用。
 - **R10** SQLite 是消息的唯一事实来源,返回 seq 时已落盘;摘要行只追加不改写。

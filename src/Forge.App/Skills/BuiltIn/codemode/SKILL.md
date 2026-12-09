@@ -1,24 +1,25 @@
 ---
 name: codemode
 description: >-
-  Use when calling tools you hold that are not offered directly (`edit`, `write`, `bash`, `grep`, MCP tools...) inside
-  `run_code`, or when chaining data-dependent tool calls (inventories, counts, groupings, fan-outs, edit-then-build)
-  so only the answer enters conversation context. For standalone programs on the machine (bulk file rewrites, data
-  conversion, Roslyn refactors), use `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
+  Use when calling tools you hold that are not offered directly (`edit`, `write`, `bash`, `grep`, MCP tools...)
+  inside `run_code`, or when chaining data-dependent tool calls (inventories, counts, groupings, fan-outs,
+  edit-then-build) so only the answer enters conversation context. For standalone programs on the machine (bulk
+  file rewrites, data conversion, Roslyn refactors), use `csharp-file-apps`. Does not apply if `run_code` is not
+  in your tools.
 ---
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for non-direct tools and for **control flow across dependent tool calls** (loops, branches, filtering, aggregation). Keep directly offered independent calls as direct tool calls.
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for non-direct tools and for **control flow across dependent tool calls** (loops, branches, filtering, aggregation). Keep directly offered independent calls (the `read` tool) as direct tool calls.
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
-| Single call to a non-direct tool | One-line `run_code` (`await Edit(path, oldText, newText)`) |
+| Single call to a non-direct tool | One-line `run_code` (`await Edit(path, oldString, newString)`) |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |
-| Standalone machine work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (skill `csharp-file-apps`) via `await Sh("dotnet run --file <path>")` |
+| Standalone machine work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (skill `csharp-file-apps`) via `await Bash("dotnet run --file <path>")` |
 
 Scripts have no direct filesystem, process, or network APIs — every effect goes through inner tool calls, each approval-checked identically to a direct call.
 
@@ -30,16 +31,16 @@ Never callable inside `run_code` (always call directly if held):
 - Harness tools: `run_code`, `read_artifact`, `read_history`, `read_context`, `search_history`, `search_context`, `pin_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`, `request_review`
 - `mcp_tool_search`, spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, all PR/review-comment tools, and extension authoring tools.
 
-See `run_code`'s tool description for live limits, exact one-line helper signatures, and built-in rules. Quick notes:
+See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Bash(command, timeoutSeconds: 120)` — so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
 - Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON; `Log(value)` to append diagnostics.
 - Any run that invokes tools ends with a `[calls]` ledger (`ok`/`failed`/`denied`/`refused`, up to 50 lines) showing what landed before any failure.
 
 ## Landmines
 
-- `Read` lines are `N→text` — anchor regexes after `→`, and never feed `Read` output back to `Write` (use `Edit`).
+- `Read` returns the file's own text — no line numbers, no tool-written file-info line; a cut answer ends with `… [continue with offset=N]` and, when a line itself was cut, `line N truncated at col K`.
 - Whole-file `Write` over an existing file requires a prior `Read` (in this script or earlier); prefer `Edit`.
 - Failed/denied inner calls throw `ToolCallException` — catch it if the script should continue.
-- Non-trivial `Sh` commands serialize per workspace (`Task.WhenAll` queues them).
+- Non-trivial `Bash` commands serialize per workspace (`Task.WhenAll` queues them).
 - Only pure `System.IO.Path` string helpers exist (`File`, `Directory`, `Path.GetFullPath` are blocked at compile time).
 - Long results (including `Log`) spill whole to an artifact (`read_artifact` reads the rest) — do not split one question into tiny scripts.
 
@@ -65,7 +66,7 @@ return string.Join('\n', rows.OrderBy(r => r, StringComparer.Ordinal));
 ```csharp
 await Edit("src/Retry.cs", "maxAttempts: 3", "maxAttempts: 5");
 await Edit("tests/RetryTests.cs", "Assert.Equal(3, policy.MaxAttempts);", "Assert.Equal(5, policy.MaxAttempts);");
-var build = await Sh("dotnet build src/Retry");
+var build = await Bash("dotnet build src/Retry");
 return build.Contains("0 Error", StringComparison.Ordinal) ? "built" : build;
 ```
 

@@ -89,6 +89,11 @@ internal sealed record JitHostLayout(string HostPath, string WorkerPath, string 
         // A published app carries the JIT side in its own jit/ subdirectory (Forge.App.csproj, PublishJitComponents).
         yield return Path.Combine(AppContext.BaseDirectory, PublishedDirectory);
 
+        // Only an app started with FORGE_RUN=1 runs the isolated build: its host lives under artifacts/run/<project>/, and
+        // that copy is preferred over src/*/bin, which a build may be writing at the same time. A normal build keeps using
+        // src/*/bin and never picks up a stale isolated build.
+        var isolated = string.Equals(Environment.GetEnvironmentVariable("FORGE_RUN"), "1", StringComparison.Ordinal);
+
         var start = new DirectoryInfo(AppContext.BaseDirectory);
         for (var depth = 0; start is not null && depth < ProbeDepth; depth++, start = start.Parent)
         {
@@ -98,7 +103,12 @@ internal sealed record JitHostLayout(string HostPath, string WorkerPath, string 
                 foreach (var candidate in
                     new[]
                     {
-                        Path.Combine(start.FullName, "src", assemblyName, "bin", configuration, TargetFramework),
+                        isolated
+                            ? Path.Combine(start.FullName, "artifacts", "run", assemblyName, configuration, TargetFramework)
+                            : Path.Combine(start.FullName, "src", assemblyName, "bin", configuration, TargetFramework),
+                        isolated
+                            ? Path.Combine(start.FullName, "src", assemblyName, "bin", configuration, TargetFramework)
+                            : Path.Combine(start.FullName, "artifacts", "run", assemblyName, configuration, TargetFramework),
                         Path.Combine(start.FullName, "artifacts", "publish", assemblyName, configuration),
                         Path.Combine(start.FullName, "publish", assemblyName, configuration),
                     })

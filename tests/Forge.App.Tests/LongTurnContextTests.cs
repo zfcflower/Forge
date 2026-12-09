@@ -340,7 +340,7 @@ public sealed class LongTurnContextTests : IDisposable
             .ToDictionary(static r => r.CallId, StringComparer.Ordinal);
 
         // Stale read (c1) was elided.
-        Assert.StartsWith("src/Stale.cs: 400 lines\n[result moved out of context · ", results["c1"].Content, StringComparison.Ordinal);
+        Assert.StartsWith("src/Stale.cs\n[result moved out of context · ", results["c1"].Content, StringComparison.Ordinal);
 
         // Fresh read (c2) stayed completely verbatim because stale-first elision already brought context under the line!
         Assert.Equal(freshReadText, results["c2"].Content);
@@ -390,7 +390,7 @@ public sealed class LongTurnContextTests : IDisposable
     {
         var readA = "src/A.cs: 200 lines\n" + new string('a', 5_000);
         var readBigTail = "src/Big.cs: 500-700\n" + new string('b', 5_000);
-        var truncatedReadBig = "src/Big.cs: 1-420\n" + new string('t', 200) + "\n… (truncated) Shown lines 1–420. Continue with offset=421.";
+        var truncatedReadBig = new string('t', 5_000) + "\n\n… [continue with offset=421]";
         var failedBashA = "$ npm test\nmode: direct\nexit: 1  duration: 200ms\n--- stdout (5000 bytes) ---\n" + new string('e', 5_000);
         var passedBashB = "$ npm test\nmode: direct\nexit: 0  duration: 150ms\n--- stdout (10 bytes) ---\nPassed";
 

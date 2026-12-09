@@ -214,7 +214,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
     public int MaxSpillChars => AppPreferences.MaxChatArtifactSpillChars;
 
-    /// <summary>Characters of a tool result kept inline before the rest is stored as an artifact (4000 to 256000).</summary>
+    /// <summary>Characters of a tool result kept inline before the rest is stored as an artifact; also the cap on one read answer (4000 to 256000).</summary>
     public int SpillChars
     {
         get => composition.Preferences.ChatArtifactSpillChars;

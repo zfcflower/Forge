@@ -51,7 +51,7 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 
 **工作台存储。** `projects` / `todo_groups` / `todos` / `ui_state` / `turn_checkpoints` / `turn_metrics` 与会话同库:每个 store 一条长连接 + `SemaphoreSlim` 串行 + 每写一个 `BEGIN IMMEDIATE`,读用池化短连接。
   - **关闭必须先让在飞的写收尾**:关闭只置位并不阻塞地试取写闸,拿到才关那条长连接,拿不到就交给最后一次写在自己的 `finally` 里关(闸本身故意不 `Dispose`)——否则关闭线程会把写线程正持有的 `BEGIN IMMEDIATE` 事务在它脚下回滚,抛 `SqliteTransaction.Complete` 的 `NullReferenceException`。
-  - `turn_metrics`(每轮指标,PK `(session_id, turn)`,失败轮 token 列全 NULL、未上报不补 0;`stream_ms INTEGER NOT NULL` 记模型流式生成时长——首个输出增量→流结束、回合内多次调用累加,零输出为 0,**绝不回退墙钟**,写入前四舍五入到毫秒、负值钳 0,失败轮也必带;`effort TEXT NULL` 记该轮实际跑的推理档,根轮取回合开始时的快照、Agent 会话轮取该轮 definition,子 Agent 轮与旧行留 NULL 即未知;`last_seq INTEGER NULL` 记该轮末一条消息的 seq——重放配对的唯一精确键,三路都在轮末源处取实例读数且只有同实例且有新写入才名位置,绝不用事后 `MAX(seq)`;零写入轮 NULL 即无位置)表由 V1 建表脚本直带,新列 13 号走步骤补。App 侧记录器一次性表存在性探测**以 `stream_ms`、`effort`、`last_seq` 三列齐全为形状标记**,探测不到就整条特性旁路为 no-op(读作 false/空/0,不是错误);`PurgeAsync` 对它先做表存在性检查再删,缺表跳过。
+  - `turn_metrics`(每轮指标,PK `(session_id, turn)`,停止/失败轮也写已测到的 token(与完成轮同一快照差),只有未上报才 NULL、绝不补 0;`stream_ms INTEGER NOT NULL` 记模型流式生成时长——首个输出增量→流结束、回合内多次调用累加,零输出为 0,**绝不回退墙钟**,写入前四舍五入到毫秒、负值钳 0,失败轮也必带;`effort TEXT NULL` 记该轮实际跑的推理档,根轮取回合开始时的快照、Agent 会话轮取该轮 definition,子 Agent 轮与旧行留 NULL 即未知;`last_seq INTEGER NULL` 记该轮末一条消息的 seq——重放配对的唯一精确键,三路都在轮末源处取实例读数且只有同实例且有新写入才名位置,绝不用事后 `MAX(seq)`;零写入轮 NULL 即无位置)表由 V1 建表脚本直带,新列 13 号走步骤补。App 侧记录器一次性表存在性探测**以 `stream_ms`、`effort`、`last_seq` 三列齐全为形状标记**,探测不到就整条特性旁路为 no-op(读作 false/空/0,不是错误);`PurgeAsync` 对它先做表存在性检查再删,缺表跳过。
   - 指标行由 App 级后台记录器 best-effort 写入(有界通道 + 单消费者 + 短 busy timeout,永不抛、可丢行),不进会话历史批队列;换手/分叉不复制。
   - `ITodoStore.Changed` 在提交后、写锁外触发,订阅者异常被吞,一次写入只抬一次。
   - 路径唯一性靠 `root_key`(Windows 大写)唯一索引,General 项目由部分唯一索引保证单例。

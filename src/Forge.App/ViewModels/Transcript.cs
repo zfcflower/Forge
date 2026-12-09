@@ -903,11 +903,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     internal string? ErrorSummary => footnote.IsEmpty ? seededError : footnote.Resolve();
 
     /// <summary>
-    /// This turn's token snapshot, all five columns — or null when it must read as unknown: a turn that did not complete
-    /// never shows a token (a failure's partial usage is not its usage), and neither does one the provider said nothing about.
+    /// This turn's token snapshot, all five columns — or null when it must read as unknown: a turn the provider said nothing
+    /// about. A stopped or failed turn still shows what it spent before it ended: the spend is real, the cost panel prices it,
+    /// and a session that burned millions of tokens into a failure must not read as free.
     /// </summary>
     internal TokenUsage? ReportedUsage =>
-        EndStatus == TurnEndStatus.Completed && sawUsage
+        sawUsage
             ? new TokenUsage(inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, cacheWrite1hTokens)
             : null;
 
@@ -960,6 +961,23 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             TurnMetricStatus.Limit => TurnEndStatus.Limit,
             _ => TurnEndStatus.Failed,
         };
+
+        // A failed or stopped turn has no completion message to replay its spend from; when the messages carried none, the
+        // metrics row is the only record of it. A completed turn keeps the message-derived usage it already replayed.
+        if (!sawUsage
+            && EndStatus != TurnEndStatus.Completed
+            && (metric.InputTokens is not null || metric.OutputTokens is not null
+                || metric.CacheReadTokens is not null || metric.CacheWriteTokens is not null || metric.CacheWrite1hTokens is not null))
+        {
+            AddUsage(
+                new TokenUsage(
+                    metric.InputTokens ?? 0,
+                    metric.OutputTokens ?? 0,
+                    metric.CacheReadTokens ?? 0,
+                    metric.CacheWriteTokens ?? 0,
+                    metric.CacheWrite1hTokens ?? 0),
+                StopReason.EndTurn);
+        }
         providerName ??= metric.Provider;
         modelName ??= metric.Model;
         effort ??= metric.Effort;
@@ -1439,6 +1457,8 @@ internal static class TurnDividerText
             ? SessionStrings.TurnDividerFailed(
                 SessionStrings.TurnStatusText(status),
                 elapsedText,
+                TextFormat.Number(inputTokens),
+                TextFormat.Number(outputTokens),
                 toolCalls)
             : SessionStrings.TurnDividerLine(
                 elapsedText,

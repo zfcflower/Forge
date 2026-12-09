@@ -4,6 +4,7 @@ using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
+using Forge.IO.Tools;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -282,24 +283,75 @@ public sealed class ToolOutputRecoveryTests
 
     // forge-core/R7
     [Fact]
-    public async Task By_default_a_long_result_of_a_tool_that_does_not_bound_itself_is_spilled_and_a_long_read_is_not()
+    public async Task By_default_the_inline_limit_is_one_number_for_spilling_and_for_read_paging()
     {
         var directory = TempDirectories.Create("forge-default-spill");
         try
         {
             var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
-            // 20,000 characters: past the 16,000 spill threshold, inside the 32,000 a read pages at.
+            // 20,000 characters: under the default 32,000 inline limit, so neither the dump nor the read is cut at all.
             var answer = string.Join('\n', Enumerable.Range(1, 200).Select(index => $"row {index:D3} ".PadRight(99, 'z')));
             File.WriteAllText(Path.Combine(directory, "big.txt"), answer);
 
             var dumped = await RunAsync(directory, artifacts, new DumpTool(answer), new AgentOptions());
             var read = await RunAsync(directory, artifacts, new Forge.IO.Tools.ReadTool(), new AgentOptions(), """{"path":"big.txt"}""");
 
-            Assert.True(SpillNote.TryParse(ToolResultText(dumped.Requests[1]), out _, out var stored));
-            Assert.Equal(answer.Length, stored);
-            var page = ToolResultText(read.Requests[1]);
+            Assert.Equal(answer, ToolResultText(dumped.Requests[1]));
+            Assert.Equal(answer, ToolResultText(read.Requests[1]));
+
+            // 40,000 characters: past the same limit. The unbound result spills whole to an artifact; the read pages at
+            // exactly that limit and names where to continue, so one setting governs both and a read never becomes an artifact.
+            var longAnswer = string.Join('\n', Enumerable.Range(1, 400).Select(index => $"row {index:D3} ".PadRight(99, 'z')));
+            File.WriteAllText(Path.Combine(directory, "long.txt"), longAnswer);
+            var spilled = await RunAsync(directory, artifacts, new DumpTool(longAnswer), new AgentOptions());
+            Assert.True(SpillNote.TryParse(ToolResultText(spilled.Requests[1]), out _, out var stored));
+            Assert.Equal(longAnswer.Length, stored);
+
+            var page = ToolResultText((await RunAsync(
+                directory, artifacts, new Forge.IO.Tools.ReadTool(), new AgentOptions(), """{"path":"long.txt"}""")).Requests[1]);
+            Assert.Contains("[continue with offset=", page, StringComparison.Ordinal);
             Assert.DoesNotContain("[truncated: kept", page, StringComparison.Ordinal);
-            Assert.Contains("row 200 ", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("row 400 ", page, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public async Task A_long_directory_listing_spills_whole_instead_of_being_cut_by_the_tool()
+    {
+        var directory = TempDirectories.Create("forge-spill-list");
+        try
+        {
+            var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+            for (var index = 0; index < 300; index++)
+            {
+                File.WriteAllText(Path.Combine(directory, $"file{index:D3}.txt"), "x");
+            }
+
+            // `find` no longer carries its own 32,000-character cut: the loop spills the complete listing at the configured
+            // limit, so the artifact still holds the paths a preview had to drop.
+            var provider = await RunAsync(
+                directory,
+                artifacts,
+                new FindTool(),
+                new AgentOptions { ArtifactThresholdChars = 400, ArtifactPreviewChars = 100 },
+                """{"pattern":"*.txt","path":"."}""");
+
+            var note = ToolResultText(provider.Requests[1]);
+            Assert.DoesNotContain("output cut after", note, StringComparison.Ordinal);
+            Assert.True(SpillNote.TryParse(note, out var artifactId, out var stored));
+            Assert.True(stored > 3_000, $"the artifact kept {stored} characters - the tool cut the listing");
+
+            var whole = await new ReadArtifactTool(artifacts).InvokeAsync(
+                new ToolCall("c2", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}"}"""),
+                new ToolContext("session-tool-output", directory),
+                TestContext.Current.CancellationToken);
+            Assert.False(whole.IsError, whole.Content);
+            Assert.Contains("file000.txt", whole.Content, StringComparison.Ordinal);
+            Assert.Contains("file299.txt", whole.Content, StringComparison.Ordinal);
         }
         finally
         {

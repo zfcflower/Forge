@@ -1376,6 +1376,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     {
         SubAgentRun? run = null;
         var usageBefore = instance.Usage;
+        var seqBefore = instance.LastPersistedSeq;
         var completed = false;
         string? failure = null;
         var checkpointTurn = 0;
@@ -1442,7 +1443,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (run is not null)
             {
                 var (status, error) = FinishState(completed, run, failure, ct);
-                run.Finish(status, UsageOf(instance, usageBefore), watch.Elapsed, error);
+                // Only a position this run actually wrote may name its row: an unchanged tail is the previous run's last
+                // message, and naming it would pair this failed card with the wrong one on replay.
+                run.Finish(
+                    status,
+                    UsageOf(instance, usageBefore),
+                    watch.Elapsed,
+                    error,
+                    instance.LastPersistedSeq > seqBefore ? instance.LastPersistedSeq : 0);
                 instance.Control = null;
                 Detach(instance.Id, run);
                 run.Dispose();
@@ -1535,7 +1543,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
             total.InputTokens - before.InputTokens,
             total.OutputTokens - before.OutputTokens,
             total.CacheReadTokens - before.CacheReadTokens,
-            total.CacheWriteTokens - before.CacheWriteTokens);
+            total.CacheWriteTokens - before.CacheWriteTokens,
+            total.CacheWrite1hTokens - before.CacheWrite1hTokens);
     }
 
     /// <summary>The typed text of a message, which the started event carries as that run's task.</summary>

@@ -37,7 +37,11 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model"))
             {
-                FileTools = [new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => "")],
+                FileTools =
+                [
+                    new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("web_fetch", ToolSideEffect.ReadOnly, _ => ""),
+                ],
             };
             using var runtime = new SessionRuntime(services, root);
 
@@ -48,7 +52,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await using var host = await accept();
             await waiting;
 
-            Assert.Equal(["edit"], runtime.BuildTools().ScriptOnly);
+            Assert.Equal(["edit", "web_fetch"], runtime.BuildTools().ScriptOnly.Order(StringComparer.Ordinal));
         }
     }
 
@@ -75,6 +79,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                     new RunCodeEndToEndTests.RecordingTool("read", ToolSideEffect.ReadOnly, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("bash", ToolSideEffect.Execute, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("web_fetch", ToolSideEffect.ReadOnly, _ => ""),
                 ],
             };
             using var runtime = new SessionRuntime(services, root);
@@ -83,7 +88,8 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await client.DisposeAsync();
             var stopped = runtime.BuildTools();
 
-            Assert.Equal(["bash", "edit"], running.ScriptOnly.Order(StringComparer.Ordinal));
+            // The file and shell tools are script-only while the host runs, like every other work tool except read.
+            Assert.Equal(["bash", "edit", "web_fetch"], running.ScriptOnly.Order(StringComparer.Ordinal));
             Assert.Contains(running.Conditional, tool => tool.Definition.Name == "run_code");
             Assert.Empty(stopped.ScriptOnly);
         }

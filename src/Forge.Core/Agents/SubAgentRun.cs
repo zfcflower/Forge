@@ -209,7 +209,7 @@ internal sealed class SubAgentRun : IDisposable
         }
     }
 
-    public void Finish(SubAgentStatus status, TokenUsage usage, TimeSpan elapsed, string? error)
+    public void Finish(SubAgentStatus status, TokenUsage usage, TimeSpan elapsed, string? error, long lastSeq = 0)
     {
         lock (gate)
         {
@@ -221,7 +221,7 @@ internal sealed class SubAgentRun : IDisposable
             finished = true;
         }
 
-        sink.Emit(new AgentSubAgentFinished(AgentId, status, usage, elapsed, error, DateTimeOffset.UtcNow));
+        sink.Emit(new AgentSubAgentFinished(AgentId, status, usage, elapsed, error, DateTimeOffset.UtcNow, lastSeq));
     }
 
     public void Dispose() => cancellation.Dispose();

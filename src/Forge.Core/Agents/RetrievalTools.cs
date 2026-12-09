@@ -25,7 +25,7 @@ public sealed class ReadArtifactTool : ITool
     /// <summary>
     /// The most text one call returns: a window of 32,000 <b>bytes</b>. The spill threshold it is often confused with
     /// (<c>AgentOptions.ArtifactThresholdChars</c>) counts <b>characters</b> and is the user's to set (4,000 to 256,000,
-    /// 16,000 by default), so the two are not the same size by either unit - the window stays fixed and small because every
+    /// 32,000 by default), so the two are not the same size by either unit - the window stays fixed and small because every
     /// read_artifact result is text the context pays for.
     /// </summary>
     private const int MaxWindowBytes = 32_000;

@@ -449,11 +449,7 @@ internal static class TurnResultElision
                 return;
             }
 
-            var hasRange = HasNonNullProperty(root, "offset")
-                || HasNonNullProperty(root, "limit")
-                || HasNonNullProperty(root, "pattern")
-                || HasNonNullProperty(root, "max_bytes")
-                || HasNonNullProperty(root, "max_chars");
+            var hasRange = HasNonNullProperty(root, "offset") || HasNonNullProperty(root, "limit");
             var completeFullRead = succeeded && !hasRange && result is not null && !IsTruncatedReadOutput(result.Text);
 
             if (root.TryGetProperty("path", out var pathProp)
@@ -481,44 +477,6 @@ internal static class TurnResultElision
                 return;
             }
 
-            if (root.TryGetProperty("paths", out var pathsProp) && pathsProp.ValueKind == JsonValueKind.Array)
-            {
-                List<string>? paths = null;
-                foreach (var item in pathsProp.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String && NormalizePath(item.GetString()) is { } itemPath)
-                    {
-                        (paths ??= []).Add(itemPath);
-                    }
-                }
-
-                if (paths is null || paths.Count == 0)
-                {
-                    return;
-                }
-
-                var allSuperseded = true;
-                foreach (var itemPath in paths)
-                {
-                    if ((laterModifiedPaths is null || !laterModifiedPaths.Contains(itemPath))
-                        && (laterFullReadPaths is null || !laterFullReadPaths.Contains(itemPath)))
-                    {
-                        allSuperseded = false;
-                        break;
-                    }
-                }
-
-                if (allSuperseded)
-                {
-                    (stale ??= new HashSet<string>(StringComparer.Ordinal)).Add(call.Id);
-                }
-
-                if (completeFullRead)
-                {
-                    batchFullReads ??= [];
-                    batchFullReads.AddRange(paths);
-                }
-            }
         }
         catch (JsonException)
         {
@@ -527,19 +485,15 @@ internal static class TurnResultElision
     }
 
     private static bool IsTruncatedReadOutput(string text) =>
-        text.Contains("… (truncated)", StringComparison.Ordinal)
-        || text.Contains("Continue with offset=", StringComparison.Ordinal)
-        || text.Contains("… more file not returned", StringComparison.Ordinal);
+        // The one pointer the current `read` prints after a cut answer; an explicit offset/limit range is the `hasRange`
+        // signal, and a file shorter than the budget carries neither.
+        text.Contains("continue with offset=", StringComparison.Ordinal);
 
     private static string BuildReadKey(string normalizedPath, JsonElement root)
     {
         var offset = root.TryGetProperty("offset", out var o) ? o.GetRawText() : string.Empty;
         var limit = root.TryGetProperty("limit", out var l) ? l.GetRawText() : string.Empty;
-        var maxBytes = root.TryGetProperty("max_bytes", out var mb) ? mb.GetRawText() : string.Empty;
-        var maxChars = root.TryGetProperty("max_chars", out var mc) ? mc.GetRawText() : string.Empty;
-        var context = root.TryGetProperty("context", out var ctx) ? ctx.GetRawText() : string.Empty;
-        var pattern = root.TryGetProperty("pattern", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() ?? string.Empty : string.Empty;
-        return string.Concat(normalizedPath, "\u001f", offset, "\u001f", limit, "\u001f", maxBytes, "\u001f", maxChars, "\u001f", context, "\u001f", pattern);
+        return string.Concat(normalizedPath, "", offset, "", limit);
     }
 
     private static string? BuildBashKey(string argumentsJson)
@@ -863,7 +817,35 @@ internal static class TurnResultElision
             return GrepSummaryHead(text, call.ArgumentsJson);
         }
 
+        // A read's first line is file content now, not a `path: N lines` header; the call is the only place the file's name
+        // lives, and the note's job is to say what was moved out, not to quote it.
+        if (call is { Name: "read" })
+        {
+            return ReadSummaryHead(call.ArgumentsJson);
+        }
+
         return FirstLine(text);
+    }
+
+    private static string ReadSummaryHead(string argumentsJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("path", out var path)
+                && path.ValueKind == JsonValueKind.String
+                && path.GetString() is { Length: > 0 } name)
+            {
+                return name;
+            }
+        }
+        catch (JsonException)
+        {
+            // Malformed arguments name nothing; the note still has the character count and the read-back pointer.
+        }
+
+        return "read";
     }
 
     private static string BashSummaryHead(string text)

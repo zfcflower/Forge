@@ -147,14 +147,19 @@ public sealed record AgentSubAgentSteered(string AgentId, string Instruction, in
 /// <summary>A follow-up instruction was queued; <paramref name="Pending"/> counts follow-ups not yet delivered.</summary>
 public sealed record AgentSubAgentFollowUpQueued(string AgentId, string Instruction, int Pending, DateTimeOffset At) : AgentEvent(AgentId);
 
-/// <summary>Terminal event of one sub-agent run. <see cref="AgentEvent.AgentId"/> is the child.</summary>
+/// <summary>
+/// Terminal event of one sub-agent run. <see cref="AgentEvent.AgentId"/> is the child. <see cref="LastSeq"/> is the run's last
+/// persisted message position (0 when nothing was written), the key the app pairs a failed or stopped run's metrics row with
+/// its transcript card on replay; a completed run's position comes with <c>AgentTurnCompleted</c> instead.
+/// </summary>
 public sealed record AgentSubAgentFinished(
     string AgentId,
     SubAgentStatus Status,
     TokenUsage Usage,
     TimeSpan Elapsed,
     string? Error,
-    DateTimeOffset At) : AgentEvent(AgentId);
+    DateTimeOffset At,
+    long LastSeq = 0) : AgentEvent(AgentId);
 
 public enum SubAgentControlResult { Accepted, NotFound, AlreadyFinished }
 
