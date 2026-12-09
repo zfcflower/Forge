@@ -98,9 +98,12 @@ public static class SessionReplies
 
     /// <summary>
     /// Builds the receipt the initiator's transcript gets once the target's turn ended — completed, failed or stopped alike.
-    /// Header, change line, then the report. The header names the sender, the dispatch number the initiator's own
-    /// <c>message_session</c> answer carried, and (<c>回你投递的:</c>) the first line of the message it sent: delivery is
-    /// asynchronous, so that is what ties this receipt to the one message it answers. Pass the <em>full</em> report: this method applies the caps, and a report that
+    /// Header, change line, then the report. The header names the sender and the dispatch number the initiator's own
+    /// <c>message_session</c> answer carried, and it names the message it answers by <paramref name="promptSeq"/> - the seq of
+    /// the initiator's own dispatch call, printed as the <c>read_history</c> call that reads it back. Delivery is asynchronous,
+    /// so those two are what tie this receipt to the one message it answers; the receipt never quotes the prompt, because a
+    /// shortened copy is neither the words that were sent nor a way to fetch them (0 means no dispatch message exists to point
+    /// at, and the field is left out). Pass the <em>full</em> report: this method applies the caps, and a report that
     /// does not fit <b>requires</b> an <paramref name="artifactId"/> (throwing otherwise) so the part that was cut is never lost
     /// without a way to read it back. With an id the pointer is always appended, whether or not the cut lost anything.
     /// </summary>
@@ -110,15 +113,18 @@ public static class SessionReplies
 
     public const string StatusMark = " · 状态:";
 
-    /// <summary>What the receipt calls the message it answers; the app's bubble lifts that field out as a quote.</summary>
-    public const string AboutMark = " · 回你投递的:";
+    /// <summary>What the receipt calls the message it answers: the <c>read_history</c> call that reads it back.</summary>
+    public const string AboutMark = " · 回你投递的: ";
+
+    /// <summary>What a background child's receipt calls the task it was given: the same <c>read_history</c> call.</summary>
+    public const string TaskMark = " · 任务: ";
 
     public static string Build(
         string dispatchId,
         string fromSession,
         SessionReplyStatus status,
         string? reason,
-        string taskLabel,
+        long promptSeq,
         int changedFiles,
         long addedLines,
         long removedLines,
@@ -128,9 +134,9 @@ public static class SessionReplies
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
         text.Append(Marker).Append(" #").Append(Label(dispatchId, 24))
             .Append(FromMark).Append(Label(fromSession))
-            .Append(StatusMark).Append(StatusText(status, reason))
-            .Append(AboutMark).Append(Label(taskLabel, 40))
-            .Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
+            .Append(StatusMark).Append(StatusText(status, reason));
+        AppendPrompt(text, AboutMark, promptSeq);
+        text.Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
         if (!fitted && store is null)
@@ -155,11 +161,29 @@ public static class SessionReplies
             .Append(" · read_artifact {\"artifact_id\":\"").Append(artifactId).Append("\"}");
 
     /// <summary>
+    /// Names the message a receipt answers: one call the model can copy as it stands, reading exactly that seq. Nothing is
+    /// quoted - the field is a way back to the reader's own words, not a shortened copy of them - so a dispatch with no
+    /// message of its own (seq 0) leaves the field out entirely rather than printing a call that reads nothing.
+    /// </summary>
+    private static void AppendPrompt(System.Text.StringBuilder text, string mark, long promptSeq)
+    {
+        if (promptSeq <= 0)
+        {
+            return;
+        }
+
+        var seq = promptSeq.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        text.Append(mark).Append("read_history {\"from_seq\":").Append(seq).Append(",\"to_seq\":").Append(seq).Append('}');
+    }
+
+    /// <summary>
     /// Builds the receipt one <b>background</b> sub-agent leaves in its parent session when it ends (a child spawned with
     /// <c>spawn_agent</c>'s <c>background</c> mode, which never blocks the parent's turn). Same three lines and the same
     /// <see cref="Marker"/> as a session-to-session receipt - header, change line, report - so the transcript draws it as the
     /// card it is and the model reads it as one user message. There is no dispatch number behind it (nothing was sent), so the
-    /// header names the child instead. The caps and the artifact pointer behave exactly as in <see cref="Build"/>.
+    /// header names the child instead, and the task it was given is the parent's own dispatch call at
+    /// <paramref name="promptSeq"/> (0 leaves the field out). The caps and the artifact pointer behave exactly as in
+    /// <see cref="Build"/>.
     /// </summary>
     /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="artifactId"/> is null.</exception>
     public static string BuildChildReport(
@@ -167,7 +191,7 @@ public static class SessionReplies
         string agentId,
         SessionReplyStatus status,
         string? reason,
-        string taskLabel,
+        long promptSeq,
         int changedFiles,
         long addedLines,
         long removedLines,
@@ -181,9 +205,9 @@ public static class SessionReplies
             text.Append(" (").Append(Label(agentId, 32)).Append(')');
         }
 
-        text.Append(" · 状态:").Append(StatusText(status, reason))
-            .Append(" · 任务:").Append(Label(taskLabel, 40))
-            .Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
+        text.Append(StatusMark).Append(StatusText(status, reason));
+        AppendPrompt(text, TaskMark, promptSeq);
+        text.Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
         if (!fitted && store is null)
