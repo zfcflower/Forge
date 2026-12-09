@@ -6,7 +6,7 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>Shows what the branch changes against its base plus everything not committed yet, for self-review.</summary>
-internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int>? inlineChars = null) : GitToolBase(
+internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> inlineChars) : GitToolBase(
     git,
     GitTools.DiffName,
     "Show the changes of this branch: git diff <base>...HEAD followed by the uncommitted working-tree diff, with " +
@@ -23,7 +23,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int>?
     /// The session's inline answer budget, read per call: the most diff text one read shows. The git tools have no number of
     /// their own - a read that showed more than one answer holds would hand the model text the loop then has to move out.
     /// </summary>
-    private readonly Func<int> inlineChars = inlineChars ?? (static () => OutputBudget.DefaultInlineChars);
+    private readonly Func<int> inlineChars = inlineChars;
 
     private const int MaxListed = 100;
 

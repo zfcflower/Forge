@@ -78,19 +78,11 @@ internal sealed class ScriptFileVersions(IFileVersionLedger agent)
             }
         }
 
-        public IReadOnlyList<(int First, int Last)> UnreadLines(string path)
-        {
-            lock (run.seen)
-            {
-                if (run.seen.ContainsKey(path))
-                {
-                    // A line read only by the script does not count for the agent, so neither does its coverage.
-                    return run.agent.UnreadLines(path);
-                }
-            }
-
-            return run.agent.UnreadLines(path);
-        }
+        /// <summary>
+        /// What the agent has not read: a line only the script read does not count for it, so the answer is always the agent's
+        /// own record and never the script's coverage.
+        /// </summary>
+        public IReadOnlyList<(int First, int Last)> UnreadLines(string path) => run.agent.UnreadLines(path);
 
         public void Forget(string path)
         {

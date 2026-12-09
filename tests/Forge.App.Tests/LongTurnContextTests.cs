@@ -390,7 +390,7 @@ public sealed class LongTurnContextTests : IDisposable
     {
         var readA = "src/A.cs: 200 lines\n" + new string('a', 5_000);
         var readBigTail = "src/Big.cs: 500-700\n" + new string('b', 5_000);
-        var truncatedReadBig = new string('t', 5_000) + "\n\n… [continue with offset=421]";
+        var truncatedReadBig = new string('t', 5_000) + "\n\n… [next: read {\"path\":\"src/Big.cs\",\"offset\":1}]\n";
         var failedBashA = "$ npm test\nmode: direct\nexit: 1  duration: 200ms\n--- stdout (5000 bytes) ---\n" + new string('e', 5_000);
         var passedBashB = "$ npm test\nmode: direct\nexit: 0  duration: 150ms\n--- stdout (10 bytes) ---\nPassed";
 

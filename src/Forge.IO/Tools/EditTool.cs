@@ -120,7 +120,7 @@ public sealed class EditTool : ToolBase, IToolCallScope
                 var changed = string.Empty;
                 if (context.FileVersions is { } versions
                     && versions.TryGet(path, out var read)
-                    && read != before)
+                    && !read.SameFileAs(before))
                 {
                     changed = $"\nthe file changed after your read ({read.Length} → {before.Length} bytes); "
                         + "read it again and edit against what is there now.";
@@ -339,9 +339,9 @@ public sealed class EditTool : ToolBase, IToolCallScope
         while (start >= 0)
         {
             var from = offsets[start];
-            // The original index just past the matched text: the character after the last matched normalized one, which also
-            // swallows a CRLF that the normalization folded into a single newline.
-            var to = offsets[start + oldString.Length - 1] + 1;
+            // The original span the match covers runs to the end of the last matched character, and the end of a line break is
+            // past both of its bytes: taking the CR for the whole break would leave the LF behind and gain a blank line.
+            var to = LineEndings.EndOfBreak(original, offsets[start + oldString.Length - 1]);
             builder.Append(original, copied, from - copied).Append(newString);
             copied = to;
             if (!all)

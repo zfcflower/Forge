@@ -46,7 +46,7 @@ internal static class ExtensionDraftReader
                 return null;
             }
 
-            var id = RequiredSegment(root, "id", errors);
+            var id = RequiredSegment(root, "extension_id", errors);
             var version = RequiredSegment(root, "version", errors);
             var kind = ReadKind(root, errors);
             var files = ReadFiles(root, errors);
@@ -92,7 +92,7 @@ internal static class ExtensionDraftReader
         }
     }
 
-    /// <summary>Reads the <c>id</c> and <c>version</c> of <c>extension_disable</c>/<c>extension_delete</c>.</summary>
+    /// <summary>Reads the <c>extension_id</c> and <c>version</c> of <c>extension_disable</c>/<c>extension_delete</c>.</summary>
     public static bool TryReadIdAndVersion(string argumentsJson, out string id, out string version, out string error)
     {
         id = string.Empty;
@@ -118,7 +118,7 @@ internal static class ExtensionDraftReader
             }
 
             var errors = new List<string>();
-            var readId = RequiredSegment(root, "id", errors);
+            var readId = RequiredSegment(root, "extension_id", errors);
             var readVersion = RequiredSegment(root, "version", errors);
             if (errors.Count > 0)
             {

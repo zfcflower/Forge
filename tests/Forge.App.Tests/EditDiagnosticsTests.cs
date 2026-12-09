@@ -125,7 +125,15 @@ public sealed class EditDiagnosticsTests : IDisposable
         var path = Make("alpha\nbeta\ngamma\n");
         var info = new FileInfo(path);
         var ledger = new Ledger();
-        ledger.Record(path, new FileVersion(info.Length, info.LastWriteTimeUtc.Ticks));
+        // Primed the way a real whole-file `read` primes it: complete, and carrying the content hash it computed. The record
+        // therefore differs from a bare stat in two fields even though it describes the very same file, which is why the one
+        // question this note may ask is `SameFileAs` and never field-by-field equality.
+        ledger.RecordRead(
+            path,
+            new FileVersion(info.Length, info.LastWriteTimeUtc.Ticks) { ContentHash = 42 },
+            first: 1,
+            last: 3,
+            reachedEnd: true);
 
         var result = await EditAsync("zulu zulu", ledger: ledger);
 

@@ -485,9 +485,10 @@ internal static class TurnResultElision
     }
 
     private static bool IsTruncatedReadOutput(string text) =>
-        // The one pointer the current `read` prints after a cut answer; an explicit offset/limit range is the `hasRange`
-        // signal, and a file shorter than the budget carries neither.
-        text.Contains("continue with offset=", StringComparison.Ordinal);
+        // The one pointer the current `read` prints after a cut answer (<see cref="Forge.Abstractions.Continuation.Next"/>); an
+        // explicit offset/limit range is the `hasRange` signal, and a file shorter than the budget carries neither. A spill
+        // receipt's `next: read_artifact {` does not match: only `read`'s tool name is followed by a space.
+        text.Contains("next: read {", StringComparison.Ordinal);
 
     private static string BuildReadKey(string normalizedPath, JsonElement root)
     {

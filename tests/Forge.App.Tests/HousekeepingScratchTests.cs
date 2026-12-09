@@ -33,8 +33,8 @@ public sealed class HousekeepingScratchTests : IDisposable
     private static string NewSessionId() => Guid.NewGuid().ToString("n");
 
     /// <summary>A catalog row; <paramref name="parent"/> is the session that spawned it.</summary>
-    private void AddSession(string id, string? parent = null) =>
-        sessions.Add(new SessionInfo(id, workspace, "session", clock.GetUtcNow()) { ParentSessionId = parent });
+    private void AddSession(string id, string? parent = null, string? workspacePath = null) =>
+        sessions.Add(new SessionInfo(id, workspacePath ?? workspace, "session", clock.GetUtcNow()) { ParentSessionId = parent });
 
     /// <summary>A scratch folder holding the residue of a command that has finished, since "empty" is never what one is.</summary>
     private string SeedScratch(string sessionId)
@@ -115,6 +115,26 @@ public sealed class HousekeepingScratchTests : IDisposable
 
         // A run that just created the folder may not have written its catalog row yet: too young to call it residue.
         Assert.True(Directory.Exists(folder));
+    }
+
+    // forge-io/R17
+    [Fact]
+    public async Task A_general_scratch_session_folder_is_reclaimed_beside_the_project()
+    {
+        // A General-project session does not work in the project root: it lives one level down, in <general>/scratch/<x>, so a
+        // scan of project roots alone never reaches what a compiler left there - and by the time the folder is residue its
+        // catalog row can be gone too.
+        var generalScratch = Path.Combine(workspace, "scratch", NewSessionId());
+        var folder = WorkspaceLayout.SessionScratchPath(generalScratch, NewSessionId());
+        Assert.True(SessionScratch.Ensure(folder));
+        File.WriteAllText(Path.Combine(folder, "left-behind.txt"), "residue");
+        clock.Advance(PastMinAge);
+
+        await RunAsync();
+
+        Assert.False(Directory.Exists(folder));
+        // Only the per-session folder inside it goes: the scratch session's own folder is not ours to delete.
+        Assert.True(Directory.Exists(generalScratch));
     }
 
     // forge-io/R17

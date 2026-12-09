@@ -10,7 +10,7 @@
 - 工具调用按副作用分批：连续**只读**调用并发执行，**有副作用**的调用依序逐个执行；所有结果按调用顺序写成一条 Tool 消息。
 - 审批看**本次调用的边界**加设置页 `tools` 的全局档位（「工作区授权」默认 / 「全部授权」）：读一律免问（含工作区外）；网络收发都不限制；写与执行在工作区内免问——工作区的范围包括它的 git 远端、PR 平台与配置的 MCP 服务器，远程写入不弹卡——只有参数里点名了本机上工作区外的路径（绝对路径、`~`、`..` 逃逸）才弹一张卡，允许后工具才真的越过边界；插件、MCP 与网络类工具按同一规则（批准即授权），只剩插件审批与删除确认仍必问。档位每次求值现读，改完从下一次调用生效。一文件 C# 应用的运行（`dotnet run --file`）与其他程序一样按命令行判边界、读不出的不问，细则与后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。
 - 取消回合时，每个待决调用都补一条“已取消”结果，历史始终合法。
-- 工具结果超过内联上限（默认 32,000 字符，设置页可调 4,000–256,000；`ls`/`find`/`bash`/web/git/MCP 等适用）时转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 32,000 字节，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
+- 工具结果超过内联上限（默认 32,000 字符，设置页可调 4,000–256,000；`ls`/`find`/`bash`/web/git/MCP 等适用）时转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
 - 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`bash` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表），模型能调的 `request_review` 也一样。**模型回合里不再有等子 Agent 的阻塞路径**：还在用阻塞的 `SubAgentScheduler.SpawnAsync` 的只有自动化（`AgentHost.SpawnChildAsync`，它要的正是孩子的结论，且不发生在模型回合里）。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
 - 事件通道无界、不丢事件；UI 合并由 `FrameCoalescer` 完成（`DispatcherPriority.Background`，单次 flush 上限 2048 项）。
 
@@ -45,7 +45,7 @@
 | | `read_context` | 只读 | 按轮区间取回**托管上下文的 entry 原文**（任务 + 回复 + 收据，折叠块的 `retrieve:` 行即用法）；一次最多 50 轮，装不下时按条目边界分页并给可直接照抄的 `next` 指针 |
 | | `search_context` | 只读 | 全文检索历史轮的原文（任务与回复），命中给轮号、seq 范围与匹配片段 |
 | | `read_history` | 只读 | 按 seq 区间取回**原始消息**（entry 收据里的 `seq` 字段、折叠块的 `originals:` 行，或轮内收回注记里的调用即用法），头行回显轮号；按条目边界分页（budget 与转存阈值同值）并给 `next` 指针，一次回答硬上限 200,000 字符，单条超 budget 转 Artifact 分片读 |
-| | `read_artifact` | 只读 | 读回超长输出转存的 Artifact（不可关闭）：`offset` 是 1-based 行号（负数从末尾数），一次最多 32,000 字节，单行超窗时用 `column` 续读；只能读本会话的 artifact |
+| | `read_artifact` | 只读 | 读回超长输出转存的 Artifact（不可关闭）：`offset` 是 1-based 行号（负数从末尾数），一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗时用 `column` 续读；只能读本会话的 artifact |
 | Web | `web_fetch` | 只读 | 只取 http/https；默认拒绝回环/私网/链路本地；手动跟随最多 5 跳、每跳重查；正文上限 5 MB、30 秒超时；HTML 转纯文本 |
 | | `web_search` | 只读 | 后端 Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可用模型提供商的密钥）/ Brave / SearXNG；无可用后端时工具不注册；后端工厂每次调用现取 |
 | Git | `git_status` `git_log` `git_diff` `git_fetch` | 只读 | 仅仓库项目的会话提供（General 常规会话不提供：其目录在共享的 General 仓库内，git 工具会看到所有常规会话的改动）；远程失败以结构化结果返回而非抛异常；`git_diff` 支持 `base`、`paths`、`stat_only` |

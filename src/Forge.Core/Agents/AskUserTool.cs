@@ -224,17 +224,17 @@ public sealed class AskUserTool : ITool
         var pickable = optionCount + (allowFreeText ? 1 : 0);
         if (minSelect is { } lo && lo > pickable)
         {
-            return at + $"'minSelect' ({lo}) exceeds the {pickable} possible picks (options plus free text).";
+            return at + $"'min_select' ({lo}) exceeds the {pickable} possible picks (options plus free text).";
         }
 
         if (maxSelect is { } hi && hi > pickable)
         {
-            return at + $"'maxSelect' ({hi}) exceeds the {pickable} possible picks (options plus free text).";
+            return at + $"'max_select' ({hi}) exceeds the {pickable} possible picks (options plus free text).";
         }
 
         if (minSelect is { } min && maxSelect is { } max && min > max)
         {
-            return at + $"'minSelect' ({min}) must not exceed 'maxSelect' ({max}).";
+            return at + $"'min_select' ({min}) must not exceed 'max_select' ({max}).";
         }
 
         question = new UserQuestion(id, header, prompt, about, options, multiSelect, allowFreeText, minSelect, maxSelect);
