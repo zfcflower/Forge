@@ -1113,7 +1113,7 @@
     <value>单次调用结果上限</value>
   </data>
   <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>脚本内一次 Tools.Call 的结果最多多少字符(500–400000),超出部分被截断。</value>
+    <value>脚本内一次 Tools.Call 的结果最多多少字符(500–400000),超出部分被截断。它只能往上抬:低于会话的内联输出上限(「Inline output limit (read / spill)」那行)时不生效——脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次,而脚本没有 artifact 可以把剩下那段读回来。</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>可见工具名单</value>
@@ -7878,7 +7878,7 @@
     <value>内联输出上限（read 单次 / spill）</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回；read 的单次返回（原 max_chars）也按此值截断并用 offset 续读。read/grep 自己分页（read 不再二次溢出），ls/find/bash/web/MCP 超过即溢出。默认 32000。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。</value>
+    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回；read 的单次返回（原 max_chars）也按此值截断并用 offset 续读。read/grep 自己分页（read 不再二次溢出），ls/find/bash/web/MCP 超过即溢出。默认 32000。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层 Tools.Call 的结果上限不会低于此值。</value>
   </data>
   <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
     <value>artifact 预览（字符）</value>

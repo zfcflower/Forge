@@ -1,4 +1,6 @@
+using Forge.App.Composition;
 using Forge.App.Preferences;
+using Forge.IO.Tools;
 using Sdk = Forge.Plugin.Sdk;
 
 namespace Forge.App.Agents;
@@ -25,14 +27,15 @@ internal sealed record CodeModeSettings(
     int InnerResultChars,
     IReadOnlyList<string> VisibleTools)
 {
-    /// <summary>The SDK's own defaults, the single source of the two numbers <see cref="Default"/> carries: a script
-    /// with no settings store must be bounded exactly like one that never touched the fields.</summary>
+    /// <summary>The SDK's own defaults, the source of the concurrency bound <see cref="Default"/> carries: a script with no
+    /// settings store must run as many inner calls at once as one that never touched the field. The inner-result bound is not
+    /// taken from here - it is the larger of the product default and the session's inline budget.</summary>
     private static readonly Sdk.CodeExecutionOptions Defaults = new();
 
     /// <summary>The values in force when the runtime was assembled without the settings store.</summary>
     public static CodeModeSettings Default { get; } = new(
         Defaults.MaxConcurrentToolCalls,
-        Defaults.MaxInnerResultChars,
+        Math.Max(AppPreferences.DefaultCodeScriptInnerResultChars, ToolOptions.DefaultReadMaxChars),
         []);
 
     /// <summary>The characters that separate two names of the visible-tool list.</summary>
@@ -44,9 +47,18 @@ internal sealed record CodeModeSettings(
         ArgumentNullException.ThrowIfNull(preferences);
         return new CodeModeSettings(
             preferences.CodeScriptMaxConcurrentCalls,
-            preferences.CodeScriptInnerResultChars,
+            EffectiveInnerResultChars(preferences),
             ParseTools(preferences.CodeScriptTools));
     }
+
+    /// <summary>
+    /// How much one inner <c>Tools.Call</c> result may bring into the script. The dial only ever <b>raises</b> the bound:
+    /// <c>read</c> and <c>grep</c> page themselves at the session's inline answer budget
+    /// (<see cref="ToolPreferences.ReadMaxChars"/>, the same number the loop spills at), so a smaller value here would cut the
+    /// same text a second time - and a script has no artifact to read the rest back from. The settings hint says so.
+    /// </summary>
+    private static int EffectiveInnerResultChars(AppPreferences preferences) =>
+        Math.Max(preferences.CodeScriptInnerResultChars, ToolPreferences.ReadMaxChars(preferences));
 
     /// <summary>
     /// The execution bounds to hand to the <c>run_code</c> proxy. Only the two script dials are overridden: the script
