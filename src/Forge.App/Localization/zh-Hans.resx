@@ -4547,9 +4547,6 @@
   <data name="notifications.title.providerMissing" feature="notifications" xml:space="preserve">
     <value>提供商不可用</value>
   </data>
-  <data name="notifications.title.subAgentFinished" feature="notifications" xml:space="preserve">
-    <value>子 Agent 结束</value>
-  </data>
   <data name="notifications.title.withdrawRefused" feature="notifications" xml:space="preserve">
     <value>无法撤回</value>
   </data>
@@ -4615,9 +4612,6 @@
   </data>
   <data name="notifications.body.approvalRestored" feature="notifications" xml:space="preserve">
     <value>「{0}」等待审批</value>
-  </data>
-  <data name="notifications.body.subAgentFinished" feature="notifications" xml:space="preserve">
-    <value>{0} · {1}</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · 退出码 {1}</value>

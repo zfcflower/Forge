@@ -4128,15 +4128,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         subAgentToolCalls.TryRemove(finishedEvent.AgentId, out _);
         subAgentLastCards.TryRemove(finishedEvent.AgentId, out _);
 
-        // A clean finish is already visible in the sub-agent tab; a failure or a stop is what the user has to hear about.
-        if (finishedEvent.Status is SubAgentStatus.Failed or SubAgentStatus.Stopped)
-        {
-            notifications.Notify(
-                finishedEvent.Status == SubAgentStatus.Failed ? NotificationLevel.Error : NotificationLevel.Warning,
-                NotificationsStrings.NotificationsTitleSubAgentFinishedText(),
-                NotificationsStrings.NotificationsBodySubAgentFinishedText(agent.Kind, agent.StatusText),
-                "subagent:" + finishedEvent.AgentId);
-        }
+        // A run ending is reported on the child's own tab and its tree row - status, ending stamp and error - and
+        // nowhere else: no toast is raised for it.
         FinishToolsOf(finishedEvent.AgentId);
         // The child keeps its tab and stays on the roster until its reuse window closes (Tick retires it): the job just
         // finished is still the best context for the next one of the same kind, so it is not history the moment its report
