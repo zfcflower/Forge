@@ -187,4 +187,30 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         var listedUser = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
         Assert.Contains(GitToolNames.Commit, Names(listedUser));
     }
+
+    [Fact]
+    public void Ask_user_reaches_only_the_conversation_holders()
+    {
+        var registry = new ToolRegistry(
+        [
+            new ProbeTool("read"),
+            new ProbeTool(AskUserTool.Name),
+        ]);
+
+        // The root's own turn and the sessions the user drives are the two with someone in front of the window to answer.
+        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true, canMessage: true);
+        Assert.Contains(AskUserTool.Name, Names(root));
+
+        // A model-spawned child has nobody to answer: its blocker goes back to its caller in the report instead, and naming the
+        // tool in its allow-list does not bring it back.
+        var modelChild = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        Assert.DoesNotContain(AskUserTool.Name, Names(modelChild));
+
+        var listed = registry.Select([AskUserTool.Name], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        Assert.DoesNotContain(AskUserTool.Name, Names(listed));
+
+        // A session the user drives that declares a narrow face (the review chat) holds none of the user-session tools.
+        var narrow = registry.Select([AskUserTool.Name], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: true);
+        Assert.DoesNotContain(AskUserTool.Name, Names(narrow));
+    }
 }

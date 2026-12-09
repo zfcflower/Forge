@@ -304,19 +304,19 @@ internal static class RunCodeDescription
 {
     private static readonly (string Form, string Meaning)[] Surface =
     [
-        ("""await Tools.Call("tool_name", new { arg = 1 })""", "tool result text; throws ToolCallException when the call fails or is denied"),
-        ("""await Tools.Call<T>("tool_name", new { arg = 1 })""", "result deserialized from JSON into T"),
-        ("""await Edit(path, oldString, newString, replaceAll: true)""", "built-in tools as one-line calls under the tool's own schema argument names in camelCase, the tool's own text back: Read(path, offset?, limit?), Edit(path, oldString, newString, replaceAll?), Write(path, content, append?), Copy/Move(from, to, overwrite?), Delete(path, recursive?), Ls(path?, depth?), Find(glob, path?, depth?, limit?, includeIgnored?), Grep(pattern, path?, glob?, regex?, caseSensitive?, context?, limit?, filesOnly?, maxPerFile?, totalChars?, includeIgnored?), Bash(command, timeoutSeconds?, workdir?), WebFetch(url, max_chars?), WebSearch(query, limit?); positional, in the schema's order; each throws unless Tools.List() names its tool"),
-        ("Tools.List()", "names of the tools this script may call"),
-        ("""Tools.Describe("tool_name")""", "one tool's side effect, description and argument schema"),
+        ("""await Tools.Call("name", new { arg = 1 })""", "the tool's own text back; throws ToolCallException when the call fails or is denied"),
+        ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
+        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Bash`/`WebFetch`/`WebSearch`): the tool's own schema argument names in camelCase (`old_string` → `oldString`), positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
+        ("Tools.List()", "the names this script may call"),
+        ("""Tools.Describe("name")""", "one tool's side effect, description and schema; snake_case tool name, synchronous"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
-        ("Log(value)", "captured and appended to the result"),
-        ("Cancellation", "token cancelled when the run times out; call ThrowIfCancellationRequested() in long loops"),
+        ("Log(value)", "appended to the result"),
+        ("Cancellation", "cancelled when the run times out; call ThrowIfCancellationRequested() in long loops"),
     ];
 
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
-    /// tree and the code-mode layer itself rather than a workspace action. The text renders this set verbatim and a test
-    /// pins it against the tool catalog, so adding a harness tool means either a surface entry or a line here.</summary>
+    /// tree and the code-mode layer itself rather than a workspace action. The description names the categories in one line,
+    /// and a test holds this set to the tool catalog and to the codemode skill, so a new harness tool cannot go unclassified.</summary>
     internal static readonly string[] NeverCallable =
     [
         "run_code", "read_artifact", "read_history", "read_context", "search_history", "search_context", "pin_context",
@@ -331,35 +331,27 @@ internal static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(2048);
         text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
-        text.Append("Use for tools you hold that are not offered directly (`await Edit(...)`, `await Bash(...)`, MCP tools) and for ")
-            .Append("dependent multi-step chains (search → read hits → edit → build, cross-file aggregations) so only the compact answer ")
-            .Append("(with `path:line`) enters context. The script sees only what `Tools.List()` names.\n");
-        text.Append("Scripts have no direct file/process/network APIs; every effect runs through inner tool calls (each approval-checked). ")
-            .Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
-            .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Bash(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
-        // The rules a built-in tool's own description carries: a tool reached only through scripts is never shown with that
-        // description, so what the model must know to call it right is said here.
-        text.Append("Built-in rules (their direct descriptions are hidden when reached only here):\n");
-        text.Append("  - Read: returns the file's own text - no line numbers, no tool-written file-info line; `offset`/`limit` page by line; a cut answer ends with `… [next: read {\"path\":…,\"offset\":N}]`, and a line cut inside itself also says `line N truncated at col K`.\n");
-        text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ the session's inline budget, `limit` lines); `filesOnly: true` returns paths only.\n");
-        text.Append("  - Edit: `oldString` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
-        text.Append("  - Write: overwriting an existing file requires reading it first; prefer `Edit`.\n");
-        text.Append("  - Ls/Find/Grep: `Ls` lists one dir, `Find` matches paths by glob (`depth` ≤ 64, `limit` ≤ 10000; applies `.gitignore` and ignored dirs below `path`, not to `path` itself), `Grep` searches file contents.\n");
-        text.Append("  - Copy/Move/Delete: use these instead of `cp`/`mv`/`rm` in `Bash` when listed in `Tools.List()`.\n");
-        text.Append("  - Bash: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix; prefer built-in tools for bounded, harness-recorded calls; read-only `|` pipelines (no redirection/`~`; no globs on `find`) need no approval; non-read-only commands naming an OS temp path (`/tmp`, `$TEMP`/`%TEMP%`) are refused (use `.forge/context/_work/`); non-trivial commands serialize per workspace.\n");
-        text.Append("  - Read-only git (`git_status`, `git_log`, `git_fetch`): call via `await Tools.Call(\"git_log\", new { revision = ..., paths = new[] { ... }, patch = true, limit = 20 })` when in `Tools.List()` (`git_diff` stays direct).\n");
-        text.Append("  - One-line helpers take the tool's schema argument names in camelCase (`old_string` → `oldString`), in the schema's order; pass array arguments (`copy`/`move`/`delete` multi-source) via `Tools.Call`.\n");
-        text.Append("  - `Tools.Describe(\"grep\")` takes the snake_case tool name and is synchronous (no `await`).\n\n");
+        text.Append("Use it when one script replaces several round trips: a dependent chain (search → read hits → edit → build), a ")
+            .Append("cross-file aggregation, or the same action over many files. Every tool you hold is offered directly too - keep an ")
+            .Append("isolated operation a direct call, never split a chain into repeated one-call turns, and return only what decides ")
+            .Append("the next step (with `path:line`) rather than the raw output. A script sees only what `Tools.List()` names, and has ")
+            .Append("no file, process or network APIs of its own: each effect is an inner tool call, approval-checked like a direct one.\n");
+        text.Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
+            .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then ")
+            .Append("`return await Bash(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {
             text.Append("  ").Append(form.PadRight(SurfaceWidth)).Append(meaning).Append('\n');
         }
 
-        text.Append("  Last expression or top-level `return` is the result; top-level `await`/`var` work; use `Task.WhenAll(...)` for parallel calls. ")
-            .Append("Pass array arguments (multi-source `copy`/`move`/`delete`) through `Tools.Call`, whose names come from the tool's schema.\n\n");
-        text.Append("Runtime: C# 15 on .NET 11 (LINQ, collections, `Task.WhenAll`, `System.Text.Json`, `System.Text.RegularExpressions`, pure `Path.*`). ")
-            .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, threads, P/Invoke, `unsafe`, `#r`/`#load`.\n");
+        text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work; `Task.WhenAll(...)` runs calls in parallel. ")
+            .Append("Read-only git (`git_status`/`git_log`/`git_fetch`) has no one-line helper: call it with `Tools.Call` and the schema from `Tools.Describe`; ")
+            .Append("array arguments (`copy`/`move`/`delete` multi-source) go through `Tools.Call` the same way.\n\n");
+        text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
+            .Append("No type declarations (`record`/`class`/`struct`): use tuples, dictionaries and anonymous types. ")
+            .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, ")
+            .Append("thread types (`Thread`, `ThreadPool`, `TaskFactory`), P/Invoke, `unsafe`, `#r`/`#load`.\n");
         text.Append("Limits: timeout default ")
             .Append(Seconds(options.DefaultTimeout))
             .Append(" s / max ")
@@ -368,14 +360,12 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent inner calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars; long script outputs (including `Log`) spill whole to an artifact up to ")
+            .Append(" chars (a direct `Read`/`Grep` keeps its own 32000); long outputs (including `Log`) spill whole to an artifact up to ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (head+tail inline, `read_artifact` for rest).\n");
-        text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed/denied inner calls throw `ToolCallException` (catch to continue). ")
-            .Append("Runs that call tools end with a `[calls]` ledger (up to 50 lines) showing what landed. Cannot nest inside another script/plugin callback.\n\n");
-        text.Append("Callable tools: call `Tools.List()` / `Tools.Describe(\"name\")` (only tools your agent holds AND on the script surface). Never callable: ")
-            .Append(string.Join(", ", NeverCallable))
-            .Append("; `mcp_tool_search`; spec tools (`spec_*`); `git_diff` and git write tools; PR/review-comment tools; extension authoring tools.\n");
+            .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
+        text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
+            .Append("Runs that call tools end with a `[calls]` ledger (up to 50 lines) of what landed. Cannot nest inside another script or plugin callback.\n");
+        text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, PR/review-comment tools and extension authoring tools.\n");
         return text.ToString();
     }
 

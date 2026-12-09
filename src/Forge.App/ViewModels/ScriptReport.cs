@@ -63,6 +63,7 @@ internal sealed record ScriptReport(
     string Body,
     IReadOnlyList<ScriptCallRow> Calls,
     int CallsTotal,
+    int CallsNotOk,
     IReadOnlyList<string> Changed,
     int ChangedTotal)
 {
@@ -139,16 +140,68 @@ internal sealed record ScriptReport(
 
         IReadOnlyList<ScriptCallRow> calls = [];
         var callsTotal = 0;
-        if (Header(lines, 0, end, "[calls] ") is { } callsAt
+        var callsNotOk = 0;
+        if (CallsHeader(lines, 0, end) is { } callsAt
             && Block(lines, callsAt.Index + 1, end, Call) is { } rows)
         {
             calls = rows;
-            callsTotal = callsAt.Count;
+            callsTotal = callsAt.Total;
+            callsNotOk = callsAt.NotOk;
             end = callsAt.Index;
         }
 
         var body = string.Join('\n', lines, 0, end).TrimEnd();
-        return new ScriptReport(body, calls, callsTotal, changed, changedTotal);
+        return new ScriptReport(body, calls, callsTotal, callsNotOk, changed, changedTotal);
+    }
+
+    /// <summary>
+    /// The <c>[calls]</c> header: the total and the non-zero outcome counts the ledger writes after it
+    /// (<c>[calls] 61 (1 failed, 2 denied)</c>). Older transcripts carry the total alone, so a missing tail reads as zero
+    /// rather than unreadable.
+    /// </summary>
+    private static (int Index, int Total, int NotOk)? CallsHeader(string[] lines, int from, int to)
+    {
+        const string Prefix = "[calls] ";
+        for (var index = to - 1; index >= from; index--)
+        {
+            if (!lines[index].StartsWith(Prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var rest = lines[index].AsSpan(Prefix.Length);
+            var digits = 0;
+            while (digits < rest.Length && char.IsAsciiDigit(rest[digits]))
+            {
+                digits++;
+            }
+
+            if (digits == 0
+                || !int.TryParse(rest[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out var total)
+                || total <= 0)
+            {
+                continue;
+            }
+
+            var notOk = 0;
+            var tail = rest[digits..];
+            var close = tail.IndexOf(')');
+            if (tail.StartsWith(" (") && close > 2)
+            {
+                foreach (var part in tail[2..close].ToString().Split(", "))
+                {
+                    var space = part.IndexOf(' ');
+                    if (space > 0 && int.TryParse(part[..space], NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                    {
+                        notOk += count;
+                    }
+                }
+            }
+
+            return (index, total, notOk);
+        }
+
+        return null;
     }
 
     /// <summary>The last line in [from, to) that is <paramref name="prefix"/> plus a count.</summary>

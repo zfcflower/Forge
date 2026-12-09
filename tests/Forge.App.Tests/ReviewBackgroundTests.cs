@@ -88,10 +88,11 @@ public sealed class ReviewBackgroundTests : IDisposable
         var allowed = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
         Assert.True(allowed.Allowed, allowed.Reason);
 
-        // The report the parent reads is the review the caller used to get as a tool result, labelled by the step it covers.
+        // The report the parent reads is the review the caller used to get as a tool result. This review was started with a
+        // context of its own, so there is no dispatch message to point at and the receipt leaves the task field out.
         var delivered = Assert.Single(reports);
         Assert.Equal(SessionReplyStatus.Completed, delivered.Status);
-        Assert.Equal("Review step #" + step.Id + ": Fix the badge", delivered.TaskLabel);
+        Assert.Equal(0, delivered.PromptSeq);
         Assert.StartsWith("verdict: approve", delivered.Report, StringComparison.Ordinal);
         Assert.Contains("reviewed: ", delivered.Report, StringComparison.Ordinal);
         Assert.Contains("The change does what the step says.", delivered.Report, StringComparison.Ordinal);

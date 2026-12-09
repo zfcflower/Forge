@@ -268,7 +268,7 @@ internal sealed class AppPreferences : ObservableObject
     public const int DefaultCodeScriptMaxConcurrentCalls = 8;
     public const int MinCodeScriptInnerResultChars = 500;
     public const int MaxCodeScriptInnerResultChars = 400000;
-    public const int DefaultCodeScriptInnerResultChars = 20000;
+    public const int DefaultCodeScriptInnerResultChars = 32000;
     public const string DefaultCodeScriptTools = "";
 
     private string uiFontFamily = DefaultUiFontFamily;

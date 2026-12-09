@@ -102,8 +102,11 @@ public sealed partial record CodeExecutionOptions
     /// conversation is bounded by the agent loop's spill (preview + artifact), like any other tool result.</summary>
     [Key(2)]
     public int MaxResultChars { get; init; } = 1_000_000;
+    /// <summary>What one inner tool call may return into the script. The same number the file tools cap themselves
+    /// with (<c>read</c>'s own result, <c>grep</c>'s <c>total_chars</c>), so a script is not cut twice: a smaller value
+    /// here would silently overrule the budget the tool schemas promise.</summary>
     [Key(3)]
-    public int MaxInnerResultChars { get; init; } = 20_000;
+    public int MaxInnerResultChars { get; init; } = 32_000;
     [Key(5)]
     public int MaxDiagnosticChars { get; init; } = 4_000;
     [Key(6)]

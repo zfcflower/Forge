@@ -59,6 +59,16 @@ Delete anything that falls into these categories — never write them into a spe
 - Tests follow the spec, never the code: never weaken a test assertion to match broken code.
 - When documenting existing code, record known defects as open issues — never canonize buggy behavior as a rule.
 
+## Seed the project's AGENTS.md
+
+Spec discipline is a project rule, not a global one: the system prompt does not tell an agent to read specs, so a project that keeps none is not bound to them. When the first spec in a project is created, write these into the workspace's `AGENTS.md` (create the file when absent; add only what is missing — never rewrite what the user put there):
+
+- Specs are ground truth: read the owning spec before changing code (`spec_get {"path": "<file>"}` names it).
+- When a documented contract, boundary, or invariant changes, update the spec's normative rules in the same change.
+- Never put evidence, logs, background stories, or plans in a spec.
+
+A repository that already states its own spec policy keeps it: these lines are the default for a project that has none.
+
 ## One fact, one place
 
 - Define each rule, limit, or default once in its owning spec. Elsewhere, cite it by `<spec-id>` and section title — never copy values or duplicate rules.

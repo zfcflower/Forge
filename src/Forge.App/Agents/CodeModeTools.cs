@@ -26,6 +26,19 @@ namespace Forge.App.Agents;
 internal static class CodeModeTools
 {
     /// <summary>
+    /// The workspace tools every agent sees directly, whether or not it holds <c>run_code</c>: the ten file and shell tools of
+    /// <see cref="FileTools.All"/>. A single <c>edit</c>, <c>grep</c> or one command is the ordinary step of a turn, so it must
+    /// not cost a script compile and a C# literal - a script earns its place on several calls, not on one. They stay callable
+    /// from a script too: placement is about what the model is offered, not about what it may reach.
+    /// </summary>
+    internal static readonly string[] AlwaysDirect =
+    [
+        "read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "bash",
+    ];
+
+    /// <summary>Whether a tool is offered directly even to an agent holding <c>run_code</c> (see <see cref="AlwaysDirect"/>).</summary>
+    internal static bool IsAlwaysDirect(string name) => Array.IndexOf(AlwaysDirect, name) >= 0;
+    /// <summary>
     /// The script-facing candidates, in source order and without duplicate names (the registry keys by name, so the first
     /// registration of a name wins: plugin tools, then file, web and MCP tools). That is the opposite of the session's own
     /// registry, where a later registration of a name replaces an earlier one and Core built-ins come before plugins;

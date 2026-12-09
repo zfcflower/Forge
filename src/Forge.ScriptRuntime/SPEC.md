@@ -16,14 +16,14 @@ depends-on: [forge-plugin-sdk]
 - **R2** 每次运行重建 facade、log、globals 与令牌,工具名集合只来自本次 `ScriptRunSettings.Tools`。(manual)
 - **R3** 预算结束只结束等待:宽限窗口内自行收尾按普通错误返回,窗口外仍在跑按放弃返回并置 `RequiresTermination`,文案明确“未停止、已被放弃”。(manual)
 - **R4** 产物校验逐项拒绝后不装载:长度、SHA-256、globals MVID、运行时 major.minor、契约版本(逐字相等)与入口名形状任一不符即抛 `ScriptArtifactException`。(manual)
-- **R5** 结果与日志共用同一 `MaxResultChars` 传输上界,不另设更小的日志上限——进入对话的长度只由 agent loop 的转存决定。
+- **R5** 结果与日志共用**同一份** `MaxResultChars` 预算(合成后一次截断,日志优先保住),不另设更小的日志上限——进入对话的长度只由 agent loop 的转存决定。
 - **R6** 内置工具的一行调用按 schema 顺序收齐标量参数,转发时用 schema 原名;参数名只是它的 camelCase,无换词例外,未给的可选参数不发送;能否调用仍只由本次声明决定。
 
 ## 责任
 
-- **脚本可见表面。** `ScriptGlobals`(`Tools`/`Log`/`Cancellation`)、`ToolsFacade`(`Call`/`Call<T>`/`CallJson`/`CallJson<T>`/`List`/`Describe(name)`/`Json`/`Json<T>`,实现 `IDisposable` 并在运行结束后释放,被放弃的运行除外)、`ToolCallException`。类型仍在 `Forge.Scripting` 命名空间,脚本源码与旧引擎兼容;`ScriptGlobals` 不 `sealed`,`Log`/`Tools`/`Cancellation` 是脚本自己的成员。`List`/`Describe` 只读本次运行的 `ToolDeclaration`、不发 IPC,是主程序提示不再逐工具列 schema 的另一半。
+- **脚本可见表面。** `ScriptGlobals`(`Tools`/`Log`/`Cancellation`)、`ToolsFacade`(`Call`/`Call<T>`/`List`/`Describe(name)`/`Json`/`Json<T>`,实现 `IDisposable` 并在运行结束后释放,被放弃的运行除外)、`ToolCallException`。类型仍在 `Forge.Scripting` 命名空间,脚本源码与旧引擎兼容;`ScriptGlobals` 不 `sealed`,`Log`/`Tools`/`Cancellation` 是脚本自己的成员。`List`/`Describe` 只读本次运行的 `ToolDeclaration`、不发 IPC,是主程序提示不再逐工具列 schema 的另一半。
 - **内置工具的一行调用**:`ScriptGlobals` 带固定的 `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Bash`/`WebFetch`/`WebSearch`,各自以该工具自己的参数名调 `Tools.Call`,返回工具原文;每个一行调用收齐该工具 schema 的全部标量参数,数组参数只经 `Tools.Call`,顺序与 schema 一致、**名字是 schema 名字的 camelCase 机械转换**(`old_string`→`oldString`、`max_per_file`→`maxPerFile`)，没有换词例外—模型照 `Tools.Describe` 写调用；子集或换序仍是一个编译失败回合。它们是固定源码、不按声明生成,所以不进编译缓存键、不移诊断行号、`run_code` 描述字节稳定。存在理由:脚本里的单点操作写成一行,与直调同一个参数名。
-- **运行回路。** `ScriptHarness.RunAsync(entry, host, settings, ct)`:每次运行新建 facade/log/令牌,在 `Task.Run` 上启动入口委托,`WaitAsync(runToken)` 收口预算,1 秒宽限后仍未停下即判"被放弃"并置 `RequiresTermination`;脚本返回 `Task` 时在同一预算下等待并解包 `Result`;结果按 `MaxResultChars` 截断,日志附在结果之后、共用同一上界。
+- **运行回路。** `ScriptHarness.RunAsync(entry, host, settings, ct)`:每次运行新建 facade/log/令牌,在 `Task.Run` 上启动入口委托,`WaitAsync(runToken)` 收口预算,1 秒宽限后仍未停下即判"被放弃"并置 `RequiresTermination`;脚本返回 `Task` 时在同一预算下等待并解包 `Result`;**值与日志合成一份**再按 `MaxResultChars` 截断(先给日志留位、值让路,截断注记也计在这次预算里):两半各占一份上界会把整段日志推到尾部、被代理的护栏一次切掉。
 - **产物校验。** `ScriptArtifact`:格式版本、`MaxAssemblyBytes`(8 MiB)、`MaxLoadFrameBytes`(映像 + 描述 + 帧开销上界,用于证明仍低于 Ipc 16 MiB 帧)、`EnsureImageWithinBounds`、`ValidateDescriptor`/`Validate`、`GlobalsMvid`/`RuntimeVersion`/`Sha256`。
 - **执行器协议形状。** `ScriptExecutorProtocol`(`executor.load`/`executor.run`/`executor.stop`)、`ScriptArtifactLoadRequest`(原始 PE 字节 + 描述)、`ScriptRunRequest` 均为 MessagePack 类型;内层工具调用复用 SDK 的 `ExtensionProtocol.HostToolCall` → `HostToolResult`(宿主侧再映射到自己的 `HostToolCallRequest` 线类型,那属 `Forge.Ipc.Protocol`)。
 
@@ -37,7 +37,7 @@ depends-on: [forge-plugin-sdk]
 ## 关键决策
 
 - **放弃而非停止。** 预算结束只结束**等待**,不结束脚本线程;放弃的运行有意保留线程与令牌源,免得其后回调撞上已释放对象。
-- **探针式结果格式化。** `ScriptOutput` 依次处理 JSON 元素/节点、字符串原样、布尔小写、`char`,最后退回 `JsonSerializer`;异常描述过滤框架帧,优先显示 `script.csx` 行号的脚本帧(最多 4 帧),没有脚本帧时才显示 2 帧。
+- **探针式结果格式化。** `ScriptOutput` 依次处理 JSON 元素/节点、字符串原样、布尔小写、`char`,最后退回 `JsonSerializer`;异常描述过滤框架帧(含包装器自己的入口帧 `ForgeScriptEntry.Run(`——它带 `script.csx` 只因方法体被 `#line` 映射进去,报的行号是脚本从未写过的那一行),优先显示 `script.csx` 行号的脚本帧(最多 4 帧),没有脚本帧时才显示 2 帧。
 
 ## 验证约定
 

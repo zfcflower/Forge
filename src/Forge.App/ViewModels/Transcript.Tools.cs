@@ -496,8 +496,8 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     }
 
     /// <summary>"Not ok N · " ahead of the card's counts when some of the script's calls did not succeed; empty otherwise.</summary>
-    public string ScriptFailedStat => HasScriptStats && Report.Failed.Count > 0
-        ? SessionStrings.TurnScriptStatFailed(TextFormat.Number(Report.Failed.Count)) + " · "
+    public string ScriptFailedStat => HasScriptStats && Report.CallsNotOk > 0
+        ? SessionStrings.TurnScriptStatFailed(TextFormat.Number(Math.Max(Report.CallsNotOk, Report.Failed.Count))) + " · "
         : string.Empty;
 
     /// <summary>The non-script result layout: a label over the tool's text.</summary>

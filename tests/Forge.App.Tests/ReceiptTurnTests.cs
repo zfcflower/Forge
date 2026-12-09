@@ -23,7 +23,7 @@ public sealed class ReceiptTurnTests : IDisposable
             fromSession: "Agent会话",
             status: SessionReplyStatus.Completed,
             reason: null,
-            taskLabel: "看一下 build 日志里那个 CS1061，改完回我",
+            promptSeq: 0,
             changedFiles: 2,
             addedLines: 18,
             removedLines: 4,

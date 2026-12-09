@@ -23,6 +23,20 @@ public sealed class BackgroundSpawnTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-background-spawn-");
 
+    /// <summary>The parent's own <c>spawn_agent</c> call as the store keeps it: the one message a child's receipt points back at.</summary>
+    private static async Task<StoredMessage> SpawnCallAsync(ISessionStore store, string sessionId)
+    {
+        await foreach (var message in store.ReadAsync(sessionId, 1, null, CancellationToken.None))
+        {
+            if (message.Message.Content.OfType<ToolCallBlock>().Any(static call => call.Name == SpawnAgentTool.Name))
+            {
+                return message;
+            }
+        }
+
+        throw new InvalidOperationException("the parent session kept no spawn_agent call to point at");
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
@@ -117,6 +131,19 @@ public sealed class BackgroundSpawnTests : IDisposable
                 Assert.StartsWith(SessionReplies.Marker, receipt.Text, StringComparison.Ordinal);
                 Assert.Contains("child report: the analysis is done", receipt.Text, StringComparison.Ordinal);
                 Assert.Contains("状态:完成", receipt.Text, StringComparison.Ordinal);
+
+                // The receipt names the parent's own spawn call instead of quoting a shortened copy of the task: that seq reads
+                // back exactly the message, and the task the child was given is in it.
+                var spawn = await SpawnCallAsync(store, root.Id);
+                Assert.Contains(
+                    "任务: read_history {\"from_seq\":" + spawn.Seq + ",\"to_seq\":" + spawn.Seq + "}",
+                    receipt.Text,
+                    StringComparison.Ordinal);
+                Assert.Contains(
+                    "CHILD TASK: analyse the repository",
+                    MessageJson.ExtractFullText(spawn.Message),
+                    StringComparison.Ordinal);
+
                 Assert.Equal(1, Volatile.Read(ref turns));
 
                 if (spawned.Status != SubAgentStatus.Completed)
@@ -165,7 +192,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             "Worker-1",
             SessionReplyStatus.Completed,
             reason: null,
-            "analysed the repository",
+            promptSeq: 0,
             changedFiles: 0,
             addedLines: 0,
             removedLines: 0,
@@ -344,7 +371,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 "Worker-1",
                 "child-session",
                 "Worker",
-                "analysed the repository",
+                0,
                 SessionReplyStatus.Completed,
                 Reason: null,
                 Report: "the analysis is done"));

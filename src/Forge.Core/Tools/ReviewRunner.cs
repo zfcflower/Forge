@@ -450,7 +450,7 @@ public sealed class ReviewRunner
         }
     }
 
-    private async ValueTask<ShapedReport> ReviewReportAsync(
+    private async ValueTask<string> ReviewReportAsync(
         ToolContext context,
         TodoItem? step,
         ReviewChangeSet changeSet,
@@ -465,7 +465,6 @@ public sealed class ReviewRunner
             // A review whose mark is gone lost the right to record a verdict: the step was forgotten (left done, reopened, removed)
             // while this review was still reading, so its late approve must not pass for a review of that work.
             var ownsStep = token is null || step is null || ledger is null || ledger.TryCompleteReview(context.SessionId, step.Id, token);
-            var label = LabelOf(step, changeSet);
 
             if (outcome.IsError)
             {
@@ -474,7 +473,7 @@ public sealed class ReviewRunner
                     .ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
-                return new ShapedReport(label, "The review could not be run to a verdict: " + outcome.Text);
+                return "The review could not be run to a verdict: " + outcome.Text;
             }
 
             if (outcome.Stopped)
@@ -484,14 +483,12 @@ public sealed class ReviewRunner
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
-                return new ShapedReport(
-                    label,
-                    new StringBuilder(160 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars))
-                        .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
-                        .Append(ResultSeparator)
-                        .Append(RequestReviewVerdict.Clamp(outcome.Text))
-                        .Append(outcome.AgentId.Length > 0 ? "\n\n[agent_id: " + outcome.AgentId + "]" : string.Empty)
-                        .ToString());
+                return new StringBuilder(160 + Math.Min(outcome.Text.Length, RequestReviewVerdict.MaxReviewChars))
+                    .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
+                    .Append(ResultSeparator)
+                    .Append(RequestReviewVerdict.Clamp(outcome.Text))
+                    .Append(outcome.AgentId.Length > 0 ? "\n\n[agent_id: " + outcome.AgentId + "]" : string.Empty)
+                    .ToString();
             }
 
             if (string.IsNullOrWhiteSpace(outcome.Text))
@@ -501,7 +498,7 @@ public sealed class ReviewRunner
                     .ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, empty);
-                return new ShapedReport(label, empty);
+                return empty;
             }
 
             var verdict = RequestReviewVerdict.Parse(outcome.Text);
@@ -571,7 +568,7 @@ public sealed class ReviewRunner
                 builder.Append('\n').Append(note);
             }
 
-            return new ShapedReport(label, builder.ToString());
+            return builder.ToString();
         }
         finally
         {
@@ -689,14 +686,6 @@ public sealed class ReviewRunner
             return "The review guide was not recorded: " + exception.Message;
         }
     }
-
-    /// <summary>The receipt's task label: which step, or which change set, this review is about.</summary>
-    private static string LabelOf(TodoItem? step, ReviewChangeSet changeSet) =>
-        step is not null
-            ? "Review step #" + step.Id + ": " + step.Title
-            : "Review " + (string.IsNullOrWhiteSpace(changeSet.Base)
-                ? "the branch and the uncommitted tree"
-                : "the branch against " + ReviewPackageText.ShortSha(changeSet.Base));
 
     /// <summary>Drops a review's pending mark when it never started; one that runs clears its own mark in the report hook.</summary>
     private static void ClearReviewPending(StepReviewLedger? ledger, ToolContext context, TodoItem? step, string? token)
