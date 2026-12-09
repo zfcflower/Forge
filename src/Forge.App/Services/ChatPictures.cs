@@ -219,6 +219,12 @@ internal static class ChatPictures
     private static Task<ChatPicture?> LoadAsync(string url, string? workDir)
     {
         var target = LinkTarget.Classify(url, workDir);
+        if (target.Kind == LinkTargetKind.None)
+        {
+            // Nothing was classified - no file at that path and a scheme we do not open - so its location is null.
+            return Task.FromResult<ChatPicture?>(null);
+        }
+
         if (target.Kind != LinkTargetKind.Web && IsNetworkPath(target.Location))
         {
             // A UNC path would make Windows open an SMB connection (and offer the user's credentials) just by showing a reply.
