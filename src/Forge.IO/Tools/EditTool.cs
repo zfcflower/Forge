@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.IO.Paths;
@@ -55,17 +56,6 @@ public sealed class EditTool : ToolBase, IToolCallScope
             throw new ToolArgumentException("'new_string' is required.");
         }
 
-        // A payload that is nothing but line breaks loses its meaning to the normalization - a lone '\r' asked to strip the
-        // CRs, whereas matching runs in LF space and preserves the file's existing line endings - so it is refused instead of
-        // silently matching every line break.
-        if (IsLineBreaksOnly(oldText))
-        {
-            return new ToolResult(
-                $"{Definition.Name}: old_string is only line breaks and contains '\\r'; matching runs in LF space while preserving " +
-                "existing file line endings, so it would match every line break. Rewrite the file with `write` instead.",
-                IsError: true);
-        }
-
         var oldString = LineEndings.Normalize(oldText);
 
         var replaceAll = ToolJson.OptionalBool(arguments, "replace_all", false);
@@ -116,8 +106,11 @@ public sealed class EditTool : ToolBase, IToolCallScope
                     IsError: true);
             }
 
-            var lineEnding = LineEndings.Detect(content.Text);
+            // Matching runs in the LF view (a payload may use either spelling), but the file is edited in its own space: the
+            // bytes before and after the match stay byte-identical and new_string lands exactly as given. FORGE's own LF rule is
+            // a rule for this repository, not something the tools may impose on the project they are pointed at.
             var text = LineEndings.Normalize(content.Text);
+            var origin = LineEndings.MapToOriginal(content.Text, text);
             var occurrences = CountOccurrences(text, oldString, out var first, out var second);
             if (occurrences == 0)
             {
@@ -150,10 +143,8 @@ public sealed class EditTool : ToolBase, IToolCallScope
             }
 
             var line = LineOf(text, first);
-            var replaced = replaceAll
-                ? text.Replace(oldString, newString, StringComparison.Ordinal)
-                : string.Concat(text.AsSpan(0, first), newString, text.AsSpan(first + oldString.Length));
-            await TextFileWriter.WriteAsync(path, replaced, content.HasUtf8Bom, lineEnding, ct).ConfigureAwait(false);
+            var replaced = Splice(content.Text, text, origin, oldString, newString, replaceAll);
+            await TextFileWriter.WriteAsync(path, replaced, content.HasUtf8Bom, ct).ConfigureAwait(false);
 
             // Only a write over the state the agent itself had read adopts the new state. Editing over somebody else's
             // change leaves the old record in place: the agent's context still holds the text before that change, and a
@@ -294,26 +285,6 @@ public sealed class EditTool : ToolBase, IToolCallScope
     private static string Clip(ReadOnlySpan<char> text) =>
         text.Length <= 60 ? text.ToString() : string.Concat(text[..60], "…");
 
-    /// <summary>True when the payload holds nothing but line breaks and carries a carriage return.</summary>
-    private static bool IsLineBreaksOnly(string text)
-    {
-        var carriage = false;
-        foreach (var character in text)
-        {
-            switch (character)
-            {
-                case '\r':
-                    carriage = true;
-                    break;
-                case '\n':
-                    break;
-                default:
-                    return false;
-            }
-        }
-
-        return carriage;
-    }
 
     /// <summary>Counts the occurrences of <paramref name="value"/> and remembers the 0-based index of the first two.</summary>
     private static int CountOccurrences(string text, string value, out int first, out int second)
@@ -353,4 +324,47 @@ public sealed class EditTool : ToolBase, IToolCallScope
     private static int CountLines(string text) =>
         text.AsSpan().Count('\n') + (text.Length > 0 && text[^1] != '\n' ? 1 : 0);
 
+    /// <summary>
+    /// <paramref name="original"/> with the match(es) of <paramref name="oldString"/> found in <paramref name="normalized"/>
+    /// replaced by <paramref name="newString"/>. <paramref name="origin"/> maps each normalized character back to the original
+    /// one, so everything outside the match - carriage returns included - is copied through untouched and the replacement is
+    /// never rewritten.
+    /// </summary>
+    private static string Splice(string original, string normalized, int[]? origin, string oldString, string newString, bool all)
+    {
+        var offsets = origin ?? Identity(original.Length);
+        var builder = new StringBuilder(original.Length + newString.Length);
+        var copied = 0;
+        var start = normalized.IndexOf(oldString, StringComparison.Ordinal);
+        while (start >= 0)
+        {
+            var from = offsets[start];
+            // The original index just past the matched text: the character after the last matched normalized one, which also
+            // swallows a CRLF that the normalization folded into a single newline.
+            var to = offsets[start + oldString.Length - 1] + 1;
+            builder.Append(original, copied, from - copied).Append(newString);
+            copied = to;
+            if (!all)
+            {
+                break;
+            }
+
+            var next = start + oldString.Length;
+            start = next >= normalized.Length ? -1 : normalized.IndexOf(oldString, next, StringComparison.Ordinal);
+        }
+
+        return builder.Append(original, copied, original.Length - copied).ToString();
+    }
+
+    /// <summary>The trivial map for a file with no carriage returns: each character came from where it stands.</summary>
+    private static int[] Identity(int length)
+    {
+        var map = new int[length];
+        for (var index = 0; index < length; index++)
+        {
+            map[index] = index;
+        }
+
+        return map;
+    }
 }

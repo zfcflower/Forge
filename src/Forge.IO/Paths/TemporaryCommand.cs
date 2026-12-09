@@ -18,11 +18,17 @@ namespace Forge.IO.Paths;
 /// </remarks>
 internal static class TemporaryCommand
 {
-    /// <summary>The names a command uses for temp, none of which needs the folder to exist to be recognised.</summary>
-    private static readonly string[] Markers =
+    /// <summary>The variable forms a command uses for temp: they name whatever the child's <c>TMPDIR</c>/<c>TMP</c>/<c>TEMP</c>
+    /// are, which is the session's scratch folder when the caller redirected them and the OS temp folder otherwise.</summary>
+    private static readonly string[] VariableMarkers =
     [
         "%temp%", "%tmp%", "%tmpdir%",
         "$temp", "${temp}", "$tmp", "${tmp}", "$tmpdir", "${tmpdir}",
+    ];
+
+    /// <summary>Path forms that name the OS temp folder wherever the variables point, so they are refused either way.</summary>
+    private static readonly string[] PathMarkers =
+    [
         "appdata/local/temp", "appdata\\local\\temp",
     ];
 
@@ -36,7 +42,13 @@ internal static class TemporaryCommand
     /// are removed first: a workspace that lives under the system temp folder (an automation run, a test) is named by every
     /// command that touches it, and those mentions are not a temporary destination.
     /// </summary>
-    internal static string? Names(string command, string? workspaceRoot)
+    /// <param name="workspaceRoot">The workspace whose own paths are not temporary, whatever they look like.</param>
+    /// <param name="tempVariablesInWorkspace">
+    /// True when this call's child sees <c>TMPDIR</c>/<c>TMP</c>/<c>TEMP</c> pointing inside the workspace (the session's scratch
+    /// folder), so naming one of them names a workspace path rather than the OS temp folder. The literal temp paths
+    /// (<c>/tmp</c>, <c>/var/tmp</c>, <c>AppData/Local/Temp</c>, the OS roots) stay refused either way.
+    /// </param>
+    internal static string? Names(string command, string? workspaceRoot, bool tempVariablesInWorkspace)
     {
         ArgumentNullException.ThrowIfNull(command);
         var text = command;
@@ -48,27 +60,14 @@ internal static class TemporaryCommand
             }
         }
 
-        foreach (var marker in Markers)
+        if (!tempVariablesInWorkspace && FirstMarker(text, VariableMarkers) is { } variable)
         {
-            // `$temp` matches `$temporary` and `appdata/local/temp` matches `appdata/local/temporary`; a marker that ends
-            // in an identifier character must end the token, and earlier false hits must not shadow a real hit later in the
-            // same line (e.g. `echo $TEMPERATURE > $TEMP/x`).
-            var needsTokenEnd = IsNameCharacter(marker, marker.Length - 1);
-            for (var start = 0; start < text.Length;)
-            {
-                var at = text.IndexOf(marker, start, StringComparison.OrdinalIgnoreCase);
-                if (at < 0)
-                {
-                    break;
-                }
+            return variable;
+        }
 
-                if (!needsTokenEnd || !IsNameCharacter(text, at + marker.Length))
-                {
-                    return marker;
-                }
-
-                start = at + 1;
-            }
+        if (FirstMarker(text, PathMarkers) is { } path)
+        {
+            return path;
         }
 
         // The conventional POSIX temp folders: matched on both start and end path boundaries, so `/tmpfoo`, `src/tmp/x`,
@@ -91,6 +90,37 @@ internal static class TemporaryCommand
                 {
                     return form;
                 }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The first marker present in <paramref name="text"/>, or null. <c>$temp</c> matches <c>$temporary</c> and
+    /// <c>appdata/local/temp</c> matches <c>appdata/local/temporary</c>; a marker that ends in an identifier character must
+    /// end the token, and earlier false hits must not shadow a real hit later in the same line
+    /// (<c>echo $TEMPERATURE &gt; $TEMP/x</c>).
+    /// </summary>
+    private static string? FirstMarker(string text, string[] markers)
+    {
+        foreach (var marker in markers)
+        {
+            var needsTokenEnd = IsNameCharacter(marker, marker.Length - 1);
+            for (var start = 0; start < text.Length;)
+            {
+                var at = text.IndexOf(marker, start, StringComparison.OrdinalIgnoreCase);
+                if (at < 0)
+                {
+                    break;
+                }
+
+                if (!needsTokenEnd || !IsNameCharacter(text, at + marker.Length))
+                {
+                    return marker;
+                }
+
+                start = at + 1;
             }
         }
 

@@ -136,7 +136,7 @@ public sealed class ToolOutputRecoveryTests
                 directory,
                 artifacts,
                 new DumpTool(text),
-                new AgentOptions { ArtifactThresholdChars = 400, ArtifactPreviewChars = 200 });
+                new AgentOptions { Budget = OutputBudget.Create(400, 200) });
 
             var note = ToolResultText(provider.Requests[1]);
 
@@ -196,7 +196,7 @@ public sealed class ToolOutputRecoveryTests
     }
 
     [Fact]
-    public async Task A_window_that_ends_inside_a_chinese_character_is_still_text()
+    public async Task A_chinese_artifact_is_counted_in_characters_so_one_call_covers_what_it_spilled()
     {
         var directory = TempDirectories.Create("forge-spill-utf8");
         try
@@ -216,12 +216,13 @@ public sealed class ToolOutputRecoveryTests
 
             Assert.False(result.IsError);
 
-            // 32,000 bytes hold 10,666 whole characters; the two bytes of the next one are dropped, not replaced.
+            // 20,000 Chinese characters fit one answer budget now that the window counts characters: the same call that was cut
+            // at 10,666 characters (32,000 bytes) brings the whole line, and no character is ever split by the cut.
             Assert.DoesNotContain('\uFFFD', result.Content);
             Assert.False(HasLoneSurrogate(result.Content));
-            var first = result.Content.Split('\n').Single(line => line.StartsWith("1→", StringComparison.Ordinal));
-            Assert.Equal(10_666, first.Length - 2);
-            Assert.Contains("continue with offset=1, column=10666", result.Content, StringComparison.Ordinal);
+            var printed = result.Content.Split('\n').Single(entry => entry.StartsWith("1→", StringComparison.Ordinal));
+            Assert.Equal(line, printed[2..]);
+            Assert.DoesNotContain("column=", result.Content, StringComparison.Ordinal);
         }
         finally
         {
@@ -243,7 +244,7 @@ public sealed class ToolOutputRecoveryTests
                 directory,
                 artifacts,
                 new DumpTool(answer),
-                new AgentOptions { ArtifactThresholdChars = 100, ArtifactPreviewChars = 50 });
+                new AgentOptions { Budget = OutputBudget.Create(100, 50) });
 
             var text = ToolResultText(provider.Requests[1]);
             Assert.False(HasLoneSurrogate(text));
@@ -271,7 +272,7 @@ public sealed class ToolOutputRecoveryTests
                 directory,
                 artifacts,
                 new DumpTool("short answer"),
-                new AgentOptions { ArtifactThresholdChars = 400, ArtifactPreviewChars = 200 });
+                new AgentOptions { Budget = OutputBudget.Create(400, 200) });
 
             Assert.Equal("short answer", ToolResultText(provider.Requests[1]));
         }
@@ -309,7 +310,7 @@ public sealed class ToolOutputRecoveryTests
 
             var page = ToolResultText((await RunAsync(
                 directory, artifacts, new Forge.IO.Tools.ReadTool(), new AgentOptions(), """{"path":"long.txt"}""")).Requests[1]);
-            Assert.Contains("[continue with offset=", page, StringComparison.Ordinal);
+            Assert.Contains("next: read {\"path\":\"long.txt\",", page, StringComparison.Ordinal);
             Assert.DoesNotContain("[truncated: kept", page, StringComparison.Ordinal);
             Assert.DoesNotContain("row 400 ", page, StringComparison.Ordinal);
         }
@@ -337,7 +338,7 @@ public sealed class ToolOutputRecoveryTests
                 directory,
                 artifacts,
                 new FindTool(),
-                new AgentOptions { ArtifactThresholdChars = 400, ArtifactPreviewChars = 100 },
+                new AgentOptions { Budget = OutputBudget.Create(400, 100) },
                 """{"pattern":"*.txt","path":"."}""");
 
             var note = ToolResultText(provider.Requests[1]);
@@ -382,7 +383,7 @@ public sealed class ToolOutputRecoveryTests
             Assert.False(head.IsError);
             var first = head.Content.Split('\n').Single(entry => entry.StartsWith("1→", StringComparison.Ordinal));
             Assert.Equal(line[..32_000], first[2..]);
-            Assert.Contains("continue with offset=1, column=32000", head.Content, StringComparison.Ordinal);
+            Assert.Contains("\"offset\":1,\"column\":32000}", head.Content, StringComparison.Ordinal);
 
             // The pointer it printed is the one that works: the line's own remainder, not "the line after it".
             var rest = await tool.InvokeAsync(
@@ -393,7 +394,7 @@ public sealed class ToolOutputRecoveryTests
             Assert.False(rest.IsError);
             var second = rest.Content.Split('\n').Single(entry => entry.StartsWith("1→", StringComparison.Ordinal));
             Assert.Equal("1→…" + line[32_000..64_000], second);
-            Assert.Contains("continue with offset=1, column=64000", rest.Content, StringComparison.Ordinal);
+            Assert.Contains("\"offset\":1,\"column\":64000}", rest.Content, StringComparison.Ordinal);
         }
         finally
         {
@@ -435,8 +436,8 @@ public sealed class ToolOutputRecoveryTests
         try
         {
             var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
-            // 32,000 characters plus the terminator: the byte window stops one byte short of the end, so nothing is left to
-            // continue - and printing `column=32000` would point past the line's own end.
+            // Exactly one character budget of text plus the terminator: the whole line fits, so the answer ends with no pointer
+            // at all - a `column=32000` here would address the position past the line's own end.
             var info = await artifacts.PutAsync(
                 "session-tool-output",
                 "dump",
@@ -449,8 +450,8 @@ public sealed class ToolOutputRecoveryTests
                 TestContext.Current.CancellationToken);
 
             Assert.False(result.IsError);
-            Assert.Contains("Line 1 ends exactly at this window.", result.Content, StringComparison.Ordinal);
             Assert.DoesNotContain("column=", result.Content, StringComparison.Ordinal);
+            Assert.DoesNotContain("next:", result.Content, StringComparison.Ordinal);
         }
         finally
         {
@@ -507,7 +508,7 @@ public sealed class ToolOutputRecoveryTests
                 TestContext.Current.CancellationToken);
 
             Assert.False(head.IsError);
-            Assert.Contains("continue with offset=1, column=32000", head.Content, StringComparison.Ordinal);
+            Assert.Contains("\"offset\":1,\"column\":32000}", head.Content, StringComparison.Ordinal);
 
             var rest = await tool.InvokeAsync(
                 new ToolCall("c2", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":1,"column":32000}"""),

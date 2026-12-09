@@ -43,7 +43,7 @@ public sealed class FindToolOutputTests : IDisposable
 
         Assert.Equal(
             "no entries: the directory is empty or excluded by .gitignore — verify with ls",
-            await FindAsync(("pattern", "*.md")));
+            await FindAsync(("glob", "*.md")));
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public sealed class FindToolOutputTests : IDisposable
         Make("a.txt");
         Make("secret/b.md");
 
-        Assert.Equal("no entry matched '*.md' (walked 2 entries)", await FindAsync(("pattern", "*.md")));
+        Assert.Equal("no entry matched '*.md' (walked 2 entries)", await FindAsync(("glob", "*.md")));
     }
 
     [Fact]
@@ -63,13 +63,25 @@ public sealed class FindToolOutputTests : IDisposable
         Make("b.md");
         Make("c.md");
 
-        var lines = (await FindAsync(("pattern", "*.md"), ("limit", 2))).Split('\n');
+        var lines = (await FindAsync(("glob", "*.md"), ("limit", 2))).Split('\n');
 
         // Which two of the three come first is the file system's walk order, not the tool's promise (its description says
         // "in walk order"): the truncated listing showing two of them, naming the total and telling how to see the rest is.
         Assert.Equal(3, lines.Length);
         Assert.Equal(2, lines[..2].Distinct(StringComparer.Ordinal).Count());
         Assert.All(lines[..2], line => Assert.Contains(line, SearchedFileNames));
-        Assert.Equal("… (truncated: showing 2 of 3 entries; raise limit or narrow pattern)", lines[2]);
+        Assert.Equal("… (truncated: showing 2 of 3 entries; raise limit or narrow glob)", lines[2]);
+    }
+
+    [Fact]
+    public async Task A_depth_above_the_ceiling_is_capped_and_the_listing_says_so()
+    {
+        Make("a.md");
+
+        var lines = (await FindAsync(("glob", "*.md"), ("depth", 100))).Split('\n');
+
+        // A walk stops at the ceiling, and nothing in the listing can tell the reader that the tree went deeper: the ceiling
+        // itself is the fact to report.
+        Assert.Equal(["a.md", "depth 100 requested, capped at 64"], lines);
     }
 }

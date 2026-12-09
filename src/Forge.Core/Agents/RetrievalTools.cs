@@ -23,25 +23,34 @@ public sealed class ReadArtifactTool : ITool
     private const int MaxLines = 4_000;
 
     /// <summary>
-    /// The most text one call returns: a window of 32,000 <b>bytes</b>. The spill threshold it is often confused with
-    /// (<c>AgentOptions.ArtifactThresholdChars</c>) counts <b>characters</b> and is the user's to set (4,000 to 256,000,
-    /// 32,000 by default), so the two are not the same size by either unit - the window stays fixed and small because every
-    /// read_artifact result is text the context pays for.
+    /// The most text one call returns, in <b>characters</b>: the session's <see cref="OutputBudget.ReadWindowChars"/>. The same
+    /// number the loop spills at, so one read-back fills the answer space it was moved out of - a fixed byte window was a
+    /// second, unrelated budget that answered a third of a Chinese artifact at a time.
     /// </summary>
-    private const int MaxWindowBytes = 32_000;
+    private readonly int windowChars;
+
+    /// <summary>
+    /// The byte span one call may read to find its window: four bytes per character (UTF-8's worst case) plus slack, bounded
+    /// so a single call never reads a huge artifact into memory.
+    /// </summary>
+    private readonly int windowBytes;
 
     /// <summary>How much of the file one pass of the line scan reads; the scan never materializes the whole artifact.</summary>
     private const int ScanWindowBytes = 1 << 20;
 
+    private const int MaxWindowBytes = 4 << 20;
+
     private const string SchemaJson =
-        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id from a truncated tool result's note, or from a session receipt's \"完整报告:\" line."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000. The window is at most 32000 bytes and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`."},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id from a truncated tool result's note, or from a session receipt's \"完整报告:\" line."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000 (a larger value is capped, and the answer says so). The window is one answer budget in characters and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`.","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
 
     private readonly IArtifactStore artifacts;
 
-    public ReadArtifactTool(IArtifactStore artifacts)
+    public ReadArtifactTool(IArtifactStore artifacts, int windowChars = OutputBudget.DefaultInlineChars)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
         this.artifacts = artifacts;
+        this.windowChars = Math.Max(1, windowChars);
+        windowBytes = (int)Math.Clamp((long)this.windowChars * 4 + 512, 4096, MaxWindowBytes);
     }
 
     public ToolDefinition Definition { get; } = new(
@@ -103,7 +112,12 @@ public sealed class ReadArtifactTool : ITool
                 IsError: true);
         }
 
-        limit = Math.Clamp(limit, 1, MaxLines);
+        if (limit < 1)
+        {
+            return new ToolResult("read_artifact needs a positive 'limit'.", IsError: true);
+        }
+
+        var lines = ToolNumber.Capped("limit", (int)Math.Min(limit, int.MaxValue), MaxLines);
 
         try
         {
@@ -135,7 +149,7 @@ public sealed class ReadArtifactTool : ITool
                     IsError: true);
             }
 
-            var lastLimit = (int)Math.Min(total, first + limit - 1);
+            var lastLimit = (int)Math.Min(total, first + lines.Value - 1);
             var lineStart = starts[(int)first - 1];
             long End(int line) => line < total ? starts[line] : info.SizeBytes;
             var firstByte = lineStart;
@@ -197,7 +211,7 @@ public sealed class ReadArtifactTool : ITool
             while (lo <= hi)
             {
                 var mid = lo + ((hi - lo) / 2);
-                if (End(mid) - firstByte <= MaxWindowBytes)
+                if (End(mid) - firstByte <= windowBytes)
                 {
                     last = mid;
                     lo = mid + 1;
@@ -214,53 +228,55 @@ public sealed class ReadArtifactTool : ITool
                 last = (int)first;
             }
 
-            var span = (int)Math.Min(MaxWindowBytes, End(last) - firstByte);
+            var span = (int)Math.Min(windowBytes, End(last) - firstByte);
             var bytes = await artifacts.ReadAsync(id, firstByte, span, ct).ConfigureAwait(false);
             var builder = new StringBuilder(bytes.Length + 160);
             builder.Append("artifact '").Append(id).Append("' · ")
                 .Append(total.ToString("N0", CultureInfo.InvariantCulture)).Append(" lines · ")
                 .Append(info.SizeBytes.ToString("N0", CultureInfo.InvariantCulture)).Append(" bytes\n\n");
-            var shown = AppendLines(builder, bytes.Span, (int)first, suffix: column > 0);
+            // The window is counted in characters, so which lines fit is decided on the decoded text: one answer budget, the
+            // same number the loop spills at, whatever the script of the artifact (32,000 bytes was a third of a Chinese
+            // artifact per call).
+            var printed = AppendLines(builder, bytes.Span, (int)first, suffix: column > 0, windowChars);
+            last = (int)first + printed.Lines - 1;
 
-            if (lineCut)
+            // The last line continues inside itself when either the byte span ended in the middle of one long line or the line
+            // alone is wider than the character window. Then its remainder is addressed by column, because "the next line"
+            // would be past the end of a line that has none.
+            var lineEndsAtWindow = lineCut
+                ? await EndsAtWindowAsync(id, firstByte + span, End((int)first), ct).ConfigureAwait(false)
+                : true;
+            if (printed.Cut || !lineEndsAtWindow)
             {
-                // The line alone fills the window. Its own remainder is addressed inside the line, because "the next line"
-                // would be past the end of a one-line artifact and the text would be unreachable - unless the window ends
-                // exactly at the line's own terminator, where a column pointer would be a pointer to nothing.
-                var remaining = End((int)first) - (firstByte + span);
-                var tail = remaining is > 0 and <= 2
-                    ? await artifacts.ReadAsync(id, firstByte + span, (int)remaining, ct).ConfigureAwait(false)
-                    : ReadOnlyMemory<byte>.Empty;
-                var endsHere = remaining == 0
-                    || (remaining == 1 && tail.Length == 1 && tail.Span[0] == (byte)'\n')
-                    || (remaining == 2 && tail.Length == 2 && tail.Span[0] == (byte)'\r' && tail.Span[1] == (byte)'\n');
-                if (endsHere)
-                {
-                    builder.Append("\n… Line ").Append(Number(first)).Append(" ends exactly at this window.");
-                }
-                else
-                {
-                    var nextColumn = (column + shown).ToString(CultureInfo.InvariantCulture);
-                    builder.Append("\n… (truncated) Line ").Append(Number(first)).Append(" continues at character ")
-                        .Append(nextColumn).Append("; continue with offset=")
-                        .Append(first.ToString(CultureInfo.InvariantCulture)).Append(", column=")
-                        .Append(nextColumn).Append('.');
-                }
+                var nextColumn = (column > 0 && printed.Lines == 1 ? column : 0) + printed.RunesOnLast;
+                var next = Continuation.Next(ReadArtifactTool.Name, Continuation.Arguments(
+                    Continuation.Json("artifact_id", id),
+                    Continuation.Json("offset", last),
+                    Continuation.Json("column", nextColumn)));
+                builder.Append("\n… (truncated) Line ").Append(Number(last)).Append(" continues at character ")
+                    .Append(nextColumn.ToString(CultureInfo.InvariantCulture)).Append("; ").Append(next).Append('.');
             }
             else if (last < total)
             {
-                // The offset printed here is copy-pasteable as JSON: a thousands separator would make `{"offset":2,001}`
+                // The call printed here is copy-pasteable as JSON: a thousands separator would make `{"offset":2,001}`
                 // unparseable. Human-facing counts in the same line keep their grouping.
+                var next = Continuation.Next(ReadArtifactTool.Name, Continuation.Arguments(
+                    Continuation.Json("artifact_id", id),
+                    Continuation.Json("offset", last + 1)));
                 builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
                     .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
-                    .Append(". Continue with offset=")
-                    .Append((last + 1).ToString(CultureInfo.InvariantCulture)).Append('.');
+                    .Append(". ").Append(next).Append('.');
             }
             else if (first > 1)
             {
                 builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
                     .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
                     .Append("; the artifact ends here.");
+            }
+
+            if (lines.Note is { } capNote)
+            {
+                builder.Append("\n… ").Append(capNote);
             }
 
             return new ToolResult(builder.ToString());
@@ -310,11 +326,17 @@ public sealed class ReadArtifactTool : ITool
     }
 
     /// <summary>
-    /// Prints the window with its line numbers. Decoding stops cleanly at an incomplete trailing sequence instead of emitting
-    /// a replacement character: the window's end can be a byte cut inside one long line, and half a Chinese character is not
-    /// text the model can read.
+    /// Prints the window with its line numbers, stopping at <paramref name="maxChars"/> characters and never splitting a
+    /// surrogate pair. Decoding stops cleanly at an incomplete trailing sequence instead of emitting a replacement character.
+    /// A line that alone is wider than the window is printed as its prefix and reported as cut, so the caller points at that
+    /// line's column instead of at a next line that does not exist.
     /// </summary>
-    private static int AppendLines(StringBuilder builder, ReadOnlySpan<byte> bytes, int firstLine, bool suffix)
+    private static (int Lines, int RunesOnLast, bool Cut) AppendLines(
+        StringBuilder builder,
+        ReadOnlySpan<byte> bytes,
+        int firstLine,
+        bool suffix,
+        int maxChars)
     {
         // Two fresh decoders, not one reused: the byte window can end inside a multi-byte character, and flush:false leaves
         // that incomplete tail unconsumed instead of answering U+FFFD for it.
@@ -329,21 +351,72 @@ public sealed class ReadArtifactTool : ITool
 
         var lines = text.Split('\n');
         var width = (firstLine + lines.Length - 1).ToString(CultureInfo.InvariantCulture).Length;
-        var printedRunes = 0;
+        var used = 0;
+        var printed = 0;
+        var runesOnLast = 0;
         for (var index = 0; index < lines.Length; index++)
         {
             var number = (firstLine + index).ToString(CultureInfo.InvariantCulture);
             var line = lines[index].TrimEnd('\r');
+            var runes = line.EnumerateRunes().Count();
+            if (printed > 0 && used + runes > maxChars)
+            {
+                // The window is full and this line is whole: stop before it, so the next call starts on a line boundary.
+                break;
+            }
+
+            var cut = printed == 0 && runes > maxChars;
+            var shown = cut ? TruncateRunes(line, maxChars) : line;
+            runesOnLast = cut ? maxChars : runes;
             // A window that starts inside a line prints that line's suffix, and says so: the number alone would read as the
             // whole line.
             builder.Append(' ', width - number.Length).Append(number).Append('→')
-                .Append(suffix && index == 0 ? "…" : string.Empty).Append(line).Append('\n');
-            // Characters as printed, so a CRLF file's carriage return never counts as a column the caller would then have to
-            // ask for.
-            printedRunes += line.EnumerateRunes().Count();
+                .Append(suffix && index == 0 ? "…" : string.Empty).Append(shown).Append('\n');
+            used += runesOnLast;
+            printed++;
+            if (cut)
+            {
+                return (printed, runesOnLast, true);
+            }
         }
 
-        return printedRunes;
+        return (printed, runesOnLast, false);
+    }
+
+    /// <summary>The first <paramref name="maxChars"/> code points of <paramref name="line"/>, never half a surrogate pair.</summary>
+    private static string TruncateRunes(string line, int maxChars)
+    {
+        var index = 0;
+        var count = 0;
+        while (index < line.Length && count < maxChars)
+        {
+            index += char.IsHighSurrogate(line[index]) && index + 1 < line.Length ? 2 : 1;
+            count++;
+        }
+
+        return index >= line.Length ? line : line[..index];
+    }
+
+    /// <summary>
+    /// Whether the byte window ended exactly at a line's own terminator (or at the artifact's end), where a column pointer
+    /// would address nothing.
+    /// </summary>
+    private async ValueTask<bool> EndsAtWindowAsync(string id, long from, long lineEnd, CancellationToken ct)
+    {
+        var remaining = lineEnd - from;
+        if (remaining <= 0)
+        {
+            return true;
+        }
+
+        if (remaining > 2)
+        {
+            return false;
+        }
+
+        var tail = await artifacts.ReadAsync(id, from, (int)remaining, ct).ConfigureAwait(false);
+        return (remaining == 1 && tail.Length == 1 && tail.Span[0] == (byte)'\n')
+            || (remaining == 2 && tail.Length == 2 && tail.Span[0] == (byte)'\r' && tail.Span[1] == (byte)'\n');
     }
 
     private static string Number(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
@@ -357,7 +430,7 @@ public sealed class SearchHistoryTool : ITool
     private const int MaxLimit = 50;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"query":{"type":"string","description":"Full-text query over the session's stored messages."},"limit":{"type":"integer","description":"Maximum hits to return; default 10, at most 50."}},"required":["query"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"query":{"type":"string","description":"Full-text query over the session's stored messages."},"limit":{"type":"integer","description":"Maximum hits to return; default 10, at most 50 (a larger value is capped, and the answer says so).","minimum":1}},"required":["query"],"additionalProperties":false}""";
 
     private readonly ISessionStore store;
 
@@ -380,7 +453,7 @@ public sealed class SearchHistoryTool : ITool
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(context);
         string query;
-        int limit;
+        ToolNumber limit;
         try
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
@@ -391,7 +464,14 @@ public sealed class SearchHistoryTool : ITool
             }
 
             query = queryElement.GetString()!;
-            limit = (int)Math.Clamp(JsonArguments.Integer(root, "limit", DefaultLimit), 1, MaxLimit);
+            // Above the ceiling the request is clamped and reported; below 1 it is a malformed call, not a small one.
+            var requested = JsonArguments.Integer(root, "limit", DefaultLimit);
+            if (requested < 1)
+            {
+                throw new InvalidOperationException("'limit' must be at least 1.");
+            }
+
+            limit = ToolNumber.Capped("limit", (int)Math.Min(requested, int.MaxValue), MaxLimit);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
@@ -408,7 +488,7 @@ public sealed class SearchHistoryTool : ITool
             return new ToolResult("This agent has no session to search.", IsError: true);
         }
 
-        var hits = await store.SearchAsync(context.SessionId, query, limit, ct).ConfigureAwait(false);
+        var hits = await store.SearchAsync(context.SessionId, query, limit.Value, ct).ConfigureAwait(false);
         if (hits.Count == 0)
         {
             return new ToolResult($"No stored message matches '{query}'.");
@@ -420,6 +500,11 @@ public sealed class SearchHistoryTool : ITool
             builder.Append('#').Append(hit.Seq.ToString(CultureInfo.InvariantCulture))
                 .Append(" (").Append(hit.Score.ToString("0.00", CultureInfo.InvariantCulture)).Append("): ")
                 .Append(hit.Snippet).Append('\n');
+        }
+
+        if (limit.Note is { } capNote)
+        {
+            builder.Append(capNote).Append('\n');
         }
 
         return new ToolResult(builder.ToString());
@@ -550,14 +635,10 @@ public sealed class ReadHistoryTool : ITool
         {
             // An argument the model can copy as it stands, and the same bound it asked for: a pointer that dropped an explicit
             // to_seq would read past it to the newest message, turning a bounded read into a wider one.
-            builder.Append("\n… more messages: next read_history {\"from_seq\":")
-                .Append(continuation.ToString(CultureInfo.InvariantCulture));
-            if (toSeq is { } last)
-            {
-                builder.Append(",\"to_seq\":").Append(last.ToString(CultureInfo.InvariantCulture));
-            }
-
-            builder.Append('}');
+            // One shape for every continuable tool: `next: <tool> {json}`, printed so it can be sent as it stands.
+            builder.Append("\n… ").Append(Continuation.Next(Name, toSeq is { } last
+                ? Continuation.Arguments(Continuation.Json("from_seq", continuation), Continuation.Json("to_seq", last))
+                : Continuation.Arguments(Continuation.Json("from_seq", continuation))));
         }
 
         return count == 0

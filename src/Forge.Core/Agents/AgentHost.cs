@@ -318,7 +318,7 @@ public sealed class AgentHost : IDisposable
         {
             // Both read tools page by entry to the same budget the loop spills at, so their page stays in the context instead
             // of coming back as a receipt for a second read. With spilling off, the absolute cap is the budget.
-            var readBudget = this.options.ArtifactThresholdChars > 0 ? this.options.ArtifactThresholdChars : 200_000;
+            var readBudget = this.options.Budget.Spills ? this.options.Budget.InlineChars : ReadContextTool.MaxOutputChars;
             if (options.Store is { } store)
             {
                 builtIns.Add(new SearchHistoryTool(store));
@@ -335,7 +335,7 @@ public sealed class AgentHost : IDisposable
 
             if (options.Artifacts is { } artifacts)
             {
-                builtIns.Add(new ReadArtifactTool(artifacts));
+                builtIns.Add(new ReadArtifactTool(artifacts, this.options.Budget.ReadWindowChars));
             }
 
             builtIns.Add(new PinContextTool());

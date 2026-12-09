@@ -167,4 +167,52 @@ public sealed class BashOutputTests : IDisposable
         Assert.Contains("exit: -1", result.Content);
         Assert.Contains("half done", result.Content);
     }
+
+    [Fact]
+    public async Task A_timeout_above_the_ceiling_is_capped_and_the_run_says_which_value_applied()
+    {
+        var json = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["command"] = "dotnet tool run migrate",
+            ["timeout_seconds"] = 9_999,
+        });
+        var runner = new RecordingRunner([Result("ok\n")]);
+        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+
+        var result = await bash.InvokeAsync(
+            new ToolCall("call", "bash", json),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        var lines = result.Content.Split('\n');
+        Assert.Equal("$ dotnet tool run migrate", lines[0]);
+        Assert.Equal("mode: direct", lines[1]);
+
+        // The command got the longest allowed run, not the one it asked for; the line sits next to `mode:` because it is the
+        // other half of how this run was set up.
+        Assert.Equal("timeout_seconds 9999 requested, capped at 600", lines[2]);
+    }
+
+    [Fact]
+    public async Task A_timeout_below_one_second_is_an_argument_error_and_the_command_never_starts()
+    {
+        var json = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["command"] = "dotnet tool run migrate",
+            ["timeout_seconds"] = 0,
+        });
+        var runner = new RecordingRunner([Result("ok\n")]);
+        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+
+        var result = await bash.InvokeAsync(
+            new ToolCall("call", "bash", json),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+
+        // Zero seconds is not a shorter run, it is no command at all, so it is refused instead of being raised to one second.
+        Assert.True(result.IsError);
+        Assert.Equal("bash: 'timeout_seconds' is 0; it must be at least 1.", result.Content);
+        Assert.Empty(runner.Requests);
+    }
 }

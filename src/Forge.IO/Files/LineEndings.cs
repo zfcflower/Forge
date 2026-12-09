@@ -11,8 +11,9 @@ public enum TextLineEnding
 }
 
 /// <summary>
-/// Line-ending normalization, detection and re-emission for file tools: matching runs in LF space, newly created files
-/// default to LF, and edits/overwrites/appends of existing files preserve their dominant line ending.
+/// Line-ending handling for the file tools. Matching runs in the LF view, but nothing is ever re-emitted: read hands out
+/// the file as it is, and write/edit/append store exactly the bytes the model gave. FORGE's own LF rule is a rule for this
+/// repository, not something these tools may impose on the project they are pointed at.
 /// </summary>
 internal static class LineEndings
 {
@@ -54,6 +55,42 @@ internal static class LineEndings
         {
             ArrayPool<char>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>
+    /// For each character of <paramref name="normalized"/> (the LF view of <paramref name="original"/>), the index in
+    /// <paramref name="original"/> it came from; null when there was nothing to normalize. A caller that must edit the file's
+    /// own bytes uses this to find the span a match covers without normalizing the file itself.
+    /// </summary>
+    public static int[]? MapToOriginal(string original, string normalized)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(normalized);
+        if (string.Equals(original, normalized, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var map = new int[normalized.Length];
+        var target = 0;
+        for (var index = 0; index < original.Length && target < map.Length; index++)
+        {
+            if (original[index] == '\r')
+            {
+                // CRLF folds into one newline whose origin is the carriage return; a lone CR becomes a newline of its own.
+                map[target++] = index;
+                if (index + 1 < original.Length && original[index + 1] == '\n')
+                {
+                    index++;
+                }
+
+                continue;
+            }
+
+            map[target++] = index;
+        }
+
+        return map;
     }
 
     /// <summary>
@@ -106,17 +143,6 @@ internal static class LineEndings
         return PickDominant(lf, crlf, cr);
     }
 
-    /// <summary>Converts LF-normalized <paramref name="lfText"/> to <paramref name="lineEnding"/>.</summary>
-    public static string Apply(string lfText, TextLineEnding lineEnding)
-    {
-        ArgumentNullException.ThrowIfNull(lfText);
-        return lineEnding switch
-        {
-            TextLineEnding.CrLf => ToCrLf(lfText),
-            TextLineEnding.Cr => lfText.IndexOf('\n') < 0 ? lfText : lfText.Replace('\n', '\r'),
-            _ => lfText,
-        };
-    }
 
     private static TextLineEnding PickDominant(int lf, int crlf, int cr)
     {

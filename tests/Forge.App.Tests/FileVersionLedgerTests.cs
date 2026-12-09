@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
+using Forge.HostClient;
 using Forge.IO.Tools;
 using Xunit;
 
@@ -110,8 +111,9 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("external content with a different length", File.ReadAllText(path));
     }
 
+    // forge-io/R6
     [Fact]
-    public async Task Partial_read_records_the_file_version_for_a_following_overwrite()
+    public async Task A_partial_read_does_not_authorise_a_whole_file_overwrite_and_names_the_lines_it_did_not_read()
     {
         var path = Make("lines.txt", "first\nsecond\nthird\n");
         var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
@@ -119,12 +121,146 @@ public sealed class FileVersionLedgerTests : IDisposable
             new ReadTool(), context,
             ("path", "lines.txt"), ("offset", 2), ("limit", 1));
         Assert.False(read.IsError, read.Content);
-        Assert.Equal("second\n\n… [continue with offset=3]", read.Content);
 
         var written = await InvokeAsync(new WriteTool(), context, ("path", "lines.txt"), ("content", "replacement after partial read"));
 
+        // Reading one line out of three says nothing about the other two, so replacing all of them is refused - and the refusal
+        // carries the calls that read what is missing, in both directions.
+        Assert.True(written.IsError);
+        Assert.Contains("was read only in part", written.Content);
+        Assert.Contains("next: read {\"path\":\"lines.txt\",\"offset\":1,\"limit\":1}", written.Content);
+        Assert.Contains("next: read {\"path\":\"lines.txt\",\"offset\":3}", written.Content);
+        Assert.Equal("first\nsecond\nthird\n", File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task A_file_this_agent_just_wrote_can_be_written_again_after_something_only_touched_it()
+    {
+        var path = Path.Combine(workspace, "touched.txt");
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+        await InvokeAsync(new WriteTool(), context, ("path", "touched.txt"), ("content", "first"));
+
+        // Something that rewrites the same bytes (git checkout of an identical blob, cp -p, an editor re-saving) moves the
+        // modification time and nothing else: the write that follows must not be refused as "changed after your read".
+        var bytes = File.ReadAllBytes(path);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(5));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+
+        var again = await InvokeAsync(new WriteTool(), context, ("path", "touched.txt"), ("content", "second"));
+
+        Assert.False(again.IsError, again.Content);
+        Assert.Equal("second", File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task Reading_every_line_then_authorises_the_overwrite()
+    {
+        var path = Make("lines.txt", "first\nsecond\nthird\n");
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+        await InvokeAsync(new ReadTool(), context, ("path", "lines.txt"), ("offset", 2), ("limit", 1));
+        await InvokeAsync(new ReadTool(), context, ("path", "lines.txt"), ("offset", 1), ("limit", 1));
+        await InvokeAsync(new ReadTool(), context, ("path", "lines.txt"), ("offset", 3));
+
+        var written = await InvokeAsync(new WriteTool(), context, ("path", "lines.txt"), ("content", "replacement"));
+
+        // Coverage accumulates: the ranges read add up to the whole file, so the overwrite is allowed.
         Assert.False(written.IsError, written.Content);
-        Assert.Equal("replacement after partial read", File.ReadAllText(path));
+        Assert.Equal("replacement", File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task An_unchanged_file_whose_identity_moved_can_be_overwritten()
+    {
+        var path = Make("touched.txt", "identical bytes\n");
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+        Assert.False((await InvokeAsync(new ReadTool(), context, ("path", "touched.txt"))).IsError);
+
+        // `git checkout` of the same bytes, `cp -p`, an editor re-saving, a build rewriting an identical file: the length and
+        // the content are exactly what the agent read, and only the timestamp moved.
+        File.SetLastWriteTimeUtc(path, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var written = await InvokeAsync(new WriteTool(), context, ("path", "touched.txt"), ("content", "replacement"));
+
+        Assert.False(written.IsError, written.Content);
+        Assert.Equal("replacement", File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task A_file_whose_identity_and_content_both_moved_is_still_refused()
+    {
+        var path = Make("same-length.txt", "aaaa\n");
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+        Assert.False((await InvokeAsync(new ReadTool(), context, ("path", "same-length.txt"))).IsError);
+
+        // Same length, different bytes: the length cannot tell these apart, so the content hash is what has to.
+        File.WriteAllText(path, "bbbb\n");
+        File.SetLastWriteTimeUtc(path, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var result = await InvokeAsync(new WriteTool(), context, ("path", "same-length.txt"), ("content", "agent replacement"));
+
+        Assert.True(result.IsError);
+        Assert.Contains("changed after", result.Content);
+        Assert.Equal("bbbb\n", File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task An_unchanged_part_of_the_file_does_not_authorise_the_overwrite_even_when_the_identity_moved()
+    {
+        var path = Make("lines.txt", "first\nsecond\nthird\n");
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+        // Lines 2–3 run to the end of the file, so this read knows the whole content but has not seen line 1.
+        Assert.False((await InvokeAsync(new ReadTool(), context, ("path", "lines.txt"), ("offset", 2))).IsError);
+        File.SetLastWriteTimeUtc(path, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var written = await InvokeAsync(new WriteTool(), context, ("path", "lines.txt"), ("content", "replacement"));
+
+        // The hash explains the new timestamp, and the coverage check still stands: what was never read cannot be replaced.
+        Assert.True(written.IsError);
+        Assert.Contains("was read only in part", written.Content);
+        Assert.Contains("next: read {\"path\":\"lines.txt\",\"offset\":1,\"limit\":1}", written.Content);
+        Assert.Equal("first\nsecond\nthird\n", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task A_script_read_does_not_authorise_the_agent_whole_file_write_but_its_write_of_a_read_file_does()
+    {
+        var agent = CreateAgentHost().CreateRoot("session", workspace);
+        var context = Context(agent);
+        var read = Make("read-by-agent.txt", "before");
+        var scriptOnly = Make("read-by-script.txt", "script text");
+        Assert.False((await InvokeAsync(new ReadTool(), context, ("path", "read-by-agent.txt"))).IsError);
+
+        var run = new ScriptFileVersions(agent.FileVersions);
+        // A read tool call inside the script records through the read-only view, a write tool call through the writing one - the
+        // ledger the tool then gets is the run's view for its own side effect.
+        var scriptReads = run.For(ToolSideEffect.ReadOnly);
+        scriptReads.RecordRead(scriptOnly, Stat(scriptOnly), 1, 1, reachedEnd: true);
+        var scriptWrites = run.For(ToolSideEffect.Write);
+        scriptWrites.RecordWrite(scriptOnly, Stat(scriptOnly));
+        scriptWrites.RecordWrite(read, Stat(read));
+
+        // The file the agent itself read: the script's write is the same agent's work, so the record moves with it.
+        var written = await InvokeAsync(new WriteTool(), context, ("path", "read-by-agent.txt"), ("content", "after"));
+        Assert.False(written.IsError, written.Content);
+        Assert.Equal("after", File.ReadAllText(read));
+
+        // The file only the script read: its text never reached the agent, so the agent still has to read it.
+        var refused = await InvokeAsync(new WriteTool(), context, ("path", "read-by-script.txt"), ("content", "agent text"));
+        Assert.True(refused.IsError, refused.Content);
+        Assert.Contains("has not read", refused.Content);
+        Assert.Equal("script text", File.ReadAllText(scriptOnly));
+    }
+
+    /// <summary>The file's identity as the tools see it, for the script ledger's own records.</summary>
+    private static FileVersion Stat(string path)
+    {
+        var info = new FileInfo(path);
+        return new FileVersion(info.Length, info.LastWriteTimeUtc.Ticks);
     }
 
     [Fact]

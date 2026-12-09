@@ -16,7 +16,7 @@ public sealed class SubAgentSteerTool : ITool
     public const string Name = "subagent_steer";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The new instruction. It replaces the plan the sub-agent was following."}},"required":["id","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agent_id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The new instruction. It replaces the plan the sub-agent was following."}},"required":["agent_id","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -47,7 +47,7 @@ public sealed class SubAgentFollowUpTool : ITool
     public const string Name = "subagent_followup";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The follow-up instruction, delivered as a new user message."}},"required":["id","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agent_id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The follow-up instruction, delivered as a new user message."}},"required":["agent_id","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -78,7 +78,7 @@ public sealed class SubAgentStopTool : ITool
     public const string Name = "subagent_stop";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"reason":{"type":"string","description":"Why it is stopped; reported with the partial output."}},"required":["id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agent_id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"reason":{"type":"string","description":"Why it is stopped; reported with the partial output."}},"required":["agent_id"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -110,7 +110,7 @@ public sealed class SubAgentStopTool : ITool
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("agent_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
                 return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'id' string.", IsError: true));
             }
@@ -153,7 +153,7 @@ internal static class SubAgentToolArguments
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("agent_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
                 return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires an 'id' string.", IsError: true));
             }

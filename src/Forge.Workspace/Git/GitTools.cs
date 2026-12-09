@@ -9,6 +9,12 @@ public sealed record GitToolSettings
     public Func<GitPullStrategy> PullStrategy { get; init; } = static () => GitPullStrategy.FastForwardOnly;
 
     public Func<TimeSpan> NetworkTimeout { get; init; } = static () => TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The session's inline answer budget: how much text one tool answer carries (see <see cref="OutputBudget"/>). The git tools
+    /// have no budget of their own - a diff read shows what one answer holds, which is the same number for every tool.
+    /// </summary>
+    public Func<int> InlineChars { get; init; } = static () => OutputBudget.DefaultInlineChars;
 }
 
 /// <summary>
@@ -213,7 +219,7 @@ public sealed class GitTools
         this.ledger = ledger;
         Status = new GitStatusTool(git);
         Log = new GitLogTool(git);
-        Diff = new GitDiffTool(git, ledger);
+        Diff = new GitDiffTool(git, ledger, settings.InlineChars);
         Fetch = new GitFetchTool(git, settings);
         Branch = new GitBranchTool(git);
         Sync = new GitSyncTool(git, settings);

@@ -2090,6 +2090,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             Tools = tools.Current(),
             YieldSlot = _ => YieldCurrentSlot(ct),
             FileVersions = instance.FileVersions,
+            ScratchDirectory = WorkspaceLayout.SessionScratchPath(instance.WorkingDirectory, instance.SessionId),
         };
         string? steering = null;
         try
@@ -2478,24 +2479,30 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     private async Task<ToolResult> SpillAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
     {
-        // Never below what the preview itself needs - a "cut" that keeps more than the limit would be a cut that grows the text.
-        var threshold = Math.Max(services.Options.ArtifactThresholdChars, services.Options.ArtifactPreviewChars + 1);
-        // The two paged readers return a single entry/message whole when it alone exceeds their budget, so their own hard
-        // cap is also where the loop spills: a threshold the user raised above it must not leave one oversized answer inline,
-        // where nothing can page it. The cap wins over the preview too - a preview at or above the cap would make the "cut"
-        // keep (almost) everything and grow the result instead of shrinking it.
+        var budget = services.Options.Budget;
+        // The budget is the one number: the preview is taken from the same object, so it can never be larger than the answer it
+        // shortens (OutputBudget.Create already enforces that, and a "cut" that keeps more than the limit would be a cut that
+        // grows the text).
+        var threshold = budget.InlineChars;
+        // The two paged readers return a single entry/message whole when it alone exceeds their budget, so their own hard cap
+        // is also where the loop spills: a threshold the user raised above it must not leave one oversized answer inline,
+        // where nothing can page it.
         var readersCapped = tool.Definition.Name is ReadContextTool.Name or ReadHistoryTool.Name;
         if (readersCapped)
         {
             threshold = Math.Min(threshold, ReadContextTool.MaxOutputChars);
         }
 
-        if (services.Artifacts is not { } artifacts || result.IsError || services.Options.ArtifactThresholdChars <= 0)
+        if (services.Artifacts is not { } artifacts || result.IsError || !budget.Spills)
         {
             return result;
         }
 
-        if (tool is IBoundedOutputTool || string.Equals(tool.Definition.Name, ReadArtifactTool.Name, StringComparison.Ordinal))
+        // read_artifact is the one tool that is a read-back: its own window IS the budget, so moving its answer out would be a
+        // receipt for a receipt. Every other tool - read and grep included - is spilled when it comes back over the budget,
+        // because a self-paged tool that overran its budget has a bug and a silently oversized answer is the worst way to
+        // find out.
+        if (string.Equals(tool.Definition.Name, ReadArtifactTool.Name, StringComparison.Ordinal))
         {
             return result;
         }
@@ -2513,7 +2520,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             .ConfigureAwait(false);
         // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
         // second copy nobody needs while claiming nothing was left out.
-        var preview = Math.Clamp(services.Options.ArtifactPreviewChars, 0, text.Length - 1);
+        var preview = Math.Clamp(budget.PreviewChars, 0, text.Length - 1);
         if (readersCapped)
         {
             // Half the cap keeps the head and tail (plus the note) strictly under it.

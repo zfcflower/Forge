@@ -17,10 +17,17 @@ namespace Forge.IO.Tools;
 /// ended there.
 /// </para>
 /// </summary>
-public sealed class ReadTool : ToolBase, IBoundedOutputTool
+public sealed class ReadTool : ToolBase
 {
     /// <summary>The largest byte window one read asks the reader for: four bytes per character plus the probe.</summary>
     private const int MaxWindowBytes = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// Room the answer keeps for its own continuation pointer (the same device <c>read_history</c> uses): a page that fills the
+    /// budget exactly would be pushed over it by the one line that says how to continue, and the loop would spill a result that
+    /// had already paged itself.
+    /// </summary>
+    private const int PointerReserve = 256;
 
     private const int MinWindowBytes = 4 * 1024;
 
@@ -28,7 +35,7 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
     private const int BytesPerChar = 4;
 
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to read, workspace-relative or absolute."},"offset":{"type":"integer","description":"First line to return, 1-based.","minimum":1},"limit":{"type":"integer","description":"How many lines; default 2000, at most 20000.","minimum":1,"maximum":20000}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to read, workspace-relative or absolute."},"offset":{"type":"integer","description":"First line to return, 1-based.","minimum":1},"limit":{"type":"integer","description":"How many lines; default 2000, at most 20000 (a larger value is capped, and the answer says so).","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first returned line to start at, 0-based; only needed to continue inside a line the answer reported as cut (a minified file). Default 0.","minimum":0}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
         "Read a text file (workspace-relative or any absolute path) and return its own text, with no line numbers and no "
@@ -58,13 +65,23 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
         var requested = ToolJson.RequiredString(arguments, "path");
         var current = options();
         var firstLine = ToolJson.OptionalInt(arguments, "offset", ToolOptions.DefaultReadLineOffset, 1, int.MaxValue);
-        var maxLines = ToolJson.OptionalInt(
-            arguments,
+        // A count above the ceiling asks for more than one answer can carry, so it is clamped and the pointer that closes the
+        // answer repeats the value that ran; a count below 1 is a malformed call and stays an argument error. The two kinds of
+        // bound are not the same question (see ToolNumber).
+        var lines = ToolNumber.Capped(
             "limit",
-            Math.Clamp(current.ReadMaxLines, 1, ToolOptions.MaxReadMaxLines),
-            1,
+            ToolJson.OptionalInt(
+                arguments,
+                "limit",
+                Math.Clamp(current.ReadMaxLines, 1, ToolOptions.MaxReadMaxLines),
+                1,
+                int.MaxValue),
             ToolOptions.MaxReadMaxLines);
-        var maxChars = Math.Clamp(current.ReadMaxChars, ToolOptions.MinReadMaxChars, ToolOptions.MaxReadMaxChars);
+        // A column only exists to finish a line the previous answer cut; a negative one addresses nothing.
+        var column = ToolJson.OptionalInt(arguments, "column", 0, 0, int.MaxValue);
+        // The answer budget covers the continuation pointer too: a page of exactly the budget plus its own "next:" line was
+        // a result the loop then spilled, so the one tool that is supposed to page itself came back as an artifact.
+        var maxChars = Math.Max(1, Math.Clamp(current.ReadMaxChars, ToolOptions.MinReadMaxChars, ToolOptions.MaxReadMaxChars) - PointerReserve);
 
         var root = Root(context);
         var path = WorkspacePath.ResolveReadable(root, requested);
@@ -74,7 +91,8 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
             return new ToolResult($"{Definition.Name}: '{display}' is a directory; use `ls` to list it.", IsError: true);
         }
 
-        if (!Record(context, path))
+        var state = Stat(context, path);
+        if (state is null && !File.Exists(path))
         {
             return new ToolResult($"{Definition.Name}: '{display}' does not exist.", IsError: true);
         }
@@ -82,9 +100,12 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
         try
         {
             var window = await TextFileReader
-                .ReadWindowAsync(path, firstLine, maxLines, WindowBytes(maxChars), ct)
+                .ReadWindowAsync(path, firstLine, lines.Value, WindowBytes(maxChars), ct)
                 .ConfigureAwait(false);
-            return new ToolResult(Format(window, firstLine, maxChars));
+            // The window is what this call actually delivered: its lines are the coverage, and a window that ran to the end
+            // closes the range behind it. Its content hash is the whole file's whenever it ran to the end.
+            Record(context, path, state, firstLine, firstLine + window.Lines.Length - 1, !window.Truncated, window.ContentHash);
+            return new ToolResult(Format(window, firstLine, maxChars, display, lines.Note, column));
         }
         catch (NotTextFileException exception)
         {
@@ -98,9 +119,17 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
     /// The file's text for the window, cut at <paramref name="maxChars"/>, plus the one bracketed pointer that says where to
     /// continue. Nothing else is added: the source is what the model copies, edits and reasons about.
     /// </summary>
-    private static string Format(in TextFileWindow window, int firstLine, int maxChars)
+    private static string Format(in TextFileWindow window, int firstLine, int maxChars, string display, string? capNote, int column)
     {
         var lines = window.Lines;
+        if (column > 0 && lines.Length > 0)
+        {
+            // Starting inside a line: the window's first line is sliced by code points, so the model continues exactly where
+            // the previous cut pointer said instead of the tool's own idea of the line.
+            lines = [.. lines];
+            lines[0] = SliceRunes(lines[0], column);
+        }
+
         if (lines.Length == 0)
         {
             return firstLine > 1
@@ -136,29 +165,60 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
                 text.Append(line.AsSpan(0, Math.Max(room, 0)));
                 shown = 1;
                 cutLine = firstLine;
-                cutColumn = Math.Max(room, 0);
+                cutColumn = column + Math.Max(room, 0);
             }
 
             break;
         }
 
         var more = shown < lines.Length || window.Truncated;
+        // The cap rides the pointer and never gains a line of its own: this answer is the file's own text, so nothing else may
+        // be added to it (forge-io R14). A capped limit the file never reached cut nothing, and then there is nothing to say.
         if (cutLine > 0)
         {
-            text.Append("\n\n… [continue with offset=")
-                .Append((firstLine + 1).ToString(CultureInfo.InvariantCulture))
+            text.Append("\n\n… [");
+            AppendCap(text, capNote);
+            text.Append(Continuation.Next("read", Continuation.Arguments(
+                    Continuation.Json("path", display),
+                    Continuation.Json("offset", firstLine),
+                    Continuation.Json("column", cutColumn))))
                 .Append("; line ").Append(cutLine.ToString(CultureInfo.InvariantCulture))
                 .Append(" truncated at col ").Append(cutColumn.ToString(CultureInfo.InvariantCulture))
                 .Append(']');
         }
         else if (more)
         {
-            text.Append("\n\n… [continue with offset=")
-                .Append((firstLine + shown).ToString(CultureInfo.InvariantCulture))
+            text.Append("\n\n… [");
+            AppendCap(text, capNote);
+            text.Append(Continuation.Next("read", Continuation.Arguments(
+                    Continuation.Json("path", display),
+                    Continuation.Json("offset", firstLine + shown))))
                 .Append(']');
         }
 
         return text.ToString();
+    }
+
+    /// <summary>The text after <paramref name="column"/> code points of <paramref name="line"/>; never half a surrogate pair.</summary>
+    private static string SliceRunes(string line, int column)
+    {
+        var index = 0;
+        var skipped = 0;
+        while (index < line.Length && skipped < column)
+        {
+            index += char.IsHighSurrogate(line[index]) && index + 1 < line.Length ? 2 : 1;
+            skipped++;
+        }
+
+        return skipped < column ? string.Empty : line[index..];
+    }
+
+    private static void AppendCap(StringBuilder text, string? capNote)
+    {
+        if (capNote is not null)
+        {
+            text.Append(capNote).Append("; ");
+        }
     }
 
     /// <summary>The byte window the reader scans: enough for <paramref name="maxChars"/> UTF-8 characters, bounded for memory.</summary>
@@ -169,24 +229,45 @@ public sealed class ReadTool : ToolBase, IBoundedOutputTool
     }
 
     /// <summary>
-    /// Stat and record the file before reading it: a change during the read leaves the older state behind, so a later
-    /// whole-file write is refused instead of silently replacing whatever arrived in between. Without a ledger (a script, a
-    /// plugin bridge) the read pays nothing beyond the existence check it always did.
+    /// Stat the file before reading it, and after the window comes back record which lines it covered: a later whole-file
+    /// write needs the agent to have read all of them, not just to have touched the path. A change during the read leaves the
+    /// older identity behind, so the write is refused instead of replacing whatever arrived in between.
     /// </summary>
-    private static bool Record(ToolContext context, string path)
+    private static FileVersion? Stat(ToolContext context, string path)
     {
-        var ledger = context.FileVersions;
-        if (ledger is null)
+        if (context.FileVersions is null)
         {
-            return File.Exists(path);
+            return null;
         }
 
-        if (FileVersionCheck.Stat(path) is not { } version)
+        return FileVersionCheck.Stat(path);
+    }
+
+    private static void Record(
+        ToolContext context,
+        string path,
+        FileVersion? version,
+        int first,
+        int last,
+        bool reachedEnd,
+        ulong contentHash)
+    {
+        if (context.FileVersions is not { } ledger)
         {
-            return File.Exists(path);
+            return;
         }
 
-        ledger.Record(path, version);
-        return true;
+        // A window that stopped short hashes only the bytes it went through, so it must not replace a whole-file hash with a
+        // partial one: an unchanged identity carries the known hash forward, and only a real whole-file read (or a file that
+        // changed) replaces it.
+        var state = version ?? new FileVersion(0, 0);
+        if (contentHash == 0
+            && ledger.TryGet(path, out var seen)
+            && seen.SameFileAs(state))
+        {
+            contentHash = seen.ContentHash;
+        }
+
+        ledger.RecordRead(path, state with { ContentHash = contentHash }, first, last, reachedEnd);
     }
 }

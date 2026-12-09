@@ -52,7 +52,7 @@ public sealed class PathArgumentTests : IDisposable
     {
         Make("src/App.cs");
 
-        Assert.Equal("src/App.cs", await RunAsync(new FindTool(), ("pattern", "*.cs"), ("path", "   ")));
+        Assert.Equal("src/App.cs", await RunAsync(new FindTool(), ("glob", "*.cs"), ("path", "   ")));
     }
 
     // forge-io/R4
@@ -62,5 +62,16 @@ public sealed class PathArgumentTests : IDisposable
         Make("src/App.cs");
 
         Assert.Equal("d src/", await RunAsync(new ListTool(), ("path", "")));
+    }
+
+    [Fact]
+    public async Task A_depth_above_the_ceiling_is_capped_and_ls_reports_the_depth_it_used()
+    {
+        Make("src/App.cs");
+
+        // The tree may be deeper than one level and the listing cannot say so: the last line carries the ceiling instead.
+        Assert.Equal(
+            ["d src/", "f src/App.cs", "depth 8 requested, capped at 5"],
+            (await RunAsync(new ListTool(), ("depth", 8))).Split('\n'));
     }
 }

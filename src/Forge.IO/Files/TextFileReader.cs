@@ -1,10 +1,20 @@
 using System.Buffers;
+using System.IO.Hashing;
 using System.Text;
 
 namespace Forge.IO;
 
 /// <summary>Whole lines taken from a text file, with the 1-based number of the first one.</summary>
-public readonly record struct TextFileWindow(string[] Lines, int FirstLine, bool Truncated)
+/// <param name="Lines">The lines the window holds, each with the bytes the file has.</param>
+/// <param name="FirstLine">The 1-based number of the first line returned.</param>
+/// <param name="Truncated">Whether the window stopped before the end of the file.</param>
+/// <param name="ContentHash">
+/// XxHash64 of every byte of the file this read went through, which is the whole file's hash whenever
+/// <paramref name="Truncated"/> is false (the reader always starts at byte 0 and only stops early when it is cut), and 0 when
+/// the window stopped short: a partial hash would say nothing about the bytes this read never saw. No extra I/O: the bytes are
+/// hashed as they are decoded.
+/// </param>
+public readonly record struct TextFileWindow(string[] Lines, int FirstLine, bool Truncated, ulong ContentHash)
 {
     /// <summary>How many lines the window holds.</summary>
     public int LineCount => Lines.Length;
@@ -76,6 +86,8 @@ public static class TextFileReader
         {
             using var stream = OpenRead(path);
             var probed = await FillAsync(stream, chunk, ProbeBytes, cancellationToken).ConfigureAwait(false);
+            var hash = new XxHash64();
+            hash.Append(chunk.AsSpan(0, probed));
             var (encoding, breaks, header) = Sniff(chunk.AsSpan(0, probed), stream.Length);
 
             // The probe is the first slice of the scan; dropping the BOM keeps every later slice aligned.
@@ -188,6 +200,9 @@ public static class TextFileReader
                     continue;
                 }
 
+                // The bytes are hashed as they arrive: every byte of the file passes through here exactly once, in order, so
+                // reaching the end of the file is the whole-file hash without a second read of it.
+                hash.Append(chunk.AsSpan(carry, read));
                 available = carry + read;
                 if (lineNumber >= firstLine && windowLength >= maxBytes)
                 {
@@ -208,7 +223,11 @@ public static class TextFileReader
                 windowLength = TrimIncompleteTail(window.AsSpan(0, windowLength), breaks);
             }
 
-            return new TextFileWindow(SplitLines(window, windowLength, capturedLines + 1, encoding, breaks), firstLine, truncated);
+            return new TextFileWindow(
+                SplitLines(window, windowLength, capturedLines + 1, encoding, breaks),
+                firstLine,
+                truncated,
+                truncated ? 0 : hash.GetCurrentHashAsUInt64());
         }
         finally
         {
@@ -397,19 +416,23 @@ public static class TextFileReader
             var newline = breaks.IndexOfNewline(body, start);
             if (newline < 0)
             {
-                lines.Add(DecodeLine(body[start..], encoding, breaks));
+                lines.Add(DecodeLine(body[start..], encoding));
                 break;
             }
 
-            lines.Add(DecodeLine(body[start..newline], encoding, breaks));
+            lines.Add(DecodeLine(body[start..newline], encoding));
             start = newline + breaks.Length;
         }
 
         return [.. lines];
     }
 
-    private static string DecodeLine(ReadOnlySpan<byte> line, Encoding encoding, in LineBreaks breaks) =>
-        encoding.GetString(breaks.TrimCarriageReturn(line));
+    /// <summary>
+    /// The line exactly as the file holds it: a CRLF line's carriage return is content now, because read hands out the source and
+    /// a CRLF repository must not be rewritten on the way to the model.
+    /// </summary>
+    private static string DecodeLine(ReadOnlySpan<byte> line, Encoding encoding) =>
+        encoding.GetString(line);
 
     /// <summary>Drops the bytes of a character the byte budget cut in half, so the window never ends in U+FFFD.</summary>
     private static int TrimIncompleteTail(ReadOnlySpan<byte> window, in LineBreaks breaks)

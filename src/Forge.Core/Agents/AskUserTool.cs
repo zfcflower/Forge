@@ -20,12 +20,12 @@ public sealed class AskUserTool : ITool
     public const int MaxHeaderLength = 24;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"description":"One to four questions asked together.","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional stable id, unique within the call; q1..qN are generated when absent."},"header":{"type":"string","maxLength":24,"description":"Short label shown as the question's title, at most 24 characters."},"question":{"type":"string","description":"The full question, ending with a question mark."},"about":{"type":"string","description":"One plain sentence on what the question is about and why it is being asked: what the answer decides. Always shown under the question."},"options":{"type":"array","minItems":2,"maxItems":6,"description":"The choices; put the one you recommend first.","items":{"type":"object","properties":{"label":{"type":"string","description":"Short choice text, unique within the question."},"description":{"type":"string","description":"What picking it means or implies, in plain words. Concise and accurate; the card wraps it."}},"required":["label"],"additionalProperties":false}},"multiSelect":{"type":"boolean","description":"Allow picking several options. Default false."},"allowFreeText":{"type":"boolean","description":"Offer an 'other' text box next to the options. Default true."},"minSelect":{"type":"integer","minimum":1,"description":"Only with multiSelect: the fewest picks required (free text counts as one pick). Default 1."},"maxSelect":{"type":"integer","minimum":1,"description":"Only with multiSelect: the most picks allowed (free text counts as one pick). Default: no limit."}},"required":["header","question","about","options"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"description":"One to four questions asked together.","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional stable id, unique within the call; q1..qN are generated when absent."},"header":{"type":"string","maxLength":24,"description":"Short label shown as the question's title, at most 24 characters."},"question":{"type":"string","description":"The full question, ending with a question mark."},"about":{"type":"string","description":"One plain sentence on what the question is about and why it is being asked: what the answer decides. Always shown under the question."},"options":{"type":"array","minItems":2,"maxItems":6,"description":"The choices; put the one you recommend first.","items":{"type":"object","properties":{"label":{"type":"string","description":"Short choice text, unique within the question."},"description":{"type":"string","description":"What picking it means or implies, in plain words. Concise and accurate; the card wraps it."}},"required":["label"],"additionalProperties":false}},"multi_select":{"type":"boolean","description":"Allow picking several options. Default false."},"allow_free_text":{"type":"boolean","description":"Offer an 'other' text box next to the options. Default true."},"min_select":{"type":"integer","minimum":1,"description":"Only with multi_select: the fewest picks required (free text counts as one pick). Default 1."},"max_select":{"type":"integer","minimum":1,"description":"Only with multi_select: the most picks allowed (free text counts as one pick). Default: no limit."}},"required":["header","question","about","options"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}""";
 
     private const string Description =
         "Ask the user 1–4 structured multiple-choice questions and wait for answers. Use only for user-owned decisions you cannot resolve from code or specs (design preference, missing requirement, trade-offs); ask before writing a proposal that depends on them. Never use to confirm obvious steps or ask permission for requested work — pick a sensible default and state it. "
         + "Batch related questions into one call. Each question requires `header` (≤24 chars), `question` (ending with '?'), `about` (one plain sentence on what the answer decides), and 2–6 distinct `options` (recommended first, concise `description` of what picking it implies). "
-        + "Use `multiSelect` when multiple choices apply (`minSelect`/`maxSelect` are invalid on single-select). Free text is allowed unless `allowFreeText: false`, and users can attach notes to picked options. "
+        + "Use `multi_select` when multiple choices apply (`min_select`/`max_select` are invalid on single-select). Free text is allowed unless `allow_free_text: false`, and users can attach notes to picked options. "
         + "Results return chosen labels, per-option notes, free text, `(skipped)`, or `(discussion requested)` (explain in plain text first without calling `ask_user` in the same message, then re-ask only unresolved questions). If dismissed, proceed on best judgment or ask in plain text.";
 
     private readonly IUserQuestionHandler handler;
@@ -201,15 +201,15 @@ public sealed class AskUserTool : ITool
             options.Add(new UserQuestionOption(label, string.IsNullOrEmpty(description) ? null : description));
         }
 
-        var multiSelect = OptionalBool(item, "multiSelect", false);
-        var allowFreeText = OptionalBool(item, "allowFreeText", true);
-        var problem = OptionalInt(item, "minSelect", at, out var minSelect);
+        var multiSelect = OptionalBool(item, "multi_select", false);
+        var allowFreeText = OptionalBool(item, "allow_free_text", true);
+        var problem = OptionalInt(item, "min_select", at, out var minSelect);
         if (problem is not null)
         {
             return problem;
         }
 
-        problem = OptionalInt(item, "maxSelect", at, out var maxSelect);
+        problem = OptionalInt(item, "max_select", at, out var maxSelect);
         if (problem is not null)
         {
             return problem;
@@ -217,7 +217,7 @@ public sealed class AskUserTool : ITool
 
         if ((minSelect is not null || maxSelect is not null) && !multiSelect)
         {
-            return at + "'minSelect'/'maxSelect' require 'multiSelect': true.";
+            return at + "'min_select'/'max_select' require 'multi_select': true.";
         }
 
         // Free text counts as one pick, so it raises the number of picks a user can make by one.

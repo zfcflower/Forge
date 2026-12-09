@@ -11,6 +11,9 @@ namespace Forge.IO;
 /// <para>A leading <c>/</c> or any separator inside the pattern anchors it: the pattern then has to match the whole
 /// path. A pattern without a separator names a single segment, which <see cref="IsPathMatch(ReadOnlySpan{char})"/>
 /// accepts at any depth (the git pathspec rule) while <see cref="IsMatch(ReadOnlySpan{char})"/> does not.</para>
+/// <para><c>{a,b}</c> is not this type's business: it is alternation between whole patterns and belongs to
+/// <see cref="GlobSet"/>, which expands it and compiles the results here. A literal <c>{</c> therefore stays what the
+/// gitignore dialect needs it to be: a character.</para>
 /// </summary>
 public sealed class GlobMatcher
 {
@@ -31,12 +34,16 @@ public sealed class GlobMatcher
 
     private readonly bool segmentPattern;
 
-    private GlobMatcher(string pattern, Segment[] segments, string? literal, bool segmentPattern)
+    /// <summary>Whether a segment without a leading <c>.</c> may match a name that starts with one (the shell rule says no).</summary>
+    private readonly bool dotNames;
+
+    private GlobMatcher(string pattern, Segment[] segments, string? literal, bool segmentPattern, bool dotNames)
     {
         this.Pattern = pattern;
         this.segments = segments;
         this.literal = literal;
         this.segmentPattern = segmentPattern;
+        this.dotNames = dotNames;
     }
 
     /// <summary>The pattern as it was passed to <see cref="Compile"/>.</summary>
@@ -49,11 +56,21 @@ public sealed class GlobMatcher
     public bool IsSegmentPattern => segmentPattern;
 
     /// <summary>
-    /// Compiles <paramref name="pattern"/>. A trailing separator is dropped (directory markers are the caller's
-    /// concern); empty segments are ignored.
+    /// Compiles <paramref name="pattern"/>, matching names that start with a <c>.</c> like any other name: a gitignore
+    /// rule such as <c>*</c> has to hide <c>.env</c> too.
     /// </summary>
     /// <exception cref="ArgumentException">The pattern is empty or only separators.</exception>
-    public static GlobMatcher Compile(string pattern)
+    public static GlobMatcher Compile(string pattern) => Compile(pattern, dotNames: true);
+
+    /// <summary>
+    /// Compiles <paramref name="pattern"/> with the shell's hidden-name rule when <paramref name="dotNames"/> is false: a
+    /// segment that does not itself start with <c>.</c> never matches a name that does, so <c>*</c> leaves <c>.env</c>
+    /// alone while <c>.*</c> still finds it. The rule is per segment, not per pattern: <c>logs/*.log</c> skips
+    /// <c>logs/.hidden.log</c> while <c>logs/.*.log</c> reaches it, and <c>**</c>, which carries no dot of its own, cannot
+    /// cross a hidden directory either.
+    /// </summary>
+    /// <exception cref="ArgumentException">The pattern is empty or only separators.</exception>
+    public static GlobMatcher Compile(string pattern, bool dotNames)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
 
@@ -128,7 +145,7 @@ public sealed class GlobMatcher
 
         // "**" names every path, not the segment literally called "**".
         var segmentPattern = !anchored && !(segments.Length == 1 && segments[0].AnySegments);
-        return new GlobMatcher(pattern, segments, literal, segmentPattern);
+        return new GlobMatcher(pattern, segments, literal, segmentPattern, dotNames);
     }
 
     /// <summary>Matches the whole <paramref name="path"/> against the pattern.</summary>
@@ -173,7 +190,7 @@ public sealed class GlobMatcher
 
         var offset = path.LastIndexOf('/');
         var name = offset < 0 ? path : path[(offset + 1)..];
-        return !name.IsEmpty && MatchSegment(segments[0], name);
+        return !name.IsEmpty && MatchSegment(segments[0], name, dotNames);
     }
 
     /// <inheritdoc />
@@ -225,7 +242,7 @@ public sealed class GlobMatcher
         while (pathIndex < ordinals)
         {
             if (patternIndex < patterns.Length && !patterns[patternIndex].AnySegments
-                && MatchSegment(patterns[patternIndex], path[begins[pathIndex]..ends[pathIndex]]))
+                && MatchSegment(patterns[patternIndex], path[begins[pathIndex]..ends[pathIndex]], dotNames))
             {
                 patternIndex++;
                 pathIndex++;
@@ -236,8 +253,12 @@ public sealed class GlobMatcher
                 starPath = pathIndex;
                 patternIndex++;
             }
-            else if (starPattern >= 0 && starPath < ordinals)
+            else if (starPattern >= 0 && starPath < ordinals
+                && (dotNames || path[begins[starPath]] != '.'))
             {
+                // "**" is a segment without a leading dot, so the shell rule stops it at a hidden directory exactly where
+                // it stops "*". The one segment it cannot cross is the one no later alternative can cross either:
+                // backtracking has nothing left to try, so the match fails here.
                 starPath++;
                 pathIndex = starPath;
                 patternIndex = starPattern + 1;
@@ -256,8 +277,14 @@ public sealed class GlobMatcher
         return patternIndex == patterns.Length;
     }
 
-    private static bool MatchSegment(in Segment segment, ReadOnlySpan<char> text)
+    private static bool MatchSegment(in Segment segment, ReadOnlySpan<char> text, bool dotNames)
     {
+        // The shell's hidden-name rule: a name that starts with "." is invisible to a segment that does not start with one.
+        if (!dotNames && !text.IsEmpty && text[0] == '.' && !segment.LeadingDot)
+        {
+            return false;
+        }
+
         var tokens = segment.Tokens;
         int tokenIndex = 0, textIndex = 0, runToken = -1, runText = 0;
         while (textIndex < text.Length)
@@ -342,7 +369,12 @@ public sealed class GlobMatcher
             index++;
         }
 
-        return new Segment(tokens.ToArray(), anySegments: false, builder.ToString());
+        var parsed = tokens.ToArray();
+        return new Segment(
+            parsed,
+            anySegments: false,
+            builder.ToString(),
+            leadingDot: parsed.Length > 0 && parsed[0].Kind == GlobTokenKind.Literal && parsed[0].Literal == '.');
     }
 
     private static bool TryParseClass(ReadOnlySpan<char> text, ref int index, out GlobClass characterClass)
@@ -453,12 +485,15 @@ public sealed class GlobMatcher
         }
     }
 
-    private readonly struct Segment(GlobToken[] tokens, bool anySegments, string? literalSource = null)
+    private readonly struct Segment(GlobToken[] tokens, bool anySegments, string? literalSource = null, bool leadingDot = false)
     {
         public GlobToken[] Tokens { get; } = tokens;
 
         public bool AnySegments { get; } = anySegments;
 
         public string? LiteralSource { get; } = literalSource;
+
+        /// <summary>Whether the segment names a leading <c>.</c> itself, which is what lets it match a hidden name.</summary>
+        public bool LeadingDot { get; } = leadingDot;
     }
 }

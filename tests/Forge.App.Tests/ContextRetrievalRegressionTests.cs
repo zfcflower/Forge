@@ -43,7 +43,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             Store = sessions,
             TurnLedger = ledger,
             Artifacts = artifacts,
-            Options = new AgentOptions { ArtifactThresholdChars = 4_000 },
+            Options = new AgentOptions { Budget = OutputBudget.Create(4_000, OutputBudget.DefaultPreviewChars) },
         });
 
         await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read both turns");
@@ -78,7 +78,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             Store = sessions,
             TurnLedger = ledger,
             Artifacts = artifacts,
-            Options = new AgentOptions { ArtifactThresholdChars = 4_000 },
+            Options = new AgentOptions { Budget = OutputBudget.Create(4_000, OutputBudget.DefaultPreviewChars) },
         });
 
         await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the folded turn back");
@@ -119,7 +119,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "task one\n\nanswer one\n\n{\"turn\":1,\"seq\":\"1-1\"}\n\n"
             + "task two\n\nanswer two\n\n{\"turn\":2,\"seq\":\"2-2\"}\n\n"
-            + "\n… more turns: next read_context {\"from_turn\":3,\"to_turn\":3}",
+            + "\n… next: read_context {\"from_turn\":3,\"to_turn\":3}",
             context.Content);
         Assert.DoesNotContain("late-context-task", context.Content, StringComparison.Ordinal);
 
@@ -127,7 +127,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "#1 turn 1 user: first history message\n\n"
             + "#2 turn 2 assistant: second history message\n\n"
-            + "\n… more messages: next read_history {\"from_seq\":3,\"to_seq\":3}",
+            + "\n… next: read_history {\"from_seq\":3,\"to_seq\":3}",
             history.Content);
         Assert.DoesNotContain("late-history-", history.Content, StringComparison.Ordinal);
     }
@@ -179,7 +179,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             Store = sessions,
             TurnLedger = ledger,
             Artifacts = artifacts,
-            Options = new AgentOptions { ArtifactThresholdChars = 4_000, ArtifactPreviewChars = 80 },
+            Options = new AgentOptions { Budget = OutputBudget.Create(4_000, 80) },
         });
 
         await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the oversized message");
@@ -223,7 +223,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             Store = sessions,
             TurnLedger = ledger,
             Artifacts = artifacts,
-            Options = new AgentOptions { ArtifactThresholdChars = 256_000, ArtifactPreviewChars = 80 },
+            Options = new AgentOptions { Budget = OutputBudget.Create(256_000, 80) },
         });
 
         await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the oversized entry");
@@ -255,7 +255,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             Store = sessions,
             TurnLedger = ledger,
             Artifacts = artifacts,
-            Options = new AgentOptions { ArtifactThresholdChars = 256_000, ArtifactPreviewChars = 220_000 },
+            Options = new AgentOptions { Budget = OutputBudget.Create(256_000, 220_000) },
         });
 
         await RunTurnAsync(host, host.CreateRoot(session.Id, directory), "read the oversized entry");

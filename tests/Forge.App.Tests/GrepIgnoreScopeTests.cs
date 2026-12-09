@@ -58,7 +58,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
     {
         MakeIgnoredSecret();
 
-        var found = await RunAsync(new FindTool(), ("pattern", "*"), ("path", "secret"));
+        var found = await RunAsync(new FindTool(), ("glob", "*"), ("path", "secret"));
         Assert.Equal(["secret/needle.txt"], found.Content.Split('\n'));
 
         var listed = await RunAsync(new ListTool(), ("path", "secret"));
@@ -81,7 +81,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var named = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", "src/obj"));
         Assert.Equal(["src/obj/gen.cs:1:needle"], named.Content.Split('\n'));
 
-        var found = await RunAsync(new FindTool(), ("pattern", "*.cs"), ("path", "src"));
+        var found = await RunAsync(new FindTool(), ("glob", "*.cs"), ("path", "src"));
         Assert.Equal(["src/keep.cs"], found.Content.Split('\n'));
     }
 
@@ -126,7 +126,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
     {
         MakeIgnoredSecret();
 
-        Assert.Equal(["no entry matched '*.txt' (walked 1 entries)"], (await RunAsync(new FindTool(), ("pattern", "*.txt"))).Content.Split('\n'));
+        Assert.Equal(["no entry matched '*.txt' (walked 1 entries)"], (await RunAsync(new FindTool(), ("glob", "*.txt"))).Content.Split('\n'));
         var listed = await RunAsync(new ListTool());
         Assert.DoesNotContain(listed.Content.Split('\n'), line => line.StartsWith("f secret/", StringComparison.Ordinal));
     }
@@ -154,7 +154,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var reportsNoDirs = await RunAsync(new GrepTool(noIgnoredDirs), ("pattern", "needle"), ("path", ".forge/context/reports"));
         Assert.Equal([".forge/context/reports/note.md:1:needle"], reportsNoDirs.Content.Split('\n'));
 
-        var found = await RunAsync(new FindTool(), ("pattern", "*.md"), ("path", ".forge/context"));
+        var found = await RunAsync(new FindTool(), ("glob", "*.md"), ("path", ".forge/context"));
         Assert.Equal([".forge/context/reports/note.md"], found.Content.Split('\n'));
     }
 
@@ -168,7 +168,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var grepped = await RunAsync(new GrepTool(new ToolOptions { RipgrepPath = null }), ("pattern", "needle"), ("path", "bundle"));
         Assert.Equal(["bundle/keep.txt:1:needle"], grepped.Content.Split('\n'));
 
-        var found = await RunAsync(new FindTool(), ("pattern", "*.txt"), ("path", "bundle"));
+        var found = await RunAsync(new FindTool(), ("glob", "*.txt"), ("path", "bundle"));
         Assert.Equal(["bundle/keep.txt"], found.Content.Split('\n'));
     }
 
@@ -187,7 +187,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var artifacts = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", "artifacts"));
         Assert.Equal(["artifacts/sub/keep.txt:1:needle"], artifacts.Content.Split('\n'));
 
-        var deep = await RunAsync(new FindTool(), ("pattern", "*.txt"), ("path", "deep"));
+        var deep = await RunAsync(new FindTool(), ("glob", "*.txt"), ("path", "deep"));
         Assert.Equal(["deep/file.txt"], deep.Content.Split('\n'));
 
         var logs = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", "nested/dir/logs"));
@@ -209,7 +209,7 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var context = await RunAsync(new GrepTool(options), ("pattern", "needle"), ("path", ".forge/context/reports"));
         Assert.Equal([".forge/context/reports/note.md:1:needle"], context.Content.Split('\n'));
 
-        var obj = await RunAsync(new FindTool(), ("pattern", "*.cs"), ("path", "src/obj"));
+        var obj = await RunAsync(new FindTool(), ("glob", "*.cs"), ("path", "src/obj"));
         Assert.Equal(["src/obj/keep.cs"], obj.Content.Split('\n'));
     }
 }

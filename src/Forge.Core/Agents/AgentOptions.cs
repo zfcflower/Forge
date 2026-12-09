@@ -60,14 +60,11 @@ public sealed record AgentOptions
     public CompactionPolicy Compaction { get; init; } = new();
 
     /// <summary>
-    /// The inline budget of one tool answer, in characters. An unbounded tool's longer output moves into the artifact store
-    /// at this point (see forge-core "转存阈值"); <c>read</c> caps itself at the same number and hands back a continuation
-    /// pointer instead. The default matches the settings default (32,000) so a host built without preferences behaves like
-    /// one that never touched the field.
+    /// The inline budget every tool answer and every read-back shares; see <see cref="OutputBudget"/>. One object because the
+    /// tool that cuts its own answer, the loop that moves a longer one into the artifact store, and <c>read_artifact</c> that
+    /// hands it back are three views of one number.
     /// </summary>
-    public int ArtifactThresholdChars { get; init; } = 32_000;
-
-    public int ArtifactPreviewChars { get; init; } = 2_000;
+    public OutputBudget Budget { get; init; } = OutputBudget.Default;
 
     /// <summary>
     /// Whether a tool result's images may be sent to the model, asked once per request so the settings switch applies from

@@ -79,6 +79,15 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     public IFileVersionLedger? FileVersions { get; init; }
 
     /// <summary>
+    /// This session's own temporary folder inside the workspace
+    /// (<c>Abstractions.WorkspaceLayout.SessionScratchPath</c>). <c>bash</c> points the child's <c>TMPDIR</c>/<c>TMP</c>/
+    /// <c>TEMP</c> at it, so a compiler, a package manager or <c>mktemp</c> writes somewhere the agent can read and the
+    /// session's release can delete, instead of the OS temp folder the write tools refuse to name. Null when the caller has no
+    /// session of its own (a script's nested call, a bridge): the child then inherits the ambient temp folder.
+    /// </summary>
+    public string? ScratchDirectory { get; init; }
+
+    /// <summary>
     /// Whether this call belongs to a turn that answers another session's receipt. Such a turn still declares
     /// <c>message_session</c> - dropping it would rewrite the tools block and the cached prefix - so the tool itself refuses
     /// here instead: a receipt is answered, never delivered further back, which is what keeps two sessions from ping-ponging.
@@ -125,7 +134,30 @@ public sealed record InnerToolCall(string Name, string ArgumentsJson, InnerCallO
 /// <c>FileInfo.LastWriteTimeUtc.Ticks</c> (UTC) — mixing local time in makes every read/write comparison mismatch and the
 /// overwrite check refuse or miss files wholesale (same convention as the spec-graph's spec cache).
 /// </summary>
-public readonly record struct FileVersion(long Length, long LastWriteTicks);
+public readonly record struct FileVersion(long Length, long LastWriteTicks)
+{
+    /// <summary>
+    /// Whether the agent has read this file's lines from the first to the last one. A whole-file overwrite needs this: a page
+    /// read out of a 9,000-line file says what lines 100–200 hold and nothing about the other 8,800, so replacing all of it
+    /// with the page's text is a loss nobody asked for.
+    /// </summary>
+    public bool Complete { get; init; }
+
+    /// <summary>
+    /// XxHash64 of the file's raw bytes as the read that produced this record delivered them (the whole file whenever the read
+    /// ran to its end), or 0 when this record's hash is unknown: a record made by <c>edit</c>, <c>copy</c>, <c>move</c> or by
+    /// the successful write itself never read the bytes back, so only the identity above can speak for it.
+    /// <para>It is consulted only when the identity above already differs, to tell "somebody touched the file" from
+    /// "somebody changed it": <c>git checkout</c> of the same bytes, <c>cp -p</c>, an editor re-saving, a rebuild writing an
+    /// identical file all move the timestamp and change nothing. Not a security boundary - whoever can change the bytes can
+    /// change the timestamp - so a non-cryptographic hash is the right cost.</para>
+    /// </summary>
+    public ulong ContentHash { get; init; }
+
+    /// <summary>The same file's identity regardless of how much of it was read.</summary>
+    public bool SameFileAs(FileVersion other) =>
+        Length == other.Length && LastWriteTicks == other.LastWriteTicks;
+}
 
 /// <summary>
 /// The file versions one agent has seen: <c>read</c> records, <c>write</c> compares before overwriting and records after a
@@ -138,8 +170,29 @@ public interface IFileVersionLedger
     /// <summary>Whether this agent has a record for <paramref name="path"/>; false when it never read the file.</summary>
     bool TryGet(string path, out FileVersion version);
 
-    /// <summary>Records (or replaces) what this agent has seen of <paramref name="path"/>.</summary>
+    /// <summary>
+    /// Records the file's identity while keeping the coverage already accumulated (an <c>edit</c>, which changes a span and
+    /// leaves the rest of the file exactly as the agent last saw it, whole or not).
+    /// </summary>
     void Record(string path, FileVersion version);
+
+    /// <summary>Records a file this agent itself wrote whole: its lines are all known because it supplied them.</summary>
+    void RecordWrite(string path, FileVersion version);
+
+    /// <summary>
+    /// Records a read of lines <paramref name="first"/>–<paramref name="last"/> (1-based) and, when the window reached the end
+    /// of the file, closes the coverage behind it. Called before the text is handed back.
+    /// </summary>
+    void RecordRead(string path, FileVersion version, int first, int last, bool reachedEnd);
+
+    /// <summary>
+    /// The 1-based line ranges of <paramref name="path"/> this agent has not read, in order; empty when it has read the whole
+    /// file (or has no record at all). An open-ended range has <see cref="int.MaxValue"/> as its last line.
+    /// </summary>
+    IReadOnlyList<(int First, int Last)> UnreadLines(string path);
+
+    /// <summary>Drops the record (the file is gone: deleted, or moved away).</summary>
+    void Forget(string path);
 }
 
 /// <summary>Where a tool comes from. Declared by whoever registers the tool, never reported by the tool itself.</summary>
@@ -184,15 +237,6 @@ public interface ITool
     ToolDefinition Definition { get; }
     ToolSideEffect SideEffect { get; }
     ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct);
-}
-
-/// <summary>
-/// A tool that bounds its own result and tells the model how to continue (<c>read</c> and <c>grep</c> do: a character cap
-/// plus the offset to resume from). The loop never moves such a result into an artifact, so the model is not sent to a
-/// second tool just to read what the first one already cut to size; the spill threshold does not govern it.
-/// </summary>
-public interface IBoundedOutputTool : ITool
-{
 }
 
 /// <summary>

@@ -140,5 +140,15 @@ public sealed class EditDiagnosticsTests : IDisposable
         public bool TryGet(string path, out FileVersion version) => versions.TryGetValue(path, out version);
 
         public void Record(string path, FileVersion version) => versions[path] = version;
+
+        public void RecordWrite(string path, FileVersion version) => versions[path] = version with { Complete = true };
+
+        public void RecordRead(string path, FileVersion version, int first, int last, bool reachedEnd) =>
+            versions[path] = version with { Complete = reachedEnd && first == 1 };
+
+        public IReadOnlyList<(int First, int Last)> UnreadLines(string path) =>
+            versions.TryGetValue(path, out var seen) && seen.Complete ? [] : [(1, int.MaxValue)];
+
+        public void Forget(string path) => versions.Remove(path);
     }
 }

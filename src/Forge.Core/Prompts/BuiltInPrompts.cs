@@ -43,11 +43,16 @@ public static class BuiltInPrompts
     /// <para>Deliberately free of what this prompt already states: it does not repeat "lead with the conclusion", it sets no
     /// length, and it says nothing about how to work. The folder names are interpolated from
     /// <see cref="Forge.Abstractions.WorkspaceLayout"/>, so the text and the folder that gets seeded cannot drift apart.</para>
+    /// <para>It names the per-session scratch folder and the temp variables that point at it: the shell tool redirects the
+    /// child's <c>TMPDIR</c>/<c>TMP</c>/<c>TEMP</c> there, so a tool that writes its own temporary files stays inside the
+    /// workspace - and a model that does not know the variables point there goes looking in the OS temp folder the write
+    /// guards refuse. Changing this text invalidates every session's cached prompt prefix once.</para>
     /// </summary>
     public const string Artifacts = $"""
         User-facing deliverables (reports, plans, notes, mockups, screenshots, exported data, log slices) go under `{WorkspaceLayout.ContextDirectory}/` (git-ignored):
 
-        - `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ReportsFolder}/` written deliverables; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.MockupsFolder}/` HTML and images; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.DataFolder}/` exported data and log slices; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.AttachmentsFolder}/` user attachment copies; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` regenerable drafts. Put any other deliverable type in its own subfolder under `{WorkspaceLayout.ContextDirectory}/`, nowhere else in the repository.
+        - `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ReportsFolder}/` written deliverables; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.MockupsFolder}/` HTML and images; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.DataFolder}/` exported data and log slices; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.AttachmentsFolder}/` user attachment copies; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/` this session's temporary files and regenerable drafts. Put any other deliverable type in its own subfolder under `{WorkspaceLayout.ContextDirectory}/`, nowhere else in the repository.
+        - `$TMPDIR`/`$TMP`/`%TEMP%` already point at `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`, so a compiler, a package manager or `mktemp` writes there and you can read the result; that folder is emptied when the session ends. Read and write what it holds by its path inside the workspace, not as an OS temp path.
         - Link or name the file path in your reply instead of pasting its full content. When the answer itself is a long document and you can write files, write it to `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ReportsFolder}/` and reference the path; keep diagrams and short tables inline.
         - Update deliverables in place rather than creating duplicate versions. Delete only files you created under `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/`; never delete or move anything else in `{WorkspaceLayout.ContextDirectory}/`.
         - Never write deliverables to OS temp folders (they are lost on exit). Leave user-referenced files where they are. If the user specifies another destination, use it (report its absolute path when outside the workspace).

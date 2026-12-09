@@ -35,8 +35,8 @@ public class ScriptGlobals
     // takes every scalar argument of its tool's schema, in the schema's order; the array arguments (read's paths, the several
     // sources of copy/move/delete) stay on Tools.Call. A subset or a reordering was a compile error per turn.
 
-    public Task<string> Read(string path, int? offset = null, int? limit = null) =>
-        Call("read", ("path", path), ("offset", offset), ("limit", limit));
+    public Task<string> Read(string path, int? offset = null, int? limit = null, int? column = null) =>
+        Call("read", ("path", path), ("offset", offset), ("limit", limit), ("column", column));
 
     public Task<string> Edit(string path, string oldString, string newString, bool replaceAll = false) =>
         Call("edit", ("path", path), ("old_string", oldString), ("new_string", newString), ("replace_all", replaceAll ? true : null));
@@ -56,8 +56,19 @@ public class ScriptGlobals
     public Task<string> Ls(string? path = null, int? depth = null) =>
         Call("ls", ("path", path), ("depth", depth));
 
-    public Task<string> Find(string pattern, string? path = null, int? depth = null, int? limit = null) =>
-        Call("find", ("pattern", pattern), ("path", path), ("depth", depth), ("limit", limit));
+    public Task<string> Find(
+        string glob,
+        string? path = null,
+        int? depth = null,
+        int? limit = null,
+        bool includeIgnored = false) =>
+        Call(
+            "find",
+            ("glob", glob),
+            ("path", path),
+            ("depth", depth),
+            ("limit", limit),
+            ("include_ignored", includeIgnored ? true : null));
 
     public Task<string> Grep(
         string pattern,
@@ -69,7 +80,8 @@ public class ScriptGlobals
         int? limit = null,
         bool filesOnly = false,
         int? maxPerFile = null,
-        int? totalChars = null) =>
+        int? totalChars = null,
+        bool includeIgnored = false) =>
         Call(
             "grep",
             ("pattern", pattern),
@@ -81,15 +93,16 @@ public class ScriptGlobals
             ("limit", limit),
             ("files_only", filesOnly ? true : null),
             ("max_per_file", maxPerFile),
-            ("total_chars", totalChars));
+            ("total_chars", totalChars),
+            ("include_ignored", includeIgnored ? true : null));
 
     public Task<string> Bash(string command, int? timeoutSeconds = null, string? workdir = null) =>
         Call("bash", ("command", command), ("timeout_seconds", timeoutSeconds), ("workdir", workdir));
 
-    // web_fetch caps its answer as "maxChars" - already camelCase in its own schema, so the helper repeats it verbatim.
-    public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("maxChars", maxChars));
+    // The helper's parameter is the schema key in camelCase (`max_chars` -> `maxChars`); the wire name stays the schema's.
+    public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("max_chars", maxChars));
 
-    public Task<string> WebSearch(string query, int? count = null) => Call("web_search", ("query", query), ("count", count));
+    public Task<string> WebSearch(string query, int? limit = null) => Call("web_search", ("query", query), ("limit", limit));
 
     private Task<string> Call(string toolName, params (string Name, object? Value)[] arguments)
     {

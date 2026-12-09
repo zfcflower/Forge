@@ -476,7 +476,7 @@
     <value>「{0}」这一轮已完成。</value>
   </data>
   <data name="automations.housekeeping.summary" feature="automation" xml:space="preserve">
-    <value>整理了 {0} 个仓库的 worktree 记录，删除空临时目录 {1} 个、运行记录 {2} 条，归档会话 {3} 个</value>
+    <value>整理了 {0} 个仓库的 worktree 记录，删除空临时目录 {1} 个、过期会话临时目录 {2} 个、运行记录 {3} 条，归档会话 {4} 个</value>
   </data>
   <data name="automations.titleBar.label" feature="automation" xml:space="preserve">
     <value>自动化任务</value>

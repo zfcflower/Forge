@@ -69,7 +69,7 @@ public sealed class ScriptBuiltInCallsTests
             var files = await Find("*.cs", "src", 3, 50);
             var built = await Bash("dotnet build", workdir: "src");
             var page = await WebFetch("https://example.com/docs", maxChars: 5000);
-            var results = await WebSearch("script tool surface", count: 7);
+            var results = await WebSearch("script tool surface", limit: 7);
             var entries = await Ls("src", 1);
             return edited + "|" + listed;
             """,
@@ -89,10 +89,10 @@ public sealed class ScriptBuiltInCallsTests
                 ("read", """{"path":"src/a.cs","offset":3,"limit":40}"""),
                 // The appended calls prove the new parameters travel under the tool's own names, and that the optionals
                 // the script did not give (bash timeout_seconds here) are absent from the JSON.
-                ("find", """{"pattern":"*.cs","path":"src","depth":3,"limit":50}"""),
+                ("find", """{"glob":"*.cs","path":"src","depth":3,"limit":50}"""),
                 ("bash", """{"command":"dotnet build","workdir":"src"}"""),
-                ("web_fetch", """{"url":"https://example.com/docs","maxChars":5000}"""),
-                ("web_search", """{"query":"script tool surface","count":7}"""),
+                ("web_fetch", """{"url":"https://example.com/docs","max_chars":5000}"""),
+                ("web_search", """{"query":"script tool surface","limit":7}"""),
                 ("ls", """{"path":"src","depth":1}"""),
             ],
             host.Calls);

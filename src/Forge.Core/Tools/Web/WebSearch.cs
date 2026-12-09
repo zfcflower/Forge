@@ -449,7 +449,7 @@ public sealed class WebSearchTool : ITool
     public const string Name = "web_search";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10,"description":"Number of results, default 5."}},"required":["query"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"description":"Number of results, default 5; at most 10 (a larger value is capped, and the answer says so)."}},"required":["query"],"additionalProperties":false}""";
 
     private const string Description =
         "Search the web and return a numbered list of results (title, URL, snippet). Follow up with web_fetch to read a result. If it reports that no search backend is configured, tell the user instead of retrying.";
@@ -488,14 +488,19 @@ public sealed class WebSearchTool : ITool
     {
         ArgumentNullException.ThrowIfNull(call);
         string? query;
-        var count = 5;
+        var count = new ToolNumber(5, null);
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
             query = doc.RootElement.TryGetProperty("query", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() : null;
-            if (doc.RootElement.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n))
+            if (doc.RootElement.TryGetProperty("limit", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n))
             {
-                count = Math.Clamp(n, 1, 10);
+                if (n < 1)
+                {
+                    return Error($"limit is {n}; it must be at least 1.");
+                }
+
+                count = ToolNumber.Capped("limit", n, 10);
             }
         }
         catch (JsonException)
@@ -518,7 +523,7 @@ public sealed class WebSearchTool : ITool
         IReadOnlyList<WebSearchResult> results;
         try
         {
-            results = await current.SearchAsync(query, count, linked.Token).ConfigureAwait(false);
+            results = await current.SearchAsync(query, count.Value, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -533,7 +538,7 @@ public sealed class WebSearchTool : ITool
             return Error("request failed: " + exception.Message);
         }
 
-        return new ToolResult(Format(results));
+        return new ToolResult(count.Note is { } capNote ? Format(results) + "\n" + capNote : Format(results));
     }
 
     /// <summary>The numbered list: <c>1. title — url</c> then the snippet on an indented line.</summary>

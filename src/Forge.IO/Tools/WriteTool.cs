@@ -66,11 +66,30 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
                         IsError: true);
                 }
 
-                if (seen != current)
+                if (!seen.SameFileAs(current))
                 {
+                    // The cheap identity moved, but not necessarily the content: `git checkout` of the same bytes, `cp -p`, an
+                    // editor re-saving, a build rewriting an identical file. Re-reading the bytes decides it - this is the rare
+                    // path, a matching identity never costs a byte - and a match means the record simply moves forward.
+                    if (seen.ContentHash == 0 || FileContentHash.OfFile(path) != seen.ContentHash)
+                    {
+                        return new ToolResult(
+                            $"{Definition.Name}: '{display}' was changed after this agent read it; read it again before " +
+                            "overwriting it.",
+                            IsError: true);
+                    }
+
+                    ledger.Record(path, current with { ContentHash = seen.ContentHash });
+                }
+
+                if (!seen.Complete)
+                {
+                    // A page out of the middle of a file says nothing about the rest of it, so replacing all of it is a loss
+                    // nobody asked for. `edit` is the tool for changing what was read; the missing lines come with the exact
+                    // calls that read them.
                     return new ToolResult(
-                        $"{Definition.Name}: '{display}' was changed after this agent read it; read it again before " +
-                        "overwriting it.",
+                        $"{Definition.Name}: '{display}' was read only in part. Use `edit` to change what you read, or read "
+                        + "the rest first: " + FileVersionCheck.Unread(context, display, path) + ".",
                         IsError: true);
                 }
             }
@@ -80,8 +99,8 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
                 ? await TextFileReader.ProbeFormatAsync(path, ct).ConfigureAwait(false)
                 : new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
             written = append
-                ? await TextFileWriter.AppendAsync(path, content, format.LineEnding, format.Encoding, ct).ConfigureAwait(false)
-                : await TextFileWriter.WriteAsync(path, content, format.HasUtf8Bom, format.LineEnding, ct).ConfigureAwait(false);
+                ? await TextFileWriter.AppendAsync(path, content, format.Encoding, ct).ConfigureAwait(false)
+                : await TextFileWriter.WriteAsync(path, content, format.HasUtf8Bom, ct).ConfigureAwait(false);
 
             // A whole-file write leaves the file in the state just written, and a new file is recorded the same way. An
             // append only moves the record forward when what it appended to was still the version this agent read;
@@ -89,7 +108,16 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
             // agent's older text.
             if (ledger is not null && (!append || FileVersionCheck.Matches(ledger, path, before)))
             {
-                FileVersionCheck.Record(ledger, path);
+                // A whole file now holds exactly what was written, so its lines are all known; an append only moves the
+                // identity forward when what it appended to was still the state this agent had read.
+                if (append)
+                {
+                    FileVersionCheck.Record(ledger, path);
+                }
+                else
+                {
+                    FileVersionCheck.RecordWrite(ledger, path);
+                }
             }
         }
 
@@ -115,14 +143,89 @@ internal static class FileVersionCheck
 
     /// <summary>True when this agent's record for <paramref name="path"/> still describes <paramref name="before"/>.</summary>
     public static bool Matches(IFileVersionLedger ledger, string path, FileVersion? before) =>
-        before is { } version && ledger.TryGet(path, out var seen) && seen == version;
+        before is { } version && ledger.TryGet(path, out var seen) && seen.SameFileAs(version);
 
-    /// <summary>Records what <paramref name="path"/> says now; only a caller whose write was safe may call this.</summary>
+    /// <summary>
+    /// Records what <paramref name="path"/> says now; only a caller whose write was safe may call this. The content hash is
+    /// taken from the file as it has just been written - one extra read on the write path buys the property that a later
+    /// touch of that same content is not mistaken for somebody else's edit.
+    /// </summary>
     public static void Record(IFileVersionLedger ledger, string path)
     {
         if (Stat(path) is { } version)
         {
-            ledger.Record(path, version);
+            ledger.Record(path, version with { ContentHash = Hash(path) });
         }
+    }
+
+    /// <summary>
+    /// Marks a file this tool itself produced (a copy, a move destination) as wholly known: the agent supplied the bytes, so
+    /// no read is needed before a later overwrite. Does nothing without a ledger.
+    /// </summary>
+    public static void RememberWrite(ToolContext context, string path)
+    {
+        if (context.FileVersions is { } ledger)
+        {
+            // Through the shared recorder, so a copy's destination carries the same content hash a write's does.
+            RecordWrite(ledger, path);
+        }
+    }
+
+    /// <summary>Drops the record of a path this tool removed or moved away; does nothing without a ledger.</summary>
+    public static void RememberGone(ToolContext context, string path) => context.FileVersions?.Forget(path);
+
+    /// <summary>The same, for a file the caller wrote whole: every line of it is known.</summary>
+    public static void RecordWrite(IFileVersionLedger ledger, string path)
+    {
+        if (Stat(path) is { } version)
+        {
+            ledger.RecordWrite(path, version with { ContentHash = Hash(path) });
+        }
+    }
+
+    /// <summary>The hash of the file just written; 0 when it cannot be read, which only means "not comparable".</summary>
+    private static ulong Hash(string path)
+    {
+        try
+        {
+            return FileContentHash.OfFile(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The calls that read what this agent has not: the unread line ranges come from the ledger, so the model copies a call
+    /// instead of working out which offsets it is missing.
+    /// </summary>
+    public static string Unread(ToolContext context, string display, string path)
+    {
+        if (context.FileVersions is not { } ledger)
+        {
+            return "read it once to see the whole file";
+        }
+
+        var gaps = ledger.UnreadLines(path);
+        if (gaps.Count == 0)
+        {
+            return "read it once to see the whole file";
+        }
+
+        var calls = new List<string>(gaps.Count);
+        foreach (var (first, last) in gaps)
+        {
+            calls.Add(last == int.MaxValue
+                ? Continuation.Next("read", Continuation.Arguments(
+                    Continuation.Json("path", display),
+                    Continuation.Json("offset", first)))
+                : Continuation.Next("read", Continuation.Arguments(
+                    Continuation.Json("path", display),
+                    Continuation.Json("offset", first),
+                    Continuation.Json("limit", last - first + 1))));
+        }
+
+        return string.Join("; ", calls);
     }
 }

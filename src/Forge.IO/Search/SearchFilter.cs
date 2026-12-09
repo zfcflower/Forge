@@ -7,6 +7,10 @@ namespace Forge.IO;
 /// <para>The rule used to be "a named path is searched as it is", which made a search of <c>src</c> walk every
 /// <c>bin</c>/<c>obj</c> below it (61% of the files in this repository). The name list is a preference, not a constant,
 /// because the conventional output directory differs by toolchain.</para>
+/// <para>A caller that asks for <c>include_ignored</c> gets a filter with both rules switched off for that one call: "also
+/// search what the project ignores" has no other expression, and narrowing it to one directory would still leave the
+/// rules of the directories below. The VCS directory stays skipped — it is not an ignore rule but the repository's own
+/// bookkeeping — and so does a symbolic link, which is the walker's decision rather than this type's.</para>
 /// </summary>
 public sealed class SearchFilter : IPathFilter
 {
@@ -15,6 +19,7 @@ public sealed class SearchFilter : IPathFilter
     private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> lookup;
     private readonly string startRelative;
     private readonly string? bypassBlanketTarget;
+    private readonly bool includeIgnored;
 
     /// <param name="root">The workspace root the ignore rules and the reported paths belong to.</param>
     /// <param name="ignoredDirectories">Directory names never descended into; empty disables the name rule.</param>
@@ -28,7 +33,8 @@ public sealed class SearchFilter : IPathFilter
         IReadOnlyList<string> ignoredDirectories,
         string startRelative,
         string? bypassBlanketTarget,
-        GitIgnore? rules)
+        GitIgnore? rules,
+        bool includeIgnored = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentNullException.ThrowIfNull(ignoredDirectories);
@@ -37,6 +43,7 @@ public sealed class SearchFilter : IPathFilter
         lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
         this.startRelative = startRelative;
         this.bypassBlanketTarget = bypassBlanketTarget;
+        this.includeIgnored = includeIgnored;
     }
 
     /// <summary>
@@ -45,7 +52,15 @@ public sealed class SearchFilter : IPathFilter
     /// that directory itself (or blanket-ignore all entries under it) are bypassed while deeper build-output directories and
     /// deeper <c>.gitignore</c> rules strictly below it still apply.
     /// </summary>
-    public static SearchFilter? ForSearch(string root, string startPath, IReadOnlyList<string> ignoredDirectories)
+    /// <param name="includeIgnored">
+    /// Switches off both rules for this call (<c>find</c>/<c>grep</c>'s <c>include_ignored</c>): a project's build output and
+    /// its ignored files are what the caller asked to see. <c>.git</c> is still skipped.
+    /// </param>
+    public static SearchFilter? ForSearch(
+        string root,
+        string startPath,
+        IReadOnlyList<string> ignoredDirectories,
+        bool includeIgnored = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentException.ThrowIfNullOrWhiteSpace(startPath);
@@ -54,6 +69,17 @@ public sealed class SearchFilter : IPathFilter
         if (File.Exists(startPath))
         {
             return null;
+        }
+
+        if (includeIgnored)
+        {
+            return new SearchFilter(
+                root,
+                ignoredDirectories,
+                startRelative: string.Empty,
+                bypassBlanketTarget: null,
+                rules: null,
+                includeIgnored: true);
         }
 
         var filter = new SearchFilter(root, ignoredDirectories);
@@ -74,6 +100,12 @@ public sealed class SearchFilter : IPathFilter
     /// </summary>
     internal bool ShouldPassGlobToRipgrep(string ignoredDirectoryName)
     {
+        // Nothing is pruned for this call, so ripgrep must not prune it either.
+        if (includeIgnored)
+        {
+            return false;
+        }
+
         if (string.IsNullOrEmpty(startRelative))
         {
             return true;
@@ -112,6 +144,11 @@ public sealed class SearchFilter : IPathFilter
             return true;
         }
 
+        if (includeIgnored)
+        {
+            return false;
+        }
+
         if (isDirectory
             && !string.Equals(relativePath, startRelative, WorkspacePath.Comparison)
             && IsBuildOutput(Name(relativePath)))
@@ -129,8 +166,9 @@ public sealed class SearchFilter : IPathFilter
     /// </summary>
     public bool IsIgnoredWithAncestors(string relativePath, bool isDirectory) =>
         HasVcsAncestor(relativePath)
-        || HasBuildOutputAncestor(relativePath, isDirectory)
-        || rules.IsIgnoredWithAncestors(relativePath, isDirectory, startRelative, bypassBlanketTarget);
+        || (!includeIgnored
+            && (HasBuildOutputAncestor(relativePath, isDirectory)
+                || rules.IsIgnoredWithAncestors(relativePath, isDirectory, startRelative, bypassBlanketTarget)));
 
     /// <summary>The name of one directory path, without the separators around it.</summary>
     private static ReadOnlySpan<char> Name(ReadOnlySpan<char> relativePath)

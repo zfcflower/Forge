@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.IO.Hashing;
 using Forge.Abstractions;
 using Forge.IO.Tools;
 
@@ -53,12 +54,22 @@ internal static class LedgerScenarios
     /// </summary>
     private const double WriteLimit = 1.25;
 
+    /// <summary>
+    /// How much slower hashing one file may get than reading the same bytes and not hashing them. A second pass over the same
+    /// bytes is inherent (measured: +123% at 1 MiB, i.e. the hash runs at about the speed the disk delivers), so the limit is
+    /// set to catch a real regression - reading the file twice, or hashing in a loop that touches the bytes again - not to
+    /// pretend the hash is free.
+    /// </summary>
+    private const double HashLimit = 3.00;
+
     public static IEnumerable<BenchScenario> Create(Fixtures fixtures)
     {
         yield return Read(fixtures, "4KiB", SmallBytes, ReadCalls, iterations: 100);
         yield return Read(fixtures, "1MiB", LargeBytes, LargeReadCalls, iterations: 40);
         yield return Write(fixtures, "4KiB", SmallBytes);
         yield return Scale(fixtures);
+        yield return Hash(fixtures, "4KiB", SmallBytes, iterations: 100);
+        yield return Hash(fixtures, "1MiB", LargeBytes, iterations: 40);
     }
 
     /// <summary><c>read</c> against <c>read</c> with a ledger: the call stats the file and records the version before it reads.</summary>
@@ -102,6 +113,49 @@ internal static class LedgerScenarios
                     Iterations = iterations,
                     Note = $"one sample = {calls} read calls; ledger half stats the file and writes one record per call",
                     Check = Limit(ReadLimit, "read with a ledger", sameAnswer: true),
+                });
+            });
+    }
+
+    /// <summary>
+    /// The price of the content hash on the path that pays it: when the identity (length + mtime) moved, the write gate reads
+    /// the file once and hashes it, so the question is what that read costs over reading the same bytes and not hashing them.
+    /// The hash itself is not a knob the reader can turn off, so the baseline is the same file read with <c>File.ReadAllBytes</c>
+    /// - the delta is the extra work the gate buys, which is the number this row exists to record.
+    /// </summary>
+    private static BenchScenario Hash(Fixtures fixtures, string label, int byteCount, int iterations)
+    {
+        return new BenchScenario(
+            $"ledger.hash.{label}",
+            "ledger",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var path = fixtures.TextFile($"ledger/hash-{label}.txt", byteCount);
+                var hashed = 0UL;
+
+                Func<CancellationToken, Task<OpResult>> hashFile = _ =>
+                {
+                    hashed ^= XxHash64.HashToUInt64(File.ReadAllBytes(path));
+                    return Task.FromResult(new OpResult(Items: 1, Signature: (long)hashed, Observation: $"hash={hashed:x16}"));
+                };
+
+                Func<CancellationToken, Task<OpResult>> readBytes = _ =>
+                {
+                    var bytes = File.ReadAllBytes(path);
+                    hashed ^= (ulong)bytes.Length;
+                    return Task.FromResult(new OpResult(Items: 1, Signature: (long)hashed, Observation: $"bytes={bytes.Length}"));
+                };
+
+                return Task.FromResult(new BenchCase
+                {
+                    Run = hashFile,
+                    Baseline = readBytes,
+                    BaselineName = "same file read without hashing",
+                    ProcessWideAllocation = true,
+                    Iterations = iterations,
+                    Note = "one sample = one file; the write gate pays this only when length/mtime already moved",
+                    Check = Limit(HashLimit, "hash one file", sameAnswer: false),
                 });
             });
     }
@@ -344,9 +398,19 @@ internal static class LedgerScenarios
 /// </summary>
 internal sealed class BenchFileVersionLedger : IFileVersionLedger
 {
-    private readonly Dictionary<string, FileVersion> versions = new(KeyComparer);
+    private readonly Dictionary<string, Entry> versions = new(KeyComparer);
 
     private readonly Lock gate = new();
+
+    /// <summary>What one agent knows of one file: its identity, and the line ranges it has read.</summary>
+    private sealed class Entry
+    {
+        public FileVersion Version;
+
+        public readonly List<(int First, int Last)> Covered = [];
+
+        public bool ReachedEnd;
+    }
 
     /// <summary>How two spellings of the same path compare, exactly as Forge.Core's table and <c>PathGate</c> do.</summary>
     public static StringComparer KeyComparer { get; } =
@@ -367,7 +431,14 @@ internal sealed class BenchFileVersionLedger : IFileVersionLedger
     {
         lock (gate)
         {
-            return versions.TryGetValue(path, out version);
+            if (versions.TryGetValue(path, out var entry))
+            {
+                version = entry.Version with { Complete = Complete(entry) };
+                return true;
+            }
+
+            version = default;
+            return false;
         }
     }
 
@@ -375,7 +446,106 @@ internal sealed class BenchFileVersionLedger : IFileVersionLedger
     {
         lock (gate)
         {
-            versions[path] = version;
+            EntryFor(path).Version = version;
         }
+    }
+
+    public void RecordWrite(string path, FileVersion version)
+    {
+        lock (gate)
+        {
+            var entry = EntryFor(path);
+            entry.Version = version;
+            entry.Covered.Clear();
+            entry.ReachedEnd = true;
+        }
+    }
+
+    public void RecordRead(string path, FileVersion version, int first, int last, bool reachedEnd)
+    {
+        lock (gate)
+        {
+            var entry = EntryFor(path);
+            entry.Version = version;
+            if (last >= first)
+            {
+                Add(entry.Covered, first, last);
+            }
+
+            entry.ReachedEnd |= reachedEnd;
+        }
+    }
+
+    public IReadOnlyList<(int First, int Last)> UnreadLines(string path)
+    {
+        lock (gate)
+        {
+            if (!versions.TryGetValue(path, out var entry) || Complete(entry))
+            {
+                return [];
+            }
+
+            var gaps = new List<(int First, int Last)>();
+            var next = 1;
+            foreach (var (first, last) in entry.Covered)
+            {
+                if (first > next)
+                {
+                    gaps.Add((next, first - 1));
+                }
+
+                next = Math.Max(next, last + 1);
+            }
+
+            if (!entry.ReachedEnd || next <= entry.Covered[^1].Last)
+            {
+                gaps.Add((next, int.MaxValue));
+            }
+
+            return gaps;
+        }
+    }
+
+    public void Forget(string path)
+    {
+        lock (gate)
+        {
+            versions.Remove(path);
+        }
+    }
+
+    private Entry EntryFor(string path)
+    {
+        if (!versions.TryGetValue(path, out var entry))
+        {
+            entry = new Entry();
+            versions[path] = entry;
+        }
+
+        return entry;
+    }
+
+    private static bool Complete(Entry entry) =>
+        entry.ReachedEnd
+        && (entry.Covered.Count == 0 || (entry.Covered.Count == 1 && entry.Covered[0].First == 1));
+
+    private static void Add(List<(int First, int Last)> covered, int first, int last)
+    {
+        covered.Add((first, last));
+        covered.Sort(static (left, right) => left.First.CompareTo(right.First));
+        var merged = new List<(int First, int Last)>(covered.Count);
+        foreach (var range in covered)
+        {
+            if (merged.Count > 0 && range.First <= merged[^1].Last + 1)
+            {
+                merged[^1] = (merged[^1].First, Math.Max(merged[^1].Last, range.Last));
+                continue;
+            }
+
+            merged.Add(range);
+        }
+
+        covered.Clear();
+        covered.AddRange(merged);
     }
 }

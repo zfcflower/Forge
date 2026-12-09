@@ -476,7 +476,7 @@
     <value>"{0}" finished its turn.</value>
   </data>
   <data name="automations.housekeeping.summary" feature="automation" xml:space="preserve">
-    <value>Pruned the worktree records of {0} repositories, removed {1} empty scratch folders and {2} run records, archived {3} sessions</value>
+    <value>Pruned the worktree records of {0} repositories, removed {1} empty scratch folders, {2} stale session scratch folders and {3} run records, archived {4} sessions</value>
   </data>
   <data name="automations.titleBar.label" feature="automation" xml:space="preserve">
     <value>Automations</value>

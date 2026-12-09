@@ -44,7 +44,7 @@ public sealed class WebFetchTool : ITool
     public const string Name = "web_fetch";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http or https URL."},"maxChars":{"type":"integer","minimum":1,"description":"Truncate the returned text to this many characters."}},"required":["url"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http or https URL."},"max_chars":{"type":"integer","minimum":0,"description":"Truncate the returned text to this many characters; omit (or 0) for the whole page."}},"required":["url"],"additionalProperties":false}""";
 
     private const string Description =
         "Fetch an http(s) URL and return readable text (HTML converted to Markdown-like text; JSON and plain text as-is). Refuses binary content, and refuses loopback/private-network addresses by default (unless enabled in Web tools settings).";
@@ -80,7 +80,7 @@ public sealed class WebFetchTool : ITool
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
             urlText = doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
-            if (doc.RootElement.TryGetProperty("maxChars", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var mc))
+            if (doc.RootElement.TryGetProperty("max_chars", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var mc))
             {
                 maxChars = Math.Max(0, mc);
             }

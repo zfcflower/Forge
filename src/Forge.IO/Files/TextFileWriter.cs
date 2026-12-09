@@ -17,23 +17,21 @@ public static class TextFileWriter
     private static readonly Encoding Utf16Be = new UnicodeEncoding(bigEndian: true, byteOrderMark: false);
     private static readonly byte[] Utf8BomBytes = [0xEF, 0xBB, 0xBF];
 
-    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/> (no BOM, LF); returns the bytes written.</summary>
+    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/> exactly as given, without a BOM; returns the bytes written.</summary>
     public static ValueTask<long> WriteAsync(string path, string content, CancellationToken cancellationToken) =>
-        WriteAsync(path, content, utf8Bom: false, TextLineEnding.Lf, cancellationToken);
+        WriteAsync(path, content, utf8Bom: false, cancellationToken);
 
-    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/> using <paramref name="lineEnding"/> and optional UTF-8 BOM; returns the bytes written.</summary>
+    /// <summary>Atomically replaces <paramref name="path"/> with <paramref name="content"/> using an optional UTF-8 BOM; returns the bytes written. The text is stored exactly as given - line endings included.</summary>
     public static async ValueTask<long> WriteAsync(
         string path,
         string content,
         bool utf8Bom,
-        TextLineEnding lineEnding,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(content);
 
         EnsureDirectory(path);
-        content = LineEndings.Apply(LineEndings.Normalize(content), lineEnding);
         var bomLength = utf8Bom ? Utf8BomBytes.Length : 0;
         var byteCount = Utf8.GetByteCount(content);
         var totalBytes = bomLength + byteCount;
@@ -63,11 +61,10 @@ public static class TextFileWriter
         }
     }
 
-    /// <summary>Appends <paramref name="content"/> using <paramref name="lineEnding"/> and <paramref name="encoding"/> to <paramref name="path"/>; returns the bytes written.</summary>
+    /// <summary>Appends <paramref name="content"/> in <paramref name="encoding"/> to <paramref name="path"/>; returns the bytes written.</summary>
     public static async ValueTask<long> AppendAsync(
         string path,
         string content,
-        TextLineEnding lineEnding,
         TextFileEncoding encoding,
         CancellationToken cancellationToken)
     {
@@ -75,7 +72,6 @@ public static class TextFileWriter
         ArgumentNullException.ThrowIfNull(content);
 
         EnsureDirectory(path);
-        content = LineEndings.Apply(LineEndings.Normalize(content), lineEnding);
         Encoding targetEncoding = encoding switch
         {
             TextFileEncoding.Utf16Le => Utf16Le,

@@ -3,17 +3,20 @@ using Forge.Abstractions;
 namespace Forge.IO.Paths;
 
 /// <summary>
-/// The system's temporary folders, as far as a write has to care: a file written there is gone when the process is, and no
-/// user ever opens it. <c>write</c> refuses such a target (see <c>WriteTool</c>), which is the one case where a permanent
-/// loss is cheap to prevent and the reason for it can be stated in one sentence.
+/// The system's temporary folders, as far as a write or a delete has to care: a file put there is gone when the process is,
+/// and no user ever opens it. The five destroying tools refuse such a target (see <c>WriteTool</c> and <c>DeleteTool</c>),
+/// which is the one case where a permanent loss is cheap to prevent and the reason for it can be stated in one sentence.
 /// </summary>
 /// <remarks>
 /// Only reads the environment and asks the runtime; it never creates anything, so it is safe to call on the request path.
 /// The comparisons are ordinal and case-insensitive on Windows, where the file system is.
-/// <para>Callers: every built-in tool that writes (<c>write</c>, <c>edit</c>, the destination of <c>copy</c>/<c>move</c>) asks
-/// about the path it resolved, and <c>bash</c> asks <see cref="TemporaryCommand"/> about the command text. That is the whole
+/// <para>Callers: every built-in tool that writes or deletes (<c>write</c>, <c>edit</c>, the destination of
+/// <c>copy</c>/<c>move</c>, each path of <c>delete</c>) asks about the path it resolved, and <c>bash</c> asks
+/// <see cref="TemporaryCommand"/> about the command text - where naming the <c>TMPDIR</c>/<c>TEMP</c> variables is not a temp
+/// path at all, because <c>bash</c> points them at the session's scratch folder inside the workspace. That is the whole
 /// enforcement: a workspace that itself lives under a temp folder stands the guard down, and a shell command that reaches temp
-/// without naming it (<c>mktemp</c> with no argument, a language runtime's own scratch files) is out of reach.</para>
+/// without naming it (a bare <c>mktemp</c>, a language runtime's own scratch files) is out of reach - unless the runtime
+/// honours the redirected variables, which is most of them.</para>
 /// </remarks>
 internal static class TemporaryFolders
 {

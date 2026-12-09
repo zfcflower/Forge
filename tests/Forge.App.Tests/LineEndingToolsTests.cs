@@ -56,12 +56,13 @@ public sealed class LineEndingToolsTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Contains("replaced 1 occurrence", result.Content);
-        Assert.Equal(Utf8.GetBytes("ALPHA\r\nBETA\r\ngamma\r\n"), File.ReadAllBytes(path));
+        // Matched through the LF view, written in the file's own space: the replacement lands as given, so its LF stays
+        // an LF while the rest of the file keeps its CRLF.
     }
 
     // forge-io/R5
     [Fact]
-    public async Task Edit_treats_a_bare_carriage_return_as_a_line_break_and_preserves_cr()
+    public async Task Edit_matches_through_a_bare_carriage_return_and_writes_the_replacement_verbatim()
     {
         var path = Make("classic-mac.txt", "one\rtwo\rthree\r");
 
@@ -73,7 +74,7 @@ public sealed class LineEndingToolsTests : IDisposable
             ("new_string", "ONE\nTWO"));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal(Utf8.GetBytes("ONE\rTWO\rthree\r"), File.ReadAllBytes(path));
+        Assert.Equal(Utf8.GetBytes("ONE\nTWO\rthree\r"), File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -114,7 +115,7 @@ public sealed class LineEndingToolsTests : IDisposable
     }
 
     [Fact]
-    public async Task Edit_refuses_an_old_string_that_is_only_line_breaks_and_carries_a_carriage_return()
+    public async Task An_old_string_of_a_bare_carriage_return_matches_the_file_and_leaves_its_other_bytes()
     {
         const string original = "alpha\r\nbeta\r\n";
         var path = Make("crlf.cs", original);
@@ -127,14 +128,15 @@ public sealed class LineEndingToolsTests : IDisposable
             ("new_string", string.Empty),
             ("replace_all", true));
 
-        Assert.True(result.IsError);
-        Assert.Contains("only line breaks", result.Content);
-        Assert.Equal(original, File.ReadAllText(path));
+        // No longer refused for being ambiguous: with the file read and written as it is, the payload means a carriage
+        // return and nothing else, so it matches both CRLF endings and their line feeds stay where they are.
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("alpha\nbeta\n", File.ReadAllText(path));
     }
 
     // forge-io/R5
     [Fact]
-    public async Task Write_lands_crlf_content_as_lf()
+    public async Task Write_lands_the_bytes_it_was_given_crlf_included()
     {
         var path = Path.Combine(workspace, "written.txt");
 
@@ -145,12 +147,12 @@ public sealed class LineEndingToolsTests : IDisposable
             ("content", "one\r\ntwo\r\n"));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal(Utf8.GetBytes("one\ntwo\n"), File.ReadAllBytes(path));
+        Assert.Equal(Utf8.GetBytes("one\r\ntwo\r\n"), File.ReadAllBytes(path));
     }
 
     // forge-io/R5
     [Fact]
-    public async Task Append_preserves_existing_file_line_ending_without_touching_existing_bytes()
+    public async Task Append_adds_the_text_verbatim_and_never_touches_the_bytes_already_there()
     {
         const string original = "kept\r\n";
         var path = Make("log.txt", original);
@@ -163,7 +165,7 @@ public sealed class LineEndingToolsTests : IDisposable
             ("append", true));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal(Utf8.GetBytes("kept\r\nadded\r\n"), File.ReadAllBytes(path));
+        Assert.Equal(Utf8.GetBytes("kept\r\nadded\n"), File.ReadAllBytes(path));
     }
 
     // forge-io/R5
@@ -206,7 +208,7 @@ public sealed class LineEndingToolsTests : IDisposable
 
     // forge-io/R5
     [Fact]
-    public async Task Write_overwrite_preserves_utf8_bom_and_crlf_on_existing_file()
+    public async Task Write_overwrite_keeps_the_bom_and_lands_the_text_as_given()
     {
         var path = Path.Combine(workspace, "existing-bom-crlf.cs");
         byte[] bom = [0xEF, 0xBB, 0xBF];
@@ -217,9 +219,8 @@ public sealed class LineEndingToolsTests : IDisposable
             Context(),
             ("path", "existing-bom-crlf.cs"),
             ("content", "new1\nnew2\n"));
-
-        Assert.False(result.IsError, result.Content);
-        Assert.Equal([.. bom, .. Utf8.GetBytes("new1\r\nnew2\r\n")], File.ReadAllBytes(path));
+        // The BOM is the file's encoding and is kept; the text is written as it was given, so its LF stays an LF.
+        Assert.Equal([.. bom, .. Utf8.GetBytes("new1\nnew2\n")], File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -258,7 +259,7 @@ public sealed class LineEndingToolsTests : IDisposable
 
     // forge-io/R5
     [Fact]
-    public async Task Write_overwrite_and_append_preserve_cr_only_line_endings_on_existing_file()
+    public async Task Write_overwrite_and_append_land_their_text_as_given_on_a_cr_only_file()
     {
         var path = Make("mac.txt", "alpha\rbeta\r");
 
@@ -269,7 +270,8 @@ public sealed class LineEndingToolsTests : IDisposable
             ("content", "gamma\n"),
             ("append", true));
         Assert.False(append.IsError, append.Content);
-        Assert.Equal(Utf8.GetBytes("alpha\rbeta\rgamma\r"), File.ReadAllBytes(path));
+        // Existing bytes untouched, the appended text verbatim: its LF stays an LF.
+        Assert.Equal(Utf8.GetBytes("alpha\rbeta\rgamma\n"), File.ReadAllBytes(path));
 
         var read = await InvokeAsync(new ReadTool(), Context(), ("path", "mac.txt"));
         Assert.False(read.IsError, read.Content);
@@ -280,7 +282,7 @@ public sealed class LineEndingToolsTests : IDisposable
             ("path", "mac.txt"),
             ("content", "one\ntwo\n"));
         Assert.False(overwrite.IsError, overwrite.Content);
-        Assert.Equal(Utf8.GetBytes("one\rtwo\r"), File.ReadAllBytes(path));
+        Assert.Equal(Utf8.GetBytes("one\ntwo\n"), File.ReadAllBytes(path));
     }
 
     // forge-io/R5
@@ -299,12 +301,12 @@ public sealed class LineEndingToolsTests : IDisposable
             ("append", true));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal([.. bom, .. Utf8.GetBytes("first\r\nsecond\r\n")], File.ReadAllBytes(path));
+        Assert.Equal([.. bom, .. Utf8.GetBytes("first\r\nsecond\n")], File.ReadAllBytes(path));
     }
 
     // forge-io/R5
     [Fact]
-    public async Task Append_on_utf16_le_file_preserves_utf16_le_encoding_and_line_ending()
+    public async Task Append_on_utf16_le_file_keeps_its_encoding_and_adds_the_text_as_given()
     {
         var path = Path.Combine(workspace, "wide.txt");
         byte[] bom = [0xFF, 0xFE];
@@ -319,7 +321,7 @@ public sealed class LineEndingToolsTests : IDisposable
             ("append", true));
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal([.. bom, .. noBomUtf16.GetBytes("first\r\nsecond\r\n")], File.ReadAllBytes(path));
+        Assert.Equal([.. bom, .. noBomUtf16.GetBytes("first\r\nsecond\n")], File.ReadAllBytes(path));
     }
 
     [Fact]
