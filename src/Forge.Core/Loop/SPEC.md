@@ -110,9 +110,9 @@ originals: read_history {"from_seq":1,"to_seq":18640}
 
 **检索。** 四个工具分工固定:`read_context(from_turn, to_turn?)` 按轮取回 entry 原文(与请求里同一次渲染),`from_turn` 取收据的 `turn` 或折叠块的 `turns a–b`,一次最多 50 轮;`read_history(from_seq, to_seq?)` 按 seq 取回原始消息,头行回显轮号;`search_context` 走 `turn_ledger_fts`,命中行是 `turn 3 · seq 7-9 · 0.83: <片段>`;`search_history` 走消息全文索引。**两个读工具按条目边界分页**:装不下就在边界停,末尾附一条可直接照抄的 `next` 指针(原请求带了上界时指针带上同一个上界),绝不静默截断、不切开一条 entry;单条自身超 budget 时整体返回并转存 artifact。四者都只读本会话自己的存储:别的会话的 seq 与轮号不可达。
 
-**三个量,三个单位。** 转存阈值是 **字符**(用户可配 4,000–256,000,默认 32,000),`read` 的单次返回也用它,`read_artifact` 的读取窗口是一次最多 32,000 **字节**——一个字符可以是多字节,两者不可互换;两个读工具(`read_history`/`read_context`)的页预算就取转存阈值(转存关掉时取 200,000),并由 200,000 **字符**硬上限夹住(`RetrievalTools.MaxOutputChars`,不随设置变),单条超预算时整体返回再走转存。
+**三个量,同一种单位:字符。** 转存阈值是用户可配的 4,000–256,000(默认 32,000),`read`/`grep` 的单次返回与 `read_artifact` 的读取窗口都取它(`OutputBudget.InlineChars`/`ReadWindowChars`),所以数字与单位都只有一个;两个读工具(`read_history`/`read_context`)的页预算就取转存阈值(转存关掉时取 200,000),并由 200,000 **字符**硬上限夹住(`RetrievalTools.MaxOutputChars`,不随设置变),单条超预算时整体返回再走转存。
 
-**`read_artifact` 的口径。** `read_artifact` 与 `read` 同一套方言：`offset` 是 1-based 行号（**负数从末尾数**，`-400` = 最后 400 行），`limit` 是行数（默认 2000、上限 4000，再按 32,000 字节夹一次），输出带行号与续读指针；一行本身超过窗口时用 `offset`（该行）+ `column`（行内码点列）续读，指针打印的正是这两项；按 1 MB 窗口扫行起点，不整块读出大文件；窗口按行边界（或单行超长时的码点边界）解码，不产生替换字符；越界 offset 报出总行数并说明是行号而非字节。**只能读本会话的 artifact**：别的会话的 id 与“不存在”返回同一句。
+**`read_artifact` 的口径。** `read_artifact` 与 `read` 同一套方言：`offset` 是 1-based 行号（**负数从末尾数**，`-400` = 最后 400 行），`limit` 是行数（默认 2000、上限 4000，再按 `OutputBudget.ReadWindowChars` 的字符窗口夹一次），输出带行号与续读指针；一行本身超过窗口时用 `offset`（该行）+ `column`（行内码点列）续读，指针打印的正是这两项；按 1 MB 窗口扫行起点，不整块读出大文件；窗口按行边界（或单行超长时的码点边界）解码，不产生替换字符；越界 offset 报出总行数并说明是行号而非字节。**只能读本会话的 artifact**：别的会话的 id 与“不存在”返回同一句。
 
 **旧会话。** 没有 ledger 行的会话（功能上线前建的库）走 `summaries` 摘要视图 + 原始尾部；新会话不再写摘要，`summaries` 只读，`/compact` 与溢出兜底走折叠。
 

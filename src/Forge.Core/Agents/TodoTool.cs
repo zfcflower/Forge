@@ -381,7 +381,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             && string.IsNullOrWhiteSpace(text))
         {
             return new ToolResult(
-                $"{Name} update requires 'title', 'status', 'note', 'commit_subject', 'summary', 'verification' or 'text'.",
+                $"{Name} update requires 'title', 'status', 'note', 'commit_subject', 'summary', 'verification' or 'plan_summary'.",
                 IsError: true);
         }
 
@@ -661,7 +661,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return new ToolResult($"{Name} requires a non-empty 'text' for the plan summary.", IsError: true);
+            return new ToolResult($"{Name} requires a non-empty 'plan_summary' for the plan summary.", IsError: true);
         }
 
         var summary = await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);

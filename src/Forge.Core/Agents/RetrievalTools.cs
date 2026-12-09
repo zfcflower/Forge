@@ -45,7 +45,7 @@ public sealed class ReadArtifactTool : ITool
 
     private readonly IArtifactStore artifacts;
 
-    public ReadArtifactTool(IArtifactStore artifacts, int windowChars = OutputBudget.DefaultInlineChars)
+    public ReadArtifactTool(IArtifactStore artifacts, int windowChars)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
         this.artifacts = artifacts;

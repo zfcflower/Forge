@@ -135,6 +135,48 @@ public sealed class FileVersionLedgerTests : IDisposable
 
     // forge-io/R6
     [Fact]
+    public async Task A_read_whose_answer_was_cut_short_does_not_authorise_a_whole_file_overwrite()
+    {
+        // The reader's byte window holds about four characters per character an answer carries, so a file can be scanned to its
+        // very end and still not be a file the model has seen: the answer stops inside the file. What the ledger may claim is
+        // what the answer delivered, never what the reader went through.
+        var content = string.Concat(Enumerable.Repeat(new string('x', 1_000) + "\n", 40));
+        var path = Make("wide.txt", content);
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+
+        var read = await InvokeAsync(new ReadTool(), context, ("path", "wide.txt"));
+
+        Assert.False(read.IsError, read.Content);
+        // The one line that says the answer was cut, so the refusal below can only be about the missing lines.
+        Assert.Contains("next: read {", read.Content, StringComparison.Ordinal);
+        var written = await InvokeAsync(new WriteTool(), context, ("path", "wide.txt"), ("content", "short"));
+
+        Assert.True(written.IsError);
+        Assert.Contains("was read only in part", written.Content);
+        Assert.Equal(content, File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
+    public async Task A_read_past_the_end_says_nothing_about_the_lines_a_partial_read_missed()
+    {
+        var path = Make("lines.txt", "first\nsecond\nthird\n");
+        var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
+        Assert.False((await InvokeAsync(new ReadTool(), context, ("path", "lines.txt"), ("limit", 1))).IsError);
+
+        // A window past the last line delivers nothing at all: reaching the end of the file is not the same as covering it.
+        var past = await InvokeAsync(new ReadTool(), context, ("path", "lines.txt"), ("offset", 99));
+        Assert.Contains("ends before line 99", past.Content, StringComparison.Ordinal);
+
+        var written = await InvokeAsync(new WriteTool(), context, ("path", "lines.txt"), ("content", "replacement"));
+
+        Assert.True(written.IsError);
+        Assert.Contains("was read only in part", written.Content);
+        Assert.Equal("first\nsecond\nthird\n", File.ReadAllText(path));
+    }
+
+    // forge-io/R6
+    [Fact]
     public async Task A_file_this_agent_just_wrote_can_be_written_again_after_something_only_touched_it()
     {
         var path = Path.Combine(workspace, "touched.txt");

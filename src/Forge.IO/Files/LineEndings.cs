@@ -94,6 +94,21 @@ internal static class LineEndings
     }
 
     /// <summary>
+    /// The index just past the line break that starts at <paramref name="index"/>: two characters for a CRLF, one otherwise. A
+    /// match that ends on a newline of the LF view covers the whole break in the file, so replacing it replaces the break
+    /// instead of leaving half of it behind.
+    /// </summary>
+    public static int EndOfBreak(string original, int index)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, original.Length);
+        return original[index] == '\r' && index + 1 < original.Length && original[index + 1] == '\n'
+            ? index + 2
+            : index + 1;
+    }
+
+    /// <summary>
     /// Counts LF, CRLF and lone CR in <paramref name="text"/> and returns the dominant line ending (default LF). When
     /// <paramref name="truncated"/> is true, a trailing <c>\r</c> is ignored so a <c>\r\n</c> split across the probe
     /// boundary is not counted as CR-only.

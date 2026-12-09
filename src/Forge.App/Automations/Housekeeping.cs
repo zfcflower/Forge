@@ -89,9 +89,8 @@ internal sealed class HousekeepingRunner(
         var live = LiveSessionIds(sessions, open);
         var now = time.GetUtcNow();
         var removed = 0;
-        foreach (var project in projects)
+        foreach (var scratchRoot in ScratchRoots(projects, sessions))
         {
-            var scratchRoot = Path.Combine(WorkspaceLayout.ContextPath(project.RootPath), WorkspaceLayout.ScratchFolder);
             if (!Directory.Exists(scratchRoot))
             {
                 continue;
@@ -133,6 +132,55 @@ internal sealed class HousekeepingRunner(
         }
 
         return removed;
+    }
+
+    /// <summary>
+    /// Every <c>_work/</c> a session's files can land in: a project's own context folder, the directory each catalog session
+    /// actually works in, and the General project's scratch sessions - a session there lives in
+    /// <c>&lt;general&gt;/scratch/&lt;x&gt;</c>, which no project root reaches and where a session whose row is already gone would
+    /// otherwise leave its folder behind for good.
+    /// </summary>
+    private static IEnumerable<string> ScratchRoots(IReadOnlyList<ProjectInfo> projects, IReadOnlyList<SessionInfo> sessions)
+    {
+        var roots = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var project in projects)
+        {
+            roots.Add(project.RootPath);
+            if (project.Kind == ProjectKind.General)
+            {
+                foreach (var scratch in Directories(Path.Combine(project.RootPath, "scratch")))
+                {
+                    roots.Add(scratch);
+                }
+            }
+        }
+
+        foreach (var session in sessions)
+        {
+            roots.Add(session.WorkspacePath);
+            if (session.WorktreePath is { Length: > 0 } worktree)
+            {
+                roots.Add(worktree);
+            }
+        }
+
+        foreach (var root in roots)
+        {
+            yield return Path.Combine(WorkspaceLayout.ContextPath(root), WorkspaceLayout.ScratchFolder);
+        }
+    }
+
+    private static string[] Directories(string path)
+    {
+        try
+        {
+            return Directory.Exists(path) ? Directory.GetDirectories(path) : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            AppLogs.Housekeeping.ZLogWarning($"scratch folders unreadable: {exception.Message}");
+            return [];
+        }
     }
 
     /// <summary>

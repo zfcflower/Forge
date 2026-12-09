@@ -108,7 +108,7 @@ public sealed class ToolOutputRecoveryTests
                 var note = ToolResultText(provider.Requests[1]);
                 Assert.True(SpillNote.TryParse(note, out var artifactId, out var storedChars));
                 Assert.Equal(text.Length, storedChars);
-                var whole = await new ReadArtifactTool(artifacts).InvokeAsync(
+                var whole = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                     new ToolCall("c2", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}","offset":5999,"limit":2}"""),
                     new ToolContext("session-tool-output", directory),
                     TestContext.Current.CancellationToken);
@@ -149,7 +149,7 @@ public sealed class ToolOutputRecoveryTests
             Assert.Contains($"next: read_artifact {{\"artifact_id\":\"{artifactId}\",\"offset\":-400}}", note, StringComparison.Ordinal);
 
             // One call, no paging: the last five lines, numbered the way `read` numbers them.
-            var tail = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var tail = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c2", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}","offset":-5,"limit":5}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -180,7 +180,7 @@ public sealed class ToolOutputRecoveryTests
                 Encoding.UTF8.GetBytes("alpha\nbeta\ngamma\n"),
                 TestContext.Current.CancellationToken);
 
-            var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":20000}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -209,7 +209,7 @@ public sealed class ToolOutputRecoveryTests
                 Encoding.UTF8.GetBytes(line + "\nsecond line\n"),
                 TestContext.Current.CancellationToken);
 
-            var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}"}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -346,7 +346,7 @@ public sealed class ToolOutputRecoveryTests
             Assert.True(SpillNote.TryParse(note, out var artifactId, out var stored));
             Assert.True(stored > 3_000, $"the artifact kept {stored} characters - the tool cut the listing");
 
-            var whole = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var whole = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c2", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}"}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -373,7 +373,7 @@ public sealed class ToolOutputRecoveryTests
                 "dump",
                 Encoding.UTF8.GetBytes(line + "\nsecond line\n"),
                 TestContext.Current.CancellationToken);
-            var tool = new ReadArtifactTool(artifacts);
+            var tool = new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars);
 
             var head = await tool.InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}"}"""),
@@ -415,7 +415,7 @@ public sealed class ToolOutputRecoveryTests
                 Encoding.UTF8.GetBytes("0123456789\nnext\n"),
                 TestContext.Current.CancellationToken);
 
-            var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":1,"column":20}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -444,7 +444,7 @@ public sealed class ToolOutputRecoveryTests
                 Encoding.UTF8.GetBytes(new string('b', 32_000) + "\n"),
                 TestContext.Current.CancellationToken);
 
-            var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}"}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -472,7 +472,7 @@ public sealed class ToolOutputRecoveryTests
                 Encoding.UTF8.GetBytes("0123456789\nnext\n"),
                 TestContext.Current.CancellationToken);
 
-            var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+            var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":1,"column":10}"""),
                 new ToolContext("session-tool-output", directory),
                 TestContext.Current.CancellationToken);
@@ -500,7 +500,7 @@ public sealed class ToolOutputRecoveryTests
                 "dump",
                 Encoding.UTF8.GetBytes(new string('x', 32_000) + '\r' + new string('y', 10) + '\n'),
                 TestContext.Current.CancellationToken);
-            var tool = new ReadArtifactTool(artifacts);
+            var tool = new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars);
 
             var head = await tool.InvokeAsync(
                 new ToolCall("c1", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}"}"""),

@@ -192,7 +192,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             spill.Content,
             StringComparison.Ordinal);
 
-        var readback = await new ReadArtifactTool(artifacts).InvokeAsync(
+        var readback = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
             new ToolCall("artifact-call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}"}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
@@ -279,7 +279,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             Encoding.UTF8.GetBytes("private session output"),
             TestContext.Current.CancellationToken);
 
-        var result = await new ReadArtifactTool(artifacts).InvokeAsync(
+        var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
             new ToolCall("foreign-artifact", ReadArtifactTool.Name, $$"""{"artifact_id":"{{written.Id}}"}"""),
             new ToolContext("session-b", directory),
             TestContext.Current.CancellationToken);

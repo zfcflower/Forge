@@ -183,7 +183,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         var reminded = await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""");
         Assert.True(reminded.IsError);
         Assert.Equal(PlanApproval.Refusal(PlanApprovalState.NoSummary), reminded.Content);
-        Assert.Contains("the 'text' of the first todo add into a group", reminded.Content, StringComparison.Ordinal);
+        Assert.Contains("the 'plan_summary' of the first todo add into a group", reminded.Content, StringComparison.Ordinal);
 
         Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""")).IsError);
     }

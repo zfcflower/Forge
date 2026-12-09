@@ -112,7 +112,7 @@ public sealed class SubAgentStopTool : ITool
             var root = document.RootElement;
             if (!root.TryGetProperty("agent_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'id' string.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'agent_id' string.", IsError: true));
             }
 
             id = idElement.GetString()!;
@@ -125,7 +125,7 @@ public sealed class SubAgentStopTool : ITool
 
         if (string.IsNullOrWhiteSpace(id))
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} requires a non-empty 'id'.", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult($"{Name} requires a non-empty 'agent_id'.", IsError: true));
         }
 
         return new ValueTask<ToolResult>(SubAgentToolArguments.Report(control.Stop(id, reason), id, Name, "it stops and its partial output is returned to you"));
@@ -155,7 +155,7 @@ internal static class SubAgentToolArguments
             var root = document.RootElement;
             if (!root.TryGetProperty("agent_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires an 'id' string.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires an 'agent_id' string.", IsError: true));
             }
 
             id = idElement.GetString()!;
@@ -168,7 +168,7 @@ internal static class SubAgentToolArguments
 
         if (string.IsNullOrWhiteSpace(id))
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires a non-empty 'id'.", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires a non-empty 'agent_id'.", IsError: true));
         }
 
         if (string.IsNullOrWhiteSpace(instruction))

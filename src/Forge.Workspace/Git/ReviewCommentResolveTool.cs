@@ -176,7 +176,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
             || !value.TryGetInt64(out var id)
             || id <= 0)
         {
-            throw new ArgumentException("'id' must be a positive integer (the id from review_comments).");
+            throw new ArgumentException("'comment_id' must be a positive integer (the id from review_comments).");
         }
 
         return id;

@@ -63,7 +63,7 @@
 | 按关键词找哪一轮说过什么 | `search_context` | 查 `turn_ledger` 的 FTS 索引（task + 回复）；命中行是 `turn 3 · seq 7-9 · 0.83: 片段`，拿到轮号与 seq 就能接上面两个工具 |
 | 某轮的**原始消息与工具输出** | `read_history` | entry 收据里的 `seq` 字段、或折叠块的 `originals:` 行；头行回显轮号，按条目边界分页（budget 与转存阈值同值，默认 32,000 字符）并给 `next` 指针，一次回答硬上限 200,000 字符 |
 | 按关键词找哪条原始消息 | `search_history` | 命中行给 seq、score 与片段，拿 seq 就能用 `read_history` 取回整条 |
-| 单条超长工具输出（超过内联上限即转存，默认 32,000 字符；`read` 用同一上限自行分页） | `read_artifact` | 工具结果末尾的收据（artifact id + 直接可抄的下一步）；`offset` 是 1-based 行号（负数从末尾数），一次最多 32,000 字节，单行超窗用 `column` 续读，只能读本会话的 artifact |
+| 单条超长工具输出（超过内联上限即转存，默认 32,000 字符；`read` 用同一上限自行分页） | `read_artifact` | 工具结果末尾的收据（artifact id + 直接可抄的下一步）；`offset` 是 1-based 行号（负数从末尾数），一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗用 `column` 续读，只能读本会话的 artifact |
 
 链子连起来是这样：
 
@@ -77,7 +77,7 @@ entry   --seq-->       read_history {"from_seq":…,"to_seq":…}     -->  原�
 
 **分页与取回的边界**：两个读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next read_context {"from_turn":N}` / `next read_history {"from_seq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
 
-**三个量，三个单位**：转存阈值是用户可配的 4,000–256,000 **字符**（默认 32,000，设置页可调），也是两个读工具分页的 budget；`read_artifact` 一次最多 32,000 **字节**；`read_history` 另有一次回答 200,000 **字符**的硬上限。三者量级相近但单位不同，数字不可互换。
+**三个量，同一种单位（字符）**：转存阈值是用户可配的 4,000–256,000（默认 32,000，设置页可调），也是 `read`/`grep` 分页与 `read_artifact` 窗口共用的 budget（`OutputBudget`）；`read_history` 另有一次回答 200,000 字符的硬上限。数字不可互换。
 
 ---
 

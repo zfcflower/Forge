@@ -41,7 +41,7 @@ public sealed class ReadTool : ToolBase
         "Read a text file (workspace-relative or any absolute path) and return its own text, with no line numbers and no "
         + "tool-written file-info line, so the content is what a later write would store. Use `offset` (1-based line) and "
         + "`limit` to page through a large file; the answer stops at the configured inline limit and ends with "
-        + "`… [continue with offset=N]`, adding `line N truncated at col K` when a line itself was cut.";
+        + "`… [next: read {\"path\":…,\"offset\":N}]`, adding `line N truncated at col K` when a line itself was cut.";
 
     private readonly Func<ToolOptions> options;
 
@@ -102,10 +102,15 @@ public sealed class ReadTool : ToolBase
             var window = await TextFileReader
                 .ReadWindowAsync(path, firstLine, lines.Value, WindowBytes(maxChars), ct)
                 .ConfigureAwait(false);
-            // The window is what this call actually delivered: its lines are the coverage, and a window that ran to the end
-            // closes the range behind it. Its content hash is the whole file's whenever it ran to the end.
-            Record(context, path, state, firstLine, firstLine + window.Lines.Length - 1, !window.Truncated, window.ContentHash);
-            return new ToolResult(Format(window, firstLine, maxChars, display, lines.Note, column));
+            var page = Format(window, firstLine, maxChars, display, lines.Note, column, out var shown);
+            // The ledger's coverage is what this answer delivered, not what the reader scanned: the reader's byte window holds up
+            // to four times the characters an answer carries, so a file that fits the window is still a file the model has not
+            // seen. A window that delivered no line certifies nothing about a file that has lines (an offset past its end).
+            var reachedEnd = !window.Truncated
+                && shown == window.Lines.Length
+                && (shown > 0 || state is { Length: 0 });
+            Record(context, path, state, firstLine, firstLine + shown - 1, reachedEnd, window.ContentHash);
+            return new ToolResult(page);
         }
         catch (NotTextFileException exception)
         {
@@ -119,8 +124,17 @@ public sealed class ReadTool : ToolBase
     /// The file's text for the window, cut at <paramref name="maxChars"/>, plus the one bracketed pointer that says where to
     /// continue. Nothing else is added: the source is what the model copies, edits and reasons about.
     /// </summary>
-    private static string Format(in TextFileWindow window, int firstLine, int maxChars, string display, string? capNote, int column)
+    /// <param name="shown">The lines the answer actually carries, which is the coverage this call can claim.</param>
+    private static string Format(
+        in TextFileWindow window,
+        int firstLine,
+        int maxChars,
+        string display,
+        string? capNote,
+        int column,
+        out int shown)
     {
+        shown = 0;
         var lines = window.Lines;
         if (column > 0 && lines.Length > 0)
         {
@@ -138,7 +152,6 @@ public sealed class ReadTool : ToolBase
         }
 
         var text = new StringBuilder(Math.Min(maxChars, 64 * 1024));
-        var shown = 0;
         var cutLine = 0;
         var cutColumn = 0;
         for (var index = 0; index < lines.Length && text.Length < maxChars; index++)

@@ -58,6 +58,26 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Contains("replaced 1 occurrence", result.Content);
         // Matched through the LF view, written in the file's own space: the replacement lands as given, so its LF stays
         // an LF while the rest of the file keeps its CRLF.
+        Assert.Equal(Utf8.GetBytes("ALPHA\nBETA\r\ngamma\r\n"), File.ReadAllBytes(path));
+    }
+
+    // forge-io/R5
+    [Fact]
+    public async Task Edit_of_a_match_that_ends_on_a_line_break_replaces_the_whole_break()
+    {
+        var path = Make("crlf.cs", "alpha\r\nbeta\r\ngamma\r\n");
+
+        var result = await InvokeAsync(
+            new EditTool(),
+            Context(),
+            ("path", "crlf.cs"),
+            ("old_string", "beta\n"),
+            ("new_string", "BETA\n"));
+
+        Assert.False(result.IsError, result.Content);
+        // The LF view folds `\r\n` into one newline, so the match covers the CR and the LF: replacing it leaves no stray
+        // half of a break behind - the `\n` of the payload is the only line break in the result.
+        Assert.Equal(Utf8.GetBytes("alpha\r\nBETA\ngamma\r\n"), File.ReadAllBytes(path));
     }
 
     // forge-io/R5
@@ -128,10 +148,10 @@ public sealed class LineEndingToolsTests : IDisposable
             ("new_string", string.Empty),
             ("replace_all", true));
 
-        // No longer refused for being ambiguous: with the file read and written as it is, the payload means a carriage
-        // return and nothing else, so it matches both CRLF endings and their line feeds stay where they are.
+        // No longer refused for being ambiguous: the payload is read in the LF view, where a carriage return is a line break,
+        // so it matches both breaks and takes the whole of each with it - exactly what `old_string: "\n"` does to an LF file.
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("alpha\nbeta\n", File.ReadAllText(path));
+        Assert.Equal("alphabeta", File.ReadAllText(path));
     }
 
     // forge-io/R5

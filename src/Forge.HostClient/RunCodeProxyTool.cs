@@ -340,7 +340,7 @@ internal static class RunCodeDescription
         // The rules a built-in tool's own description carries: a tool reached only through scripts is never shown with that
         // description, so what the model must know to call it right is said here.
         text.Append("Built-in rules (their direct descriptions are hidden when reached only here):\n");
-        text.Append("  - Read: returns the file's own text - no line numbers, no tool-written file-info line; `offset`/`limit` page by line; a cut answer ends with `… [continue with offset=N]`, and a line cut inside itself also says `line N truncated at col K`.\n");
+        text.Append("  - Read: returns the file's own text - no line numbers, no tool-written file-info line; `offset`/`limit` page by line; a cut answer ends with `… [next: read {\"path\":…,\"offset\":N}]`, and a line cut inside itself also says `line N truncated at col K`.\n");
         text.Append("  - Grep: literal unless `regex: true`; capped (`totalChars` ≤ the session's inline budget, `limit` lines); `filesOnly: true` returns paths only.\n");
         text.Append("  - Edit: `oldString` must match once (exact whitespace/LF) unless `replaceAll: true`.\n");
         text.Append("  - Write: overwriting an existing file requires reading it first; prefer `Edit`.\n");
