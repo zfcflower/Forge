@@ -106,11 +106,12 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to three of them into the
     /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
     /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back; the two searches ride along because a
-    /// sub-agent's kind is resumable and it has to find ranges it was not handed. A session the user drives
-    /// (<paramref name="userSession"/>) also keeps <c>ask_user</c>, <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the user
-    /// is there to answer, the checklist is how the work is shown to them, the tab is a conversation of its own that the model
-    /// may name, and its work is its own to commit. Anyone else loses <c>git_commit</c> even when the registry holds it: a root
-    /// commits through its steps, a model-spawned child through its parent.</para>
+    /// sub-agent's kind is resumable and it has to find ranges it was not handed. <c>ask_user</c> follows the same set as
+    /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
+    /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. A session the user drives
+    /// (<paramref name="userSession"/>) also keeps <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the checklist is how the work
+    /// is shown to them, the tab is the model's own to name, and its work is its own to commit. Anyone else loses <c>git_commit</c>
+    /// even when the registry holds it: a root commits through its steps, a model-spawned child through its parent.</para>
     /// </summary>
     public ToolRegistry Select(
         IReadOnlyList<string>? toolNames,
@@ -133,6 +134,7 @@ public sealed class ToolRegistry : IToolRegistry
                     && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(tool.Definition.Name))
                     && (canMessage || !IsSessionMessageTool(tool.Definition.Name))
+                    && (isRoot || userSession || !IsConversationTool(tool.Definition.Name))
                     && (userSession || !IsUserSessionTool(tool.Definition.Name)))
                 {
                     selected.Add(tool);
@@ -174,6 +176,7 @@ public sealed class ToolRegistry : IToolRegistry
                 if (allowed.Contains(name) && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(name))
                     && (canMessage || !IsSessionMessageTool(name))
+                    && (isRoot || userSession || !IsConversationTool(name))
                     && (userSession || !IsUserSessionTool(name)))
                 {
                     selected.Add(tool);
@@ -263,6 +266,14 @@ public sealed class ToolRegistry : IToolRegistry
         ReviewCommentsToolName,
         ReviewCommentResolveToolName,
     ];
+
+    /// <summary>
+    /// Tools only the holders of a conversation may be offered, allow-list included: <c>ask_user</c> blocks its turn until a person
+    /// answers, and a model-spawned child has nobody in front of the window - it reports the blocker to its caller instead. The
+    /// root's own turn and the sessions the user drives are the two that ask, the same two that deliver.
+    /// </summary>
+    private static bool IsConversationTool(string name) =>
+        string.Equals(name, AskUserTool.Name, StringComparison.Ordinal);
 
     /// <summary>
     /// Tools only a session the user drives may be offered: <c>git_commit</c> commits the session's own turns' paths, and a
