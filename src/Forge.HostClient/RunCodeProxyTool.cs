@@ -360,7 +360,7 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent inner calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (a direct `Read`/`Grep` keeps its own 32000); long outputs (including `Log`) spill whole to an artifact up to ")
+            .Append(" chars (a direct `Read`/`Grep` answers inside the session's own budget instead); long outputs (including `Log`) spill whole to an artifact up to ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
         text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
