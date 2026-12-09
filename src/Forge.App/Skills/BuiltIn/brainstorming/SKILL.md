@@ -17,7 +17,7 @@ Agree on product behavior and design before touching source files so requirement
 2. **Design** — owning module/spec, minimal approach, verification.
 3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
 4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
-5. **Implement & review** — execute step by step; review each code step with `request_review`.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step with `request_review`.
 6. **Promote spec & ship** — load `skill {"name": "writing-specs"}`, move only durable standards into the owning spec, delete the task spec, then route to `shipping-a-pr` when delivering a PR.
 
 For proposal-only requests, stop after step 3 (write the accepted design where requested). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
@@ -40,7 +40,7 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 - **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change).
 - **Repo constraints**: check AGENTS.md and specs for runtime targets, dependencies, layering, and naming.
 
-For broad codebase discovery, delegate to `Scout` (`spawn_agent`); for a second design opinion on large changes, use `Plan`.
+For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per independent question, all spawned in the same response; for a second design opinion on large changes, use `Plan`.
 
 ## Interview rules (`ask_user`)
 
@@ -71,8 +71,10 @@ In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable s
 
 ## Scaling
 
-- **Small** (message, default, narrow condition): ≤1 short product round, brief task spec, 1–2 steps.
-- **Medium** (new option, changed flow): product round, design round, 2–5 steps.
-- **Large / cross-module**: update owning specs first as their own step, split by module, consider a `Plan` sub-agent.
+- **Small** (message, default, narrow condition): ≤1 short product round, brief task spec, one step.
+- **Medium** (new option, changed flow): product round, design round, steps split by what lands separately.
+- **Large / cross-module**: update owning specs first as their own step, split by module (and fan independent module implementations out to parallel `Worker` sub-agents), consider a `Plan` sub-agent.
+
+Step count follows what can be reviewed and committed separately, never the number of actions — `todos` defines the test. Padding a plan to look thorough is the failure mode, not thoroughness.
 
 Sequence always holds: product → design → accepted → planned → implemented & reviewed → spec updated → task spec deleted → `shipping-a-pr`.
