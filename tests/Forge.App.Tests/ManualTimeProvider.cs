@@ -8,8 +8,9 @@ namespace Forge.App.Tests;
 /// <para>Timers are one-shot and fire only when the test moves the clock, which is what lets a case prove a bounded wait
 /// (a shutdown budget, a retry deadline) without spending the wall clock time it bounds.</para>
 /// </summary>
-internal sealed class ManualTimeProvider(TimeSpan step) : TimeProvider
+internal sealed class ManualTimeProvider(TimeSpan step, DateTimeOffset? origin = null) : TimeProvider
 {
+    private readonly DateTimeOffset origin = origin ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private readonly List<ArmedTimer> timers = [];
     private readonly List<TaskCompletionSource> waiters = [];
     private long timestamp;
@@ -19,6 +20,8 @@ internal sealed class ManualTimeProvider(TimeSpan step) : TimeProvider
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
     public TimeSpan Step => step;
+
+    public override DateTimeOffset GetUtcNow() => origin.AddTicks(Interlocked.Read(ref timestamp));
 
     public override long GetTimestamp() => Interlocked.Read(ref timestamp);
 

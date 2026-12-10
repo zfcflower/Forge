@@ -80,7 +80,11 @@ public static class ModelCatalogFetcher
             return ModelCatalogFetchResult.Failed("The catalog address must be an absolute http or https URL.");
         }
 
-        using var message = new HttpRequestMessage(HttpMethod.Get, uri);
+        using var message = new HttpRequestMessage(HttpMethod.Get, uri)
+        {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (!string.IsNullOrWhiteSpace(etag))
         {

@@ -26,21 +26,25 @@ internal sealed class ProviderServices
     internal const string CopilotEditorPluginVersion = "forge/1.0";
 
     private readonly HttpClient http;
+    private readonly HttpClient metadataHttp;
     private ProviderCatalog catalog;
 
     /// <param name="claudeCredentialsPath">Where the local Claude Code login is read from; <c>null</c> is the real
     /// <c>~/.claude/.credentials.json</c>. Named so a different login file can be read.</param>
+    /// <param name="metadataHttp">Optional compressed HTTP client for non-streaming metadata requests (<c>/models</c>); defaults to <paramref name="http"/>.</param>
     public ProviderServices(
         string settingsPath,
         string dataDirectory,
         HttpClient http,
         TimeProvider? time = null,
-        string? claudeCredentialsPath = null)
+        string? claudeCredentialsPath = null,
+        HttpClient? metadataHttp = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
         ArgumentNullException.ThrowIfNull(http);
         this.http = http;
+        this.metadataHttp = metadataHttp ?? http;
         Store = new ProviderStore(settingsPath);
         Secrets = new ProviderSecretStore(dataDirectory);
         // Both caches live beside settings.json and are read on the pool: a cold start shows unknown prices until they
@@ -221,7 +225,7 @@ internal sealed class ProviderServices
         ArgumentNullException.ThrowIfNull(provider);
         var request = await ListRequestAsync(provider, cancellationToken).ConfigureAwait(false);
         var list = await ProviderModelListing
-            .FetchAsync(request.BaseUrl, request.Headers, http, cancellationToken, request.Query, request.Shape)
+            .FetchAsync(request.BaseUrl, request.Headers, metadataHttp, cancellationToken, request.Query, request.Shape)
             .ConfigureAwait(false);
         Cache.Set(provider.Id, list);
         // Awaited, not fire-and-forget: the refresh is only finished once the answers are also on disk for the next start.

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -90,6 +91,10 @@ public sealed class ClaudeSubscriptionCredentials
     private readonly HttpClient _http;
     private readonly TimeProvider _time;
     private readonly string _gateKey;
+    private readonly Lock _cacheGate = new();
+    private CachedFile? _cached;
+
+    private sealed record CachedFile(DateTime LastWriteTimeUtc, long Length, ClaudeSubscription Subscription);
 
     /// <summary>
     /// Whether the file on this machine holds a non-empty access token, without refreshing or touching the network. The
@@ -183,6 +188,11 @@ public sealed class ClaudeSubscriptionCredentials
     /// </exception>
     public async Task<ClaudeSubscription> ReadAsync(CancellationToken ct)
     {
+        if (TryGetCachedValid(out var cached))
+        {
+            return cached;
+        }
+
         var stored = await ReadStoredAsync(ct).ConfigureAwait(false);
         if (stored is null || !stored.NeedsRefresh)
         {
@@ -193,6 +203,11 @@ public sealed class ClaudeSubscriptionCredentials
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (TryGetCachedValid(out cached))
+            {
+                return cached;
+            }
+
             // Read again inside the gate: whoever waited behind a refresh must see the rotated bundle, not spend the old
             // refresh token that the refresh in front of it has already invalidated at the endpoint.
             stored = await ReadStoredAsync(ct).ConfigureAwait(false);
@@ -210,26 +225,111 @@ public sealed class ClaudeSubscriptionCredentials
         }
     }
 
+    /// <summary>Whether the in-memory cached credential still matches the file on disk and does not need a refresh.</summary>
+    public bool IsCachedValid() => TryGetCachedValid(out _);
+
+    /// <summary>Drops the in-memory cache so the next read reloads from disk (e.g. after an unexpected 401).</summary>
+    public void InvalidateCache()
+    {
+        lock (_cacheGate)
+        {
+            _cached = null;
+        }
+    }
+
+    private bool TryGetCachedValid(out ClaudeSubscription subscription)
+    {
+        CachedFile? entry;
+        lock (_cacheGate)
+        {
+            entry = _cached;
+        }
+
+        if (entry is null)
+        {
+            subscription = ClaudeSubscription.None;
+            return false;
+        }
+
+        if (!TryReadFileStamp(out var lastWriteUtc, out var length))
+        {
+            InvalidateCache();
+            subscription = ClaudeSubscription.None;
+            return false;
+        }
+
+        if (entry.LastWriteTimeUtc == lastWriteUtc
+            && entry.Length == length
+            && !NeedsRefresh(entry.Subscription, _time.GetUtcNow()))
+        {
+            subscription = entry.Subscription;
+            return true;
+        }
+
+        subscription = ClaudeSubscription.None;
+        return false;
+    }
+
+    private bool TryReadFileStamp(out DateTime lastWriteUtc, out long length)
+    {
+        try
+        {
+            var info = new FileInfo(_credentialsPath);
+            if (!info.Exists)
+            {
+                lastWriteUtc = default;
+                length = 0;
+                return false;
+            }
+
+            lastWriteUtc = info.LastWriteTimeUtc;
+            length = info.Length;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            lastWriteUtc = default;
+            length = 0;
+            return false;
+        }
+    }
+
+    private static bool NeedsRefresh(ClaudeSubscription current, DateTimeOffset now)
+    {
+        var due = current.ExpiresAt is not { } expiresAt || expiresAt - now <= RefreshMargin;
+        return due && !string.IsNullOrEmpty(current.RefreshToken);
+    }
+
     /// <summary>What the file holds plus whether a refresh is due for it; null when nobody is signed in.</summary>
     private sealed record Stored(JsonObject Root, JsonObject OAuth, ClaudeSubscription Subscription, bool NeedsRefresh);
 
     private async Task<Stored?> ReadStoredAsync(CancellationToken ct)
     {
+        var stamped = TryReadFileStamp(out var lastWriteUtc, out var length);
         var root = await ReadDocumentAsync(ct).ConfigureAwait(false);
         if (root?[OAuthProperty] is not JsonObject oauth)
         {
+            InvalidateCache();
             return null;
         }
 
         var current = Parse(oauth);
         if (!current.IsSignedIn)
         {
+            InvalidateCache();
             return null;
         }
 
-        var now = _time.GetUtcNow();
-        var due = current.ExpiresAt is not { } expiresAt || expiresAt - now <= RefreshMargin;
-        return new Stored(root, oauth, current, due && !string.IsNullOrEmpty(current.RefreshToken));
+        var needsRefresh = NeedsRefresh(current, _time.GetUtcNow());
+        if (stamped && !needsRefresh)
+        {
+            lock (_cacheGate)
+            {
+                _cached = new CachedFile(lastWriteUtc, length, current);
+            }
+        }
+
+        return new Stored(root, oauth, current, needsRefresh);
     }
 
     private async Task<JsonObject?> ReadDocumentAsync(CancellationToken ct)
@@ -292,6 +392,8 @@ public sealed class ClaudeSubscriptionCredentials
         using (var message = new HttpRequestMessage(HttpMethod.Post, TokenUrl)
         {
             Content = new ByteArrayContent(payload),
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         })
         {
             message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
@@ -346,7 +448,18 @@ public sealed class ClaudeSubscriptionCredentials
             }
         }
 
-        Persist(root, oauth, updated);
+        if (Persist(root, oauth, updated) && TryReadFileStamp(out var lastWriteUtc, out var length))
+        {
+            lock (_cacheGate)
+            {
+                _cached = new CachedFile(lastWriteUtc, length, updated);
+            }
+        }
+        else
+        {
+            InvalidateCache();
+        }
+
         return updated;
     }
 
@@ -380,7 +493,7 @@ public sealed class ClaudeSubscriptionCredentials
     /// Writes the refreshed token back so the CLI and the next launch see it. Deliberately best-effort: a read-only home
     /// directory must not fail the turn, and the trace line names the file but never the tokens.
     /// </summary>
-    private void Persist(JsonObject root, JsonObject oauth, ClaudeSubscription updated)
+    private bool Persist(JsonObject root, JsonObject oauth, ClaudeSubscription updated)
     {
         try
         {
@@ -400,12 +513,14 @@ public sealed class ClaudeSubscriptionCredentials
             var temporary = _credentialsPath + ".tmp";
             File.WriteAllText(temporary, json);
             File.Move(temporary, _credentialsPath, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             ForgeLog.Warn(
                 "credentials",
                 $"the refreshed token was not written back to '{_credentialsPath}' ({ex.GetType().Name}).");
+            return false;
         }
     }
 

@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 
 namespace Forge.Core.Net;
@@ -144,6 +146,7 @@ public sealed class DnsCache(TimeProvider? time = null, int capacity = 256, Time
 public abstract class WireDnsResolver : IDnsResolver
 {
     private readonly DnsCache cache;
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<LookupResult>> inflight = new(StringComparer.OrdinalIgnoreCase);
 
     protected WireDnsResolver(DnsCache? cache) => this.cache = cache ?? new DnsCache();
 
@@ -185,14 +188,82 @@ public abstract class WireDnsResolver : IDnsResolver
             throw new DnsResolutionException(name, SocketError.HostNotFound, $"'{name}' is not a valid DNS name: {exception.Message}");
         }
 
-        var v4 = QueryAsync(name, DnsRecordType.A, ct);
-        var v6 = QueryAsync(name, DnsRecordType.Aaaa, ct);
-        // Both are awaited before either outcome is looked at, so a failure of one never leaves the other unobserved.
-        await ((Task)Task.WhenAll(v4, v6)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        ct.ThrowIfCancellationRequested();
+        return await ResolveCoalescedAsync(name, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Singleflight coalescing: concurrent cold-cache lookups for the same host share one wire exchange.
+    /// The shared exchange runs independently of any single waiter's cancellation token so one cancelled caller
+    /// cannot abort siblings; each caller bounds its own wait through <see cref="Task.WaitAsync(CancellationToken)"/>.
+    /// </summary>
+    private async ValueTask<IPAddress[]> ResolveCoalescedAsync(string name, CancellationToken ct)
+    {
+        if (!inflight.TryGetValue(name, out var entry))
+        {
+            var owned = new TaskCompletionSource<LookupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            entry = inflight.GetOrAdd(name, owned);
+            if (ReferenceEquals(entry, owned))
+            {
+                _ = RunLookupAsync(name, owned);
+            }
+        }
+
+        var outcome = await entry.Task.WaitAsync(ct).ConfigureAwait(false);
+        if (outcome.Error is not null)
+        {
+            outcome.Error.Throw();
+        }
+
+        return outcome.Addresses!;
+    }
+
+    private async Task RunLookupAsync(string name, TaskCompletionSource<LookupResult> tcs)
+    {
+        try
+        {
+            if (cache.TryGet(name, out var cached))
+            {
+                tcs.SetResult(new LookupResult(cached, null));
+                return;
+            }
+
+            var addresses = await ResolveUncachedAsync(name, CancellationToken.None).ConfigureAwait(false);
+            tcs.SetResult(new LookupResult(addresses, null));
+        }
+        catch (Exception exception)
+        {
+            tcs.SetResult(new LookupResult(null, ExceptionDispatchInfo.Capture(exception)));
+        }
+        finally
+        {
+            inflight.TryRemove(new KeyValuePair<string, TaskCompletionSource<LookupResult>>(name, tcs));
+        }
+    }
+
+    private async Task<IPAddress[]> ResolveUncachedAsync(string name, CancellationToken ct)
+    {
         Exception? failure = null;
-        var a = Outcome(v4, ref failure);
-        var aaaa = Outcome(v6, ref failure);
+        (List<IPAddress> Addresses, uint Ttl)? a;
+        (List<IPAddress> Addresses, uint Ttl)? aaaa = null;
+
+        if (Socket.OSSupportsIPv6)
+        {
+            var v4 = QueryAsync(name, DnsRecordType.A, ct);
+            var v6 = QueryAsync(name, DnsRecordType.Aaaa, ct);
+            // Both are awaited before either outcome is looked at, so a failure of one never leaves the other unobserved.
+            await ((Task)Task.WhenAll(v4, v6)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ct.ThrowIfCancellationRequested();
+            a = Outcome(v4, ref failure);
+            aaaa = Outcome(v6, ref failure);
+        }
+        else
+        {
+            var v4 = QueryAsync(name, DnsRecordType.A, ct);
+            await ((Task)v4).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ct.ThrowIfCancellationRequested();
+            a = Outcome(v4, ref failure);
+        }
+
         var count = (a?.Addresses.Count ?? 0) + (aaaa?.Addresses.Count ?? 0);
         if (count == 0)
         {
@@ -235,6 +306,8 @@ public abstract class WireDnsResolver : IDnsResolver
         cache.Set(name, result, failure is null ? ttl : 0);
         return result;
     }
+
+    private readonly record struct LookupResult(IPAddress[]? Addresses, ExceptionDispatchInfo? Error);
 
     private static (List<IPAddress> Addresses, uint Ttl)? Outcome(Task<(List<IPAddress> Addresses, uint Ttl)> task, ref Exception? failure)
     {

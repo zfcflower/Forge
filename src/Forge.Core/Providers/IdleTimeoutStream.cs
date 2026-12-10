@@ -3,10 +3,16 @@ namespace Forge.Core.Providers;
 /// <summary>
 /// Bounds how long a single read of a streamed response body may wait for the next chunk. An idle
 /// expiry surfaces as <see cref="TimeoutException"/>; caller cancellation still surfaces as
-/// <see cref="OperationCanceledException"/>.
+/// <see cref="OperationCanceledException"/>. Reuses one <see cref="CancellationTokenSource"/> and
+/// registration across sequential reads to avoid per-chunk allocations on hot SSE streams.
 /// </summary>
-internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout) : Stream
+internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, TimeProvider? time = null) : Stream
 {
+    private readonly TimeProvider time = time ?? TimeProvider.System;
+    private CancellationTokenSource? cts;
+    private CancellationToken registeredToken;
+    private CancellationTokenRegistration registration;
+
     public override bool CanRead => inner.CanRead;
 
     public override bool CanSeek => false;
@@ -35,16 +41,95 @@ internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout) : St
             return await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         }
 
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        idle.CancelAfter(idleTimeout);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var activeCts = EnsureCts(cancellationToken);
+        ITimer? customTimer = null;
+        if (ReferenceEquals(time, TimeProvider.System))
+        {
+            activeCts.CancelAfter(idleTimeout);
+        }
+        else
+        {
+            customTimer = time.CreateTimer(CancelSource, activeCts, idleTimeout, Timeout.InfiniteTimeSpan);
+        }
+
         try
         {
-            return await inner.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+            return await inner.ReadAsync(buffer, activeCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException($"No response data arrived within {idleTimeout}.", exception);
         }
+        finally
+        {
+            if (customTimer is not null)
+            {
+                customTimer.Dispose();
+            }
+            else if (!activeCts.IsCancellationRequested)
+            {
+                try
+                {
+                    activeCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Stream was disposed concurrently while ReadAsync was unwinding.
+                }
+            }
+        }
+    }
+
+    private static void CancelSource(object? state)
+    {
+        try
+        {
+            ((CancellationTokenSource)state!).Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // A custom TimeProvider callback can race with stream disposal after ReadAsync returned.
+        }
+    }
+
+    private CancellationTokenSource EnsureCts(CancellationToken callerToken)
+    {
+        if (cts is null || !cts.TryReset())
+        {
+            DisposeCts();
+            cts = new CancellationTokenSource();
+            RegisterCaller(callerToken);
+            return cts;
+        }
+
+        if (callerToken != registeredToken)
+        {
+            registration.Dispose();
+            registration = default;
+            RegisterCaller(callerToken);
+        }
+
+        return cts;
+    }
+
+    private void RegisterCaller(CancellationToken callerToken)
+    {
+        registeredToken = callerToken;
+        if (callerToken.CanBeCanceled)
+        {
+            registration = callerToken.UnsafeRegister(static state => ((CancellationTokenSource)state!).Cancel(), cts);
+        }
+    }
+
+    private void DisposeCts()
+    {
+        registration.Dispose();
+        registration = default;
+        registeredToken = default;
+        cts?.Dispose();
+        cts = null;
     }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
@@ -57,6 +142,7 @@ internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout) : St
     {
         if (disposing)
         {
+            DisposeCts();
             inner.Dispose();
         }
 
@@ -65,6 +151,7 @@ internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout) : St
 
     public override async ValueTask DisposeAsync()
     {
+        DisposeCts();
         await inner.DisposeAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }

@@ -53,6 +53,7 @@ internal sealed class AppComposition : IAsyncDisposable
     private readonly EventHandler? platformLanguageChanged;
 
     private readonly HttpClient httpClient;
+    private readonly HttpClient metadataHttpClient;
     private readonly WorkspaceServices? workspace;
     private readonly McpServices? mcp;
     private readonly EditorServices? editor;
@@ -83,6 +84,7 @@ internal sealed class AppComposition : IAsyncDisposable
         SettingsSections settings,
         AppearanceFeature appearance,
         HttpClient httpClient,
+        HttpClient metadataHttpClient,
         string approvalsDatabasePath,
         ExtensionHostSupervisor? host,
         LocText hostProblem,
@@ -114,6 +116,7 @@ internal sealed class AppComposition : IAsyncDisposable
         this.settings = settings;
         this.appearance = appearance;
         this.httpClient = httpClient;
+        this.metadataHttpClient = metadataHttpClient;
         ApprovalsDatabasePath = approvalsDatabasePath;
         this.host = host;
         HostProblem = hostProblem;
@@ -600,21 +603,29 @@ internal sealed class AppComposition : IAsyncDisposable
 
         // 6. Providers: the stored definitions, the encrypted secret store behind them and the credential resolvers.
         var httpClient = ProviderHttpClient.Create(network);
+        var metadataHttpClient = ProviderHttpClient.CreateCompressed(network);
         ProviderServices providers;
         try
         {
-            providers = new ProviderServices(paths.SettingsPath, paths.UserDataDirectory, httpClient);
+            providers = new ProviderServices(paths.SettingsPath, paths.UserDataDirectory, httpClient, metadataHttp: metadataHttpClient);
         }
         catch
         {
-            // The composition owns this client only once it is built; a failure here must not leave it behind.
+            // The composition owns these clients only once it is built; a failure here must not leave them behind.
+            metadataHttpClient.Dispose();
             httpClient.Dispose();
             throw;
         }
 
+        if (providers.Catalog.ClaimsOfficialIdentity)
+        {
+            // Warm the local CLI probe in the background so the first subscription turn does not stall on process start.
+            ClaudeCliProbe.WarmUp();
+        }
+
         // The catalog refresh is one service with three callers (the daily automation, the startup check, the settings
         // button); it needs the provider list it also refreshes, so it is built here rather than inside automations.
-        var modelCatalogRefresh = new ModelCatalogRefreshService(providers, httpClient);
+        var modelCatalogRefresh = new ModelCatalogRefreshService(providers, metadataHttpClient);
         // The per-agent defaults live in the same settings.json; one instance is shared by the settings page (writes) and
         // the session runtimes (reads), so a saved default reaches the next session without a reload.
         var agentDefaults = new AgentDefaultsStore(paths.SettingsPath);
@@ -913,6 +924,7 @@ internal sealed class AppComposition : IAsyncDisposable
             settings,
             appearance,
             httpClient,
+            metadataHttpClient,
             approvalsDatabasePath,
             host,
             hostProblem,
@@ -1283,6 +1295,7 @@ internal sealed class AppComposition : IAsyncDisposable
 
         // The web tools own their clients when they built them; nothing else releases those two handlers.
         webServices?.Dispose();
+        metadataHttpClient.Dispose();
         httpClient.Dispose();
         Updates?.Dispose();
         Network?.Dispose();

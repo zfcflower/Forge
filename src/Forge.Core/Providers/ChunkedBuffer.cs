@@ -14,12 +14,16 @@ namespace Forge.Core.Providers;
 /// </summary>
 internal sealed class ChunkedBuffer : IBufferWriter<byte>
 {
+    /// <summary>Starts small so short chat requests do not allocate 80 KiB up front, growing up to <see cref="MaxChunkSize"/>.</summary>
+    private const int InitialChunkSize = 4 * 1024;
+
     /// <summary>Below the 85 000-byte large object threshold with room for the array header.</summary>
-    private const int ChunkSize = 80 * 1024;
+    private const int MaxChunkSize = 80 * 1024;
 
     private readonly List<(byte[] Chunk, int Used)> full = [];
     private byte[] current = [];
     private int used;
+    private int nextChunkSize = InitialChunkSize;
 
     /// <summary>The bytes written so far.</summary>
     public long Length { get; private set; }
@@ -61,8 +65,14 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
             full.Add((current, used));
         }
 
-        current = GC.AllocateUninitializedArray<byte>(Math.Max(ChunkSize, needed));
+        var size = needed > nextChunkSize
+            ? Math.Max(MaxChunkSize, needed)
+            : nextChunkSize;
+        current = GC.AllocateUninitializedArray<byte>(size);
         used = 0;
+        nextChunkSize = size >= MaxChunkSize
+            ? MaxChunkSize
+            : Math.Min(nextChunkSize * 4, MaxChunkSize);
     }
 
     /// <summary>
@@ -103,8 +113,12 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
             last = last.Append(full[i].Chunk.AsMemory(0, full[i].Used));
         }
 
-        last = last.Append(current.AsMemory(0, used));
-        return new ReadOnlySequence<byte>(first, 0, last, used);
+        if (used > 0)
+        {
+            last = last.Append(current.AsMemory(0, used));
+        }
+
+        return new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
     }
 
     /// <summary>Writes the bytes to <paramref name="destination"/>, chunk by chunk.</summary>
@@ -115,7 +129,10 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
             destination.Write(chunk, 0, length);
         }
 
-        destination.Write(current, 0, used);
+        if (used > 0)
+        {
+            destination.Write(current, 0, used);
+        }
     }
 
     private async Task CopyToAsync(Stream destination, CancellationToken ct)
@@ -125,7 +142,10 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
             await destination.WriteAsync(chunk.AsMemory(0, length), ct).ConfigureAwait(false);
         }
 
-        await destination.WriteAsync(current.AsMemory(0, used), ct).ConfigureAwait(false);
+        if (used > 0)
+        {
+            await destination.WriteAsync(current.AsMemory(0, used), ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The bytes as request content, with its length known so the request carries a <c>Content-Length</c>.</summary>

@@ -1,0 +1,383 @@
+using System.Net;
+using System.Text;
+using Forge.Abstractions;
+using Forge.App.Providers;
+using Forge.Core.Providers;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// Regression tests for provider timeout enforcement, error-body bounding, credential caching,
+/// singleflight exchange gates, and proactive token refresh without wasted 401 calls.
+/// </summary>
+[Collection(ProviderDegradationsCollection.Name)]
+public sealed class ProviderCredentialAndTimeoutTests : IDisposable
+{
+    private readonly string tempDir = Path.Combine(Path.GetTempPath(), "forge-tests-" + Guid.NewGuid().ToString("n"));
+
+    public ProviderCredentialAndTimeoutTests() => Directory.CreateDirectory(tempDir);
+
+    public void Dispose()
+    {
+        ProviderDegradations.Clear();
+        try
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Best effort temp cleanup
+        }
+    }
+
+    #region 1. HttpChatProvider header timeout & error-body timeout
+
+    [Fact]
+    public async Task HttpChatProvider_stalled_SendAsync_hits_idle_timeout_and_throws_retryable_ProviderException()
+    {
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+        var timeout = TimeSpan.FromSeconds(20);
+        var stallGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new CapturingHandler(async (req, ct) =>
+        {
+            await stallGate.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var provider = new OpenAiCompatibleProvider(
+            new ProviderConfig("test-p", "openai-compatible", "https://api.example/v1", "test-key"),
+            new HttpClient(handler),
+            idleTimeout: timeout,
+            time: clock);
+
+        var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+        var streamTask = Task.Run(async () =>
+        {
+            await foreach (var _ in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+            {
+            }
+        }, TestContext.Current.CancellationToken);
+
+        await clock.WaitForTimerAsync(TestContext.Current.CancellationToken);
+        clock.Advance(timeout);
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => streamTask);
+        Assert.True(failure.Retryable);
+        Assert.Contains("timed out", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task HttpChatProvider_stalled_error_body_hits_timeout_and_throws_status_code_without_hanging()
+    {
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+        var timeout = TimeSpan.FromSeconds(30);
+        var stallGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var streamEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new CapturingHandler((req, ct) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = new StreamContent(new StalledReadStream(stallGate.Task, streamEntered)),
+            };
+            return Task.FromResult(response);
+        });
+
+        var provider = new OpenAiCompatibleProvider(
+            new ProviderConfig("test-p", "openai-compatible", "https://api.example/v1", "test-key"),
+            new HttpClient(handler),
+            idleTimeout: timeout,
+            time: clock);
+
+        var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+        var streamTask = Task.Run(async () =>
+        {
+            await foreach (var _ in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+            {
+            }
+        }, TestContext.Current.CancellationToken);
+
+        // Wait until StalledReadStream.ReadAsync is entered inside ReadErrorBodyAsync (so timer #2 is armed)
+        await streamEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Advance past body timeout (capped at MaxErrorBodyTimeout = 15s)
+        clock.Advance(TimeSpan.FromSeconds(15));
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => streamTask);
+        Assert.Equal(500, failure.StatusCode);
+        Assert.Contains("500", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("<unreadable body>", failure.Message, StringComparison.Ordinal);
+    }
+
+    #endregion
+
+    #region 7. CopilotAuthentication timeout & bounded error body
+
+    [Fact]
+    public async Task CopilotAuthentication_stalled_exchange_hits_30s_timeout_and_throws_retryable_ProviderException()
+    {
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+        var stallGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new CapturingHandler(async (req, ct) =>
+        {
+            await stallGate.Task.WaitAsync(ct);
+            throw new InvalidOperationException("unreachable");
+        });
+
+        var auth = new CopilotAuthentication(new HttpClient(handler), clock);
+        var exchangeTask = auth.ExchangeAsync("ghu_test_token", TestContext.Current.CancellationToken);
+
+        await clock.WaitForTimerAsync(TestContext.Current.CancellationToken);
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => exchangeTask);
+        Assert.True(failure.Retryable);
+        Assert.Contains("timed out", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task CopilotAuthentication_large_non_2xx_error_body_is_bounded()
+    {
+        // 20,000 bytes error body, exceeding MaxErrorBodyLength (1024 chars) and MaxErrorBodyBytes (4096 bytes)
+        var largeBody = new string('x', 20_000);
+        var handler = new CapturingHandler((req, ct) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway)
+        {
+            Content = new StringContent(largeBody, Encoding.UTF8, "text/plain"),
+        }));
+
+        var auth = new CopilotAuthentication(new HttpClient(handler));
+        var failure = await Assert.ThrowsAsync<ProviderException>(
+            () => auth.StartAsync(null, TestContext.Current.CancellationToken));
+
+        Assert.Equal(502, failure.StatusCode);
+        var storedBody = (string)failure.Data[ProviderErrors.ErrorBodyKey]!;
+        Assert.NotNull(storedBody);
+        Assert.Equal(1024, storedBody.Length);
+    }
+
+    #endregion
+
+    #region 8. Credentials caching, refresh gate, and proactive refresh
+
+    [Fact]
+    public async Task ClaudeSubscriptionCredentials_caches_token_and_reloads_on_file_modification_or_invalidation()
+    {
+        var credentialsPath = Path.Combine(tempDir, "claude-credentials.json");
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+
+        // Initial token valid until far future
+        var initialJson = """
+        {
+            "claudeAiOauth": {
+                "accessToken": "tok-1",
+                "refreshToken": "ref-1",
+                "expiresAt": 1893456000000
+            }
+        }
+        """;
+        await File.WriteAllTextAsync(credentialsPath, initialJson, TestContext.Current.CancellationToken);
+        File.SetLastWriteTimeUtc(credentialsPath, new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc));
+
+        var credentials = new ClaudeSubscriptionCredentials(credentialsPath, new HttpClient(), clock);
+
+        // 1. Initial read parses file and caches
+        var sub1 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("tok-1", sub1.AccessToken);
+        Assert.True(credentials.IsCachedValid());
+
+        // 2. Repeat read returns cached token without re-reading
+        var sub2 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("tok-1", sub2.AccessToken);
+        Assert.Same(sub1, sub2);
+
+        // 3. File modified on disk (new token and updated mtime)
+        var updatedJson = """
+        {
+            "claudeAiOauth": {
+                "accessToken": "tok-2",
+                "refreshToken": "ref-1",
+                "expiresAt": 1893456000000
+            }
+        }
+        """;
+        await File.WriteAllTextAsync(credentialsPath, updatedJson, TestContext.Current.CancellationToken);
+        File.SetLastWriteTimeUtc(credentialsPath, new DateTime(2026, 1, 1, 10, 0, 5, DateTimeKind.Utc));
+
+        var sub3 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("tok-2", sub3.AccessToken);
+        Assert.True(credentials.IsCachedValid());
+
+        // 4. InvalidateCache drops in-memory cache
+        credentials.InvalidateCache();
+        Assert.False(credentials.IsCachedValid());
+
+        var sub4 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("tok-2", sub4.AccessToken);
+        Assert.True(credentials.IsCachedValid());
+    }
+
+    [Fact]
+    public async Task ProviderCredentials_coalesces_concurrent_copilot_exchanges_into_single_http_request()
+    {
+        var secretsDir = Path.Combine(tempDir, "secrets");
+        var secrets = new ProviderSecretStore(secretsDir);
+        const string providerId = "copilot-test";
+        secrets.Set(ProviderCredentials.CopilotUserTokenReference(providerId), "ghu_valid_user_token");
+
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+        var exchangeCount = 0;
+        var enteredGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exchangeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new CapturingHandler(async (req, ct) =>
+        {
+            Interlocked.Increment(ref exchangeCount);
+            enteredGate.TrySetResult();
+            await exchangeGate.Task.WaitAsync(ct);
+
+            var expiresAt = clock.GetUtcNow().AddMinutes(30).ToUnixTimeSeconds();
+            var json = $"{{\"token\":\"session-token-abc\",\"expires_at\":{expiresAt}}}";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var credentials = new ProviderCredentials(new HttpClient(handler), secrets, time: clock);
+
+        // Start first request
+        var task1 = credentials.GetCopilotSessionAsync(providerId, TestContext.Current.CancellationToken);
+
+        // Wait until task1 has entered SendAsync (holding the provider refresh gate)
+        await enteredGate.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Start second request while first is still inside the exchange gate
+        var task2 = credentials.GetCopilotSessionAsync(providerId, TestContext.Current.CancellationToken);
+
+        // Release exchangeGate to let the single exchange complete
+        exchangeGate.SetResult();
+
+        var session1 = await task1;
+        var session2 = await task2;
+
+        Assert.Equal("session-token-abc", session1.Token);
+        Assert.Equal("session-token-abc", session2.Token);
+        Assert.Equal(1, exchangeCount);
+    }
+
+    [Fact]
+    public async Task CredentialedChatProvider_proactively_refreshes_expired_credential_without_wasted_401()
+    {
+        var secretsDir = Path.Combine(tempDir, "secrets2");
+        var secrets = new ProviderSecretStore(secretsDir);
+        const string providerId = "copilot-p";
+        secrets.Set(ProviderCredentials.CopilotUserTokenReference(providerId), "ghu_test_token");
+
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+        var exchangeCount = 0;
+
+        var handler = new CapturingHandler((req, ct) =>
+        {
+            var count = Interlocked.Increment(ref exchangeCount);
+            // Token 1 or Token 2, each valid for 30 minutes from current clock time
+            var expiresAt = clock.GetUtcNow().AddMinutes(30).ToUnixTimeSeconds();
+            var json = $"{{\"token\":\"session-token-{count}\",\"expires_at\":{expiresAt}}}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            });
+        });
+
+        var credentials = new ProviderCredentials(new HttpClient(handler), secrets, time: clock);
+
+        var tokensUsed = new List<string>();
+        var chatProvider = new CredentialedChatProvider(
+            providerId,
+            ProviderCredentialKind.GitHubCopilot,
+            "https://api.example/v1",
+            credentials,
+            (token, baseUrl, authStyle, preamble, headers) =>
+            {
+                return new StubChatProvider(providerId, req =>
+                {
+                    tokensUsed.Add(token);
+                    return SingleTextStream("ok");
+                });
+            });
+
+        var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+
+        // Turn 1: uses initial session (session-token-1)
+        await foreach (var _ in chatProvider.StreamAsync(request, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Single(tokensUsed);
+        Assert.Equal("session-token-1", tokensUsed[0]);
+        Assert.Equal(1, exchangeCount);
+
+        // Advance clock past 30 minute expiry (35 minutes)
+        clock.Advance(TimeSpan.FromMinutes(35));
+
+        // Turn 2: proactive refresh detects expired session, gets session-token-2 without sending HTTP 401
+        await foreach (var _ in chatProvider.StreamAsync(request, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Equal(2, tokensUsed.Count);
+        Assert.Equal("session-token-2", tokensUsed[1]);
+        Assert.Equal(2, exchangeCount);
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private static async IAsyncEnumerable<ChatStreamEvent> SingleTextStream(string text)
+    {
+        yield return new TextDelta(text);
+        yield return new MessageCompleted(ChatMessage.Assistant(text), new TokenUsage(1, 1), StopReason.EndTurn);
+    }
+
+    private sealed class StubChatProvider(string id, Func<ChatRequest, IAsyncEnumerable<ChatStreamEvent>> stream) : IChatProvider
+    {
+        public string Id => id;
+
+        public IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatRequest request, CancellationToken ct) => stream(request);
+    }
+
+    private sealed class StalledReadStream(Task gate, TaskCompletionSource? entered = null) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            entered?.TrySetResult();
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+    }
+
+    private sealed class CapturingHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handle) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handle(request, cancellationToken);
+    }
+
+    #endregion
+}

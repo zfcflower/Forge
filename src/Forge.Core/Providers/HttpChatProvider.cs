@@ -1,6 +1,8 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Forge.Abstractions;
 
 namespace Forge.Core.Providers;
@@ -9,6 +11,7 @@ namespace Forge.Core.Providers;
 public abstract class HttpChatProvider : IChatProvider
 {
     private const int MaxErrorBodyLength = 4096;
+    private static readonly TimeSpan MaxErrorBodyTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>How long one stream read may wait for the next chunk before the turn is treated as stalled.</summary>
     public static TimeSpan DefaultIdleTimeout => TimeSpan.FromSeconds(120);
@@ -159,7 +162,7 @@ public abstract class HttpChatProvider : IChatProvider
         var rateLimit = ReadRateLimit(response);
         var notice = degrades > 0 ? DegradationNotice : null;
         var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        var idle = new IdleTimeoutStream(stream, _idleTimeout);
+        var idle = new IdleTimeoutStream(stream, _idleTimeout, Time);
         await using (idle.ConfigureAwait(false))
         {
             var reader = new SseReader(idle);
@@ -171,6 +174,51 @@ public abstract class HttpChatProvider : IChatProvider
             }
         }
     }
+
+    /// <summary>Reads one UTF-8 SSE event without materialising an intermediate string, translating transport failures into retryable provider errors.</summary>
+    private protected async ValueTask<SseUtf8Event?> ReadUtf8EventAsync(SseReader reader, CancellationToken ct)
+    {
+        try
+        {
+            return await reader.ReadUtf8Async(ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new ProviderException($"{Id}: stream idle timeout.", retryable: true, inner: ex);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ProviderException($"{Id}: response stream timed out.", retryable: true);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            throw new ProviderException($"{Id}: response stream failed: {ex.Message}", retryable: true, inner: ex);
+        }
+    }
+
+    private protected JsonDocument ParseUtf8Chunk(ReadOnlyMemory<byte> data)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(data);
+        }
+        catch (JsonException ex)
+        {
+            throw Malformed(Encoding.UTF8.GetString(data.Span), ex);
+        }
+
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            document.Dispose();
+            throw Malformed(Encoding.UTF8.GetString(data.Span));
+        }
+
+        return document;
+    }
+
+    private protected ProviderException Malformed(ReadOnlySpan<byte> payload) =>
+        Malformed(Encoding.UTF8.GetString(payload));
 
     /// <summary>Reads one SSE event, translating transport failures into retryable provider errors.</summary>
     protected async ValueTask<SseEvent?> ReadEventAsync(SseReader reader, CancellationToken ct)
@@ -217,6 +265,8 @@ public abstract class HttpChatProvider : IChatProvider
         var message = new HttpRequestMessage(HttpMethod.Post, BuildUri(request))
         {
             Content = body.ToContent(),
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         ApplyAuth(message);
@@ -251,10 +301,29 @@ public abstract class HttpChatProvider : IChatProvider
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken ct)
     {
         HttpResponseMessage response;
+        CancellationTokenSource? timerCts = null;
+        CancellationTokenSource? linkedCts = null;
+        var effectiveCt = ct;
+        if (_idleTimeout != Timeout.InfiniteTimeSpan)
+        {
+            if (ReferenceEquals(Time, TimeProvider.System))
+            {
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                linkedCts.CancelAfter(_idleTimeout);
+            }
+            else
+            {
+                timerCts = new CancellationTokenSource(_idleTimeout, Time);
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timerCts.Token);
+            }
+
+            effectiveCt = linkedCts.Token;
+        }
+
         try
         {
             response = await _http
-                .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct)
+                .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, effectiveCt)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -264,6 +333,11 @@ public abstract class HttpChatProvider : IChatProvider
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             throw new ProviderException($"{Id}: request failed: {ex.Message}", retryable: true, inner: ex);
+        }
+        finally
+        {
+            linkedCts?.Dispose();
+            timerCts?.Dispose();
         }
 
         if (response.IsSuccessStatusCode)
@@ -276,21 +350,42 @@ public abstract class HttpChatProvider : IChatProvider
         var rateLimit = ReadRateLimit(response);
         using (response)
         {
-            var text = await ReadErrorBodyAsync(response, ct).ConfigureAwait(false);
+            var text = await ReadErrorBodyAsync(response, _idleTimeout, Time, ct).ConfigureAwait(false);
             throw ProviderErrors.FromStatus(Id, status, text, retryAfter, rateLimit);
         }
     }
 
-    private static async Task<string> ReadErrorBodyAsync(HttpResponseMessage response, CancellationToken ct)
+    private static async Task<string> ReadErrorBodyAsync(
+        HttpResponseMessage response,
+        TimeSpan idleTimeout,
+        TimeProvider time,
+        CancellationToken ct)
     {
+        var bodyTimeout = idleTimeout == Timeout.InfiniteTimeSpan || idleTimeout > MaxErrorBodyTimeout
+            ? MaxErrorBodyTimeout
+            : idleTimeout;
+        CancellationTokenSource? timerCts = null;
+        CancellationTokenSource linkedCts;
+        if (ReferenceEquals(time, TimeProvider.System))
+        {
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linkedCts.CancelAfter(bodyTimeout);
+        }
+        else
+        {
+            timerCts = new CancellationTokenSource(bodyTimeout, time);
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timerCts.Token);
+        }
+
         try
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var token = linkedCts.Token;
+            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             var buffer = new byte[MaxErrorBodyLength];
             var total = 0;
             while (total < buffer.Length)
             {
-                var read = await stream.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false);
+                var read = await stream.ReadAsync(buffer.AsMemory(total), token).ConfigureAwait(false);
                 if (read == 0)
                 {
                     break;
@@ -308,6 +403,11 @@ public abstract class HttpChatProvider : IChatProvider
         catch (Exception ex) when (ex is IOException or HttpRequestException)
         {
             return "<unreadable body>";
+        }
+        finally
+        {
+            linkedCts.Dispose();
+            timerCts?.Dispose();
         }
     }
 }

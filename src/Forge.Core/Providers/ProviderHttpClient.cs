@@ -1,3 +1,4 @@
+using System.Net;
 using Forge.Abstractions;
 
 namespace Forge.Core.Providers;
@@ -10,15 +11,33 @@ namespace Forge.Core.Providers;
 public static class ProviderHttpClient
 {
     public static HttpClient Create(HttpMessageHandler? handler = null) =>
-        new(handler ?? new HttpClientHandler()) { Timeout = Timeout.InfiniteTimeSpan };
+        new(handler ?? new HttpClientHandler())
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
 
     /// <summary>
-    /// The application's client: routed through <paramref name="network"/> (resolver and proxy read per connection) with
-    /// the handler defaults — redirects followed, no decompression, 30 s connect timeout, 5 min pooled lifetime.
+    /// The application's streaming client: routed through <paramref name="network"/> (resolver and proxy read per connection)
+    /// with no automatic decompression (so SSE frames are never buffered behind a gzip/brotli block).
     /// </summary>
     public static HttpClient Create(INetworkStack network)
     {
         ArgumentNullException.ThrowIfNull(network);
         return Create(network.CreateHandler(new NetworkHandlerOptions()));
+    }
+
+    /// <summary>
+    /// A non-streaming metadata client over the same <paramref name="network"/> stack with automatic HTTP decompression
+    /// enabled (for large JSON payloads such as <c>/models</c> listings and the <c>models.dev</c> catalog).
+    /// </summary>
+    public static HttpClient CreateCompressed(INetworkStack network)
+    {
+        ArgumentNullException.ThrowIfNull(network);
+        return Create(network.CreateHandler(new NetworkHandlerOptions
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        }));
     }
 }

@@ -37,10 +37,10 @@ public sealed class NetworkAddressRefusedException(string host, IPAddress addres
 /// <see cref="DnsMode.DnsOverHttps"/> → <see cref="DohResolver"/> over a private client whose own lookups use the OS resolver
 /// (the DoH server's host cannot be resolved through itself). Each <see cref="Apply"/> builds a fresh resolver, so its cache
 /// starts empty.</item>
-/// <item>Connecting: IPv4 addresses first, then IPv6 (when the OS has IPv6), tried one after another; every attempt but the
-/// last gets an equal share of the connect timeout (at least 2 s), so one dead address does not use it all. Sockets have
-/// NoDelay. A direct connection runs each address through <see cref="NetworkHandlerOptions.AddressFilter"/> before
-/// dialling it — the checked address is the dialled address, so a re-resolving (rebinding) host is caught; refused
+/// <item>Connecting: IPv4 addresses first, then IPv6 (when the OS has IPv6), dialled with RFC 8305 Happy Eyeballs
+/// staggered parallel attempts (250 ms stagger, advancing immediately on instant failure). Sockets have NoDelay and
+/// best-effort TCP Keep-Alive. A direct connection runs each address through <see cref="NetworkHandlerOptions.AddressFilter"/>
+/// before dialling it — the checked address is the dialled address, so a re-resolving (rebinding) host is caught; refused
 /// addresses are skipped and all refused throws <see cref="NetworkAddressRefusedException"/>.</item>
 /// <item>Proxy: a live <see cref="IWebProxy"/> consulted per request. With a proxy, SocketsHttpHandler calls the connect
 /// callback for the proxy's endpoint; that host is resolved through the same resolver but the address filter is not
@@ -55,7 +55,9 @@ public sealed class NetworkAddressRefusedException(string host, IPAddress addres
     Justification = "The stack is what the specs call it (forge-core 「网络栈」), same as INetworkStack; renaming it would churn every reference for a suffix rule.")]
 public sealed class NetworkStack : INetworkStack, IDisposable
 {
-    private static readonly TimeSpan MinAttemptTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan HappyEyeballsDelay = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan Http2KeepAlivePingDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Http2KeepAlivePingTimeout = TimeSpan.FromSeconds(15);
 
     private readonly Func<NetworkSettings, IDnsResolver>? resolverFactory;
     private readonly TimeProvider time;
@@ -113,6 +115,11 @@ public sealed class NetworkStack : INetworkStack, IDisposable
             AutomaticDecompression = chosen.AutomaticDecompression,
             ConnectTimeout = chosen.ConnectTimeout,
             PooledConnectionLifetime = chosen.PooledConnectionLifetime,
+            PooledConnectionIdleTimeout = chosen.PooledConnectionIdleTimeout,
+            EnableMultipleHttp2Connections = true,
+            KeepAlivePingDelay = Http2KeepAlivePingDelay,
+            KeepAlivePingTimeout = Http2KeepAlivePingTimeout,
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
             UseCookies = false,
             UseProxy = true,
             Proxy = proxy,
@@ -200,6 +207,11 @@ public sealed class NetworkStack : INetworkStack, IDisposable
             Proxy = proxy,
             ConnectTimeout = TimeSpan.FromSeconds(10),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(3),
+            EnableMultipleHttp2Connections = true,
+            KeepAlivePingDelay = Http2KeepAlivePingDelay,
+            KeepAlivePingTimeout = Http2KeepAlivePingTimeout,
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
         })
         {
             Timeout = Timeout.InfiniteTimeSpan,
@@ -215,46 +227,190 @@ public sealed class NetworkStack : INetworkStack, IDisposable
             : await Volatile.Read(ref state).Resolver.ResolveAsync(host, ct).ConfigureAwait(false);
 
         var candidates = Order(addresses, filter, host);
-        var attemptTimeout = candidates.Count > 1
-            ? TimeSpan.FromTicks(Math.Max(MinAttemptTimeout.Ticks, options.ConnectTimeout.Ticks / candidates.Count))
-            : Timeout.InfiniteTimeSpan;
-        Exception? last = null;
-        for (var i = 0; i < candidates.Count; i++)
+        if (candidates.Count == 1)
         {
-            var address = candidates[i];
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            if (i < candidates.Count - 1 && attemptTimeout != Timeout.InfiniteTimeSpan)
-            {
-                attempt.CancelAfter(attemptTimeout);
-            }
+            return await ConnectSingleAsync(candidates[0], host, endpoint.Port, ct).ConfigureAwait(false);
+        }
 
-            try
+        return await ConnectHappyEyeballsAsync(candidates, host, endpoint.Port, ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<Stream> ConnectSingleAsync(IPAddress address, string host, int port, CancellationToken ct)
+    {
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        ConfigureSocket(socket);
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(address, port), ct).ConfigureAwait(false);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch (SocketException exception)
+        {
+            socket.Dispose();
+            throw new HttpRequestException(
+                HttpRequestError.ConnectionError,
+                $"could not connect to {host}:{port}: {exception.Message}",
+                exception);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// RFC 8305 Happy Eyeballs staggered parallel connect: starts the first candidate, then launches the next after
+    /// <see cref="HappyEyeballsDelay"/> (or immediately when an attempt fails fast). The first socket to connect wins;
+    /// remaining attempts are cancelled and drained in the background so no socket leaks and no task faults unobserved.
+    /// </summary>
+    private static async ValueTask<Stream> ConnectHappyEyeballsAsync(
+        List<IPAddress> candidates,
+        string host,
+        int port,
+        CancellationToken ct)
+    {
+        var winnerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var inFlight = new List<Task<(Socket? Socket, Exception? Error)>>(candidates.Count);
+        var nextIndex = 0;
+        Exception? last = null;
+        var handedOff = false;
+
+        try
+        {
+            inFlight.Add(ConnectCandidateAsync(candidates[nextIndex++], port, winnerCts.Token));
+
+            while (inFlight.Count > 0)
             {
-                await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), attempt.Token).ConfigureAwait(false);
-                return new NetworkStream(socket, ownsSocket: true);
+                Task<(Socket? Socket, Exception? Error)> finished;
+                if (nextIndex < candidates.Count)
+                {
+                    using var staggerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var anyConnect = Task.WhenAny(inFlight);
+                    var delayTask = Task.Delay(HappyEyeballsDelay, staggerCts.Token);
+                    var completed = await Task.WhenAny(anyConnect, delayTask).ConfigureAwait(false);
+                    staggerCts.Cancel();
+
+                    if (completed == delayTask)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        inFlight.Add(ConnectCandidateAsync(candidates[nextIndex++], port, winnerCts.Token));
+                        continue;
+                    }
+
+                    finished = await anyConnect.ConfigureAwait(false);
+                }
+                else
+                {
+                    finished = await Task.WhenAny(inFlight).ConfigureAwait(false);
+                }
+
+                inFlight.Remove(finished);
+                var (socket, error) = await finished.ConfigureAwait(false);
+                if (socket is not null)
+                {
+                    winnerCts.Cancel();
+                    if (inFlight.Count > 0)
+                    {
+                        handedOff = true;
+                        _ = DrainLosersAsync(winnerCts, [.. inFlight]);
+                    }
+
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+
+                last = error;
+                ct.ThrowIfCancellationRequested();
+                if (nextIndex < candidates.Count)
+                {
+                    // Instant failure (for example ECONNREFUSED): do not wait out the stagger window before trying the next address.
+                    inFlight.Add(ConnectCandidateAsync(candidates[nextIndex++], port, winnerCts.Token));
+                }
             }
-            catch (OperationCanceledException exception) when (!ct.IsCancellationRequested)
+        }
+        finally
+        {
+            if (!handedOff)
             {
-                socket.Dispose();
-                last = exception;
-            }
-            catch (SocketException exception)
-            {
-                socket.Dispose();
-                last = exception;
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
+                winnerCts.Cancel();
+                if (inFlight.Count > 0)
+                {
+                    await DrainLosersAsync(winnerCts, [.. inFlight]).ConfigureAwait(false);
+                }
+                else
+                {
+                    winnerCts.Dispose();
+                }
             }
         }
 
+        ct.ThrowIfCancellationRequested();
         throw new HttpRequestException(
             HttpRequestError.ConnectionError,
-            $"could not connect to {host}:{endpoint.Port}: {last?.Message}",
+            $"could not connect to {host}:{port}: {last?.Message}",
             last);
+    }
+
+    private static async Task<(Socket? Socket, Exception? Error)> ConnectCandidateAsync(
+        IPAddress address,
+        int port,
+        CancellationToken ct)
+    {
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        ConfigureSocket(socket);
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(address, port), ct).ConfigureAwait(false);
+            return (socket, null);
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+        {
+            socket.Dispose();
+            return (null, ex);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task DrainLosersAsync(
+        CancellationTokenSource cts,
+        Task<(Socket? Socket, Exception? Error)>[] losers)
+    {
+        try
+        {
+            await ((Task)Task.WhenAll(losers)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
+        {
+            foreach (var loser in losers)
+            {
+                if (loser.IsCompletedSuccessfully && loser.Result.Socket is { } socket)
+                {
+                    socket.Dispose();
+                }
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private static void ConfigureSocket(Socket socket)
+    {
+        socket.NoDelay = true;
+        try
+        {
+            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+        }
+        catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException)
+        {
+            // TCP keep-alive tuning is optional; unsupported kernels or loopback sockets still work with NoDelay alone.
+        }
     }
 
     /// <summary>IPv4 first, then IPv6 (dropped when the OS has no IPv6); the filter removes refused addresses.</summary>
