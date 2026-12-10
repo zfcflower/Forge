@@ -3,20 +3,23 @@ name: codemode
 description: >-
   Use when one script replaces several round trips - chaining data-dependent tool calls (inventories, counts,
   groupings, fan-outs, edit-then-build) or calling MCP and plugin tools, which may be offered only inside a script -
-  so only the answer enters conversation context. Every file and shell tool is offered directly: do not wrap a
-  single isolated call in a script. For standalone programs on the machine (bulk file rewrites, data conversion,
-  Roslyn refactors), use `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
+  so only the answer enters conversation context. A call whose own answer ends the step is offered directly (the
+  file and shell tools, `web_fetch`, `git_status`, `git_log`): do not wrap one isolated call in a script. For
+  standalone programs on the machine (bulk file rewrites, data conversion, Roslyn refactors), use
+  `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
 ---
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for tools that are never direct (MCP, plugins). Every file and shell tool - `read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell` - is also offered directly, so a single isolated call stays a direct call.
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for tools that are never direct (MCP, plugins). Placement is one rule: a call whose own answer ends the step is offered directly - the ten file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell`) plus `web_fetch`, `git_status` and `git_log` - so a single isolated call stays a direct call; an index to read on, a remote write, and MCP and plugin tools are offered only inside a script.
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
 | Single isolated call | The direct tool; a one-call script only adds a compile |
+| One read whose answer ends the step (`web_fetch`, `git_status`, `git_log`) | The direct tool - a script would only add a compile and a literal |
+| An index to read on (`web_search`), or `git_fetch` | `run_code`: the snippet list is a chain head and fetching moves the remote |
 | MCP or plugin tool | One-line `run_code` (`await Tools.Call("name", new { … })`) - it has no direct form unless the settings list it |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |

@@ -1115,7 +1115,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, shell), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code is offered these tools only through scripts (read stays direct); git_diff and the git write tools are never in a script.</value>
+    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, shell), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code still gets the ten file and shell tools directly, plus the three reads that end the step in one call (web_fetch, git_status, git_log); web_search, git_fetch, the MCP tools and plugin tools are reached only through scripts. git_diff and the git write tools are never in a script.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>

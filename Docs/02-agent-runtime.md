@@ -69,7 +69,7 @@
 - `spawn_agent` 与 `request_review` 各按自己在允许清单里的条目开关；不再有“允许派生 Agent”总开关。
 - 工具面是可替换快照（`ToolSurface`：版本 + 注册表，`Volatile` 读）：版本未变复用同一 `Definitions` 数组，提示词缓存不破；集合没变时不发布。批准后的下一次模型请求就能看到新工具。
 - 某个 Agent 下一次请求会收到哪些工具，只由 `AgentHost.SelectTools(定义, 深度, 是否用户驱动的会话)` 回答（白名单、深度与 `extension_*` 规则的一次应用），资源窗口与 `PrefixFingerprint` 都读它；`AgentHost.AllTools` 仍是宿主级注册表（含已禁用），不能当成某个会话的工具面——同一个根下所有标签共用一个宿主，按它统计会让根与 Agent 会话显示成同一张表。设置页 `tools` 分区的目录是应用级清单（`ToolCatalog.Describe`，组合根算出来），不读宿主，也不随会话变。
-- `run_code` 的脚本面收插件工具、全部文件与 shell 工具、web、只读 git(`git_diff` 除外)与全部 MCP;git 写工具与扩展编写工具不进。Extension Host 就绪时,持有 `run_code` 的 Agent 仍直出十件文件/shell 工具,web、只读 git、插件与 MCP 工具则只在脚本里调用;宿主不在就全部直出。细则见 forge-app SPEC「会话运行」与 forge-core SPEC。
+- `run_code` 的脚本面收插件工具、全部文件与 shell 工具、web、只读 git(`git_diff` 除外)与全部 MCP;git 写工具与扩展编写工具不进。Extension Host 就绪时,持有 `run_code` 的 Agent 直出**一次调用就能终结的读取**——十件文件/shell 工具加 `web_fetch`/`git_status`/`git_log`——而 `web_search`、`git_fetch`、插件与 MCP 工具只在脚本里调用;宿主不在就全部直出。细则见 forge-app SPEC「会话运行」与 forge-core SPEC。
 
 ## 2.3 子 Agent
 

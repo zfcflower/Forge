@@ -2935,8 +2935,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
-    /// admits, except the ten file and shell tools (<see cref="CodeModeTools.AlwaysDirect"/>) - a step of its own is a direct
-    /// call. Empty while scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is
+    /// admits, except the direct surface (<see cref="CodeModeTools.AlwaysDirect"/>: the ten file and shell tools plus the reads
+    /// that end the step in one call) - a step of its own is a direct call. Empty while scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is
     /// then exactly the direct one.
     /// </summary>
     private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)

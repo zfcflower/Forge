@@ -1101,7 +1101,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、shell)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 只经脚本拿到这些工具(read 仍直接提供);git_diff 与 git 写工具永不进脚本。</value>
+    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、shell)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 仍直接拿到十件文件与 shell 工具,以及 web_fetch、git_status、git_log 这三件一次调用就能终结的读取;web_search、git_fetch、MCP 与插件工具只经脚本拿到。git_diff 与 git 写工具永不进脚本。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
