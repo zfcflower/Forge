@@ -1126,6 +1126,9 @@
   <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
     <value>Per-call result characters</value>
   </data>
+  <data name="codeMode.settings.innerResultCharsEffective" feature="codeMode" xml:space="preserve">
+    <value>Runs as {0:N0}</value>
+  </data>
   <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
     <value>How many characters one Tools.Call result inside the script may hold (500-400000); anything beyond is cut off. It only ever raises the bound: a value below the session's inline output limit (the "Inline output limit (read / spill)" row) has no effect, because read and grep inside a script page themselves at that limit - cutting again would cut the same text twice, and a script has no artifact to read the rest back from.</value>
   </data>
