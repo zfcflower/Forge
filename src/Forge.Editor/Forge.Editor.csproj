@@ -3,7 +3,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
-
+    <InternalsVisibleTo Include="Forge.App.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.IO\Forge.IO.csproj" />

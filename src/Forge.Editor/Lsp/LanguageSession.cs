@@ -128,6 +128,9 @@ public sealed class LanguageSession : IAsyncDisposable
 
     public int RestartCount => Volatile.Read(ref _restartCount);
 
+    /// <summary>The running server's private bytes, or 0 when nothing is running (see <see cref="LanguageServerProcess.PrivateBytes"/>).</summary>
+    internal long PrivateBytes => _process.PrivateBytes;
+
     public StderrRing Stderr => _process.Stderr;
 
     /// <summary>Message of the last start or request failure; null when the last operation succeeded.</summary>
@@ -363,6 +366,48 @@ public sealed class LanguageSession : IAsyncDisposable
         await _process.StopAsync(ct).ConfigureAwait(false);
         var streams = await _process.RestartAsync(ct).ConfigureAwait(false);
         await ConnectAsync(streams, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Replaces the server process with a fresh one: the connection is closed, the process is asked to exit, and the start that
+    /// follows hands the new process the workspace and every open document — the path a crash recovery takes, except that a
+    /// memory high-water is not a failure, so this does not count against <see cref="RestartPolicy"/> and the session (its slot,
+    /// its diagnostics store and its documents) is the same one afterwards.
+    /// </summary>
+    internal async Task<bool> RecycleAsync(CancellationToken ct = default)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        // The recycle itself counts as activity: a server that comes back still above the high water (a threshold set below what
+        // the server needs, a workspace no fresh process can carry) waits a full quiet period again instead of being replaced on
+        // every sweep.
+        Touch();
+
+        // The connection and the process go down inside the start gate. Outside it, a request arriving between the two would find
+        // the old process still running and take the crash-recovery path — a backoff delay and a counted crash — for what is a
+        // deliberate recycle.
+        await _startGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var client = Client;
+            if (client is not null)
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+                Volatile.Write(ref _client, null);
+            }
+
+            await _process.StopAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _startGate.Release();
+        }
+
+        var fresh = await EnsureClientAsync(ct).ConfigureAwait(false);
+        return fresh is { IsAlive: true };
     }
 
     public async Task<SemanticTokensResult?> RequestSemanticTokensAsync(TextDocument document, CancellationToken ct = default) =>

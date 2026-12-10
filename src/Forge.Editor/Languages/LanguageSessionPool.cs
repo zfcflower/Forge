@@ -8,6 +8,16 @@ public sealed record LanguageSessionPoolOptions
     /// <summary>A session with no open documents, no active work and no activity for this long is shut down by the background sweep.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// A server holding more private memory than this is replaced by a fresh process while it is quiet (see
+    /// <see cref="LanguageSessionPool.RecycleBloatedSessionsAsync"/>); zero or less turns the rule off. Roslyn has no cap of its
+    /// own and a long session with many files open has been measured at over a gigabyte, against a ~300 MB baseline.
+    /// </summary>
+    public long HighWaterBytes { get; init; } = 700L * 1024 * 1024;
+
+    /// <summary>How long a server must have had no request before its high water may replace it: never in the middle of a keystroke. The recycle itself counts as activity, so this is also the interval between two recycles. Zero allows the next sweep.</summary>
+    public TimeSpan RecycleQuiet { get; init; } = TimeSpan.FromMinutes(2);
+
     public TimeSpan SweepInterval { get; init; } = TimeSpan.FromSeconds(60);
 
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
@@ -49,7 +59,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(registry);
         Registry = registry;
         _options = options ?? new LanguageSessionPoolOptions();
-        if (_options.SweepInterval > TimeSpan.Zero && _options.IdleTimeout > TimeSpan.Zero)
+        if (_options.SweepInterval > TimeSpan.Zero && (_options.IdleTimeout > TimeSpan.Zero || _options.HighWaterBytes > 0))
         {
             _sweep = Task.Run(() => SweepAsync(_lifetime.Token));
         }
@@ -463,11 +473,80 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
-                await SweepIdleSessionsAsync(ct).ConfigureAwait(false);
+                // One session that fails to stop must not end the sweep for the rest of the process: this timer is the only thing
+                // that ever retires an idle server or replaces a bloated one.
+                try
+                {
+                    await SweepIdleSessionsAsync(ct).ConfigureAwait(false);
+                    await RecycleBloatedSessionsAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _options.Log?.Invoke($"the language server sweep failed: {ex.Message}");
+                }
             }
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    /// <summary>
+    /// Replaces the servers that have grown past <see cref="LanguageSessionPoolOptions.HighWaterBytes"/> while quiet. Roslyn has no
+    /// memory cap and keeps what it analyzed, so a long editing session grows to a size the OS pages around and only a new
+    /// process gives it back; the cost is one cold start (seconds of re-analysis) paid while nobody is asking. The session, its
+    /// slot, its diagnostics store and its open documents all survive: only the process is new.
+    /// </summary>
+    internal async Task RecycleBloatedSessionsAsync(CancellationToken ct = default)
+    {
+        var highWater = _options.HighWaterBytes;
+        if (highWater <= 0)
+        {
+            return;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var quiet = _options.RecycleQuiet > TimeSpan.Zero ? _options.RecycleQuiet : TimeSpan.Zero;
+        var cutoff = DateTimeOffset.UtcNow - quiet;
+        List<LanguageSession>? bloated = null;
+        lock (_gate)
+        {
+            foreach (var slot in _sessions.Values)
+            {
+                if (slot.Retired)
+                {
+                    continue;
+                }
+
+                var session = slot.Session;
+                if (session.HasActiveWork || session.LastUsedAt > cutoff || session.PrivateBytes < highWater)
+                {
+                    continue;
+                }
+
+                (bloated ??= []).Add(session);
+            }
+        }
+
+        if (bloated is null)
+        {
+            return;
+        }
+
+        foreach (var session in bloated)
+        {
+            var before = session.PrivateBytes;
+            try
+            {
+                var recycled = await session.RecycleAsync(ct).ConfigureAwait(false);
+                _options.Log?.Invoke(recycled
+                    ? $"recycled {(session.LanguageId ?? "language")} server at {before / (1024 * 1024)} MB private, {session.OpenDocuments.Count} document(s) reopened"
+                    : $"recycled {(session.LanguageId ?? "language")} server at {before / (1024 * 1024)} MB private left it unavailable");
+            }
+            catch (Exception ex) when (ex is LspProtocolException or IOException or InvalidOperationException)
+            {
+                _options.Log?.Invoke($"recycling the {(session.LanguageId ?? "language")} server failed: {ex.Message}");
+            }
         }
     }
 

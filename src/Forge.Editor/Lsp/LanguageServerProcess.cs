@@ -178,6 +178,29 @@ public class LanguageServerProcess : IAsyncDisposable
     /// <summary>Number of consecutive crashes since the last start that stayed up for <see cref="RestartPolicy.StableUptime"/>.</summary>
     public int CrashCount => Volatile.Read(ref _attempt);
 
+    /// <summary>
+    /// The server's private bytes right now, or 0 while it is not running. The pool samples this to replace a server that has
+    /// grown without bound (see <c>LanguageSessionPool.RecycleBloatedSessionsAsync</c>); a process that exited between the
+    /// check and the read answers 0, which reads as "nothing to recycle" rather than as an error.
+    /// </summary>
+    internal virtual long PrivateBytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                try
+                {
+                    return _process is { HasExited: false } process ? process.PrivateMemorySize64 : 0;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+
     public event EventHandler<LanguageServerExitedEventArgs>? Exited;
 
     /// <summary>Starts the server; throws <see cref="LanguageServerNotFoundException"/> when the executable is missing.</summary>
