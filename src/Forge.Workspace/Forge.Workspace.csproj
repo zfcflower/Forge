@@ -3,7 +3,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.*" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="[11.0.1]" />
   </ItemGroup>
   <ItemGroup>
     <!-- The GitHub adapter's mapping from gh output to the neutral model is its contract (Workspace SPEC "GitHub 适配器"). -->

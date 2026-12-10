@@ -121,7 +121,7 @@ agent-framework、MCP、编辑器/Git 及其他成熟三方包,均只取有用�
 |---|---|---|---|
 | Avalonia、Avalonia.Desktop、Avalonia.Themes.Fluent | 12.2.1 | `Forge.App` | UI;12.2 是功能版(Fluent2 主题为独立包、未引入),仍用 `FluentTheme`;字体一律取自系统 |
 | Avalonia.AvaloniaEdit、AvaloniaEdit.TextMate(含其传递的 TextMateSharp 语法包) | 12.0.0 | `Forge.App` | 编辑器与 diff |
-| Microsoft.Data.Sqlite | 11.* | 会话存储 | 含原生二进制,AOT 靠实测背书 |
+| Microsoft.Data.Sqlite | `[11.0.1]`(钉死) | 会话存储 | 含原生二进制,AOT 靠实测背书。钉死而非浮动:它在三个项目里各自声明,浮动时各项目独立解析成 11.0.0/11.0.1 两种版本,`Forge.ExtensionHost` 的输出带低了的那份,加载引用高版本的 `Forge.Approval` 就 `Could not load file or assembly`——锁文件之间的一致性没有守卫,只能靠钉死消除 |
 | Microsoft.CodeAnalysis.CSharp(.Scripting) | 5.* | `ExtensionHost`、`PluginWorker` 等 JIT 侧 | 不进入主程序 |
 | Microsoft.CodeAnalysis.CSharp | 5.12.0(固定) | `Forge.Localization.Generator` | 只作分析器用(`PrivateAssets=all`);版本钉在 SDK 自带编译器不高于的那一档 |
 | Microsoft.Extensions.Logging | 11.* | `Forge.Abstractions`(唯一引用点)、`Forge.App` | 日志抽象;写入器与门面都在 `Abstractions` |
