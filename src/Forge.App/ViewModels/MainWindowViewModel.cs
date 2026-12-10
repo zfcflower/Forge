@@ -2430,6 +2430,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         GitSync.NotifyTurnCompleted(session.SessionId);
         Todos.NotifyTurnCompleted(session.SessionId);
+        HeapReadout.Row("turn-completed");
+        HeapSettle.OnQuietMoment("turn-completed");
         _ = RefreshAfterTurnAsync(session);
     }
 
