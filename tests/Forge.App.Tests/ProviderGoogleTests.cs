@@ -196,6 +196,33 @@ public sealed class ProviderGoogleTests : IDisposable
         Assert.Null(handler.Uri);
     }
 
+    // forge-core-providers/R7
+    [Fact]
+    public async Task A_tools_schema_goes_out_as_json_schema_rather_than_the_narrower_parameters_field()
+    {
+        var handler = new Recorder(_ => FakeSse.Ok(FakeSse.Body([FakeSse.Frame(Completion("ok"))])));
+        var provider = new GoogleProvider(Config(GoogleEndpoints.GeminiBaseUrl), new HttpClient(handler));
+        // The shape every Forge tool declares. Google's own Schema object has no additionalProperties, so a schema sent under
+        // `parameters` made the endpoint reject the entire request before the model ran, however few tools were offered.
+        const string schema =
+            """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}""";
+
+        await StreamAsync(
+            provider,
+            Turn(ChatMessage.User("read a.cs")) with
+            {
+                Tools = [new ToolDefinition("read", "Read a file.", schema)],
+            });
+
+        using var document = JsonDocument.Parse(handler.Sent);
+        var declaration = document.RootElement.GetProperty("tools").EnumerateArray().Single()
+            .GetProperty("functionDeclarations").EnumerateArray().Single();
+        // `parametersJsonSchema` is the field Google built for real JSON Schema, and the schema travels through it unchanged:
+        // rewriting the schema into the narrower subset would silently drop additionalProperties:false as a real constraint.
+        Assert.False(declaration.TryGetProperty("parameters", out _));
+        Assert.Equal(schema, declaration.GetProperty("parametersJsonSchema").GetRawText());
+    }
+
     [Fact]
     public async Task A_model_that_refuses_the_thinking_config_gets_one_resend_without_it()
     {
