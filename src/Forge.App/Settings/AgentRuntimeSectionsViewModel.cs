@@ -102,41 +102,6 @@ internal sealed class AgentsSettingsSectionViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// The model a review runs with, as a model id the connected catalogue knows (or a fragment of one it matches once); empty
-    /// keeps the Reviewer's own model. Read when a review starts, so a change applies to the next one.
-    /// </summary>
-    public string ReviewModelId
-    {
-        get => preferences.ReviewModelId;
-        set
-        {
-            preferences.ReviewModelId = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>
-    /// The thinking steps a review can be pinned to, one of <see cref="AppPreferences.ReviewThinkingSteps"/>; nothing chosen keeps
-    /// the step of the model the Reviewer runs. The preference stores an unknown token as empty, so the picker reads back what took
-    /// effect.
-    /// </summary>
-    public IReadOnlyList<string> ReviewThinkingChoices => AppPreferences.ReviewThinkingSteps;
-
-    /// <summary>
-    /// The pinned step, or <c>null</c> for "the Reviewer's own step" - the state the preference stores as an empty token, which is
-    /// also where an unknown value lands.
-    /// </summary>
-    public string? SelectedReviewThinking
-    {
-        get => preferences.ReviewThinking.Length == 0 ? null : preferences.ReviewThinking;
-        set
-        {
-            preferences.ReviewThinking = value ?? string.Empty;
-            OnPropertyChanged();
-        }
-    }
-
     /// <summary>Smallest cap the field offers; zero permits would never admit the root agent.</summary>
     public int MinParallel => AppPreferences.MinAgentsMaxParallelSubAgents;
 

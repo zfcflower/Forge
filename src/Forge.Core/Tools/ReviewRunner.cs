@@ -95,7 +95,6 @@ public sealed class ReviewRunner
     private readonly IReviewFindingWriter? findingWriter;
     private readonly IReviewGuideWriter? guideWriter;
     private readonly Action<ReviewCompletion>? reviewCompleted;
-    private readonly Func<ModelSettings?>? reviewModel;
 
     /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
     /// <param name="changeSets">The git side of the review (Core has no git).</param>
@@ -107,10 +106,6 @@ public sealed class ReviewRunner
     /// <param name="changeProbe">Takes the worktree fingerprint a step review's verdict is bound to; null = the verdict carries none, which the step gate never accepts.</param>
     /// <param name="findingWriter">Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves the report and the verdict exactly as they were before findings were stored.</param>
     /// <param name="guideWriter">Where the reviewer's summary and suggested reading order are stored for the next person who opens this review; null stores no guide, which leaves the report and the verdict unchanged.</param>
-    /// <param name="reviewModel">
-    /// The model (and thinking effort) this review runs with, read once per review so a settings change applies to the next one;
-    /// null or a null answer keeps <c>BuiltInAgents.Reviewer</c>'s own definition.
-    /// </param>
     public ReviewRunner(
         SubAgentScheduler scheduler,
         IReviewChangeSetSource changeSets,
@@ -122,7 +117,6 @@ public sealed class ReviewRunner
         IStepChangeProbe? changeProbe = null,
         IReviewFindingWriter? findingWriter = null,
         IReviewGuideWriter? guideWriter = null,
-        Func<ModelSettings?>? reviewModel = null,
         Action<ReviewCompletion>? reviewCompleted = null)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
@@ -138,7 +132,6 @@ public sealed class ReviewRunner
         this.findingWriter = findingWriter;
         this.guideWriter = guideWriter;
         this.reviewCompleted = reviewCompleted;
-        this.reviewModel = reviewModel;
     }
 
     /// <summary>Whether a finished step review's findings are stored as review comments at all (the tool's start line says so).</summary>
@@ -253,7 +246,6 @@ public sealed class ReviewRunner
                         context,
                         request.Sink,
                         request.ParentAgentId,
-                        model: reviewModel?.Invoke(),
                         shapeReport: outcome => ReviewReportAsync(
                             context, request.Step, changeSet, package, tree, token, outcome, ended),
 

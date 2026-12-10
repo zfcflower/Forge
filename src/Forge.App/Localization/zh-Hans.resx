@@ -88,22 +88,6 @@
   <data name="agents.review.maxRoundsHint" feature="agentSettings" xml:space="preserve">
     <value>同一步骤“修复 → 重新评审”最多自动进行几轮（1–10）。达到上限后 Agent 必须向你说明情况并询问怎么办，不再继续循环。仅在开启自动修复时有效。</value>
   </data>
-  <data name="agents.review.model" feature="agentSettings" xml:space="preserve">
-    <value>评审模型</value>
-  </data>
-  <data name="agents.review.modelHint" feature="agentSettings" xml:space="preserve">
-    <value>一个模型 id，或它的一小段，连接的模型会按它匹配；留空则沿用 Reviewer 这个 Agent 自己的模型（见 agents 设置）。评审开始时读取，所以改动对下一次评审生效；匹配不到的模型会退回同一个默认值，不会让评审失败。</value>
-  </data>
-  <data name="agents.review.thinking" feature="agentSettings" xml:space="preserve">
-    <value>评审推理强度</value>
-  </data>
-  <data name="agents.review.thinkingDefault" feature="agentSettings" xml:space="preserve">
-    <value>跟随 Reviewer 自身档位</value>
-    <comment>Shown by the review thinking picker while no step is pinned.</comment>
-  </data>
-  <data name="agents.review.thinkingHint" feature="agentSettings" xml:space="preserve">
-    <value>off、minimal、low、medium、high、xhigh、max。不选则沿用评审模型自身的档位；模型不支持的档位会降到最接近的一档。</value>
-  </data>
   <data name="agents.maxParallel" feature="agentSettings" xml:space="preserve">
     <value>同时运行的 Agent 上限</value>
   </data>

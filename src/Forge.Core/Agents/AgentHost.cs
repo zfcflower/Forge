@@ -157,14 +157,6 @@ public sealed record AgentHostOptions
     public IReviewGuideWriter? ReviewGuideWriter { get; init; }
 
     /// <summary>
-    /// The model and thinking effort a review runs with (<c>reviewModelId</c> / <c>reviewThinking</c>), read when each review is
-    /// started so a settings change applies to the next one. Null - or a null answer - keeps <c>BuiltInAgents.Reviewer</c>'s own
-    /// definition. A model override starts a fresh Reviewer instead of continuing an idle one (a child keeps the model it started
-    /// with). Only used together with <see cref="Reviews"/>.
-    /// </summary>
-    public Func<ModelSettings?>? ReviewModel { get; init; }
-
-    /// <summary>
     /// One finished step review, for the window: the notice a person sees without opening the panel. Null says nothing to
     /// anybody, which is what a host without a shell wants.
     /// </summary>
@@ -405,7 +397,7 @@ public sealed class AgentHost : IDisposable
             // One runner behind both ways in: the tool a model calls, and the starter the window uses to review a step without
             // running a turn. The package, the delta base, the ledger rule and the report text live there once.
             var runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewModel, options.ReviewCompleted);
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted);
             if (agentReview)
             {
                 builtIns.Add(new RequestReviewTool(runner));

@@ -130,13 +130,6 @@ internal sealed record AgentRuntimeServices(
     /// <summary>The auto-fix loop settings (<c>preferences.reviewAutoFix</c>, <c>reviewAutoFixMaxRounds</c>), read on every review result. Null = defaults.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; set; }
 
-    /// <summary>
-    /// The model and thinking step a review runs with (<c>preferences.reviewModelId</c> / <c>reviewThinking</c>, handed to
-    /// <c>AgentHostOptions.ReviewModel</c>), read when each review starts so a change applies to the next one. Null - or a null
-    /// answer - keeps the Reviewer kind's own definition, which is also what an id the catalogue cannot resolve answers.
-    /// </summary>
-    public Func<ModelSettings?>? ReviewModel { get; set; }
-
     /// <summary>One finished step review, for the shell's notice (null = nobody listens). Wired to the notification centre.</summary>
     public Action<Forge.Core.Tools.ReviewCompletion>? ReviewCompleted { get; set; }
 
@@ -2473,7 +2466,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 StepGatesEnabled = services.StepReviewRequired,
                 PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,
-                ReviewModel = services.ReviewModel,
                 ReviewCompleted = gitToolsOn ? services.ReviewCompleted : null,
                 ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,
