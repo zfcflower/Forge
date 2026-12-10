@@ -227,8 +227,19 @@ public sealed class AnthropicProvider : HttpChatProvider
         }
 
         Span<byte> hash = stackalloc byte[32];
-        System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sessionId), hash);
-        var uuid = hash[..16].ToArray();
+        var maxBytes = Encoding.UTF8.GetMaxByteCount(sessionId.Length);
+        if (maxBytes <= 512)
+        {
+            Span<byte> utf8 = stackalloc byte[maxBytes];
+            var written = Encoding.UTF8.GetBytes(sessionId, utf8);
+            System.Security.Cryptography.SHA256.HashData(utf8[..written], hash);
+        }
+        else
+        {
+            System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sessionId), hash);
+        }
+
+        Span<byte> uuid = hash[..16];
         // The version nibble stays 0x3 (the name-based shape MD5 produced) on purpose: SHA-256 could justify 0x5, but that
         // would move the header of every non-guid session a second time for no gain on the wire.
         uuid[6] = (byte)((uuid[6] & 0x0F) | 0x30);
@@ -244,7 +255,8 @@ public sealed class AnthropicProvider : HttpChatProvider
 
     private void WriteSystem(Utf8JsonWriter writer, ChatRequest request)
     {
-        var system = new StringBuilder(request.SystemPrompt);
+        string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
+        StringBuilder? builder = null;
         foreach (var message in request.Messages)
         {
             if (message.Role != MessageRole.System || ProviderJson.Text(message.Content) is not { Length: > 0 } text)
@@ -252,20 +264,30 @@ public sealed class AnthropicProvider : HttpChatProvider
                 continue;
             }
 
-            if (system.Length > 0)
+            if (first is null)
             {
-                system.Append("\n\n");
+                first = text;
+                continue;
             }
 
-            system.Append(text);
+            if (builder is null)
+            {
+                builder = new StringBuilder(first.Length + text.Length + 2);
+                builder.Append(first);
+            }
+
+            builder.Append("\n\n");
+            builder.Append(text);
         }
+
+        var systemText = builder is not null ? builder.ToString() : first;
 
         // An OAuth (subscription) request is only accepted when the preamble is its own first system block; for an API-key
         // request the preamble is empty and the array keeps its single block.
         var preamble = Config.SystemPromptPreamble;
         var hasPreamble = !string.IsNullOrEmpty(preamble);
         var billing = Wire is { } claimedWire ? AnthropicWire.BillingHeader(Effective(claimedWire)) : null;
-        if (system.Length == 0 && !hasPreamble && billing is null)
+        if (systemText is null && !hasPreamble && billing is null)
         {
             return;
         }
@@ -274,22 +296,22 @@ public sealed class AnthropicProvider : HttpChatProvider
         // One shape for every credential, one lifetime for every breakpoint of the request: an hour unless the caller asked for the
         // short one. Mixing them would mean the same prefix is written twice at two prices.
         var ttl = CacheTtl(request);
-        writer.WriteStartArray("system");
+        writer.WriteStartArray("system"u8);
         if (billing is not null)
         {
             // The official client puts the billing block first, ahead of the identity block; the server strips it before the
             // model sees anything, so it carries no instruction and gets no cache breakpoint.
             writer.WriteStartObject();
-            writer.WriteString("type", "text");
-            writer.WriteString("text", billing);
+            writer.WriteString("type"u8, "text"u8);
+            writer.WriteString("text"u8, billing);
             writer.WriteEndObject();
         }
 
         if (hasPreamble)
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "text");
-            writer.WriteString("text", preamble);
+            writer.WriteString("type"u8, "text"u8);
+            ProviderJson.WriteLongString(writer, "text"u8, preamble!);
             if (cache)
             {
                 WriteCacheControl(writer, ttl);
@@ -298,11 +320,11 @@ public sealed class AnthropicProvider : HttpChatProvider
             writer.WriteEndObject();
         }
 
-        if (system.Length > 0)
+        if (systemText is not null)
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "text");
-            writer.WriteString("text", system.ToString());
+            writer.WriteString("type"u8, "text"u8);
+            ProviderJson.WriteLongString(writer, "text"u8, systemText);
             if (cache)
             {
                 WriteCacheControl(writer, ttl);
@@ -383,7 +405,8 @@ public sealed class AnthropicProvider : HttpChatProvider
             }
 
             var role = message.Role == MessageRole.Assistant && !HasToolResult(message.Content) ? "assistant" : "user";
-            var blocks = new List<WireBlock>(message.Content.Count);
+            var mergeIntoPrevious = wire.Count > 0 && wire[^1].Role == role;
+            List<WireBlock>? blocks = mergeIntoPrevious ? wire[^1].Blocks : null;
             foreach (var block in message.Content)
             {
                 if (!IsSendable(block))
@@ -399,25 +422,17 @@ public sealed class AnthropicProvider : HttpChatProvider
                     // A user attachment is never touched here; an unwritable one still fails the request before sending.
                     if (block is FileBlock file)
                     {
-                        blocks.Add(new WireBlock(new TextBlock(ContentPlaceholders.FilePlaceholder(file)), index));
+                        (blocks ??= new List<WireBlock>(message.Content.Count)).Add(
+                            new WireBlock(new TextBlock(ContentPlaceholders.FilePlaceholder(file)), index));
                     }
 
                     continue;
                 }
 
-                blocks.Add(new WireBlock(block, index));
+                (blocks ??= new List<WireBlock>(message.Content.Count)).Add(new WireBlock(block, index));
             }
 
-            if (blocks.Count == 0)
-            {
-                continue;
-            }
-
-            if (wire.Count > 0 && wire[^1].Role == role)
-            {
-                wire[^1].Blocks.AddRange(blocks);
-            }
-            else
+            if (!mergeIntoPrevious && blocks is { Count: > 0 })
             {
                 wire.Add(new WireMessage(role, blocks));
             }
@@ -502,48 +517,48 @@ public sealed class AnthropicProvider : HttpChatProvider
         switch (block)
         {
             case TextBlock text:
-                writer.WriteString("type", "text");
-                writer.WriteString("text", text.Text);
+                writer.WriteString("type"u8, "text"u8);
+                ProviderJson.WriteLongString(writer, "text"u8, text.Text);
                 break;
             case ToolCallBlock call:
-                writer.WriteString("type", "tool_use");
-                writer.WriteString("id", call.Id);
-                writer.WriteString("name", call.Name);
-                writer.WritePropertyName("input");
+                writer.WriteString("type"u8, "tool_use"u8);
+                writer.WriteString("id"u8, call.Id);
+                writer.WriteString("name"u8, call.Name);
+                writer.WritePropertyName("input"u8);
                 ProviderJson.WriteRaw(writer, call.ArgumentsJson);
                 break;
             case ToolResultBlock result:
-                writer.WriteString("type", "tool_result");
-                writer.WriteString("tool_use_id", result.CallId);
+                writer.WriteString("type"u8, "tool_result"u8);
+                writer.WriteString("tool_use_id"u8, result.CallId);
                 WriteToolResultContent(writer, result, includeToolImages);
                 if (result.IsError)
                 {
-                    writer.WriteBoolean("is_error", true);
+                    writer.WriteBoolean("is_error"u8, true);
                 }
 
                 break;
             case ThinkingBlock thinking when thinking.Signature?.StartsWith(RedactedSignaturePrefix, StringComparison.Ordinal) == true:
-                writer.WriteString("type", "redacted_thinking");
-                writer.WriteString("data", thinking.Signature[RedactedSignaturePrefix.Length..]);
+                writer.WriteString("type"u8, "redacted_thinking"u8);
+                ProviderJson.WriteLongString(writer, "data"u8, thinking.Signature[RedactedSignaturePrefix.Length..]);
                 break;
             case ThinkingBlock thinking:
-                writer.WriteString("type", "thinking");
-                writer.WriteString("thinking", thinking.Text);
-                writer.WriteString("signature", thinking.Signature);
+                writer.WriteString("type"u8, "thinking"u8);
+                ProviderJson.WriteLongString(writer, "thinking"u8, thinking.Text);
+                writer.WriteString("signature"u8, thinking.Signature);
                 break;
             case ArtifactRefBlock artifact:
-                writer.WriteString("type", "text");
-                writer.WriteString("text", ProviderJson.RenderArtifact(artifact));
+                writer.WriteString("type"u8, "text"u8);
+                writer.WriteString("text"u8, ProviderJson.RenderArtifact(artifact));
                 break;
             case ImageBlock image:
                 WriteImageProperties(writer, image);
                 break;
             case FileBlock file when ProviderAttachments.IsPdf(file.MediaType):
-                writer.WriteString("type", "document");
-                writer.WriteStartObject("source");
-                writer.WriteString("type", "base64");
-                writer.WriteString("media_type", ProviderAttachments.Pdf);
-                writer.WriteString("data", file.Data);
+                writer.WriteString("type"u8, "document"u8);
+                writer.WriteStartObject("source"u8);
+                writer.WriteString("type"u8, "base64"u8);
+                writer.WriteString("media_type"u8, ProviderAttachments.Pdf);
+                ProviderJson.WriteLongString(writer, "data"u8, file.Data);
                 writer.WriteEndObject();
                 break;
             case FileBlock file:
@@ -570,16 +585,16 @@ public sealed class AnthropicProvider : HttpChatProvider
     {
         if (!includeToolImages || !result.HasImages)
         {
-            writer.WriteString("content", result.Content);
+            ProviderJson.WriteLongString(writer, "content"u8, result.Content);
             return;
         }
 
-        writer.WriteStartArray("content");
+        writer.WriteStartArray("content"u8);
         if (result.Text is { Length: > 0 } text)
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "text");
-            writer.WriteString("text", text);
+            writer.WriteString("type"u8, "text"u8);
+            ProviderJson.WriteLongString(writer, "text"u8, text);
             writer.WriteEndObject();
         }
 
@@ -604,11 +619,11 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// </summary>
     private static void WriteImageProperties(Utf8JsonWriter writer, ImageBlock image)
     {
-        writer.WriteString("type", "image");
-        writer.WriteStartObject("source");
-        writer.WriteString("type", "base64");
-        writer.WriteString("media_type", image.MediaType);
-        writer.WriteString("data", image.Data);
+        writer.WriteString("type"u8, "image"u8);
+        writer.WriteStartObject("source"u8);
+        writer.WriteString("type"u8, "base64"u8);
+        writer.WriteString("media_type"u8, image.MediaType);
+        ProviderJson.WriteLongString(writer, "data"u8, image.Data);
         writer.WriteEndObject();
     }
 
@@ -659,21 +674,21 @@ public sealed class AnthropicProvider : HttpChatProvider
         {
             while (true)
             {
-                var evt = await ReadEventAsync(reader, ct).ConfigureAwait(false);
+                var evt = await ReadUtf8EventAsync(reader, ct).ConfigureAwait(false);
                 if (evt is not { } sse)
                 {
                     break;
                 }
 
                 var type = sse.Event;
-                if (sse.Data.Length == 0)
+                if (sse.Data.IsEmpty)
                 {
                     continue;
                 }
 
-                using var document = ParseChunk(sse.Data);
+                using var document = ParseUtf8Chunk(sse.Data);
                 var root = document.RootElement;
-                type = ProviderJson.Str(root, "type") ?? type;
+                type = ProviderJson.Str(root, "type"u8) ?? type;
 
                 switch (type)
                 {
@@ -681,12 +696,12 @@ public sealed class AnthropicProvider : HttpChatProvider
                         break;
 
                     case "message_start":
-                        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object)
+                        if (!root.TryGetProperty("message"u8, out var message) || message.ValueKind != JsonValueKind.Object)
                         {
-                            throw Malformed(sse.Data);
+                            throw Malformed(sse.Data.Span);
                         }
 
-                        if (message.TryGetProperty("usage", out var startUsage))
+                        if (message.TryGetProperty("usage"u8, out var startUsage))
                         {
                             usage.Merge(startUsage);
                         }
@@ -695,23 +710,23 @@ public sealed class AnthropicProvider : HttpChatProvider
 
                     case "content_block_start":
                     {
-                        var index = ProviderJson.Int(root, "index") ?? blocks.Count;
+                        var index = ProviderJson.Int(root, "index"u8) ?? blocks.Count;
                         while (blocks.Count <= index)
                         {
                             blocks.Add(null);
                         }
 
                         var state = blocks[index] ??= new BlockState();
-                        root.TryGetProperty("content_block", out var contentBlock);
-                        state.Type = ProviderJson.Str(contentBlock, "type") ?? string.Empty;
-                        state.Id = ProviderJson.Str(contentBlock, "id") ?? string.Empty;
-                        state.Name = ProviderJson.Str(contentBlock, "name") ?? string.Empty;
-                        state.Text.Append(ProviderJson.Str(contentBlock, "text"));
-                        state.Thinking.Append(ProviderJson.Str(contentBlock, "thinking"));
-                        state.Signature.Append(ProviderJson.Str(contentBlock, "signature"));
+                        root.TryGetProperty("content_block"u8, out var contentBlock);
+                        state.Type = ProviderJson.Str(contentBlock, "type"u8) ?? string.Empty;
+                        state.Id = ProviderJson.Str(contentBlock, "id"u8) ?? string.Empty;
+                        state.Name = ProviderJson.Str(contentBlock, "name"u8) ?? string.Empty;
+                        state.Text.Append(ProviderJson.Str(contentBlock, "text"u8));
+                        state.Thinking.Append(ProviderJson.Str(contentBlock, "thinking"u8));
+                        state.Signature.Append(ProviderJson.Str(contentBlock, "signature"u8));
                         if (state.Type == "redacted_thinking")
                         {
-                            state.Signature.Append(RedactedSignaturePrefix).Append(ProviderJson.Str(contentBlock, "data"));
+                            state.Signature.Append(RedactedSignaturePrefix).Append(ProviderJson.Str(contentBlock, "data"u8));
                         }
 
                         if (state.Type == "tool_use")
@@ -729,20 +744,20 @@ public sealed class AnthropicProvider : HttpChatProvider
 
                     case "content_block_delta":
                     {
-                        if (!root.TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
+                        if (!root.TryGetProperty("delta"u8, out var delta) || delta.ValueKind != JsonValueKind.Object)
                         {
                             break;
                         }
 
-                        var index = ProviderJson.Int(root, "index") ?? -1;
+                        var index = ProviderJson.Int(root, "index"u8) ?? -1;
                         var state = index >= 0 && index < blocks.Count ? blocks[index] : null;
-                        var deltaType = ProviderJson.Str(delta, "type");
+                        var deltaType = ProviderJson.Str(delta, "type"u8);
 
                         switch (deltaType)
                         {
                             case "text_delta":
                             case "text":
-                                if (ProviderJson.Str(delta, "text") is { Length: > 0 } text)
+                                if (ProviderJson.Str(delta, "text"u8) is { Length: > 0 } text)
                                 {
                                     if (streamStart == 0)
                                     {
@@ -757,7 +772,7 @@ public sealed class AnthropicProvider : HttpChatProvider
 
                             case "thinking_delta":
                             case "thinking":
-                                if (ProviderJson.Str(delta, "thinking") is { Length: > 0 } thinking)
+                                if (ProviderJson.Str(delta, "thinking"u8) is { Length: > 0 } thinking)
                                 {
                                     if (streamStart == 0)
                                     {
@@ -772,12 +787,12 @@ public sealed class AnthropicProvider : HttpChatProvider
 
                             case "signature_delta":
                             case "signature":
-                                state?.Signature.Append(ProviderJson.Str(delta, "signature"));
+                                state?.Signature.Append(ProviderJson.Str(delta, "signature"u8));
                                 break;
 
                             case "input_json_delta":
                             case "input_json":
-                                if (ProviderJson.Str(delta, "partial_json") is { Length: > 0 } partial)
+                                if (ProviderJson.Str(delta, "partial_json"u8) is { Length: > 0 } partial)
                                 {
                                     if (streamStart == 0)
                                     {
@@ -795,12 +810,12 @@ public sealed class AnthropicProvider : HttpChatProvider
                     }
 
                     case "message_delta":
-                        if (root.TryGetProperty("delta", out var messageDelta) && messageDelta.ValueKind == JsonValueKind.Object)
+                        if (root.TryGetProperty("delta"u8, out var messageDelta) && messageDelta.ValueKind == JsonValueKind.Object)
                         {
-                            stopReason = ProviderJson.Str(messageDelta, "stop_reason") ?? stopReason;
+                            stopReason = ProviderJson.Str(messageDelta, "stop_reason"u8) ?? stopReason;
                         }
 
-                        if (root.TryGetProperty("usage", out var endUsage))
+                        if (root.TryGetProperty("usage"u8, out var endUsage))
                         {
                             usage.Merge(endUsage);
                         }
@@ -882,27 +897,6 @@ public sealed class AnthropicProvider : HttpChatProvider
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
             StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
         };
-    }
-
-    private JsonDocument ParseChunk(string data)
-    {
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(data);
-        }
-        catch (JsonException ex)
-        {
-            throw Malformed(data, ex);
-        }
-
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            document.Dispose();
-            throw Malformed(data);
-        }
-
-        return document;
     }
 
     private ProviderException StreamError(JsonElement root)

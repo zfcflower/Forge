@@ -141,7 +141,8 @@ public sealed class GoogleProvider : HttpChatProvider
     /// </summary>
     private static void WriteSystemInstruction(Utf8JsonWriter writer, ChatRequest request)
     {
-        var system = new StringBuilder(request.SystemPrompt);
+        string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
+        StringBuilder? builder = null;
         foreach (var message in request.Messages)
         {
             if (message.Role != MessageRole.System || ProviderJson.Text(message.Content) is not { Length: > 0 } text)
@@ -149,23 +150,32 @@ public sealed class GoogleProvider : HttpChatProvider
                 continue;
             }
 
-            if (system.Length > 0)
+            if (first is null)
             {
-                system.Append("\n\n");
+                first = text;
+                continue;
             }
 
-            system.Append(text);
+            if (builder is null)
+            {
+                builder = new StringBuilder(first.Length + text.Length + 2);
+                builder.Append(first);
+            }
+
+            builder.Append("\n\n");
+            builder.Append(text);
         }
 
-        if (system.Length == 0)
+        var systemText = builder is not null ? builder.ToString() : first;
+        if (systemText is null)
         {
             return;
         }
 
-        writer.WriteStartObject("systemInstruction");
-        writer.WriteStartArray("parts");
+        writer.WriteStartObject("systemInstruction"u8);
+        writer.WriteStartArray("parts"u8);
         writer.WriteStartObject();
-        writer.WriteString("text", system.ToString());
+        ProviderJson.WriteLongString(writer, "text"u8, systemText);
         writer.WriteEndObject();
         writer.WriteEndArray();
         writer.WriteEndObject();
@@ -245,7 +255,7 @@ public sealed class GoogleProvider : HttpChatProvider
         if (text is not null)
         {
             writer.WriteStartObject();
-            writer.WriteString("text", text);
+            ProviderJson.WriteLongString(writer, "text"u8, text);
             writer.WriteEndObject();
         }
 
@@ -364,8 +374,8 @@ public sealed class GoogleProvider : HttpChatProvider
                 writer.WriteStartObject();
                 writer.WriteStartObject("functionResponse");
                 writer.WriteString("name", names.GetValueOrDefault(result.CallId) ?? result.CallId);
-                writer.WriteStartObject("response");
-                writer.WriteString(result.IsError ? "error" : "result", result.Text);
+                writer.WriteStartObject("response"u8);
+                ProviderJson.WriteLongString(writer, result.IsError ? "error"u8 : "result"u8, result.Text);
                 writer.WriteEndObject();
                 if (result.CallId.Length > 0)
                 {
@@ -390,9 +400,9 @@ public sealed class GoogleProvider : HttpChatProvider
     private static void WriteInlineData(Utf8JsonWriter writer, string mediaType, string data)
     {
         writer.WriteStartObject();
-        writer.WriteStartObject("inlineData");
-        writer.WriteString("mimeType", mediaType);
-        writer.WriteString("data", data);
+        writer.WriteStartObject("inlineData"u8);
+        writer.WriteString("mimeType"u8, mediaType);
+        ProviderJson.WriteLongString(writer, "data"u8, data);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
@@ -474,6 +484,7 @@ public sealed class GoogleProvider : HttpChatProvider
 
     private static string? MergedText(IReadOnlyList<ChatMessage> messages, int start, int end)
     {
+        string? first = null;
         StringBuilder? builder = null;
         for (var i = start; i <= end; i++)
         {
@@ -482,19 +493,23 @@ public sealed class GoogleProvider : HttpChatProvider
                 continue;
             }
 
-            if (builder is null)
+            if (first is null)
             {
-                builder = new StringBuilder();
-            }
-            else
-            {
-                builder.Append("\n\n");
+                first = text;
+                continue;
             }
 
+            if (builder is null)
+            {
+                builder = new StringBuilder(first.Length + text.Length + 2);
+                builder.Append(first);
+            }
+
+            builder.Append("\n\n");
             builder.Append(text);
         }
 
-        return builder?.ToString();
+        return builder is not null ? builder.ToString() : first;
     }
 
     private static List<ToolCallBlock> ToolCalls(IReadOnlyList<ChatMessage> messages, int start, int end)
@@ -531,43 +546,43 @@ public sealed class GoogleProvider : HttpChatProvider
         {
             while (true)
             {
-                var evt = await ReadEventAsync(reader, ct).ConfigureAwait(false);
+                var evt = await ReadUtf8EventAsync(reader, ct).ConfigureAwait(false);
                 if (evt is not { } sse)
                 {
                     break;
                 }
 
                 var data = sse.Data;
-                if (data.Length == 0)
+                if (data.IsEmpty)
                 {
                     continue;
                 }
 
-                using var document = ParseChunk(data);
+                using var document = ParseUtf8Chunk(data);
                 var root = document.RootElement;
 
-                if (root.TryGetProperty("error", out var error))
+                if (root.TryGetProperty("error"u8, out var error))
                 {
                     throw StreamError(error);
                 }
 
                 // A prompt the filter refused produced no candidate at all: saying so is the whole answer, and an empty
                 // turn with no reason would read as the model having nothing to say.
-                if (root.TryGetProperty("promptFeedback", out var feedback)
+                if (root.TryGetProperty("promptFeedback"u8, out var feedback)
                     && feedback.ValueKind == JsonValueKind.Object
-                    && ProviderJson.Str(feedback, "blockReason") is { Length: > 0 } blockReason)
+                    && ProviderJson.Str(feedback, "blockReason"u8) is { Length: > 0 } blockReason)
                 {
                     throw new ProviderException(
                         $"{Id}: the prompt was blocked ({blockReason}) before the model answered.",
                         retryable: false);
                 }
 
-                if (root.TryGetProperty("usageMetadata", out var usageElement) && usageElement.ValueKind == JsonValueKind.Object)
+                if (root.TryGetProperty("usageMetadata"u8, out var usageElement) && usageElement.ValueKind == JsonValueKind.Object)
                 {
                     usage = ReadUsage(usageElement, usage);
                 }
 
-                if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array)
+                if (!root.TryGetProperty("candidates"u8, out var candidates) || candidates.ValueKind != JsonValueKind.Array)
                 {
                     continue;
                 }
@@ -576,29 +591,29 @@ public sealed class GoogleProvider : HttpChatProvider
                 {
                     if (candidate.ValueKind != JsonValueKind.Object)
                     {
-                        throw Malformed(data);
+                        throw Malformed(data.Span);
                     }
 
-                    if (candidate.TryGetProperty("content", out var content)
+                    if (candidate.TryGetProperty("content"u8, out var content)
                         && content.ValueKind == JsonValueKind.Object
-                        && content.TryGetProperty("parts", out var parts)
+                        && content.TryGetProperty("parts"u8, out var parts)
                         && parts.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var part in parts.EnumerateArray())
                         {
                             if (part.ValueKind != JsonValueKind.Object)
                             {
-                                throw Malformed(data);
+                                throw Malformed(data.Span);
                             }
 
-                            if (ProviderJson.Str(part, "text") is { Length: > 0 } piece)
+                            if (ProviderJson.Str(part, "text"u8) is { Length: > 0 } piece)
                             {
                                 if (streamStart == 0)
                                 {
                                     streamStart = Time.GetTimestamp();
                                 }
 
-                                if (part.TryGetProperty("thought", out var thought)
+                                if (part.TryGetProperty("thought"u8, out var thought)
                                     && thought.ValueKind == JsonValueKind.True)
                                 {
                                     thinking.Append(piece);
@@ -613,7 +628,7 @@ public sealed class GoogleProvider : HttpChatProvider
                                 continue;
                             }
 
-                            if (part.TryGetProperty("functionCall", out var functionCall)
+                            if (part.TryGetProperty("functionCall"u8, out var functionCall)
                                 && functionCall.ValueKind == JsonValueKind.Object)
                             {
                                 if (streamStart == 0)
@@ -629,7 +644,7 @@ public sealed class GoogleProvider : HttpChatProvider
                         }
                     }
 
-                    if (ProviderJson.Str(candidate, "finishReason") is { Length: > 0 } reason)
+                    if (ProviderJson.Str(candidate, "finishReason"u8) is { Length: > 0 } reason)
                     {
                         finishReason = reason;
                         completed = true;
@@ -720,27 +735,6 @@ public sealed class GoogleProvider : HttpChatProvider
 
         yield return new ToolCallStarted(id, name);
         yield return new ToolCallArgumentsDelta(id, arguments);
-    }
-
-    private JsonDocument ParseChunk(string data)
-    {
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(data);
-        }
-        catch (JsonException ex)
-        {
-            throw Malformed(data, ex);
-        }
-
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            document.Dispose();
-            throw Malformed(data);
-        }
-
-        return document;
     }
 
     /// <summary>

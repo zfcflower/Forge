@@ -31,8 +31,12 @@ public static partial class ClaudeCliProbe
     /// <summary>How long the whole probe may take before it is abandoned; the CLI is killed at that point.</summary>
     public static readonly TimeSpan DefaultBudget = TimeSpan.FromSeconds(8);
 
+    private const int InitialReadBufferBytes = 16 * 1024;
     private const int MaxHeadBytes = 64 * 1024;
     private const int MaxBodyBytes = 4 * 1024 * 1024;
+    private const int BodyScanOverlapBytes = 256;
+
+    private static int warmupStarted;
 
     /// <summary>
     /// What one loopback request from the CLI tells us about the client it claims to be.
@@ -49,6 +53,18 @@ public static partial class ClaudeCliProbe
 
     /// <summary>The suffix alone, for callers that only need that much.</summary>
     public static string? CachedBuild => Cached.Value?.Build;
+
+    /// <summary>
+    /// Starts the one-time CLI probe on a background thread so the first subscription turn does not block
+    /// waiting for the CLI process to start. Safe to call repeatedly.
+    /// </summary>
+    public static void WarmUp()
+    {
+        if (!Cached.IsValueCreated && Interlocked.Exchange(ref warmupStarted, 1) == 0)
+        {
+            _ = Task.Run(static () => _ = Cached.Value);
+        }
+    }
 
     /// <summary>
     /// The installed CLI to ask, in the order that matches what the user actually runs: the one on <c>PATH</c>, then the
@@ -196,26 +212,65 @@ public static partial class ClaudeCliProbe
         using var stream = client.GetStream();
         stream.ReadTimeout = (int)budget.TotalMilliseconds;
 
-        var buffer = new byte[Math.Min(MaxBodyBytes, 4 * 1024 * 1024)];
+        var buffer = new byte[InitialReadBufferBytes];
         var total = 0;
-        while (total < buffer.Length)
+        var headerEnd = -1;
+        var contentLength = 0;
+        string? build = null;
+        IReadOnlyList<string>? betas = null;
+
+        while (total < MaxBodyBytes)
         {
-            var read = stream.Read(buffer, total, Math.Min(16 * 1024, buffer.Length - total));
+            if (total == buffer.Length)
+            {
+                var nextSize = Math.Min(buffer.Length * 2, MaxBodyBytes);
+                Array.Resize(ref buffer, nextSize);
+            }
+
+            var toRead = Math.Min(InitialReadBufferBytes, buffer.Length - total);
+            var read = stream.Read(buffer, total, toRead);
             if (read <= 0)
             {
                 break;
             }
 
+            var previousTotal = total;
             total += read;
-            if (HasCompleteBody(buffer.AsSpan(0, total))
-                || (ExtractBuild(buffer.AsSpan(0, total)) is not null && ExtractBetas(buffer.AsSpan(0, total)) is not null))
+            var received = buffer.AsSpan(0, total);
+
+            if (headerEnd < 0)
             {
-                break;
+                headerEnd = received.IndexOf("\r\n\r\n"u8);
+                if (headerEnd >= 0)
+                {
+                    var headerSpan = received[..headerEnd];
+                    contentLength = ReadContentLength(headerSpan);
+                    betas = ExtractBetas(headerSpan);
+                }
+            }
+
+            if (headerEnd >= 0)
+            {
+                var bodyStart = headerEnd + 4;
+                if (build is null && total > bodyStart)
+                {
+                    var scanStart = Math.Max(bodyStart, previousTotal - BodyScanOverlapBytes);
+                    build = ExtractBuild(received[scanStart..]);
+                }
+
+                if ((build is not null && betas is not null)
+                    || (contentLength > 0 && total - bodyStart >= contentLength))
+                {
+                    break;
+                }
             }
         }
 
-        var build = ExtractBuild(buffer.AsSpan(0, total));
-        var betas = ExtractBetas(buffer.AsSpan(0, total));
+        if (total > 0)
+        {
+            betas ??= ExtractBetas(buffer.AsSpan(0, headerEnd >= 0 ? headerEnd : total));
+            build ??= ExtractBuild(buffer.AsSpan(0, total));
+        }
 
         // Answer with a rejection so the CLI stops waiting, then let the caller kill it: it does not retry a 400 and the probe
         // must not leave a request hanging against a listener that is about to close.
@@ -233,27 +288,20 @@ public static partial class ClaudeCliProbe
         return build is null && betas is null ? null : new CliWireFacts(build, betas);
     }
 
-    /// <summary>Whether the head and the declared body have both arrived; a request that never completes is cut by the budget.</summary>
-    private static bool HasCompleteBody(ReadOnlySpan<byte> received)
+    private static int ReadContentLength(ReadOnlySpan<byte> headerBytes)
     {
-        var separator = received.IndexOf("\r\n\r\n"u8);
-        if (separator < 0)
-        {
-            return false;
-        }
-
-        var head = Encoding.ASCII.GetString(received[..separator]);
-        var length = 0;
+        var head = Encoding.ASCII.GetString(headerBytes[..Math.Min(headerBytes.Length, MaxHeadBytes)]);
         foreach (var line in head.Split("\r\n"))
         {
             if (line.StartsWith("content-length:", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(line["content-length:".Length..].Trim(), out var declared))
+                && int.TryParse(line["content-length:".Length..].Trim(), out var declared)
+                && declared > 0)
             {
-                length = declared;
+                return declared;
             }
         }
 
-        return length > 0 && received.Length - separator - 4 >= length;
+        return 0;
     }
 
     private static Process? Start(string cliPath, string[] arguments, string? baseUrl)

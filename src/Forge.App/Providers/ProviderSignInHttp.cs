@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 
@@ -12,6 +14,9 @@ internal static class ProviderSignInHttp
 {
     /// <summary>How much of a failed response's body is repeated in the error message.</summary>
     private const int MaxErrorBodyLength = 1024;
+
+    /// <summary>Upper bound on bytes buffered for a failed response so JSON error envelopes still parse without unbounded reads.</summary>
+    private const int MaxErrorBodyBytes = 64 * 1024;
 
     /// <summary>
     /// The budget of one step. The shared client has no timeout of its own, so each step gets its own and a stalled
@@ -37,6 +42,9 @@ internal static class ProviderSignInHttp
         string operation,
         CancellationToken ct)
     {
+        message.Version = HttpVersion.Version20;
+        message.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);
 
@@ -62,25 +70,27 @@ internal static class ProviderSignInHttp
         using (response)
         {
             var status = (int)response.StatusCode;
-            string body;
-            try
-            {
-                body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is IOException or HttpRequestException)
-            {
-                throw new ProviderException(
-                    $"{provider}: the {operation} response could not be read.",
-                    retryable: true,
-                    status,
-                    exception);
-            }
-
             if (status is >= 200 and < 300)
             {
                 try
                 {
-                    return (status, JsonDocument.Parse(body), string.Empty);
+                    await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                    var document = await JsonDocument
+                        .ParseAsync(stream, cancellationToken: timeout.Token)
+                        .ConfigureAwait(false);
+                    return (status, document, string.Empty);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new ProviderException($"{provider}: the {operation} response timed out.", retryable: true, status);
+                }
+                catch (Exception exception) when (exception is IOException or HttpRequestException)
+                {
+                    throw new ProviderException(
+                        $"{provider}: the {operation} response could not be read.",
+                        retryable: true,
+                        status,
+                        exception);
                 }
                 catch (JsonException exception)
                 {
@@ -92,9 +102,46 @@ internal static class ProviderSignInHttp
                 }
             }
 
+            string body;
+            try
+            {
+                body = await ReadBoundedTextAsync(response, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new ProviderException($"{provider}: the {operation} response timed out.", retryable: true, status);
+            }
+            catch (Exception exception) when (exception is IOException or HttpRequestException)
+            {
+                throw new ProviderException(
+                    $"{provider}: the {operation} response could not be read.",
+                    retryable: true,
+                    status,
+                    exception);
+            }
+
             // A failure body is only shown to explain a failure; a successful one is parsed and never echoed.
             return (status, TryParse(body), body.Length <= MaxErrorBodyLength ? body : body[..MaxErrorBodyLength]);
         }
+    }
+
+    private static async Task<string> ReadBoundedTextAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var buffer = new byte[MaxErrorBodyBytes];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        return total == 0 ? string.Empty : Encoding.UTF8.GetString(buffer, 0, total);
     }
 
     private static JsonDocument? TryParse(string body)

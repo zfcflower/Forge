@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using Forge.Abstractions;
 
@@ -152,7 +153,11 @@ public static class ProviderModelListing
                 target += (query is null ? "?" : "&") + "pageToken=" + Uri.EscapeDataString(token);
             }
 
-            using var message = new HttpRequestMessage(HttpMethod.Get, new Uri(target, UriKind.Absolute));
+            using var message = new HttpRequestMessage(HttpMethod.Get, new Uri(target, UriKind.Absolute))
+            {
+                Version = HttpVersion.Version20,
+                VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+            };
             if (headers is { Count: > 0 })
             {
                 ProviderHeaders.Apply(message, headers, sessionId: null);

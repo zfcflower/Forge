@@ -143,7 +143,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
 
         if (Instructions(request) is { Length: > 0 } instructions)
         {
-            writer.WriteString("instructions", instructions);
+            ProviderJson.WriteLongString(writer, "instructions"u8, instructions);
         }
 
         WriteInput(writer, request);
@@ -187,11 +187,8 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
     /// <summary>The system prompt, plus any system-role message the session appended after it.</summary>
     private static string? Instructions(ChatRequest request)
     {
+        string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
         StringBuilder? builder = null;
-        if (request.SystemPrompt.Length > 0)
-        {
-            builder = new StringBuilder(request.SystemPrompt);
-        }
 
         foreach (var message in request.Messages)
         {
@@ -200,19 +197,23 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                 continue;
             }
 
-            if (builder is null)
+            if (first is null)
             {
-                builder = new StringBuilder();
-            }
-            else
-            {
-                builder.Append("\n\n");
+                first = text;
+                continue;
             }
 
+            if (builder is null)
+            {
+                builder = new StringBuilder(first.Length + text.Length + 2);
+                builder.Append(first);
+            }
+
+            builder.Append("\n\n");
             builder.Append(text);
         }
 
-        return builder?.ToString();
+        return builder is not null ? builder.ToString() : first;
     }
 
     /// <summary>
@@ -252,10 +253,10 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                 if (block is ToolCallBlock call)
                 {
                     writer.WriteStartObject();
-                    writer.WriteString("type", FunctionCallItem);
-                    writer.WriteString("call_id", call.Id);
-                    writer.WriteString("name", call.Name);
-                    writer.WriteString("arguments", call.ArgumentsJson);
+                    writer.WriteString("type"u8, FunctionCallItem);
+                    writer.WriteString("call_id"u8, call.Id);
+                    writer.WriteString("name"u8, call.Name);
+                    ProviderJson.WriteLongString(writer, "arguments"u8, call.ArgumentsJson);
                     writer.WriteEndObject();
                 }
             }
@@ -267,11 +268,11 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
     private static void WriteTextItem(Utf8JsonWriter writer, string role, string text)
     {
         writer.WriteStartObject();
-        writer.WriteString("role", role);
-        writer.WriteStartArray("content");
+        writer.WriteString("role"u8, role);
+        writer.WriteStartArray("content"u8);
         writer.WriteStartObject();
-        writer.WriteString("type", "input_text");
-        writer.WriteString("text", text);
+        writer.WriteString("type"u8, "input_text"u8);
+        ProviderJson.WriteLongString(writer, "text"u8, text);
         writer.WriteEndObject();
         writer.WriteEndArray();
         writer.WriteEndObject();
@@ -284,13 +285,13 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
     private static void WriteUserItemWithImages(Utf8JsonWriter writer, string? text, IReadOnlyList<ContentBlock> blocks)
     {
         writer.WriteStartObject();
-        writer.WriteString("role", "user");
-        writer.WriteStartArray("content");
+        writer.WriteString("role"u8, "user"u8);
+        writer.WriteStartArray("content"u8);
         if (text is { Length: > 0 })
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "input_text");
-            writer.WriteString("text", text);
+            writer.WriteString("type"u8, "input_text"u8);
+            ProviderJson.WriteLongString(writer, "text"u8, text);
             writer.WriteEndObject();
         }
 
@@ -299,8 +300,8 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             if (block is ImageBlock image)
             {
                 writer.WriteStartObject();
-                writer.WriteString("type", "input_image");
-                writer.WriteString("image_url", ProviderJson.DataUrl(image));
+                writer.WriteString("type"u8, "input_image"u8);
+                ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
                 writer.WriteEndObject();
             }
             else if (block is FileBlock file)
@@ -311,9 +312,9 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                 }
 
                 writer.WriteStartObject();
-                writer.WriteString("type", "input_file");
-                writer.WriteString("filename", ProviderAttachments.FileName(file));
-                writer.WriteString("file_data", ProviderAttachments.DataUrl(file));
+                writer.WriteString("type"u8, "input_file"u8);
+                writer.WriteString("filename"u8, ProviderAttachments.FileName(file));
+                ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
                 writer.WriteEndObject();
             }
         }
@@ -337,16 +338,16 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             }
 
             writer.WriteStartObject();
-            writer.WriteString("type", "function_call_output");
-            writer.WriteString("call_id", result.CallId);
+            writer.WriteString("type"u8, "function_call_output"u8);
+            writer.WriteString("call_id"u8, result.CallId);
             if (includeToolImages && result.HasImages)
             {
-                writer.WriteStartArray("output");
+                writer.WriteStartArray("output"u8);
                 if (result.Text is { Length: > 0 } text)
                 {
                     writer.WriteStartObject();
-                    writer.WriteString("type", "input_text");
-                    writer.WriteString("text", text);
+                    writer.WriteString("type"u8, "input_text"u8);
+                    ProviderJson.WriteLongString(writer, "text"u8, text);
                     writer.WriteEndObject();
                 }
 
@@ -358,8 +359,8 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                     }
 
                     writer.WriteStartObject();
-                    writer.WriteString("type", "input_image");
-                    writer.WriteString("image_url", ProviderJson.DataUrl(image));
+                    writer.WriteString("type"u8, "input_image"u8);
+                    ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
                     writer.WriteEndObject();
                 }
 
@@ -367,7 +368,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             }
             else
             {
-                writer.WriteString("output", result.Content);
+                ProviderJson.WriteLongString(writer, "output"u8, result.Content);
             }
 
             writer.WriteEndObject();
@@ -435,21 +436,21 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         {
             while (true)
             {
-                var evt = await ReadEventAsync(reader, ct).ConfigureAwait(false);
+                var evt = await ReadUtf8EventAsync(reader, ct).ConfigureAwait(false);
                 if (evt is not { } sse)
                 {
                     break;
                 }
 
                 var data = sse.Data;
-                if (data.Length == 0 || data == "[DONE]")
+                if (data.IsEmpty || data.Span.SequenceEqual("[DONE]"u8))
                 {
                     continue;
                 }
 
-                using var document = ParseChunk(data);
+                using var document = ParseUtf8Chunk(data);
                 var root = document.RootElement;
-                var type = ProviderJson.Str(root, "type") ?? sse.Event;
+                var type = ProviderJson.Str(root, "type"u8) ?? sse.Event;
 
                 switch (type)
                 {
@@ -660,27 +661,6 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
             StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
         };
-    }
-
-    private JsonDocument ParseChunk(string data)
-    {
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(data);
-        }
-        catch (JsonException ex)
-        {
-            throw Malformed(data, ex);
-        }
-
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            document.Dispose();
-            throw Malformed(data);
-        }
-
-        return document;
     }
 
     private static bool TryGetItem(JsonElement root, out JsonElement item)

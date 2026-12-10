@@ -37,6 +37,7 @@ internal sealed class ProviderCredentials
     private readonly string claudeCredentialsPath;
     private readonly Lock gate = new();
     private readonly Dictionary<string, CopilotSession> copilotSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SemaphoreSlim> copilotRefreshGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, KimiTokenBundle> kimiBundles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SemaphoreSlim> kimiRefreshGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, XAiTokenBundle> xaiBundles = new(StringComparer.Ordinal);
@@ -59,7 +60,7 @@ internal sealed class ProviderCredentials
         this.time = time ?? TimeProvider.System;
         this.claudeCredentialsPath = claudeCredentialsPath ?? ClaudeSubscriptionCredentials.DefaultCredentialsPath;
         claude = new ClaudeSubscriptionCredentials(this.claudeCredentialsPath, http, this.time);
-        copilot = new CopilotAuthentication(http);
+        copilot = new CopilotAuthentication(http, this.time);
         kimi = new KimiAuthentication(http, this.time);
         xai = new XAiAuthentication(http, this.time);
         meta = new MetaAuthentication(http, this.time);
@@ -78,6 +79,25 @@ internal sealed class ProviderCredentials
     /// <summary>Reads (and, when close to expiry, refreshes) the Claude access token.</summary>
     public Task<ClaudeSubscription> ReadClaudeAsync(CancellationToken ct) => claude.ReadAsync(ct);
 
+    /// <summary>Drops the in-memory Claude file cache after an auth rejection so the next attempt reloads from disk.</summary>
+    public void InvalidateClaude() => claude.InvalidateCache();
+
+    /// <summary>Whether the cached credential for <paramref name="providerId"/> is still within its validity margin.</summary>
+    public bool IsCachedValid(ProviderCredentialKind kind, string providerId)
+    {
+        var now = time.GetUtcNow();
+        return kind switch
+        {
+            ProviderCredentialKind.ClaudeSubscription => claude.IsCachedValid(),
+            ProviderCredentialKind.GitHubCopilot => CachedSession(providerId) is not null,
+            ProviderCredentialKind.KimiCode => CachedKimiBundle(providerId)?.IsValidAt(now) == true,
+            ProviderCredentialKind.XAiSubscription => CachedXAiBundle(providerId)?.IsValidAt(now) == true,
+            ProviderCredentialKind.MetaSubscription => CachedMetaBundle(providerId)?.IsValidAt(now) == true,
+            ProviderCredentialKind.ChatGptSubscription => CachedChatGptBundle(providerId)?.IsValidAt(now) == true,
+            _ => false,
+        };
+    }
+
     /// <summary>The secret-store reference that holds the GitHub user token for one Copilot provider.</summary>
     public static string CopilotUserTokenReference(string providerId) => "copilot:" + providerId;
 
@@ -86,7 +106,8 @@ internal sealed class ProviderCredentials
 
     /// <summary>
     /// The Copilot session token for this provider: reuses the cached one until it is within a minute of expiry, otherwise
-    /// exchanges the stored GitHub user token for a new one. Throws the "sign in first" reason when there is no user token.
+    /// exchanges the stored GitHub user token for a new one (serialized per provider so concurrent turns share one exchange).
+    /// Throws the "sign in first" reason when there is no user token.
     /// </summary>
     public async Task<CopilotSession> GetCopilotSessionAsync(string providerId, CancellationToken ct)
     {
@@ -95,15 +116,29 @@ internal sealed class ProviderCredentials
             return cached;
         }
 
-        var userToken = secrets.Get(CopilotUserTokenReference(providerId));
-        if (string.IsNullOrWhiteSpace(userToken))
+        var refreshGate = GateFor(copilotRefreshGates, providerId);
+        await refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            throw new ProviderException(ProviderStrings.ProvidersStatusCopilotSignInText().Resolve(), retryable: false);
-        }
+            if (CachedSession(providerId) is { } raced)
+            {
+                return raced;
+            }
 
-        var session = await copilot.ExchangeAsync(userToken, ct).ConfigureAwait(false);
-        StoreSession(providerId, session);
-        return session;
+            var userToken = secrets.Get(CopilotUserTokenReference(providerId));
+            if (string.IsNullOrWhiteSpace(userToken))
+            {
+                throw new ProviderException(ProviderStrings.ProvidersStatusCopilotSignInText().Resolve(), retryable: false);
+            }
+
+            var session = await copilot.ExchangeAsync(userToken, ct).ConfigureAwait(false);
+            StoreSession(providerId, session);
+            return session;
+        }
+        finally
+        {
+            refreshGate.Release();
+        }
     }
 
     /// <summary>Starts a device-code login; the caller shows the code and link and then polls.</summary>
@@ -195,13 +230,18 @@ internal sealed class ProviderCredentials
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
 
-        // One refresh at a time per provider; the fast path (a bundle that is still valid) costs one uncontended wait.
-        var refreshGate = KimiRefreshGate(providerId);
+        if (CachedKimiBundle(providerId) is { } fast && fast.IsValidAt(time.GetUtcNow()))
+        {
+            return fast.AccessToken;
+        }
+
+        var refreshGate = GateFor(kimiRefreshGates, providerId);
         await refreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             // Read inside the gate: a caller that waited behind a refresh must see the rotated bundle, not the expired one.
-            var bundle = CachedKimiBundle(providerId) ?? ReadStoredKimiBundle(providerId);
+            var cached = CachedKimiBundle(providerId);
+            var bundle = cached ?? ReadStoredKimiBundle(providerId);
             if (bundle is null)
             {
                 throw new ProviderException(ProviderStrings.ProvidersStatusKimiSignInText().Resolve(), retryable: false);
@@ -209,6 +249,14 @@ internal sealed class ProviderCredentials
 
             if (bundle.IsValidAt(time.GetUtcNow()))
             {
+                if (cached is null)
+                {
+                    lock (gate)
+                    {
+                        kimiBundles[providerId] = bundle;
+                    }
+                }
+
                 return bundle.AccessToken;
             }
 
@@ -235,15 +283,15 @@ internal sealed class ProviderCredentials
         }
     }
 
-    /// <summary>The one refresh gate for this provider, created on first use and shared by every later caller.</summary>
-    private SemaphoreSlim KimiRefreshGate(string providerId)
+    /// <summary>The one per-provider gate in <paramref name="map"/>, created on first use and shared by every later caller.</summary>
+    private SemaphoreSlim GateFor(Dictionary<string, SemaphoreSlim> map, string providerId)
     {
         lock (gate)
         {
-            if (!kimiRefreshGates.TryGetValue(providerId, out var refreshGate))
+            if (!map.TryGetValue(providerId, out var refreshGate))
             {
                 refreshGate = new SemaphoreSlim(1, 1);
-                kimiRefreshGates[providerId] = refreshGate;
+                map[providerId] = refreshGate;
             }
 
             return refreshGate;
@@ -397,13 +445,18 @@ internal sealed class ProviderCredentials
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
 
-        // One refresh at a time per provider; the fast path (a bundle that is still valid) costs one uncontended wait.
-        var refreshGate = XAiRefreshGate(providerId);
+        if (CachedXAiBundle(providerId) is { } fast && fast.IsValidAt(time.GetUtcNow()))
+        {
+            return fast.AccessToken;
+        }
+
+        var refreshGate = GateFor(xaiRefreshGates, providerId);
         await refreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             // Read inside the gate: a caller that waited behind a refresh must see the rotated bundle, not the expired one.
-            var bundle = CachedXAiBundle(providerId) ?? ReadStoredXAiBundle(providerId);
+            var cached = CachedXAiBundle(providerId);
+            var bundle = cached ?? ReadStoredXAiBundle(providerId);
             if (bundle is null)
             {
                 throw new ProviderException(ProviderStrings.ProvidersStatusXaiSignInText().Resolve(), retryable: false);
@@ -411,6 +464,14 @@ internal sealed class ProviderCredentials
 
             if (bundle.IsValidAt(time.GetUtcNow()))
             {
+                if (cached is null)
+                {
+                    lock (gate)
+                    {
+                        xaiBundles[providerId] = bundle;
+                    }
+                }
+
                 return bundle.AccessToken;
             }
 
@@ -434,21 +495,6 @@ internal sealed class ProviderCredentials
         finally
         {
             refreshGate.Release();
-        }
-    }
-
-    /// <summary>The one refresh gate for this provider, created on first use and shared by every later caller.</summary>
-    private SemaphoreSlim XAiRefreshGate(string providerId)
-    {
-        lock (gate)
-        {
-            if (!xaiRefreshGates.TryGetValue(providerId, out var refreshGate))
-            {
-                refreshGate = new SemaphoreSlim(1, 1);
-                xaiRefreshGates[providerId] = refreshGate;
-            }
-
-            return refreshGate;
         }
     }
 
@@ -604,12 +650,18 @@ internal sealed class ProviderCredentials
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
 
-        var mintGate = MetaMintGate(providerId);
+        if (CachedMetaBundle(providerId) is { } fast && fast.IsValidAt(time.GetUtcNow()))
+        {
+            return fast.ApiKey;
+        }
+
+        var mintGate = GateFor(metaMintGates, providerId);
         await mintGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             // Read inside the gate: a caller that waited behind a mint must see the fresh key, not the expired one.
-            var bundle = CachedMetaBundle(providerId) ?? ReadStoredMetaBundle(providerId);
+            var cached = CachedMetaBundle(providerId);
+            var bundle = cached ?? ReadStoredMetaBundle(providerId);
             if (bundle is null)
             {
                 throw new ProviderException(ProviderStrings.ProvidersStatusMetaSignInText().Resolve(), retryable: false);
@@ -617,6 +669,14 @@ internal sealed class ProviderCredentials
 
             if (bundle.IsValidAt(time.GetUtcNow()))
             {
+                if (cached is null)
+                {
+                    lock (gate)
+                    {
+                        metaBundles[providerId] = bundle;
+                    }
+                }
+
                 return bundle.ApiKey;
             }
 
@@ -640,21 +700,6 @@ internal sealed class ProviderCredentials
         finally
         {
             mintGate.Release();
-        }
-    }
-
-    /// <summary>The one mint gate for this provider, created on first use and shared by every later caller.</summary>
-    private SemaphoreSlim MetaMintGate(string providerId)
-    {
-        lock (gate)
-        {
-            if (!metaMintGates.TryGetValue(providerId, out var mintGate))
-            {
-                mintGate = new SemaphoreSlim(1, 1);
-                metaMintGates[providerId] = mintGate;
-            }
-
-            return mintGate;
         }
     }
 
@@ -811,12 +856,18 @@ internal sealed class ProviderCredentials
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
 
-        var refreshGate = ChatGptRefreshGate(providerId);
+        if (CachedChatGptBundle(providerId) is { } fast && fast.IsValidAt(time.GetUtcNow()))
+        {
+            return fast;
+        }
+
+        var refreshGate = GateFor(chatGptRefreshGates, providerId);
         await refreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             // Read inside the gate: a caller that waited behind a refresh must see the rotated bundle, not the expired one.
-            var bundle = CachedChatGptBundle(providerId) ?? ReadStoredChatGptBundle(providerId);
+            var cached = CachedChatGptBundle(providerId);
+            var bundle = cached ?? ReadStoredChatGptBundle(providerId);
             if (bundle is null)
             {
                 throw new ProviderException(ProviderStrings.ProvidersStatusChatGptSignInText().Resolve(), retryable: false);
@@ -824,6 +875,14 @@ internal sealed class ProviderCredentials
 
             if (bundle.IsValidAt(time.GetUtcNow()))
             {
+                if (cached is null)
+                {
+                    lock (gate)
+                    {
+                        chatGptBundles[providerId] = bundle;
+                    }
+                }
+
                 return bundle;
             }
 
@@ -847,21 +906,6 @@ internal sealed class ProviderCredentials
         finally
         {
             refreshGate.Release();
-        }
-    }
-
-    /// <summary>The one refresh gate for this provider, created on first use and shared by every later caller.</summary>
-    private SemaphoreSlim ChatGptRefreshGate(string providerId)
-    {
-        lock (gate)
-        {
-            if (!chatGptRefreshGates.TryGetValue(providerId, out var refreshGate))
-            {
-                refreshGate = new SemaphoreSlim(1, 1);
-                chatGptRefreshGates[providerId] = refreshGate;
-            }
-
-            return refreshGate;
         }
     }
 
@@ -1078,11 +1122,13 @@ internal sealed class CredentialedChatProvider : IChatProvider
 
     private async ValueTask<IChatProvider> ResolveAsync(CancellationToken ct)
     {
-        if (inner is not null)
+        var current = Volatile.Read(ref inner);
+        if (current is not null && credentials.IsCachedValid(kind, providerId))
         {
-            return inner;
+            return current;
         }
 
+        IChatProvider built;
         switch (kind)
         {
             case ProviderCredentialKind.ClaudeSubscription:
@@ -1092,7 +1138,7 @@ internal sealed class CredentialedChatProvider : IChatProvider
                     throw new ProviderException(ProviderStrings.ProvidersStatusClaudeSignInText().Resolve(), retryable: false);
                 }
 
-                inner = build(
+                built = build(
                     subscription.AccessToken,
                     defaultBaseUrl,
                     ProviderAuthStyle.BearerOnly,
@@ -1102,23 +1148,23 @@ internal sealed class CredentialedChatProvider : IChatProvider
 
             case ProviderCredentialKind.GitHubCopilot:
                 var session = await credentials.GetCopilotSessionAsync(providerId, ct).ConfigureAwait(false);
-                inner = build(session.Token, session.ApiBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(session.Token, session.ApiBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
                 break;
 
             case ProviderCredentialKind.KimiCode:
                 var accessToken = await credentials.GetKimiAccessTokenAsync(providerId, ct).ConfigureAwait(false);
-                inner = build(accessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(accessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
                 break;
 
             case ProviderCredentialKind.XAiSubscription:
                 var xaiAccessToken = await credentials.GetXAiAccessTokenAsync(providerId, ct).ConfigureAwait(false);
-                inner = build(xaiAccessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(xaiAccessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
                 break;
 
             case ProviderCredentialKind.MetaSubscription:
                 // The minted key is the whole credential: the Meta models are Responses-only, so nothing else is needed.
                 var metaApiKey = await credentials.GetMetaApiKeyAsync(providerId, ct).ConfigureAwait(false);
-                inner = build(metaApiKey, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(metaApiKey, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
                 break;
 
             case ProviderCredentialKind.ChatGptSubscription:
@@ -1126,7 +1172,7 @@ internal sealed class CredentialedChatProvider : IChatProvider
                 var chatGptBundle = await credentials.GetChatGptTokenAsync(providerId, ct).ConfigureAwait(false);
                 var chatGptHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 ChatGptAuthentication.ApplyHeaders(chatGptHeaders, chatGptBundle.AccessToken, chatGptBundle.AccountId);
-                inner = build(
+                built = build(
                     chatGptBundle.AccessToken,
                     defaultBaseUrl,
                     ProviderAuthStyle.BearerOnly,
@@ -1138,12 +1184,13 @@ internal sealed class CredentialedChatProvider : IChatProvider
                 throw new ProviderException(ProviderStrings.ProvidersStatusNoCredentialText().Resolve(), retryable: false);
         }
 
-        return inner;
+        Volatile.Write(ref inner, built);
+        return built;
     }
 
     private void Invalidate()
     {
-        inner = null;
+        Volatile.Write(ref inner, null);
         switch (kind)
         {
             case ProviderCredentialKind.GitHubCopilot:
@@ -1166,7 +1213,8 @@ internal sealed class CredentialedChatProvider : IChatProvider
                 credentials.InvalidateChatGpt(providerId);
                 break;
             case ProviderCredentialKind.ClaudeSubscription:
-                // The credential reader refreshes on its own next read; nothing to drop here.
+                // Drop the in-memory file cache so the next attempt reloads from disk before retrying.
+                credentials.InvalidateClaude();
                 break;
         }
 

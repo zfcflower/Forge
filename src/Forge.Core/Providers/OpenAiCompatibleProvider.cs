@@ -258,8 +258,8 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         if (!string.IsNullOrEmpty(request.SystemPrompt))
         {
             writer.WriteStartObject();
-            writer.WriteString("role", "system");
-            writer.WriteString("content", request.SystemPrompt);
+            writer.WriteString("role"u8, "system"u8);
+            ProviderJson.WriteLongString(writer, "content"u8, request.SystemPrompt);
             writer.WriteEndObject();
         }
 
@@ -324,11 +324,11 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         writer.WriteString("role", "assistant");
         if (assistantText is null)
         {
-            writer.WriteNull("content");
+            writer.WriteNull("content"u8);
         }
         else
         {
-            writer.WriteString("content", assistantText);
+            ProviderJson.WriteLongString(writer, "content"u8, assistantText);
         }
 
         if (calls > 0)
@@ -353,7 +353,8 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     private static string? MergedText(IReadOnlyList<ChatMessage> messages, int start, int end)
     {
-        System.Text.StringBuilder? builder = null;
+        string? first = null;
+        StringBuilder? builder = null;
         for (var i = start; i <= end; i++)
         {
             var text = ProviderJson.Text(messages[i].Content);
@@ -362,19 +363,23 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 continue;
             }
 
-            if (builder is null)
+            if (first is null)
             {
-                builder = new System.Text.StringBuilder();
-            }
-            else
-            {
-                builder.Append("\n\n");
+                first = text;
+                continue;
             }
 
+            if (builder is null)
+            {
+                builder = new StringBuilder(first.Length + text.Length + 2);
+                builder.Append(first);
+            }
+
+            builder.Append("\n\n");
             builder.Append(text);
         }
 
-        return builder?.ToString();
+        return builder is not null ? builder.ToString() : first;
     }
 
     private static int CountToolCalls(IReadOnlyList<ChatMessage> messages, int start, int end)
@@ -408,8 +413,8 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         if (text is not null)
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "text");
-            writer.WriteString("text", text);
+            writer.WriteString("type"u8, "text"u8);
+            ProviderJson.WriteLongString(writer, "text"u8, text);
             writer.WriteEndObject();
         }
 
@@ -439,10 +444,10 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         if (ProviderAttachments.IsPdf(file.MediaType))
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "file");
-            writer.WriteStartObject("file");
-            writer.WriteString("filename", ProviderAttachments.FileName(file));
-            writer.WriteString("file_data", ProviderAttachments.DataUrl(file));
+            writer.WriteString("type"u8, "file"u8);
+            writer.WriteStartObject("file"u8);
+            writer.WriteString("filename"u8, ProviderAttachments.FileName(file));
+            ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
             writer.WriteEndObject();
             writer.WriteEndObject();
             return;
@@ -452,10 +457,10 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             ProviderAttachments.AudioFormat(file.MediaType) is { } format)
         {
             writer.WriteStartObject();
-            writer.WriteString("type", "input_audio");
-            writer.WriteStartObject("input_audio");
-            writer.WriteString("data", file.Data);
-            writer.WriteString("format", format);
+            writer.WriteString("type"u8, "input_audio"u8);
+            writer.WriteStartObject("input_audio"u8);
+            ProviderJson.WriteLongString(writer, "data"u8, file.Data);
+            writer.WriteString("format"u8, format);
             writer.WriteEndObject();
             writer.WriteEndObject();
             return;
@@ -467,8 +472,8 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     private static void WritePlain(Utf8JsonWriter writer, string role, string content)
     {
         writer.WriteStartObject();
-        writer.WriteString("role", role);
-        writer.WriteString("content", content);
+        writer.WriteString("role"u8, role);
+        ProviderJson.WriteLongString(writer, "content"u8, content);
         writer.WriteEndObject();
     }
 
@@ -481,11 +486,11 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     private static void WriteToolCall(Utf8JsonWriter writer, ToolCallBlock call, bool signsToolCalls)
     {
         writer.WriteStartObject();
-        writer.WriteString("id", call.Id);
-        writer.WriteString("type", "function");
-        writer.WriteStartObject("function");
-        writer.WriteString("name", call.Name);
-        writer.WriteString("arguments", call.ArgumentsJson);
+        writer.WriteString("id"u8, call.Id);
+        writer.WriteString("type"u8, "function"u8);
+        writer.WriteStartObject("function"u8);
+        writer.WriteString("name"u8, call.Name);
+        ProviderJson.WriteLongString(writer, "arguments"u8, call.ArgumentsJson);
         writer.WriteEndObject();
         if (signsToolCalls)
         {
@@ -522,9 +527,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 }
 
                 writer.WriteStartObject();
-                writer.WriteString("role", "tool");
-                writer.WriteString("tool_call_id", result.CallId);
-                writer.WriteString("content", result.Content);
+                writer.WriteString("role"u8, "tool"u8);
+                writer.WriteString("tool_call_id"u8, result.CallId);
+                ProviderJson.WriteLongString(writer, "content"u8, result.Content);
                 writer.WriteEndObject();
                 carriesImages |= result.HasImages;
             }
@@ -573,9 +578,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     private static void WriteImagePart(Utf8JsonWriter writer, ImageBlock image)
     {
         writer.WriteStartObject();
-        writer.WriteString("type", "image_url");
-        writer.WriteStartObject("image_url");
-        writer.WriteString("url", ProviderJson.DataUrl(image));
+        writer.WriteString("type"u8, "image_url"u8);
+        writer.WriteStartObject("image_url"u8);
+        ProviderJson.WriteDataUrl(writer, "url"u8, image.MediaType, image.Data);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
@@ -639,57 +644,57 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         {
             while (true)
             {
-                var evt = await ReadEventAsync(reader, ct).ConfigureAwait(false);
+                var evt = await ReadUtf8EventAsync(reader, ct).ConfigureAwait(false);
                 if (evt is not { } sse)
                 {
                     break;
                 }
 
                 var data = sse.Data;
-                if (data.Length == 0)
+                if (data.IsEmpty)
                 {
                     continue;
                 }
 
-                if (data == "[DONE]")
+                if (data.Span.SequenceEqual("[DONE]"u8))
                 {
                     completed = true;
                     break;
                 }
 
-                using var document = ParseChunk(data);
+                using var document = ParseUtf8Chunk(data);
                 var root = document.RootElement;
 
-                if (root.TryGetProperty("error", out var error))
+                if (root.TryGetProperty("error"u8, out var error))
                 {
                     throw StreamError(error);
                 }
 
-                if (root.TryGetProperty("usage", out var usageElement) && usageElement.ValueKind == JsonValueKind.Object)
+                if (root.TryGetProperty("usage"u8, out var usageElement) && usageElement.ValueKind == JsonValueKind.Object)
                 {
                     usage = ReadUsage(usageElement, usage);
                 }
 
-                if (!root.TryGetProperty("choices", out var choices))
+                if (!root.TryGetProperty("choices"u8, out var choices))
                 {
                     continue;
                 }
 
                 if (choices.ValueKind != JsonValueKind.Array)
                 {
-                    throw Malformed(data);
+                    throw Malformed(data.Span);
                 }
 
                 foreach (var choice in choices.EnumerateArray())
                 {
                     if (choice.ValueKind != JsonValueKind.Object)
                     {
-                        throw Malformed(data);
+                        throw Malformed(data.Span);
                     }
 
-                    if (choice.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.Object)
+                    if (choice.TryGetProperty("delta"u8, out var delta) && delta.ValueKind == JsonValueKind.Object)
                     {
-                        if (ProviderJson.Str(delta, "content") is { Length: > 0 } content)
+                        if (ProviderJson.Str(delta, "content"u8) is { Length: > 0 } content)
                         {
                             if (streamStart == 0)
                             {
@@ -700,7 +705,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                             yield return new TextDelta(content);
                         }
 
-                        if ((ProviderJson.Str(delta, "reasoning_content") ?? ProviderJson.Str(delta, "reasoning")) is { Length: > 0 } reasoning)
+                        if ((ProviderJson.Str(delta, "reasoning_content"u8) ?? ProviderJson.Str(delta, "reasoning"u8)) is { Length: > 0 } reasoning)
                         {
                             if (streamStart == 0)
                             {
@@ -711,7 +716,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                             yield return new ThinkingDelta(reasoning);
                         }
 
-                        if (delta.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind == JsonValueKind.Array)
+                        if (delta.TryGetProperty("tool_calls"u8, out var toolCalls) && toolCalls.ValueKind == JsonValueKind.Array)
                         {
                             foreach (var toolCall in toolCalls.EnumerateArray())
                             {
@@ -778,27 +783,6 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
             StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
         };
-    }
-
-    private JsonDocument ParseChunk(string data)
-    {
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(data);
-        }
-        catch (JsonException ex)
-        {
-            throw Malformed(data, ex);
-        }
-
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            document.Dispose();
-            throw Malformed(data);
-        }
-
-        return document;
     }
 
     private static IEnumerable<ChatStreamEvent> ApplyToolCall(JsonElement element, List<ToolCallState?> calls)

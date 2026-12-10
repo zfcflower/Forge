@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 
@@ -84,6 +86,10 @@ public sealed class CopilotAuthentication
     /// <summary>An error body is only shown to explain a failure, never in full.</summary>
     private const int MaxErrorBodyLength = 1024;
 
+    private const int MaxErrorBodyBytes = 4096;
+
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
     private const string ProviderId = "github-copilot";
 
     private readonly HttpClient _http;
@@ -108,6 +114,8 @@ public sealed class CopilotAuthentication
         var host = ResolveHost(enterpriseHost);
         using var message = new HttpRequestMessage(HttpMethod.Post, host + "/login/device/code")
         {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = new FormUrlEncodedContent(
             [
                 new KeyValuePair<string, string>("client_id", ClientId),
@@ -118,8 +126,7 @@ public sealed class CopilotAuthentication
         message.Headers.TryAddWithoutValidation("Editor-Version", EditorVersion);
         message.Headers.TryAddWithoutValidation("Editor-Plugin-Version", EditorPluginVersion);
 
-        using var response = await SendAsync(message, ct).ConfigureAwait(false);
-        using var document = await ReadJsonAsync(response, "device code request", includeBody: true, ct).ConfigureAwait(false);
+        using var document = await SendAndReadJsonAsync(message, "device code request", includeBody: true, ct).ConfigureAwait(false);
         var root = document.RootElement;
 
         var deviceCode = ProviderJson.Str(root, "device_code");
@@ -154,6 +161,8 @@ public sealed class CopilotAuthentication
         var host = ResolveHost(enterpriseHost);
         using var message = new HttpRequestMessage(HttpMethod.Post, host + "/login/oauth/access_token")
         {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = new FormUrlEncodedContent(
             [
                 new KeyValuePair<string, string>("client_id", ClientId),
@@ -165,8 +174,7 @@ public sealed class CopilotAuthentication
         };
         message.Headers.TryAddWithoutValidation("Accept", "application/json");
 
-        using var response = await SendAsync(message, ct).ConfigureAwait(false);
-        using var document = await ReadJsonAsync(response, "device authorization poll", includeBody: true, ct)
+        using var document = await SendAndReadJsonAsync(message, "device authorization poll", includeBody: true, ct)
             .ConfigureAwait(false);
         var root = document.RootElement;
 
@@ -206,7 +214,11 @@ public sealed class CopilotAuthentication
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gitHubUserToken);
 
-        using var message = new HttpRequestMessage(HttpMethod.Get, TokenExchangeUrl);
+        using var message = new HttpRequestMessage(HttpMethod.Get, TokenExchangeUrl)
+        {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
         // "token", not "Bearer": the GitHub user-token API only accepts the legacy scheme.
         message.Headers.TryAddWithoutValidation("Authorization", "token " + gitHubUserToken);
         message.Headers.TryAddWithoutValidation("Accept", "application/json");
@@ -216,9 +228,8 @@ public sealed class CopilotAuthentication
         message.Headers.TryAddWithoutValidation("Editor-Plugin-Version", EditorPluginVersion);
         message.Headers.TryAddWithoutValidation("Copilot-Integration-Id", IntegrationId);
 
-        using var response = await SendAsync(message, ct).ConfigureAwait(false);
         // No body in the error: this is the one request that carries a credential the server could echo.
-        using var document = await ReadJsonAsync(response, "Copilot token exchange", includeBody: false, ct)
+        using var document = await SendAndReadJsonAsync(message, "Copilot token exchange", includeBody: false, ct)
             .ConfigureAwait(false);
         var root = document.RootElement;
 
@@ -262,15 +273,47 @@ public sealed class CopilotAuthentication
         return trimmed;
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken ct)
+    private async Task<JsonDocument> SendAndReadJsonAsync(
+        HttpRequestMessage message,
+        string operation,
+        bool includeBody,
+        CancellationToken ct)
+    {
+        CancellationTokenSource? timerCts = null;
+        CancellationTokenSource linkedCts;
+        if (ReferenceEquals(_time, TimeProvider.System))
+        {
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linkedCts.CancelAfter(RequestTimeout);
+        }
+        else
+        {
+            timerCts = new CancellationTokenSource(RequestTimeout, _time);
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timerCts.Token);
+        }
+
+        try
+        {
+            var stepCt = linkedCts.Token;
+            using var response = await SendAsync(message, stepCt, ct).ConfigureAwait(false);
+            return await ReadJsonAsync(response, operation, includeBody, stepCt, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            linkedCts.Dispose();
+            timerCts?.Dispose();
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken stepCt, CancellationToken callerCt)
     {
         try
         {
             return await _http
-                .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct)
+                .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, stepCt)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
         {
             throw new ProviderException("GitHub: the authorization request timed out.", retryable: true);
         }
@@ -284,7 +327,8 @@ public sealed class CopilotAuthentication
         HttpResponseMessage response,
         string operation,
         bool includeBody,
-        CancellationToken ct)
+        CancellationToken stepCt,
+        CancellationToken callerCt)
     {
         if (!response.IsSuccessStatusCode)
         {
@@ -295,14 +339,22 @@ public sealed class CopilotAuthentication
                 throw new ProviderException($"GitHub: {operation} failed with HTTP {status}.", retryable, status);
             }
 
-            var body = await ReadBodyAsync(response, ct).ConfigureAwait(false);
+            var body = await ReadBodyAsync(response, stepCt, callerCt).ConfigureAwait(false);
             throw ProviderErrors.FromStatus(ProviderId, response.StatusCode, body, response.Headers.RetryAfter);
         }
 
         try
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            return await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(stepCt).ConfigureAwait(false);
+            return await JsonDocument.ParseAsync(stream, cancellationToken: stepCt).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
+        {
+            throw new ProviderException("GitHub: the authorization request timed out.", retryable: true);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            throw new ProviderException($"GitHub: {operation} failed: {ex.Message}", retryable: true, inner: ex);
         }
         catch (JsonException ex)
         {
@@ -313,12 +365,35 @@ public sealed class CopilotAuthentication
         }
     }
 
-    private static async Task<string> ReadBodyAsync(HttpResponseMessage response, CancellationToken ct)
+    private static async Task<string> ReadBodyAsync(HttpResponseMessage response, CancellationToken stepCt, CancellationToken callerCt)
     {
         try
         {
-            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(stepCt).ConfigureAwait(false);
+            var buffer = new byte[MaxErrorBodyBytes];
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(total), stepCt).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            if (total == 0)
+            {
+                return string.Empty;
+            }
+
+            var text = Encoding.UTF8.GetString(buffer, 0, total);
             return text.Length <= MaxErrorBodyLength ? text : text[..MaxErrorBodyLength];
+        }
+        catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
+        {
+            return "<unreadable body>";
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException)
         {

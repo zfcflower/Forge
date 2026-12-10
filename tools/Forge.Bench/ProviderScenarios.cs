@@ -16,6 +16,9 @@ internal static class ProviderScenarios
     public static IEnumerable<BenchScenario> Create(Fixtures fixtures)
     {
         yield return Request("provider.request.1MiB", messages: 160, charsPerMessage: 6_500);
+        yield return Request("provider.request.small", messages: 4, charsPerMessage: 200);
+        yield return MultimodalRequest("provider.request.multimodal", base64Chars: 512 * 1024);
+        yield return SseStream("provider.sse.stream", deltaEvents: 1_000, readChunkBytes: 128);
     }
 
     private static BenchScenario Request(string name, int messages, int charsPerMessage) =>
@@ -52,6 +55,152 @@ internal static class ProviderScenarios
                     },
                 });
             });
+
+    private static BenchScenario MultimodalRequest(string name, int base64Chars) =>
+        new(
+            name,
+            "provider",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var imageData = new string('A', base64Chars);
+                var history = new List<ChatMessage>
+                {
+                    new(MessageRole.User, [new TextBlock("describe this screenshot"), new ImageBlock("image/png", imageData)]),
+                };
+                var request = new ChatRequest("sys", [], history, new ModelSettings("gpt-5"));
+                var handler = new OpenAiDrainingHandler();
+                var provider = new OpenAiCompatibleProvider(
+                    new ProviderConfig("bench-oai", "openai-compatible", "https://bench.invalid/v1", "k"),
+                    new HttpClient(handler));
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 5,
+                    Iterations = 40,
+                    ProcessWideAllocation = true,
+                    Note = $"OpenAI-compatible request with {base64Chars / 1024} KiB base64 image DataUrl",
+                    Run = async ct =>
+                    {
+                        await foreach (var _ in provider.StreamAsync(request, ct).ConfigureAwait(false))
+                        {
+                        }
+
+                        return new OpResult(Items: 1, Signature: handler.LastLength, Observation: $"body {handler.LastLength / 1024} KiB");
+                    },
+                });
+            });
+
+    private static BenchScenario SseStream(string name, int deltaEvents, int readChunkBytes) =>
+        new(
+            name,
+            "provider",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var sseBuilder = new StringBuilder(deltaEvents * 96);
+                sseBuilder.Append("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100}}}\n\n");
+                for (var i = 0; i < deltaEvents; i++)
+                {
+                    sseBuilder.Append("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"token \"}}\n\n");
+                }
+
+                sseBuilder.Append("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1000}}\n\n");
+                sseBuilder.Append("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+                var payload = Encoding.UTF8.GetBytes(sseBuilder.ToString());
+                var request = new ChatRequest("sys", [], [ChatMessage.User("stream")], new ModelSettings("claude-sonnet-5"));
+                var handler = new ChunkedResponseHandler(payload, readChunkBytes);
+                var provider = new AnthropicProvider(
+                    new ProviderConfig("bench-sse", "anthropic", "https://bench.invalid", "k"),
+                    new HttpClient(handler));
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 5,
+                    Iterations = 40,
+                    ProcessWideAllocation = true,
+                    Note = $"{deltaEvents} SSE text_delta events read in {readChunkBytes}-byte chunks via IdleTimeoutStream + SseReader",
+                    Run = async ct =>
+                    {
+                        var events = 0;
+                        await foreach (var _ in provider.StreamAsync(request, ct).ConfigureAwait(false))
+                        {
+                            events++;
+                        }
+
+                        return new OpResult(Items: events, Signature: events, Observation: $"{events} events, {payload.Length / 1024} KiB");
+                    },
+                });
+            });
+
+    private sealed class OpenAiDrainingHandler : HttpMessageHandler
+    {
+        private static readonly byte[] Response = Encoding.UTF8.GetBytes(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n"
+            + "data: [DONE]\n\n");
+
+        public long LastLength { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var socket = new CountingStream();
+            await request.Content!.CopyToAsync(socket, cancellationToken).ConfigureAwait(false);
+            LastLength = socket.Length;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(Response) };
+        }
+    }
+
+    private sealed class ChunkedResponseHandler(byte[] payload, int chunkBytes) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var socket = new CountingStream();
+            await request.Content!.CopyToAsync(socket, cancellationToken).ConfigureAwait(false);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new ChunkedReadStream(payload, chunkBytes)),
+            };
+        }
+    }
+
+    private sealed class ChunkedReadStream(byte[] payload, int chunkBytes) : Stream
+    {
+        private int position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var take = Math.Min(Math.Min(count, chunkBytes), payload.Length - position);
+            if (take <= 0)
+            {
+                return 0;
+            }
+
+            Buffer.BlockCopy(payload, position, buffer, offset, take);
+            position += take;
+            return take;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var take = Math.Min(Math.Min(buffer.Length, chunkBytes), payload.Length - position);
+            if (take <= 0)
+            {
+                return ValueTask.FromResult(0);
+            }
+
+            payload.AsSpan(position, take).CopyTo(buffer.Span);
+            position += take;
+            return ValueTask.FromResult(take);
+        }
+    }
 
     private sealed class DrainingHandler : HttpMessageHandler
     {

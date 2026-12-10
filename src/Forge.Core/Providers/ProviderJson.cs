@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -7,6 +6,12 @@ namespace Forge.Core.Providers;
 
 internal static class ProviderJson
 {
+    /// <summary>
+    /// Maximum UTF-16 chars written in one string segment so worst-case JSON escaping (6 bytes/char) fits
+    /// inside <see cref="ChunkedBuffer"/>'s 80 KiB chunk cap and never forces a large object heap allocation.
+    /// </summary>
+    private const int StringSegmentChars = 12 * 1024;
+
     private static readonly JsonWriterOptions Options = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -41,8 +46,66 @@ internal static class ProviderJson
         writer.WriteRawValue(json, skipInputValidation: false);
     }
 
+    /// <summary>
+    /// Writes a string property that may be large (tool output, base64 attachment, long prompt) in bounded segments
+    /// so <see cref="Utf8JsonWriter"/> never asks <see cref="ChunkedBuffer"/> for an LOH-sized contiguous span.
+    /// </summary>
+    internal static void WriteLongString(Utf8JsonWriter writer, ReadOnlySpan<byte> propertyName, string value)
+    {
+        if (value.Length <= StringSegmentChars)
+        {
+            writer.WriteString(propertyName, value);
+            return;
+        }
+
+        writer.WritePropertyName(propertyName);
+        WriteStringSegments(writer, value.AsSpan(), isFinal: true);
+    }
+
+    /// <summary>
+    /// Streams a <c>data:&lt;mediaType&gt;;base64,&lt;data&gt;</c> JSON string property directly into the writer
+    /// without concatenating a temporary LOH string or forcing an LOH write buffer.
+    /// </summary>
+    internal static void WriteDataUrl(Utf8JsonWriter writer, ReadOnlySpan<byte> propertyName, string mediaType, string data)
+    {
+        writer.WritePropertyName(propertyName);
+        writer.WriteStringValueSegment("data:", isFinalSegment: false);
+        WriteStringSegments(writer, mediaType.AsSpan(), isFinal: false);
+        writer.WriteStringValueSegment(";base64,", isFinalSegment: false);
+        WriteStringSegments(writer, data.AsSpan(), isFinal: true);
+    }
+
+    private static void WriteStringSegments(Utf8JsonWriter writer, ReadOnlySpan<char> value, bool isFinal)
+    {
+        if (value.IsEmpty)
+        {
+            if (isFinal)
+            {
+                writer.WriteStringValueSegment(ReadOnlySpan<char>.Empty, isFinalSegment: true);
+            }
+
+            return;
+        }
+
+        var offset = 0;
+        while (offset < value.Length)
+        {
+            var remaining = value.Length - offset;
+            var take = Math.Min(remaining, StringSegmentChars);
+            if (take < remaining && char.IsHighSurrogate(value[offset + take - 1]))
+            {
+                take--;
+            }
+
+            var lastChunk = offset + take == value.Length;
+            writer.WriteStringValueSegment(value.Slice(offset, take), isFinalSegment: isFinal && lastChunk);
+            offset += take;
+        }
+    }
+
     internal static string? Text(IReadOnlyList<ContentBlock> blocks)
     {
+        string? first = null;
         System.Text.StringBuilder? builder = null;
         foreach (var block in blocks)
         {
@@ -57,19 +120,23 @@ internal static class ProviderJson
                 continue;
             }
 
-            if (builder is null)
+            if (first is null)
             {
-                builder = new System.Text.StringBuilder();
-            }
-            else
-            {
-                builder.Append('\n');
+                first = text;
+                continue;
             }
 
+            if (builder is null)
+            {
+                builder = new System.Text.StringBuilder(first.Length + text.Length + 1);
+                builder.Append(first);
+            }
+
+            builder.Append('\n');
             builder.Append(text);
         }
 
-        return builder?.ToString();
+        return builder is not null ? builder.ToString() : first;
     }
 
     /// <summary>Whether any message in the range carries an image or a file, which needs the content-array form.</summary>
@@ -99,9 +166,6 @@ internal static class ProviderJson
         return false;
     }
 
-    /// <summary>The <c>data:</c> URL both OpenAI protocols take for an inline image.</summary>
-    internal static string DataUrl(ImageBlock image) => string.Concat("data:", image.MediaType, ";base64,", image.Data);
-
     internal static string RenderArtifact(ArtifactRefBlock artifact) =>
         $"[artifact {artifact.ArtifactId}] {artifact.Description} ({artifact.SizeBytes} bytes)";
 
@@ -112,7 +176,22 @@ internal static class ProviderJson
             ? value.GetString()
             : null;
 
+    internal static string? Str(JsonElement element, ReadOnlySpan<byte> name) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
     internal static int? Int(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var parsed)
+            ? parsed
+            : null;
+
+    internal static int? Int(JsonElement element, ReadOnlySpan<byte> name) =>
         element.ValueKind == JsonValueKind.Object
         && element.TryGetProperty(name, out var value)
         && value.ValueKind == JsonValueKind.Number

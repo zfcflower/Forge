@@ -1,8 +1,15 @@
 using System.Buffers;
+using System.Text;
 
 namespace Forge.Core.Providers;
 
 public readonly record struct SseEvent(string? Event, string Data);
+
+/// <summary>
+/// A dispatched SSE event whose <see cref="Data"/> slice points directly into <see cref="SseReader"/>'s
+/// internal UTF-8 buffer and remains valid until the next read call on the same reader.
+/// </summary>
+internal readonly record struct SseUtf8Event(string? Event, ReadOnlyMemory<byte> Data);
 
 /// <summary>
 /// Incremental server-sent-events parser. One <see cref="ReadAsync"/> call yields one dispatched
@@ -16,7 +23,7 @@ public sealed class SseReader
     private readonly Stream _stream;
     private readonly byte[] _buffer;
     private readonly ArrayBufferWriter<byte> _line;
-    private readonly System.Text.StringBuilder _data = new(256);
+    private readonly ArrayBufferWriter<byte> _data;
 
     private int _offset;
     private int _available;
@@ -34,10 +41,25 @@ public sealed class SseReader
         _stream = stream;
         _buffer = new byte[bufferSize];
         _line = new ArrayBufferWriter<byte>(256);
+        _data = new ArrayBufferWriter<byte>(512);
     }
 
     public async ValueTask<SseEvent?> ReadAsync(CancellationToken ct)
     {
+        var evt = await ReadUtf8Async(ct).ConfigureAwait(false);
+        return evt is { } utf8
+            ? new SseEvent(utf8.Event, utf8.Data.IsEmpty ? string.Empty : Encoding.UTF8.GetString(utf8.Data.Span))
+            : null;
+    }
+
+    internal async ValueTask<SseUtf8Event?> ReadUtf8Async(CancellationToken ct)
+    {
+        // Previous event's payload slice is only valid until the next read starts.
+        if (_data.WrittenCount > 0)
+        {
+            _data.ResetWrittenCount();
+        }
+
         while (!_finished)
         {
             if (!_bomChecked)
@@ -68,11 +90,11 @@ public sealed class SseReader
                 if (_endOfStream)
                 {
                     _finished = true;
-                    SseEvent? flushed = null;
+                    SseUtf8Event? flushed = null;
                     if (_line.WrittenCount > 0)
                     {
                         flushed = AcceptLine(_line.WrittenSpan);
-                        _line.Clear();
+                        _line.ResetWrittenCount();
                     }
 
                     return flushed ?? Dispatch();
@@ -101,15 +123,30 @@ public sealed class SseReader
                 continue;
             }
 
-            if (terminator > 0)
-            {
-                _line.Write(span[..terminator]);
-            }
-
             _offset += terminator + 1;
             _skipLineFeed = span[terminator] == (byte)'\r';
-            var dispatched = AcceptLine(_line.WrittenSpan);
-            _line.Clear();
+
+            ReadOnlySpan<byte> line;
+            if (_line.WrittenCount == 0)
+            {
+                line = span[..terminator];
+            }
+            else
+            {
+                if (terminator > 0)
+                {
+                    _line.Write(span[..terminator]);
+                }
+
+                line = _line.WrittenSpan;
+            }
+
+            var dispatched = AcceptLine(line);
+            if (_line.WrittenCount > 0)
+            {
+                _line.ResetWrittenCount();
+            }
+
             if (dispatched is { } sse)
             {
                 return sse;
@@ -143,7 +180,7 @@ public sealed class SseReader
         _available += read;
     }
 
-    private SseEvent? AcceptLine(ReadOnlySpan<byte> rawLine)
+    private SseUtf8Event? AcceptLine(ReadOnlySpan<byte> rawLine)
     {
         if (rawLine.Length > 0 && rawLine[^1] == (byte)'\r')
         {
@@ -160,45 +197,85 @@ public sealed class SseReader
             return null;
         }
 
-        var line = System.Text.Encoding.UTF8.GetString(rawLine);
-        var colon = line.IndexOf(':');
-        var field = colon < 0 ? line : line[..colon];
-        var value = colon < 0 ? string.Empty : line[(colon + 1)..];
-        if (value.Length > 0 && value[0] == ' ')
+        var colon = rawLine.IndexOf((byte)':');
+        ReadOnlySpan<byte> field;
+        ReadOnlySpan<byte> value;
+        if (colon < 0)
         {
-            value = value[1..];
+            field = rawLine;
+            value = ReadOnlySpan<byte>.Empty;
+        }
+        else
+        {
+            field = rawLine[..colon];
+            value = rawLine[(colon + 1)..];
+            if (value.Length > 0 && value[0] == (byte)' ')
+            {
+                value = value[1..];
+            }
         }
 
-        switch (field)
+        if (field.SequenceEqual("data"u8))
         {
-            case "event":
-                _eventName = value;
-                break;
-            case "data":
-                if (_hasData)
-                {
-                    _data.Append('\n');
-                }
+            if (_hasData)
+            {
+                var newline = _data.GetSpan(1);
+                newline[0] = (byte)'\n';
+                _data.Advance(1);
+            }
 
-                _data.Append(value);
-                _hasData = true;
-                break;
+            if (!value.IsEmpty)
+            {
+                _data.Write(value);
+            }
+
+            _hasData = true;
+        }
+        else if (field.SequenceEqual("event"u8))
+        {
+            _eventName = DecodeEventName(value);
         }
 
         return null;
     }
 
-    private SseEvent? Dispatch()
+    private static string DecodeEventName(ReadOnlySpan<byte> value)
+    {
+        if (value.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        // Fast-path well-known SSE event names used by Anthropic and OpenAI Responses to avoid per-event string allocations.
+        return value switch
+        {
+            var v when v.SequenceEqual("content_block_delta"u8) => "content_block_delta",
+            var v when v.SequenceEqual("content_block_start"u8) => "content_block_start",
+            var v when v.SequenceEqual("content_block_stop"u8) => "content_block_stop",
+            var v when v.SequenceEqual("message_delta"u8) => "message_delta",
+            var v when v.SequenceEqual("message_start"u8) => "message_start",
+            var v when v.SequenceEqual("message_stop"u8) => "message_stop",
+            var v when v.SequenceEqual("ping"u8) => "ping",
+            var v when v.SequenceEqual("error"u8) => "error",
+            var v when v.SequenceEqual("response.output_text.delta"u8) => "response.output_text.delta",
+            var v when v.SequenceEqual("response.function_call_arguments.delta"u8) => "response.function_call_arguments.delta",
+            var v when v.SequenceEqual("response.reasoning_summary_text.delta"u8) => "response.reasoning_summary_text.delta",
+            var v when v.SequenceEqual("response.reasoning_text.delta"u8) => "response.reasoning_text.delta",
+            var v when v.SequenceEqual("response.completed"u8) => "response.completed",
+            _ => Encoding.UTF8.GetString(value),
+        };
+    }
+
+    private SseUtf8Event? Dispatch()
     {
         if (!_hasData && _eventName is null)
         {
             return null;
         }
 
-        var evt = new SseEvent(_eventName, _data.ToString());
+        var evt = new SseUtf8Event(_eventName, _data.WrittenMemory);
         _eventName = null;
         _hasData = false;
-        _data.Clear();
         return evt;
     }
 }

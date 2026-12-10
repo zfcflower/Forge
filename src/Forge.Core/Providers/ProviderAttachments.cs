@@ -88,9 +88,6 @@ public static class ProviderAttachments
 
     internal static bool IsPdf(string mediaType) => string.Equals(mediaType, Pdf, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The <c>data:</c> URL the OpenAI protocols take for an inline file.</summary>
-    internal static string DataUrl(FileBlock file) => string.Concat("data:", file.MediaType, ";base64,", file.Data);
-
     /// <summary>The file name the OpenAI file parts require; the media type's subtype stands in for a missing name.</summary>
     internal static string FileName(FileBlock file) =>
         string.IsNullOrWhiteSpace(file.Name)
