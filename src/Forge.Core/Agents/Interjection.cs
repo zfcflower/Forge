@@ -11,15 +11,22 @@ namespace Forge.Core.Agents;
 /// </summary>
 public sealed class Interjection
 {
-    internal Interjection(IReadOnlyList<ContentBlock> content)
+    internal Interjection(IReadOnlyList<ContentBlock> content, string? fromSessionId)
     {
         Content = content;
         Text = TypedText(content);
         Attachments = AttachmentsOf(content);
+        FromSessionId = fromSessionId;
     }
 
     /// <summary>The blocks of the message: <see cref="TextBlock"/>, <see cref="ImageBlock"/> and <see cref="FileBlock"/> only.</summary>
     public IReadOnlyList<ContentBlock> Content { get; }
+
+    /// <summary>
+    /// The session whose receipt this message is, or null for a message the user typed and for a spawned child's report. A turn
+    /// that took one records the source and refuses to deliver straight back to it (see <c>AgentInstance.AnsweredSessionIds</c>).
+    /// </summary>
+    public string? FromSessionId { get; }
 
     /// <summary>The typed text (text blocks that are not attached files, joined by a blank line); empty for attachments only.</summary>
     public string Text { get; }
@@ -59,7 +66,7 @@ public sealed class Interjection
         return attachments;
     }
 
-    internal static Interjection Create(IReadOnlyList<ContentBlock> content)
+    internal static Interjection Create(IReadOnlyList<ContentBlock> content, string? fromSessionId = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         var copy = new ContentBlock[content.Count];
@@ -89,7 +96,7 @@ public sealed class Interjection
             throw new ArgumentException("An interjection needs text or at least one attachment.", nameof(content));
         }
 
-        return new Interjection(copy);
+        return new Interjection(copy, fromSessionId);
     }
 
     /// <summary>

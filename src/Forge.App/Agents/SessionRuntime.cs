@@ -1631,6 +1631,43 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
+    /// Hands one receipt to the running root turn: delivered like <see cref="TryInterject(string)"/> - the next tool-batch
+    /// boundary, or the read the loop makes before the turn ends - and once the model reads it the turn refuses to deliver
+    /// straight back to <paramref name="fromSessionId"/>. Null when the receipt is a spawned child's report
+    /// (<paramref name="fromSessionId"/> is null): that one answers nobody, so nothing is refused. Null when no turn is
+    /// running, in which case the caller queues the receipt as the next task.
+    /// </summary>
+    public Interjection? TryInterjectReply(string text, string? fromSessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        lock (gate)
+        {
+            if (disposed || activeRoot is null)
+            {
+                return null;
+            }
+
+            return fromSessionId is { Length: > 0 } from ? activeRoot.InterjectReply(text, from) : activeRoot.Interject(text);
+        }
+    }
+
+    /// <summary>
+    /// Hands one receipt to the running turn of the user-driven session <paramref name="sessionId"/> - this host's own
+    /// instance for that session, the root's inbox being another conversation's. Null when this host holds no instance for
+    /// that session, in which case the caller queues the receipt as it does for the root.
+    /// </summary>
+    internal Interjection? TryInterjectReplyChild(string sessionId, string text, string? fromSessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (string.IsNullOrEmpty(sessionId) || FindUserChild(sessionId) is not { } child)
+        {
+            return null;
+        }
+
+        return fromSessionId is { Length: > 0 } from ? child.InterjectReply(text, from) : child.Interject(text);
+    }
+
+    /// <summary>
     /// Takes back an interjection the loop has not delivered yet (the user withdrew it to edit it). False when it already
     /// reached the model, where the message is part of the history and nothing can undo it.
     /// </summary>

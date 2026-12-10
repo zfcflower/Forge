@@ -103,6 +103,14 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     public bool ReceiptTurn { get; init; }
 
     /// <summary>
+    /// The sessions whose receipts this turn already took off its inbox; null when it took none. A receipt folded into a
+    /// running turn is answered by that turn, so delivering straight back to the same session would let two sessions
+    /// ping-pong with nobody reading in between: <c>message_session</c> refuses that one target and leaves every other
+    /// session deliverable. <see cref="ReceiptTurn"/> still refuses the whole turn a receipt started.
+    /// </summary>
+    public IReadOnlySet<string>? AnsweredSessionIds { get; init; }
+
+    /// <summary>
     /// Set on the one call the user allowed across the workspace boundary: the file and shell tools then resolve their paths
     /// outside the workspace instead of refusing them. Never set for a call that stayed inside - their own containment check
     /// is the second gate behind the approval policy, so a policy the caller forgot still cannot write outside.

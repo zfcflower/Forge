@@ -306,7 +306,7 @@ internal static class RunCodeDescription
     [
         ("""await Tools.Call("name", new { arg = 1 })""", "the tool's own text back; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
-        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`): the tool's own schema argument names in camelCase (`old_string` → `oldString`), positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
+        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names in camelCase (`old_string` → `oldString`), positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
         ("Tools.List()", "the names this script may call"),
         ("""Tools.Describe("name")""", "one tool's side effect, description and schema; snake_case tool name, synchronous"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -349,7 +349,10 @@ internal static class RunCodeDescription
         }
 
         text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work; `Task.WhenAll(...)` runs calls in parallel. ")
-            .Append("A one-line helper exists for each held file and shell tool and for `WebFetch`/`WebSearch`; every other tool takes `Tools.Call` with the schema from `Tools.Describe` - `git_fetch`, `git_status`/`git_log` inside a chain (isolated, they are direct calls), MCP and plugin tools. ")
+            .Append("A one-line helper exists for each held file and shell tool and for `WebFetch`/`WebSearch`, and every helper returns the tool's own text as a ")
+            .Append("`string`: `var hits = await Grep(pattern: \"x\", path: \"src\");` leaves the text in `hits` - never an object, so there is no `.Content` to read. ")
+            .Append("Its arguments are the tool's own schema names in camelCase (`old_string` → `oldString`, `files_only` → `filesOnly`), positional and in schema order, optional ones omitted. ")
+            .Append("Every other tool takes `Tools.Call` with the schema from `Tools.Describe` - `git_fetch`, `git_status`/`git_log` inside a chain (isolated, they are direct calls), MCP and plugin tools; ")
             .Append("array arguments (`copy`/`move`/`delete` multi-source) go through `Tools.Call` the same way.\n\n");
         text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
             .Append("No type declarations (`record`/`class`/`struct`): use tuples, dictionaries and anonymous types. ")

@@ -20,6 +20,7 @@ public sealed class AgentInstance
     private readonly Lock interjectionGate = new();
     private List<Interjection>? interjections;
     private int pendingInterjections;
+    private HashSet<string>? answeredSessions;
     private string lastText = string.Empty;
     private int running;
     private readonly Lock idleGate = new();
@@ -66,6 +67,40 @@ public sealed class AgentInstance
     /// <see cref="TurnNote"/>; the loop clears it when the turn ends.
     /// </summary>
     public bool ReceiptTurn { get; set; }
+
+    /// <summary>
+    /// The sessions whose receipts this turn has taken off its inbox, or null when it took none. A receipt folded into a
+    /// running turn is answered by that turn, so delivering straight back to the same session would let two sessions
+    /// ping-pong with nobody reading in between: the delivery tool refuses that one target and leaves every other session
+    /// deliverable (the fan-out case). Turn-scoped like <see cref="ReceiptTurn"/>; the loop clears it when the turn ends.
+    /// </summary>
+    internal IReadOnlySet<string>? AnsweredSessionIds
+    {
+        get
+        {
+            lock (interjectionGate)
+            {
+                return answeredSessions is { Count: > 0 } answered ? new HashSet<string>(answered, StringComparer.Ordinal) : null;
+            }
+        }
+    }
+
+    /// <summary>Records that this turn took a receipt from <paramref name="sessionId"/>; thread-safe (any tool thread may answer).</summary>
+    internal void NoteAnsweredSession(string sessionId)
+    {
+        lock (interjectionGate)
+        {
+            (answeredSessions ??= new(StringComparer.Ordinal)).Add(sessionId);
+        }
+    }
+
+    internal void ClearAnsweredSessions()
+    {
+        lock (interjectionGate)
+        {
+            answeredSessions = null;
+        }
+    }
 
     internal void NoteCacheTtl(string ttl) => cacheTtlInUse = ttl;
 
@@ -299,7 +334,19 @@ public sealed class AgentInstance
     public Interjection Interject(string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        return Enqueue(new Interjection([new TextBlock(text)]));
+        return Enqueue(new Interjection([new TextBlock(text)], null));
+    }
+
+    /// <summary>
+    /// Queues one session's receipt for the run driving this instance: delivered exactly like <see cref="Interject(string)"/>
+    /// (the next tool-batch boundary), but once it reaches the model the turn records the session it answered and refuses to
+    /// deliver straight back to it (see <see cref="AnsweredSessionIds"/>).
+    /// </summary>
+    public Interjection InterjectReply(string text, string fromSessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fromSessionId);
+        return Enqueue(new Interjection([new TextBlock(text)], fromSessionId));
     }
 
     /// <summary>

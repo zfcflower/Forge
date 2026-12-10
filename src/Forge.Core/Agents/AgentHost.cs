@@ -864,7 +864,7 @@ public sealed class AgentHost : IDisposable
             : scheduler.TryGetInstance(report.ParentAgentId, out var held) ? held : null;
 
         // A session the app has a view of: its own receipt path is the complete one (boundary delivery, transcript card, unread).
-        if ((isRoot || isUserSession) && await messenger.TryDeliverReceiptAsync(report.ParentSessionId, text).ConfigureAwait(false))
+        if ((isRoot || isUserSession) && await messenger.TryDeliverReceiptAsync(report.ParentSessionId, text, null).ConfigureAwait(false))
         {
             return;
         }

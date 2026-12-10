@@ -165,6 +165,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // tool for every later turn.
             instance.TurnNote = null;
             instance.ReceiptTurn = false;
+            instance.ClearAnsweredSessions();
             instance.ClearTurnPins();
         }
     }
@@ -369,6 +370,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                         continue;
                     }
 
+                    // The model is ready to hand the turn back, but the fallback says the inbox is read once more before it
+                    // does (forge-core-loop "投递时机"): a report or a receipt that landed while this reply streamed would
+                    // otherwise leave the turn with an answer that already says "still running". Anything in there keeps
+                    // the turn going for one more round; only an empty inbox settles it.
+                    if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+
                     // The reply the model ended on is what the ledger keeps, exactly as the user saw it.
                     if (ledger is not null)
                     {
@@ -567,30 +577,40 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     /// <summary>
-    /// Hands the user's interjections to the model at a tool-batch boundary: all pending ones become one user message after
-    /// the batch's results (typed texts first, then every attachment in order; see <see cref="Interjection.Merge"/>), and
-    /// each is reported so the UI can show where it landed. Nothing is skipped.
+    /// Hands the user's interjections - and, folded in with them, the reports and session receipts that arrived while the
+    /// turn ran - to the model at a tool-batch boundary: all pending ones become one user message after the batch's results
+    /// (typed texts first, then every attachment in order; see <see cref="Interjection.Merge"/>), and each is reported so the
+    /// UI can show where it landed. Nothing is skipped. Answers whether anything was handed over, which is what tells the
+    /// turn that ended without a tool call whether it may end at all.
     /// </summary>
-    private async ValueTask DeliverInterjectionsAsync(AgentInstance instance, IAgentEventSink sink)
+    private async ValueTask<bool> DeliverInterjectionsAsync(AgentInstance instance, IAgentEventSink sink)
     {
         if (!instance.HasInterjections)
         {
-            return;
+            return false;
         }
 
         var taken = instance.TakeInterjections();
         if (taken.Count == 0)
         {
-            return;
+            return false;
         }
 
         var at = DateTimeOffset.UtcNow;
         foreach (var interjection in taken)
         {
+            // The turn now holds this session's receipt and answers it, so the delivery tool refuses to send straight back to
+            // the same session for the rest of the turn (forge-core-sessions "回程回执").
+            if (interjection.FromSessionId is { } answered)
+            {
+                instance.NoteAnsweredSession(answered);
+            }
+
             sink.Emit(new AgentInterjected(instance.Id, interjection.Text, at, interjection.Attachments));
         }
 
         await PersistAsync(instance, Interjection.Merge(taken), null, CancellationToken.None).ConfigureAwait(false);
+        return true;
     }
 
     private static ChatMessage WithInstructions(ChatMessage message, string instructions)
@@ -2089,6 +2109,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             AgentName = instance.Definition.Name,
             MessageSeq = messageSeq,
             ReceiptTurn = instance.ReceiptTurn,
+            AnsweredSessionIds = instance.AnsweredSessionIds,
             Tools = tools.Current(),
             YieldSlot = _ => YieldCurrentSlot(ct),
             FileVersions = instance.FileVersions,

@@ -69,11 +69,15 @@ public interface ISessionMessageEndpoint
 
     /// <summary>
     /// Hands one receipt to the session that asked for it and answers whether it was kept: true once the receipt is that
-    /// session's next task (a turn when it is idle, queued behind the one in flight) or a row in its history. False means
+    /// session's next task (a turn when it is idle, folded into the one in flight) or a row in its history. False means
     /// nothing was kept - no view of that session, a window already closing, or a write that failed - and the messenger keeps
     /// it itself, so a receipt is never lost by a seam that answered yes and did nothing.
     /// </summary>
-    Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text);
+    /// <param name="initiatorSessionId">The session the receipt is written to.</param>
+    /// <param name="text">The receipt itself.</param>
+    /// <param name="fromSessionId">The session whose turn produced it, so the turn that takes it can refuse to deliver straight
+    /// back to it; null for a spawned child's report, which is no session's receipt.</param>
+    Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text, string? fromSessionId);
 }
 
 /// <summary>One message handed to a target session.</summary>
@@ -287,6 +291,16 @@ public sealed class SessionMessenger : IDisposable
         }
 
         var target = resolved.Target!;
+
+        // A receipt this turn already took off its inbox is answered here: delivering straight back to that session is what
+        // lets two sessions ping-pong with nobody reading in between (forge-core-sessions "回程回执"). Only that target is
+        // refused - the fan-out to the other sessions of the batch stays available.
+        if (context.AnsweredSessionIds?.Contains(target.SessionId) == true)
+        {
+            return Error(
+                $"This turn already took '{target.Name}'s receipt, so it cannot deliver back to that session: answer it here "
+                + "instead of sending it on.");
+        }
 
         if (!target.IsRoot)
         {
@@ -1010,7 +1024,7 @@ public sealed class SessionMessenger : IDisposable
     /// next task, or storing it when no tab can take it. False when no endpoint is installed (a script, a test), when the seam
     /// answered that it kept nothing (a window closing, a write that failed), or when it threw - the caller keeps it then.
     /// </summary>
-    internal async Task<bool> TryDeliverReceiptAsync(string sessionId, string text)
+    internal async Task<bool> TryDeliverReceiptAsync(string sessionId, string text, string? fromSessionId)
     {
         if (endpoint() is not { } seam)
         {
@@ -1019,7 +1033,7 @@ public sealed class SessionMessenger : IDisposable
 
         try
         {
-            return await seam.DeliverReceiptAsync(sessionId, text).ConfigureAwait(false);
+            return await seam.DeliverReceiptAsync(sessionId, text, fromSessionId).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1150,7 +1164,7 @@ public sealed class SessionMessenger : IDisposable
             delivery.Replied = true;
         }
 
-        if (await TryDeliverReceiptAsync(delivery.InitiatorSessionId, receipt).ConfigureAwait(false))
+        if (await TryDeliverReceiptAsync(delivery.InitiatorSessionId, receipt, delivery.TargetSessionId).ConfigureAwait(false))
         {
             return;
         }
@@ -1198,7 +1212,7 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
     public const string Name = SessionReplies.ToolName;
 
     private const string Description =
-        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions), naming `target` as shown in the tree or `@` picker. Returns a dispatch number immediately (never the answer); the target runs one turn and returns a receipt (status, changed files, report) later. Identical target+message calls in one turn are deduplicated. Cannot be called during a turn that is answering a receipt. "
+        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions), naming `target` as shown in the tree or `@` picker. Returns a dispatch number immediately (never the answer); the target runs one turn and returns a receipt (status, changed files, report) later - as soon as it finishes, which can be at the next tool boundary of the turn you are still running. Identical target+message calls in one turn are deduplicated. Cannot be called during a turn that is answering a receipt, and cannot be sent back to a session whose receipt that turn already took. "
         + "When the user `@`-mentions a session, call this tool before replying: write a clear task in `message` from your understanding (do not copy the user's raw prompt verbatim, and keep work meant for you yourself), then reply with one short line stating the dispatch number/status and stop. You may also message any active session in this tree on your own initiative.";
 
     private readonly SessionMessenger messenger;
