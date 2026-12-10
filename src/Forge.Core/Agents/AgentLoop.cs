@@ -2295,8 +2295,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // which half it is in. Emitting this before the gate is what keeps a call that waits for the user on screen instead
         // of showing nothing until the answer arrives.
         // A tool that must be confirmed for this call says so itself: "remove this extension for good" is per call, and the
-        // policy's rules are keyed by name only. It can only make the call ask.
-        var mode = IToolCallConfirmation.Of(tool, call) ? ApprovalMode.Ask : services.Policy.Evaluate(request);
+        // policy's rules are keyed by name only. It escalates an allow to an ask and never touches a denial - the interface
+        // promises it can only make the call stricter.
+        var policy = services.Policy.Evaluate(request);
+        var mode = policy == ApprovalMode.Allow && IToolCallConfirmation.Of(tool, call) ? ApprovalMode.Ask : policy;
         var awaitingApproval = mode == ApprovalMode.Ask;
         sink.Emit(new AgentToolStarted(instance.Id, call, awaitingApproval));
 

@@ -320,6 +320,36 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(1, tool.Invocations);
     }
 
+    [Fact]
+    public async Task A_confirmation_only_ever_makes_a_call_stricter()
+    {
+        // The loop escalates Allow to Ask; a policy Deny has to survive it, or a confirming tool could walk past a rule.
+        var tool = new ConfirmingTool(confirm: true);
+        var handler = new AllowingHandler();
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new NamedCallProvider(tool.Definition.Name, """{}"""),
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+            ApprovalHandler = handler,
+            Policy = new DenyPolicy(),
+        });
+        var root = host.CreateRoot("session-deny", workspace);
+
+        await foreach (var _ in host.RunAsync(root, "do it", TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Empty(handler.Requests);
+        Assert.Equal(0, tool.Invocations);
+    }
+
+    /// <summary>Refuses every call, the way an explicit "never" rule would.</summary>
+    private sealed class DenyPolicy : IApprovalPolicy
+    {
+        public ApprovalMode Evaluate(ApprovalRequest request) => ApprovalMode.Deny;
+    }
+
     /// <summary>Answers the first request with one call to <paramref name="name"/> and every later one with a sentence.</summary>
     private sealed class NamedCallProvider(string name, string arguments) : IChatProvider
     {
