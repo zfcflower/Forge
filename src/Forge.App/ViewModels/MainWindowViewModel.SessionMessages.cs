@@ -436,8 +436,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     {
         if (!disposed && !closing)
         {
-            NoteReceiptArrived(initiatorSessionId);
-
             // A receipt is a task like any other for this tab: idle runs it now, busy folds it into the turn in flight. It is
             // never stored behind a running turn - the other session finished, and a turn that is still working has to know
             // that before it plans its next step. A receipt no running turn takes (the tab is between turns, compacting, or
@@ -455,9 +453,12 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
                     FindOrOpenSessionForDeliveryAsync,
                     row =>
                     {
+                        // A reply that landed in a tab the user is not looking at carries the unread mark; the tab on
+                        // screen needs nothing - the transcript it went into is right there.
                         if (!ReferenceEquals(row, activeSession))
                         {
-                            RefreshTreeAgents();
+                            row.HasUnread = true;
+                            SetSessionUnread(row.SessionId, unread: true);
                         }
                     },
                     // No tab this window can open (archived, removed, unreadable, or a window already closing): the row in the store
@@ -510,17 +511,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         await keepInStore().ConfigureAwait(false);
         return false;
     }
-
-    /// <summary>
-    /// One toast for a receipt that lands as a message (forge-app "通知"): the card goes into a tab the user may not be looking
-    /// at, and a dot on the tree is easy to miss. Repeated receipts of one session count on the same toast instead of stacking.
-    /// </summary>
-    private void NoteReceiptArrived(string initiatorSessionId) =>
-        composition.Notifications.Notify(
-            NotificationLevel.Info,
-            NotificationsStrings.NotificationsTitleSessionReplyText(),
-            NotificationsStrings.NotificationsBodySessionReplyText(),
-            "session-reply:" + initiatorSessionId);
 
     /// <summary>
     /// The receipt card's "open the full report": the part of a report past the receipt's caps lives in an artifact whose id
