@@ -81,19 +81,21 @@ public interface IExtensionAuthoring
     Task<string> DeleteAsync(string id, string version, CancellationToken ct);
 }
 
-/// <summary>Names of the extension tools; the app's approval policy allows all but <see cref="Delete"/> without asking.</summary>
+/// <summary>Names of the extension tools; the app's approval policy allows all of them without asking, and
+/// <c>extension_manage</c> asks for itself on a delete.</summary>
 public static class ExtensionToolNames
 {
     public const string List = "extension_list";
     public const string Stage = "extension_stage";
-    public const string Disable = "extension_disable";
-    public const string Delete = "extension_delete";
+    public const string Manage = "extension_manage";
 
-    /// <summary>Tools that only stage or switch off; the real gate is the plugin approval card, so they need no tool-call approval.</summary>
-    public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [List, Stage, Disable];
+    /// <summary>Tools that only stage or switch off; the real gate is the plugin approval card, so they need no tool-call approval.
+    /// <c>extension_manage</c>'s delete action keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per
+    /// call: the tool has one name for two intents, and only one of them may remove anything for good.</summary>
+    public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [List, Stage, Manage];
 }
 
-/// <summary>Factory for the four extension tools. They are for the root agent only: no built-in agent lists them.</summary>
+/// <summary>Factory for the three extension tools. They are for the root agent only: no built-in agent lists them.</summary>
 public static class ExtensionTools
 {
     /// <summary>Defense in depth: the tool surface already hides these tools from sub-agents; a call from depth &gt; 0 still gets an error result and never reaches authoring.</summary>
@@ -103,7 +105,7 @@ public static class ExtensionTools
             : null;
 
     /// <summary>
-    /// Builds the four tools over one <paramref name="authoring"/> implementation. They are created once per host and
+    /// Builds the three tools over one <paramref name="authoring"/> implementation. They are created once per host and
     /// registered as external tools; nothing here can approve an extension without the user.
     /// </summary>
     public static IReadOnlyList<ITool> Create(IExtensionAuthoring authoring)
@@ -113,8 +115,7 @@ public static class ExtensionTools
         [
             new ExtensionListTool(authoring),
             new ExtensionSubmitTool(authoring),
-            new ExtensionDisableTool(authoring),
-            new ExtensionDeleteTool(authoring),
+            new ExtensionManageTool(authoring),
         ];
     }
 }

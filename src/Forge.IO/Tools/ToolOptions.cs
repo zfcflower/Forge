@@ -57,7 +57,11 @@ public sealed record ToolOptions
         "bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, "
         + ".tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea, .forge, .forge-worktrees";
 
-    public const int DefaultFindMaxResults = 1000;
+    /// <summary>
+    /// Entries one <c>find</c> names before it stops and says how many are left. 200 is where a listing usually still fits
+    /// inline: a deeper default only produced artifacts that had to be read back, and a truncated listing says what to do next.
+    /// </summary>
+    public const int DefaultFindMaxResults = 200;
     public const int MaxFindMaxResults = 10000;
     public const int DefaultListMaxEntries = 10000;
     public const int MaxListMaxEntries = 50000;

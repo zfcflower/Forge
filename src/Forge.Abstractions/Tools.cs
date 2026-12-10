@@ -305,6 +305,39 @@ public interface IToolSideEffectResolver
 }
 
 /// <summary>
+/// A tool that must always be confirmed for some of its calls, whatever the approval policy would decide. It exists for the
+/// one tool that merged two intents behind an <c>action</c> argument: removing an extension for good is the only extension
+/// change that asks, and a name-keyed rule can no longer say that once <c>disable</c> and <c>delete</c> are one name. The
+/// answer is per call, read before the policy, and it can only make the call ask - never allow it.
+/// </summary>
+public interface IToolCallConfirmation
+{
+    /// <summary>Whether this call must be confirmed even where the policy would allow it. Must not throw.</summary>
+    bool RequiresConfirmation(ToolCall call);
+
+    /// <summary>The tool's own answer for one call, or false for a tool that never forces a confirmation.</summary>
+    static bool Of(ITool tool, ToolCall call)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        return tool is IToolCallConfirmation confirmation && confirmation.RequiresConfirmation(call);
+    }
+}
+
+/// <summary>
+/// A tool that refuses a call outright, before any approval card: the answer is the text the call would give if it ran, and
+/// no confirmation changes it. The five file writers refuse a target inside the OS temp folder for that reason - it is a
+/// place whose content the user never sees - so asking first wastes a click on a call that is going to fail anyway.
+/// </summary>
+public interface IToolCallRefusal
+{
+    /// <summary>
+    /// The refusal text for this call, or null when the call may proceed (including when its arguments cannot be read: a
+    /// malformed call is the tool's own error, shown by the tool, not a refusal).
+    /// </summary>
+    string? RefusalOf(ToolCall call, ToolContext context);
+}
+
+/// <summary>
 /// A tool that can say, before it runs, whether this call would touch a path outside the session's workspace. Implemented by
 /// the file and shell tools (<c>Forge.IO</c>), which resolve exactly the paths they later execute; every other tool falls back
 /// to <see cref="ToolScopes.Of"/>'s argument scan, which is a best effort at path-shaped arguments and no guess at behaviour.

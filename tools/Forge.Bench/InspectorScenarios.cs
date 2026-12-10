@@ -126,7 +126,7 @@ internal static class InspectorScenarios
         "web_search", "web_fetch", "spec_search", "spec_get", "spec_validate", "skill", "todo", "ask_user", "set_title",
         "read_artifact", "read_session", "search_session", "run_code",
         "spawn_agent", "subagent_steer", "subagent_follow_up", "subagent_stop", "message_session",
-        "extension_list", "extension_stage", "extension_disable", "extension_delete",
+        "extension_list", "extension_stage", "extension_manage",
         "gh__pr", "gh__ci", "files__read", "db__query",
     ];
 

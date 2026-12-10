@@ -23,7 +23,7 @@ public sealed class ListTool : ToolBase
     private const int DefaultLimit = 200;
 
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list, relative to the workspace root or absolute (inside or outside it); default the root."},"depth":{"type":"integer","description":"Levels to descend: 1 lists the direct children; default 1, at most 5 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Maximum entries to name; default 200, at most the session's listing cap (a larger value is capped, and the answer says so). Past it the last line says how many entries are left.","minimum":1}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list, relative to the workspace root or absolute (inside or outside it); default the root."},"depth":{"type":"integer","description":"Levels to descend: 1 lists the direct children; default 1, at most 5 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Maximum entries to name; default 200, at most the session's listing cap (a larger value is capped, and the answer says so). Past it the last line says how many entries are left.","minimum":1},"include_ignored":{"type":"boolean","description":"Also descend into what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false. An ignored entry is still listed (marked `(ignored)`) — this only decides whether its contents are walked."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -41,7 +41,10 @@ public sealed class ListTool : ToolBase
         : base(
             "ls",
             "List a directory, sorted by path: `d <path>/` for directories, `f <path>` for files, `l <path>` for links. "
-            + "Ignores .gitignore, never enters .git. Returns workspace-relative paths (absolute outside the workspace; reading needs no approval) and reports total count past the entry cap.",
+            + "Every entry on disk is listed, and one the project ignores says `(ignored)`; with depth above 1 such a directory is "
+            + "not entered unless include_ignored is set, so a deep listing does not walk into build output. Never enters .git. "
+            + "Returns workspace-relative paths (absolute outside the workspace; reading needs no approval) and reports the total "
+            + "count past the entry cap.",
             Schema,
             ToolSideEffect.ReadOnly)
     {
@@ -80,31 +83,52 @@ public sealed class ListTool : ToolBase
             ToolJson.OptionalInt(arguments, "limit", DefaultLimit, 1, int.MaxValue),
             ceiling);
         var maximum = limit.Value;
-        var entries = new List<WalkEntry>(64);
+        var includeIgnored = ToolJson.OptionalBool(arguments, "include_ignored", false);
+        // What a deeper walk must not enter. Null with include_ignored: nothing stands in the way of a listing then.
+        var ignore = includeIgnored ? null : SearchFilter.ForSearch(anchor, start, bounds.IgnoredDirectories, includeIgnored: false);
+        var entries = new List<(WalkEntry Entry, bool Ignored)>(64);
         var omitted = 0;
-        foreach (var entry in FileWalker.Walk(anchor, start, depth.Value, filter: null, ct))
+
+        void Add(WalkEntry entry)
         {
             if (entries.Count == maximum)
             {
                 omitted++;
-                continue;
+                return;
             }
 
-            entries.Add(entry);
+            entries.Add((entry, ignore is not null && ignore.IsIgnored(entry.RelativePath, entry.IsDirectory)));
         }
 
-        entries.Sort(static (left, right) => string.CompareOrdinal(left.RelativePath, right.RelativePath));
+        // Level one is listed as it is on disk - an ignored directory is part of "what is here" - and only the walk below it
+        // stands down. That keeps `ls` answering the question it exists for while a deep listing stops at build output.
+        foreach (var entry in FileWalker.Walk(anchor, start, 1, filter: null, ct))
+        {
+            Add(entry);
+            if (depth.Value > 1
+                && entry is { IsDirectory: true, IsLink: false }
+                && (ignore is null || !ignore.IsIgnored(entry.RelativePath, isDirectory: true)))
+            {
+                foreach (var deeper in FileWalker.Walk(anchor, entry.FullPath, depth.Value - 1, ignore, ct))
+                {
+                    Add(deeper);
+                }
+            }
+        }
+
+        entries.Sort(static (left, right) => string.CompareOrdinal(left.Entry.RelativePath, right.Entry.RelativePath));
 
         var lines = new List<string>(entries.Count + 2);
-        foreach (var entry in entries)
+        foreach (var (entry, ignored) in entries)
         {
             var shown = absolute ? entry.FullPath : entry.RelativePath;
-            lines.Add(entry switch
+            var line = entry switch
             {
                 { IsLink: true } => "l " + shown,
                 { IsDirectory: true } => "d " + shown + "/",
                 _ => "f " + shown,
-            });
+            };
+            lines.Add(ignored ? line + " (ignored)" : line);
         }
 
         if (omitted > 0)

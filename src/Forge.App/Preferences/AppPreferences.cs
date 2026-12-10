@@ -507,7 +507,7 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     public static readonly string[] DefaultToolsDisabled =
     [
-        "extension_list", "extension_stage", "extension_disable", "extension_delete",
+        "extension_list", "extension_stage", "extension_manage",
     ];
 
     /// <summary>
@@ -1099,8 +1099,9 @@ internal sealed class AppPreferences : ObservableObject
         toolsBashTimeoutSeconds = section.ToolsBashTimeoutSeconds is { } bashTimeout
             ? Math.Clamp(bashTimeout, MinToolBashTimeoutSeconds, MaxToolBashTimeoutSeconds)
             : DefaultToolBashTimeoutSeconds;
-        // Absent means the user never touched a switch: the default-off tools apply. A saved list, even an empty one, is theirs.
-        toolsDisabled = NormalizeNames(section.ToolsDisabled ?? DefaultToolsDisabled);
+        // Absent means the user never touched a switch: the default-off tools apply. A saved list, even an empty one, is theirs -
+        // carried over from retired names, or a switch the user threw would silently come back on as its replacement.
+        toolsDisabled = NormalizeNames(CurrentToolNames(section.ToolsDisabled ?? DefaultToolsDisabled));
         toolsPermission = Permission(section.ToolsPermission);
         skillImports = SkillSettings.NormalizeImports(section.SkillImports);
         skillsDisabled = NormalizeNames(section.SkillsDisabled);
@@ -1532,6 +1533,49 @@ internal sealed class AppPreferences : ObservableObject
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Tool names this catalog no longer has, and the name that replaced them. Only the load path applies it: what the
+    /// settings page writes is always a current name. The direction is deliberate - a retired name switches its
+    /// replacement <i>off</i>, because "the user turned this capability off" is the reading that cannot surprise them, and
+    /// turning it back on is one click.
+    /// </summary>
+    private static readonly (string Retired, string Current)[] RetiredToolNames =
+    [
+        // create and update shared one schema and became one tool with a `mode`.
+        ("extension_create", "extension_stage"),
+        ("extension_update", "extension_stage"),
+    ];
+
+    /// <summary>Saved tool names with every retired name folded into the tool that replaced it; unknown names are kept.</summary>
+    private static IEnumerable<string> CurrentToolNames(IEnumerable<string>? names)
+    {
+        if (names is null)
+        {
+            yield break;
+        }
+
+        foreach (var name in names)
+        {
+            var trimmed = name?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                continue;
+            }
+
+            var mapped = trimmed;
+            foreach (var (retired, current) in RetiredToolNames)
+            {
+                if (string.Equals(retired, trimmed, StringComparison.Ordinal))
+                {
+                    mapped = current;
+                    break;
+                }
+            }
+
+            yield return mapped;
+        }
     }
 
     private static string[] NormalizeNames(IEnumerable<string>? names) =>

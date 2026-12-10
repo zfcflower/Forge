@@ -275,15 +275,19 @@ public sealed class ToolPermissionTests : IDisposable
     {
         var workspaceMode = SessionRuntime.CreatePolicy(() => ToolPermissionMode.Workspace);
         var allMode = SessionRuntime.CreatePolicy(() => ToolPermissionMode.All);
+        // The confirmation is no longer a name-keyed rule (the same tool also disables): the tool answers per call, and the
+        // policy allows both modes. What this pins is that the policy alone never puts a card in front of extension_manage.
         var deletion = new ApprovalRequest(
-            ExtensionToolNames.Delete,
-            "{}",
+            ExtensionToolNames.Manage,
+            """{"action":"delete","extension_id":"x","version":"1"}""",
             ToolSideEffect.Write,
             workspace,
             ToolCallScope.InsideWorkspace);
 
-        Assert.Equal(ApprovalMode.Ask, workspaceMode.Evaluate(deletion));
-        Assert.Equal(ApprovalMode.Ask, allMode.Evaluate(deletion));
+        Assert.Equal(ApprovalMode.Allow, workspaceMode.Evaluate(deletion));
+        Assert.Equal(ApprovalMode.Allow, allMode.Evaluate(deletion));
+        Assert.True(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"action":"delete","extension_id":"x","version":"1"}""")));
+        Assert.False(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"action":"disable","extension_id":"x","version":"1"}""")));
         Assert.Equal(
             ApprovalMode.Allow,
             workspaceMode.Evaluate(new ApprovalRequest("todo", "{}", ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)));
@@ -761,4 +765,18 @@ public sealed class ToolPermissionTests : IDisposable
         await fallback.LoadAsync(TestContext.Current.CancellationToken);
         Assert.Equal(AppPreferences.DefaultToolsPermission, fallback.Current.ToolsPermission);
     }
+    /// <summary>An authoring seam that does nothing: the tests above read the tool's per-call answers, never a decision.</summary>
+    private sealed class SilentAuthoring : IExtensionAuthoring
+    {
+        public Task<IReadOnlyList<ExtensionSummary>> ListAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ExtensionSummary>>([]);
+
+        public Task<ExtensionSubmitResult> SubmitAsync(ExtensionDraft draft, ToolContext context, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<string> DisableAsync(string id, string version, CancellationToken ct) => Task.FromResult("disabled");
+
+        public Task<string> DeleteAsync(string id, string version, CancellationToken ct) => Task.FromResult("deleted");
+    }
+
 }

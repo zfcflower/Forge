@@ -10,7 +10,7 @@ namespace Forge.IO.Tools;
 /// file and while the file no longer matches that read (see <see cref="IFileVersionLedger"/>); the append adds text
 /// instead of replacing it and is never refused.
 /// </summary>
-public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSideEffect.Write), IToolCallScope
+public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
         """{"type":"object","properties":{"path":{"type":"string","description":"File to write, workspace-relative or absolute."},"content":{"type":"string","description":"Text to write, UTF-8."},"append":{"type":"boolean","description":"Append instead of replacing the file."}},"required":["path","content"],"additionalProperties":false}""";
@@ -23,6 +23,16 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "path");
+
+    /// <summary>See <see cref="RefusalPreflight"/>: the same temp-folder refusal, before the card instead of after.</summary>
+    public string? RefusalOf(ToolCall call, ToolContext context)
+    {
+        var root = Root(context);
+        var target = RefusalPreflight.Resolve(
+            call.ArgumentsJson,
+            arguments => FileOps.ResolveTarget(root, ToolJson.RequiredString(arguments, "path"), allowOutside: true));
+        return RefusalPreflight.TempTarget(Definition.Name, root, target);
+    }
 
     protected override async ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,

@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 /// directories are created. Everything is checked before anything is copied. An existing destination is an error unless
 /// <c>overwrite</c> is set, which replaces files and merges into directories.
 /// </summary>
-public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideEffect.Write), IToolCallScope
+public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
         """{"type":"object","properties":{"from":{"description":"What to copy: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The new name, or the directory to copy into: a trailing /, several sources, a pattern, or a file whose destination is an existing directory all mean the latter (each source keeps its own name). Parent directories are created."},"overwrite":{"type":"boolean","description":"Replace existing files and merge into existing directories; default false."}},"required":["from","to"],"additionalProperties":false}""";
@@ -28,6 +28,16 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
     /// <summary>Only the destination is a boundary: copying reads its sources, and reading is open wherever they are.</summary>
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "to");
+
+    /// <summary>See <see cref="RefusalPreflight"/>: the same temp-destination refusal, before the card instead of after.</summary>
+    public string? RefusalOf(ToolCall call, ToolContext context)
+    {
+        var root = Root(context);
+        var target = RefusalPreflight.Resolve(
+            call.ArgumentsJson,
+            arguments => FileOps.ResolveTarget(root, ToolJson.RequiredString(arguments, "to"), allowOutside: true));
+        return RefusalPreflight.TempTarget(Definition.Name, root, target);
+    }
 
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {

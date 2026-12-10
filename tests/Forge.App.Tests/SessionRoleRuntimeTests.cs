@@ -75,24 +75,23 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         {
             new ProbeTool(ExtensionToolNames.List),
             new ProbeTool(ExtensionToolNames.Stage),
-            new ProbeTool(ExtensionToolNames.Disable),
-            new ProbeTool(ExtensionToolNames.Delete),
+            new ProbeTool(ExtensionToolNames.Manage),
             new ProbeTool("read"),
             new ProbeTool("todo"),
         };
         var registry = new ToolRegistry(tools);
 
         var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: true, canMessage: true);
-        foreach (var name in ExtensionToolNames.AllowedWithoutAsking.Concat([ExtensionToolNames.Delete]))
+        foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
         {
             Assert.Contains(name, Names(root));
         }
 
         Assert.Contains("todo", Names(root));
 
-        // An agent session (the user-driven child) keeps what its kind may call; all five authoring tools are the root's alone.
+        // An agent session (the user-driven child) keeps what its kind may call; all three authoring tools are the root's alone.
         var agent = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false, canMessage: true);
-        foreach (var name in ExtensionToolNames.AllowedWithoutAsking.Concat([ExtensionToolNames.Delete]))
+        foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
         {
             Assert.DoesNotContain(name, Names(agent));
         }

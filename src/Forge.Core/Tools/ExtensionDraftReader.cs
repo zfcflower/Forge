@@ -98,7 +98,7 @@ internal static class ExtensionDraftReader
         }
     }
 
-    /// <summary>Reads the <c>extension_id</c> and <c>version</c> of <c>extension_disable</c>/<c>extension_delete</c>.</summary>
+    /// <summary>Reads the <c>extension_id</c> and <c>version</c> of <c>extension_manage</c>.</summary>
     public static bool TryReadIdAndVersion(string argumentsJson, out string id, out string version, out string error)
     {
         id = string.Empty;

@@ -38,7 +38,7 @@ public sealed class FileTools
         Grep = new GrepTool(options, processes);
         Copy = new CopyTool();
         Move = new MoveTool();
-        Delete = new DeleteTool();
+        Delete = new DeleteTool(options);
         Shell = new ShellTool(processes, options);
 
         All = [Read, Write, Edit, List, Find, Grep, Copy, Move, Delete, Shell];

@@ -108,7 +108,7 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 
 ## 11.8 扩展编写工具与安装
 
-- 模型用 `extension_list` / `extension_stage` / `extension_disable` / `extension_delete` 操作扩展（仅根 Agent 可见、可调用；子 Agent 一律剔除）。
+- 模型用 `extension_list` / `extension_stage` / `extension_manage` 操作扩展（仅根 Agent 可见、可调用；子 Agent 一律剔除）。
 - 暂存 → 审批 → 安装三步：
   - 暂存只写 `<plugins>/.pending/<id>/`；`.pending` 与 `.trash` 被 `PluginCatalog` 扫描跳过（**暂存区永不加载**）。路径/大小/白名单：`.cs`/`.json`/`.md`，单文件 ≤256 KiB、总量 ≤1 MiB，作者不得提供 `manifest.json`，plugin 恰好一个 `.cs`，workflow 必须有 `workflow.json` 且 `tool` 合法；任何不合规是一个 IPC 错误且一个文件都不写。
   - `extensions.commit` 在刷新级闸门 → 该插件闸门内：按暂存目录当前字节重算三种哈希并与请求比对（不符返回 `approval_mismatch` 且什么都不动）→ 线上目录移进 `.trash`、暂存目录上位 → 停旧 Worker → 走既有批准路径 → 发布工具/贡献；任一步失败把旧目录换回、恢复旧条目与旧记录（用 `CancellationToken.None` 重新应用旧镜像）；成功后删 `.trash`、跨版本时对旧版本 `Revoke`。
@@ -126,7 +126,7 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 - 回传按会话路由（`IHostToolCallRouter`）：工具解析与审批都走该会话的 `AgentHost.Tools` 与该会话的审批策略（`SessionRuntime.CreatePolicy`，`src/Forge.App` SPEC「审批队列与 Agent 扩展」）；未知/已关闭会话 fail-closed。子 Agent 的调用用子会话 id，`SessionRuntime` 在 `AgentSubAgentStarted`/`Finished` 上登记/注销根 scope 别名，所以子调用按根工具集解析、卡片显示根会话。
 - 插件工具/命令/提示词的三条执行路径共用同一套准入规则、在途表与根内 wait-for 图；检测到潜在环时快速拒绝一条分支（`plugin_wait_cycle`），不扩大并发也不杀持槽调用。
 - 插件命令审批名是 `plugin-command:<pluginId>:<name>`（模型侧工具名不含 `:`，永不与内置/外部工具名相等）；插件命令不可记住。**2026-11-24 起插件批准即授权，命令不再单独确认**（它的 `Scope` 恒为域内，两档一致）。
-- `extension_*` 对插件永不可解析、永不放行；会话策略对 `extension_list/create/update/disable` 为 `Allow`（真正闸门是插件卡），`extension_delete` 为 `Ask`（两档都问）。
+- `extension_*` 对插件永不可解析、永不放行；会话策略对 `extension_list`/`extension_stage`/`extension_manage` 为 `Allow`（真正闸门是插件卡），`extension_delete` 为 `Ask`（两档都问）。
 - 审批卡上没有“记住这个工具”：规则键只能写到工具名 + 副作用，而副作用说的是“这个工具会写”而不是“写到哪里”，记住一次就等于放行该工具到任何地方。能记住的是**目录**——域外卡列出这次调用点名的域外目录，「本会话允许此目录」把它们记进该会话处理器的内存授权（不落盘，会话结束即失效），之后的域外调用只要点名的每一处域外路径都落在授权目录内就不再出卡。`shell` 也参与，但只在命令文本能界定自己的作用面时（无文件应用、无脚本文件、无重定向）。
 - 审批卡额外显示 MCP 服务器段（服务器名、传输、`command` + 参数、`cwd`、`url`、`env`/`headers` 的**键名**——值永不出现在卡片上）。
 - 插件卡无用户决定的撤回（会话释放、关闭、取消）产出独立 `Withdrawn`（≠ Deny）：不 Discard 暂存稿，稿件留待 `extensions.pending` 重启后出现；给 agent 的文本如实说“已撤回、草稿保留待定、不是拒绝”。工具卡的撤回仍是 Deny。
