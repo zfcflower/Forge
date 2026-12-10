@@ -294,6 +294,73 @@ public sealed class ToolPermissionTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task A_call_its_own_tool_says_must_be_confirmed_still_gets_a_card(bool confirm, int cards)
+    {
+        // The policy allows a write inside the workspace; the tool's own answer decides whether a person is asked anyway. Without
+        // this the deletion confirmation would vanish in both permission modes and every other assertion would still pass.
+        var tool = new ConfirmingTool(confirm);
+        var handler = new AllowingHandler();
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new NamedCallProvider(tool.Definition.Name, """{}"""),
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+            ApprovalHandler = handler,
+        });
+        var root = host.CreateRoot("session-confirm", workspace);
+
+        await foreach (var _ in host.RunAsync(root, "do it", TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Equal(cards, handler.Requests.Count);
+        // Confirmed or not, a call that is not waiting for anyone runs.
+        Assert.Equal(1, tool.Invocations);
+    }
+
+    /// <summary>Answers the first request with one call to <paramref name="name"/> and every later one with a sentence.</summary>
+    private sealed class NamedCallProvider(string name, string arguments) : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "scripted";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            var index = Interlocked.Increment(ref calls);
+            yield return new MessageCompleted(
+                index == 1
+                    ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", name, arguments)])
+                    : new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>A write that is allowed by the policy and, on demand, insists on a person anyway.</summary>
+    private sealed class ConfirmingTool(bool confirm) : ITool, IToolCallConfirmation
+    {
+        public ToolDefinition Definition { get; } = new("confirming_tool", "d", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.Write;
+
+        public int Invocations { get; private set; }
+
+        public bool RequiresConfirmation(ToolCall call) => confirm;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            Invocations++;
+            return ValueTask.FromResult(new ToolResult("ok"));
+        }
+    }
+
+    [Theory]
     [InlineData("""{"path":"inside.txt"}""", false)]
     [InlineData("""{"path":"../outside.txt"}""", true)]
     public async Task The_loop_hands_the_boundary_marker_only_to_an_allowed_outside_call(string arguments, bool outside)
