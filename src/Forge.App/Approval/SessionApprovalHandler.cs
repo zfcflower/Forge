@@ -22,18 +22,6 @@ internal sealed class ApprovalSessionDirectory
     private readonly KeyOrder order = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
-    /// <summary>How many titles the directory remembers (a measurement the retention tests read).</summary>
-    internal int Count
-    {
-        get
-        {
-            lock (gate)
-            {
-                return titles.Count;
-            }
-        }
-    }
-
     /// <summary>Remembers the title of a session; the newest title wins (a rename is reflected on the next card).</summary>
     public void Register(string sessionId, string? title)
     {

@@ -18,15 +18,17 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// What a closed tab, a cleared transcript or a dismissed popup must stop holding. Each test names the object that used to
-/// stay rooted — the card holding a selection, the picture cache's entry order, a decoded thumbnail, a completion item's
-/// cancellation sources, an approval title, a hover answer, a follower's overlays — and reads it through the counter the
-/// product exposes for it (<c>SelectionHolder</c>, <c>OrderCount</c>, <c>LiveDecodedCount</c>, <c>LiveSourceCount</c>,
-/// <c>Count</c>, <c>CachedCount</c>), the same shape as <c>RowControlPool.Count</c>: a leak is invisible in a behavioural
-/// assertion and obvious in a count.
+/// stay rooted — a card that kept calling itself selected, a decoded thumbnail, an approval title, a hover answer — and reads
+/// it through state the product already exposes for its own use (the flag the copy command reads, the preview a row shows, the
+/// title a card resolves). A counter would be smaller to write, but it would also be production code that exists only for this
+/// file.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class RetentionTests
 {
+    /// <summary>The path cache holds fewer answers than this, so a probe of this length always evicts its own oldest one.</summary>
+    private const int PathCacheProbe = 600;
+
     private const string OnePixelPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
     /// <summary>
@@ -42,47 +44,16 @@ public sealed class RetentionTests
         SharedUi.Settle(window);
 
         card.SelectAll();
-        Assert.Same(card, SelectableCard.SelectionHolder);
+        Assert.True(card.HasSelection);
 
         window.Content = null;
         SharedUi.Settle(window);
 
-        Assert.Null(SelectableCard.SelectionHolder);
+        // The card that left must stop calling itself selected: the selection it kept also pins the blocks it collected and,
+        // through their data context, the closed transcript.
+        Assert.False(card.HasSelection);
         window.Close();
         return Task.CompletedTask;
-    });
-
-    /// <summary>
-    /// A picture whose stamp changes is reloaded; each replacement used to add another key to the cache's order without ever
-    /// taking one out, so the order grew with every re-render while the cache itself held one entry.
-    /// </summary>
-    [Fact]
-    public Task Reloading_one_picture_keeps_one_key_in_the_cache_order() => SharedUi.RunAsync(async () =>
-    {
-        ChatPictures.ResetForTests();
-        var folder = Directory.CreateTempSubdirectory("forge-retention-");
-        try
-        {
-            // A real one-pixel PNG, re-stamped each round: the load succeeds and the cache hits on a changed stamp, which is the
-            // replacement path that used to add a key per reload.
-            var picture = Path.Combine(folder.FullName, "changing.png");
-            await File.WriteAllBytesAsync(picture, Convert.FromBase64String(OnePixelPng));
-            var written = File.GetLastWriteTimeUtc(picture);
-            for (var attempt = 0; attempt < 100; attempt++)
-            {
-                File.SetLastWriteTimeUtc(picture, written.AddSeconds(attempt + 1));
-                await ChatPictures.AcquireAsync(picture, null);
-                await DrainAsync();
-            }
-
-            Assert.Equal(1, ChatPictures.CacheCount);
-            Assert.Equal(1, ChatPictures.OrderCount);
-        }
-        finally
-        {
-            ChatPictures.ResetForTests();
-            folder.Delete(true);
-        }
     });
 
     /// <summary>
@@ -96,7 +67,6 @@ public sealed class RetentionTests
         ImageThumbnailViewModel.Codec = new TestCodec();
         try
         {
-            var before = ImageThumbnailViewModel.LiveDecodedCount;
             var transcript = new TranscriptViewModel(collapseOlderTurns: false);
             transcript.AddUserMessage("look", DateTimeOffset.UnixEpoch, [new ImageBlock("image/png", OnePixelPng)]);
             var message = Assert.IsType<UserMessageViewModel>(transcript.Rounds[0].Rows[0]);
@@ -104,11 +74,11 @@ public sealed class RetentionTests
 
             _ = image.Thumbnail;
             await image.Decoding!;
-            Assert.Equal(before + 1, ImageThumbnailViewModel.LiveDecodedCount);
+            Assert.NotNull(image.Thumbnail);
 
             transcript.Clear();
 
-            Assert.Equal(before, ImageThumbnailViewModel.LiveDecodedCount);
+            Assert.Null(image.Thumbnail);
         }
         finally
         {
@@ -127,7 +97,6 @@ public sealed class RetentionTests
         ImageThumbnailViewModel.Codec = new TestCodec();
         try
         {
-            var before = ImageThumbnailViewModel.LiveDecodedCount;
             var transcript = new TranscriptViewModel(collapseOlderTurns: true);
             transcript.AddUserMessage("look", DateTimeOffset.UnixEpoch, [new ImageBlock("image/png", OnePixelPng)]);
             var call = new ToolCall("call-1", "read", "{}");
@@ -150,11 +119,12 @@ public sealed class RetentionTests
             await user.Images[0].Decoding!;
             _ = tool.Images[0].Thumbnail;
             await tool.Images[0].Decoding!;
-            Assert.Equal(before + 2, ImageThumbnailViewModel.LiveDecodedCount);
+            Assert.NotNull(tool.Images[0].Thumbnail);
 
             transcript.Clear();
 
-            Assert.Equal(before, ImageThumbnailViewModel.LiveDecodedCount);
+            Assert.Null(user.Images[0].Thumbnail);
+            Assert.Null(tool.Images[0].Thumbnail);
         }
         finally
         {
@@ -164,25 +134,38 @@ public sealed class RetentionTests
 
     /// <summary>
     /// The path cache drops one answer when it is full. Dropping all of them also "fits", but the next hover then pays for every
-    /// disk probe the session had already made — the entry the user is asking about included.
+    /// disk probe the session had already made — the entry the user is asking about included. Both halves are read off the
+    /// answers: a path that appeared on disk is remembered as absent until its entry is the one evicted, and the newest answer
+    /// is still served from the cache.
     /// </summary>
     [Fact]
-    public Task A_full_path_cache_drops_one_answer_instead_of_all_of_them() => SharedUi.RunAsync(() =>
+    public Task A_full_path_cache_drops_one_answer_instead_of_all_of_them() => SharedUi.RunAsync(async () =>
     {
-        LinkLauncher.ResetForTests();
-        var origin = new Border();
-        for (var index = 0; index < LinkLauncher.CacheLimit; index++)
+        var folder = Directory.CreateTempSubdirectory("forge-retention-paths-");
+        try
         {
-            LinkLauncher.ExistsCached(origin, $"absent-{index}.txt");
+            var origin = new Border();
+            var paths = new List<string>(PathCacheProbe);
+            for (var index = 0; index < PathCacheProbe; index++)
+            {
+                var path = Path.Combine(folder.FullName, $"absent-{index}.txt");
+                Assert.False(LinkLauncher.ExistsCached(origin, path));
+                paths.Add(path);
+            }
+
+            // The probe is longer than the cache, so the first of its own answers is behind the bound and the last is not.
+            var evicted = paths[0];
+            var retained = paths[^1];
+            await File.WriteAllTextAsync(evicted, "it exists now");
+            await File.WriteAllTextAsync(retained, "it exists now");
+
+            Assert.True(LinkLauncher.ExistsCached(origin, evicted));
+            Assert.False(LinkLauncher.ExistsCached(origin, retained));
         }
-
-        Assert.Equal(LinkLauncher.CacheLimit, LinkLauncher.CachedCount);
-
-        LinkLauncher.ExistsCached(origin, $"absent-{LinkLauncher.CacheLimit}.txt");
-
-        Assert.Equal(LinkLauncher.CacheLimit, LinkLauncher.CachedCount);
-        LinkLauncher.ResetForTests();
-        return Task.CompletedTask;
+        finally
+        {
+            folder.Delete(true);
+        }
     });
 
     /// <summary>
@@ -198,7 +181,6 @@ public sealed class RetentionTests
         var directory = TempDirectories.Create("forge-retention-session-");
         try
         {
-            var before = ImageThumbnailViewModel.LiveDecodedCount;
             var session = await SessionAsync(directory);
             try
             {
@@ -210,11 +192,11 @@ public sealed class RetentionTests
                 var image = Assert.Single(message.Images);
                 _ = image.Thumbnail;
                 await image.Decoding!;
-                Assert.Equal(before + 1, ImageThumbnailViewModel.LiveDecodedCount);
+                Assert.NotNull(image.Thumbnail);
 
                 session.Dispose();
 
-                Assert.Equal(before, ImageThumbnailViewModel.LiveDecodedCount);
+                Assert.Null(image.Thumbnail);
             }
             finally
             {
@@ -240,18 +222,17 @@ public sealed class RetentionTests
         ImageThumbnailViewModel.Codec = new TestCodec();
         try
         {
-            var before = ImageThumbnailViewModel.LiveDecodedCount;
             var agent = new SubAgentViewModel("root", "agent-1", "child-1", "explore", "read the log", "test-model", stopRequested: null);
             agent.Transcript.AddUserMessage("look", DateTimeOffset.UnixEpoch, [new ImageBlock("image/png", OnePixelPng)]);
             var message = Assert.IsType<UserMessageViewModel>(agent.Transcript.Rounds[0].Rows[0]);
             var image = Assert.Single(message.Images);
             _ = image.Thumbnail;
             await image.Decoding!;
-            Assert.Equal(before + 1, ImageThumbnailViewModel.LiveDecodedCount);
+            Assert.NotNull(image.Thumbnail);
 
             agent.Dispose();
 
-            Assert.Equal(before, ImageThumbnailViewModel.LiveDecodedCount);
+            Assert.Null(image.Thumbnail);
         }
         finally
         {
@@ -306,44 +287,13 @@ public sealed class RetentionTests
     }
 }
 
-/// <summary>
-/// The two retention fixes that need no UI thread: a completion item's cancellation sources and the approval title directory.
-/// </summary>
+/// <summary>The one retention fix that needs no UI thread: the approval title directory.</summary>
 public sealed class RetentionWithoutUiTests
 {
     /// <summary>
-    /// A dismissed popup item used to keep its cancellation root (and its prefetch's linked one) until the GC ran, with the
-    /// <c>CancelAfter</c> timer that root carries still queued behind it.
-    /// </summary>
-    [Fact]
-    public void A_completion_item_gives_its_cancellation_sources_back_when_it_is_done()
-    {
-        var document = new TextDocument("x");
-        using var log = new EditorLspChangeLog(document);
-        var item = new EditorLspCompletionItem(
-            "label",
-            "label",
-            CompletionItemKind.Text,
-            null,
-            null,
-            "sort",
-            new EditorLspEdit(0, 0, "label"),
-            [],
-            new CompletionItem("label", CompletionItemKind.Text, null, null, null, null, null));
-        var before = EditorLspCompletionData.LiveSourceCount;
-        var data = new EditorLspCompletionData(item, 0, log, static () => { }, static (_, _) => Task.FromResult<EditorLspEdit[]?>(null));
-
-        data.Prefetch();
-        Assert.Equal(before + 2, EditorLspCompletionData.LiveSourceCount);
-
-        data.Release();
-
-        Assert.Equal(before, EditorLspCompletionData.LiveSourceCount);
-    }
-
-    /// <summary>
     /// Every session the process ever opened used to stay named in the approval directory. The newest titles are what a card can
-    /// still ask for, so past its capacity the oldest registration falls back to the session id.
+    /// still ask for, so past its capacity the oldest registration falls back to the session id — and only the oldest: the entry
+    /// at the edge of the window still knows its title.
     /// </summary>
     [Fact]
     public void The_approval_directory_keeps_the_newest_titles_and_forgets_the_oldest()
@@ -355,8 +305,9 @@ public sealed class RetentionWithoutUiTests
             directory.Register($"session-{index}", $"Title {index}");
         }
 
-        Assert.Equal(ApprovalSessionDirectory.Capacity, directory.Count);
-        Assert.Equal("session-0", directory.TitleOf("session-0"));
+        var oldestKept = total - ApprovalSessionDirectory.Capacity;
+        Assert.Equal($"session-{oldestKept - 1}", directory.TitleOf($"session-{oldestKept - 1}"));
+        Assert.Equal($"Title {oldestKept}", directory.TitleOf($"session-{oldestKept}"));
         Assert.Equal($"Title {total - 1}", directory.TitleOf($"session-{total - 1}"));
     }
 }

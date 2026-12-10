@@ -46,9 +46,6 @@ internal static class RowControlPool
 
     private static int count;
 
-    /// <summary>How many controls are waiting (the bench reads it).</summary>
-    internal static int Count => count;
-
     /// <summary>How many controls the cache has handed out since the process started (the bench proves reuse with it).</summary>
     internal static int Rented { get; private set; }
 

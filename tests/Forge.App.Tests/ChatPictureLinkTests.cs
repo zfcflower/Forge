@@ -20,20 +20,11 @@ public sealed class ChatPictureLinkTests
     [InlineData("")]
     public Task A_link_that_classifies_to_nothing_loads_no_picture(string url) => SharedUi.RunAsync(async () =>
     {
-        ChatPictures.ResetForTests();
-        try
-        {
-            Assert.Equal(LinkTargetKind.None, LinkTarget.Classify(url, null).Kind);
+        Assert.Equal(LinkTargetKind.None, LinkTarget.Classify(url, null).Kind);
 
-            var picture = await ChatPictures.AcquireAsync(url, null);
-
-            Assert.Null(picture);
-            Assert.Equal(0, ChatPictures.CacheCount);
-            Assert.Equal(0, ChatPictures.OrderCount);
-        }
-        finally
-        {
-            ChatPictures.ResetForTests();
-        }
+        // Nothing to load is a normal answer, and asking twice stays normal: a link that classifies to nothing has no entry to
+        // remember either.
+        Assert.Null(await ChatPictures.AcquireAsync(url, null));
+        Assert.Null(await ChatPictures.AcquireAsync(url, null));
     });
 }

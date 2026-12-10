@@ -152,30 +152,6 @@ internal static class ChatPictures
     private static string? newest;
     private static HttpClient? http;
 
-    /// <summary>How many entries the cache holds (a measurement the retention tests read).</summary>
-    internal static int CacheCount => Cache.Count;
-
-    /// <summary>How many keys are waiting in the entry order (a measurement the retention tests read).</summary>
-    internal static int OrderCount => Order.Count;
-
-    /// <summary>
-    /// Empties the cache and its entry order. The retention tests share the process with every other UI test, so they start
-    /// from a known cache instead of depending on what an earlier test happened to load.
-    /// </summary>
-    internal static void ResetForTests()
-    {
-        foreach (var entry in Cache.Values)
-        {
-            _ = ReleaseWhenLoaded(entry.Load);
-        }
-
-        Cache.Clear();
-        Sizes.Clear();
-        Order.Clear();
-        cachedBytes = 0;
-        newest = null;
-    }
-
     /// <summary>The client for remote pictures; the composition root installs the one that goes through the app's network stack.</summary>
     internal static HttpClient Http
     {

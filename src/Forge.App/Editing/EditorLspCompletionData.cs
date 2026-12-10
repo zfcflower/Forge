@@ -23,28 +23,14 @@ internal sealed class EditorLspCompletionData(
     private static readonly TimeSpan LateEditsTimeout = TimeSpan.FromSeconds(5);
 
     private readonly string? description = BuildDescription(item);
-    private readonly CancellationTokenSource cancel = BeginSource();
+    private readonly CancellationTokenSource cancel = new();
     private CancellationTokenSource? prefetch;
     private Task<EditorLspEdit[]?>? resolution;
     private bool committed;
     private bool disposed;
 
-    /// <summary>How many cancellation roots this item still holds (a measurement the retention tests read).</summary>
-    internal static int LiveSourceCount { get; private set; }
-
-    /// <summary>Counts a source as held; the one it belongs to gives it back when it is disposed.</summary>
-    private static CancellationTokenSource BeginSource()
-    {
-        LiveSourceCount++;
-        return new CancellationTokenSource();
-    }
-
     /// <summary>The prefetch root, linked to the item's own so either of them can stop the answer.</summary>
-    private CancellationTokenSource BeginPrefetch()
-    {
-        LiveSourceCount++;
-        return CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
-    }
+    private CancellationTokenSource BeginPrefetch() => CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
 
     /// <summary>
     /// Releases both roots: an item that left the popup (cancelled, or never accepted) has nothing left to wait for, and a
@@ -61,11 +47,9 @@ internal sealed class EditorLspCompletionData(
         if (prefetch is { } pending)
         {
             prefetch = null;
-            LiveSourceCount--;
             pending.Dispose();
         }
 
-        LiveSourceCount--;
         cancel.Dispose();
     }
 
@@ -121,7 +105,6 @@ internal sealed class EditorLspCompletionData(
             prefetch = null;
             pending.Cancel();
             pending.Dispose();
-            LiveSourceCount--;
         }
     }
 
