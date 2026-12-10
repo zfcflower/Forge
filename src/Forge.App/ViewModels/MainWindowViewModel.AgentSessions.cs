@@ -607,7 +607,7 @@ internal sealed partial class MainWindowViewModel
     /// </summary>
     private void OnAgentSessionTurnEnded(SessionWorkspaceViewModel session)
     {
-        if (!ReferenceEquals(session, activeSession))
+        if (!IsOnScreen(session))
         {
             session.HasUnread = true;
             SetSessionUnread(session.SessionId, unread: true);

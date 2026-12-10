@@ -556,8 +556,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>
     /// The tab's label. The session tab's marker is not part of it: the tab strip draws that one as a chat bubble icon for
     /// session tabs, so the title stays plain text for tooltips, automation and window titles. The unread mark goes in front
-    /// of any session's label: an ended agent-session turn and a receipt another session delivered to a root raise the same
-    /// one, and <see cref="Title"/> already spells an agent session's own label.
+    /// of any session's label: an agent session's ended turn and a receipt another session delivered to this one raise the
+    /// same one, and <see cref="Title"/> already spells an agent session's own label.
     /// </summary>
     public string TabTitle => (unread ? AgentSessionLabel.UnreadMark : string.Empty) + Title;
 

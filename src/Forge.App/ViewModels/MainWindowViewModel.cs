@@ -543,6 +543,31 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     public bool HasActiveSession => activeSession is not null;
 
+    /// <summary>
+    /// Whether this session's transcript is in front of the user right now. The main group's active tab is the truth here:
+    /// <see cref="activeSession"/> remembers the last session activated and keeps pointing at it while a file, review or
+    /// sub-agent tab holds the region, and a reply that lands then is unseen even though that session was the last one opened.
+    /// A tab floated into its own window counts too - it is what that window shows.
+    /// </summary>
+    private bool IsOnScreen(SessionWorkspaceViewModel session)
+    {
+        if (Workbench.MainTabs.ActiveTab?.Content is SessionWorkspaceViewModel shown && ReferenceEquals(shown, session))
+        {
+            return true;
+        }
+
+        var floating = Workbench.Floating;
+        for (var i = 0; i < floating.Count; i++)
+        {
+            if (floating[i].Tab.Content is SessionWorkspaceViewModel floated && ReferenceEquals(floated, session))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
 
     /// <summary>The active session's branch as the Git tab last read it; empty outside a repository.</summary>
@@ -1200,6 +1225,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         sessions.Remove(view.SessionId);
         openTabs.Remove(view.SessionId);
+        // The mark is the open view's (see ReleaseClosedSession); this view is on its way out, and the view built for the
+        // row it leaves behind has not seen that reply.
+        SetSessionUnread(view.SessionId, unread: false);
         view.BecameReadOnly -= OnSessionBecameReadOnly;
         view.TurnCompleted -= OnTurnCompleted;
         view.SubAgentsChanged -= OnSubAgentsChanged;
