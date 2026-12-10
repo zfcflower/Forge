@@ -121,9 +121,9 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task A_damaged_byte_does_not_turn_the_rest_of_a_utf8_stream_into_oem_text()
     {
-        if (!OperatingSystem.IsWindows())
+        if (WindowsOemSample() is null)
         {
-            Assert.Skip("only Windows has the OEM page that the damage must not trigger");
+            Assert.Skip("the damage must not hand a stream to an OEM page, and this machine has no other page to fall back to");
             return;
         }
 
@@ -197,10 +197,44 @@ public sealed class ProcessRunnerTests : IDisposable
         File.WriteAllBytes(file, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(sample));
 
         var command = "cmd /c type '" + file + "' | Select-Object -Last 1";
+
+        // The same command without the injection shows what the round trip does to a UTF-8 tool here. On a console whose
+        // output encoding is already UTF-8 it damages nothing, and then this machine has no defect to pin: skip instead of
+        // reporting a green test that would be green with the fix removed too.
+        var before = await RunAsync(Command(shell.FileName, "-NoProfile", "-NonInteractive", "-Command", command));
+        if (before.Stdout.TrimEnd('\r', '\n') == sample)
+        {
+            Assert.Skip("this console already decodes native output as UTF-8, so the injection has nothing to repair here");
+            return;
+        }
+
         var result = await RunAsync(Command(shell.FileName, [.. shell.ArgumentsForScript(command)]));
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(sample, result.Stdout.TrimEnd('\r', '\n'));
+    }
+
+    // forge-io 「进程执行」pwsh 脚本模式按 UTF-8 编解码：首语句只能在最前面时不注入。
+    [Theory]
+    [InlineData("param($a = 41)\nWrite-Output ($a + 1)")]
+    [InlineData("[CmdletBinding()]\nparam($a = 41)\nWrite-Output ($a + 1)")]
+    [InlineData("<# a comment before the block #>\nparam($a = 41)\nWrite-Output ($a + 1)")]
+    public async Task A_script_that_has_to_start_with_its_param_block_still_runs(string command)
+    {
+        var shell = ShellResolver.Resolve(null);
+        if (shell.Dialect != ShellDialect.Pwsh)
+        {
+            Assert.Skip("pwsh is not the script dialect on this machine");
+            return;
+        }
+
+        // A statement in front of the param block - the encoding assignment included - is a ParserError, so these keep their
+        // text exactly as written and run as they always did.
+        var result = await RunAsync(Command(shell.FileName, [.. shell.ArgumentsForScript(command)]));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("42", result.Stdout.TrimEnd('\r', '\n'));
+        Assert.Equal(string.Empty, result.Stderr);
     }
 
     /// <summary>

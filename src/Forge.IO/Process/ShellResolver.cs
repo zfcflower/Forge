@@ -56,13 +56,17 @@ public sealed record Shell(string FileName, ShellDialect Dialect)
     /// <c>[Console]::OutputEncoding</c> - the console's OEM code page - and writes it back in the same one, so a UTF-8 tool's
     /// output survives only where its bytes happen to form legal OEM pairs: <c>dotnet test | Select-Object</c> on a 936 machine
     /// lost the tail byte of two characters and the character after each. With that encoding set to UTF-8 first, the round
-    /// trip is lossless for the tools that write UTF-8. A script that has to begin with <c>param(</c> or <c>using</c> is left
-    /// exactly as written, because PowerShell accepts those only as its first statement; it then runs as it did before.
+    /// trip is lossless for the tools that write UTF-8. A script that has to keep its top as written is left alone and then
+    /// runs as it did before (see <see cref="MustStartTheScript"/>); the setting is worth less than a working script.
     /// </summary>
     private static string WithUtf8Console(string command) =>
         MustStartTheScript(command) ? command : Utf8ConsolePrologue + command;
 
-    /// <summary>True when the script's first statement is one PowerShell only accepts at the top.</summary>
+    /// <summary>
+    /// True when the script's first statement is one that only works at the top: <c>using</c>, the attribute list of a
+    /// <c>param</c> block, the block itself, or a block comment opened before one of them - what follows a statement like the
+    /// encoding assignment stops being the first statement, and PowerShell then refuses the whole script.
+    /// </summary>
     private static bool MustStartTheScript(string command)
     {
         foreach (var raw in command.Split('\n'))
@@ -70,7 +74,13 @@ public sealed record Shell(string FileName, ShellDialect Dialect)
             var line = raw.Trim();
             if (line.Length == 0 || line[0] == '#')
             {
+                // A comment shifts nothing, so the statement after it is still the first one.
                 continue;
+            }
+
+            if (line[0] is '[' or '<')
+            {
+                return true;
             }
 
             if (line.StartsWith("using", StringComparison.OrdinalIgnoreCase))
