@@ -99,6 +99,15 @@ internal static class FileOps
         WorkspacePath.IsUnder(path, root) && WorkspacePath.RelativeTo(root, path) is { Length: > 0 } relative ? relative : path;
 
     /// <summary>
+    /// The line that closes a truncated <c>ls</c>/<c>find</c> listing: what was shown and what to do next. "Raise limit" is only
+    /// offered while the effective limit is below the tool's ceiling; at the ceiling it would send the model in a circle.
+    /// <paramref name="narrow"/> is the tool's own narrowing hint ("narrow path", "narrow glob").
+    /// </summary>
+    internal static string TruncatedEntries(int shown, int omitted, int ceiling, string narrow) =>
+        $"… (truncated: showing {shown} of {shown + omitted} entries; "
+        + (shown >= ceiling ? $"{narrow}; the limit is already at its ceiling)" : $"raise limit or {narrow})");
+
+    /// <summary>
     /// Where a <b>read</b> reports its paths from: the workspace while the start lies inside it, otherwise the start itself (its
     /// parent when it names a file). An outside search reports absolute paths (<c>Absolute</c>) because a relative spelling would
     /// be resolved against the workspace by every other tool - <c>read</c> and <c>edit</c> could not take it back.

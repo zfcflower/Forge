@@ -82,7 +82,13 @@ public sealed class WebFetchTool : ITool
             urlText = doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
             if (doc.RootElement.TryGetProperty("max_chars", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var mc))
             {
-                maxChars = Math.Max(0, mc);
+                // Below zero is a malformed call, not "the whole page": the schema's floor is 0.
+                if (mc < 0)
+                {
+                    return Error($"max_chars is {mc}; it must be at least 0 (0 or omitted means the whole page).");
+                }
+
+                maxChars = mc;
             }
         }
         catch (JsonException)

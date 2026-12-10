@@ -35,7 +35,7 @@ public sealed class ReadTool : ToolBase
     private const int BytesPerChar = 4;
 
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to read: workspace-relative, absolute, or `~/…` for your home directory."},"offset":{"type":"integer","description":"First line to return, 1-based.","minimum":1},"limit":{"type":"integer","description":"How many lines; default 2000, at most 20000 (a larger value is capped, and the answer says so).","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first returned line to start at, 0-based; only needed to continue inside a line the answer reported as cut (a minified file). Default 0.","minimum":0}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to read: workspace-relative, absolute, or `~/…` for your home directory."},"offset":{"type":"integer","description":"First line to return, 1-based; default 1.","minimum":1},"limit":{"type":"integer","description":"How many lines; default 2000, at most 20000 (a larger value is capped, and the answer says so).","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first returned line to start at, 0-based; only needed to continue inside a line the answer reported as cut (a minified file). Default 0.","minimum":0}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
         "Read a text file (workspace-relative, absolute, or `~/…`) and return its own text, with no line numbers and no "

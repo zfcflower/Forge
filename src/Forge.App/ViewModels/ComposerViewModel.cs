@@ -556,8 +556,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     /// <summary>
     /// The tab is an agent session (forge-app "Agent 会话": the kind is picked when it is created and never changes here): the
-    /// orchestration chip is gone (every message runs directly), and a skill whose <c>allowed-tools</c> need a git write or a
-    /// pull request tool is greyed. Set once by the view that hosts the session.
+    /// orchestration chip is gone (every message runs directly), and a skill whose <c>allowed-tools</c> need a git write is
+    /// greyed. Set once by the view that hosts the session.
     /// </summary>
     public bool IsAgentSession
     {

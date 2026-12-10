@@ -142,8 +142,7 @@ public sealed class ListTool : ToolBase
         if (omitted > 0)
         {
             // Same sentence find uses: what was left out, and the two ways to see it.
-            lines.Add($"… (truncated: showing {maximum} of {maximum + omitted} entries; "
-                + (limit.Note is null ? "raise limit or narrow path)" : "narrow path; the limit is already at its ceiling)"));
+            lines.Add(FileOps.TruncatedEntries(maximum, omitted, ceiling, "narrow path"));
         }
 
         if (lines.Count == 0)

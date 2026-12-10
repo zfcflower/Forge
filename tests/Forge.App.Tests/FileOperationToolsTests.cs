@@ -275,4 +275,15 @@ public sealed class FileOperationToolsTests : IDisposable
         Directory.Delete(outside, recursive: true);
     }
 
+    // forge-io/R14 — a listing that stopped at its ceiling must not tell the model to raise that ceiling.
+    [Fact]
+    public void A_truncated_listing_names_the_ceiling_only_when_the_limit_is_already_there()
+    {
+        Assert.Equal(
+            "… (truncated: showing 5 of 8 entries; raise limit or narrow path)",
+            FileOps.TruncatedEntries(5, 3, 10, "narrow path"));
+        Assert.Equal(
+            "… (truncated: showing 10 of 13 entries; narrow glob; the limit is already at its ceiling)",
+            FileOps.TruncatedEntries(10, 3, 10, "narrow glob"));
+    }
 }

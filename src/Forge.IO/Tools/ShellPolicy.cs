@@ -11,8 +11,8 @@ namespace Forge.IO.Tools;
 /// <c>run_code</c> it ends the whole script).
 /// <para>Writing files through the shell's file writers (<c>tee</c>, <c>Set-Content</c>, <c>sed -i</c>, ...) needs
 /// <c>write</c>/<c>edit</c>; copy/move/delete commands are never refused. Changing the repository needs a git tool, and never
-/// the branch switches and pull/push/rebase/merge the git tools own. Changing pull requests and CI through <c>gh</c> needs a
-/// <c>pr_*</c> tool; a holder gets all of <c>gh</c>.</para>
+/// the branch switches and pull/push/rebase/merge the git tools own. Changing a pull request or CI through <c>gh</c> is refused
+/// for every caller: Forge has no tool that does it, so the shell does not become the way around that (reading stays open).</para>
 /// <para><see cref="IsReadOnly"/> separately tells a line that only reads, which is approved like the read tools.</para>
 /// <para>This is a guard rail on the command text, not a sandbox: what a script or a build tool runs inside is not seen.</para>
 /// </summary>

@@ -13,7 +13,7 @@ namespace Forge.App.Agents;
 /// <para>
 /// The candidate set is the security boundary and lives in code (<see cref="SessionRuntime"/>, <see cref="CodeModeTools"/>):
 /// the plugin tools the extension host registered plus the file and shell tools, web, the read-only git tools (not
-/// <c>git_diff</c>) and MCP. The git write tools, every pull-request tool and the extension authoring tools are not in it. A script's inner call still
+/// <c>git_diff</c>) and MCP. The git write tools and the extension authoring tools are not in it. A script's inner call still
 /// goes through the session's approval path, exactly like a direct call. The filters can only remove from the candidates.
 /// </para>
 /// <para>

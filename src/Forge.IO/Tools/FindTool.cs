@@ -17,7 +17,7 @@ public sealed class FindTool : ToolBase
     private const string DefaultPattern = "*";
 
     private const string Schema =
-        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob: `*` matches inside one path segment, `**` across segments, `?` one character, `[...]` a class, `{a,b}` either alternative. A pattern without `/` matches a name at any depth; default `*`."},"path":{"type":"string","description":"Directory to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"depth":{"type":"integer","description":"Levels to descend; default 16, at most 64 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Maximum entries; default 200, at most 10000 (a larger value is capped, and the answer says so).","minimum":1},"include_ignored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob, matched against the path relative to the workspace root (or to the searched directory when `path` lies outside it): `*` matches inside one path segment, `**` across segments, `?` one character, `[...]` a class, `{a,b}` either alternative. A pattern without `/` matches a name at any depth; default `*`."},"path":{"type":"string","description":"Directory to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"depth":{"type":"integer","description":"Levels to descend; default 16, at most 64 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Maximum entries; default 200, at most 10000 (a larger value is capped, and the answer says so).","minimum":1},"include_ignored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -129,8 +129,7 @@ public sealed class FindTool : ToolBase
         {
             // Past the limit entries are only counted, so the answer can say how many there are and what to do next. A limit
             // already at its ceiling is not something to raise: pointing at it would send the model in a circle.
-            lines.Add($"… (truncated: showing {limit.Value} of {limit.Value + omitted} entries; "
-                + (limit.Note is null ? "raise limit or narrow glob)" : "narrow glob; the limit is already at its ceiling)"));
+            lines.Add(FileOps.TruncatedEntries(limit.Value, omitted, ToolOptions.MaxFindMaxResults, "narrow glob"));
         }
 
         if (lines.Count == 0)

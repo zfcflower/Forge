@@ -12,7 +12,7 @@ namespace Forge.App.Agents;
 /// session's registered tools against it — so a new tool is added in one place and both stay right.
 /// <para>The catalog is a property of the installation, not of a session: a tool whose enabling condition is app-wide (a
 /// plugin host, a configured web backend, a provider catalog) is listed exactly while that condition holds, and one some
-/// sessions never get (git and pull requests, the spec tools) is listed anyway — because the switch it carries is global. What
+/// sessions never get (git, the spec tools) is listed anyway — because the switch it carries is global. What
 /// a <em>particular</em> session registered is the resource window's business.</para>
 /// </summary>
 internal static class ToolCatalog

@@ -266,12 +266,15 @@ public sealed class SpecTools
                 var other => throw new ArgumentException($"Unknown direction '{other}'; expected subtree, ancestors or neighbors."),
             };
             var edge = SpecToolJson.ParseEdge(SpecToolJson.String(arguments, "edge")) ?? SpecEdgeKind.DependsOn;
-            // The graph clamps past its own ceiling; naming the effective value here keeps that clamp visible in the answer,
-            // the same sentence every other budget argument produces.
-            var depth = ToolNumber.Capped(
-                "depth",
-                Math.Max(SpecToolJson.Integer(arguments, "depth", 1), 1),
-                SpecGraph.MaxDepth);
+            // Below 1 is a malformed call (the general numeric rule); above the ceiling is a budget, clamped and reported.
+            var requestedDepth = SpecToolJson.Integer(arguments, "depth", 1);
+            if (requestedDepth < 1)
+            {
+                return new ToolResult(
+                    $"{Definition.Name}: 'depth' is {requestedDepth}; it must be at least 1.", IsError: true);
+            }
+
+            var depth = ToolNumber.Capped("depth", requestedDepth, SpecGraph.MaxDepth);
 
             await RefreshAsync(graph, ct).ConfigureAwait(false);
             var slice = await graph.GetGraphAsync(id, direction, depth.Value, edge, ct).ConfigureAwait(false);
@@ -379,13 +382,22 @@ internal static class SpecToolJson
             ? value.GetBoolean()
             : fallback;
 
-    public static int Integer(JsonElement root, string name, int fallback) =>
-        root.ValueKind == JsonValueKind.Object
-        && root.TryGetProperty(name, out var value)
-        && value.ValueKind == JsonValueKind.Number
-        && value.TryGetInt32(out var number)
-            ? number
-            : fallback;
+    public static int Integer(JsonElement root, string name, int fallback)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty(name, out var value)
+            || value.ValueKind == JsonValueKind.Null)
+        {
+            return fallback;
+        }
+
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
+        {
+            throw new ArgumentException($"'{name}' must be an integer.");
+        }
+
+        return number;
+    }
 
     public static SpecEdgeKind? ParseEdge(string? name) => name switch
     {

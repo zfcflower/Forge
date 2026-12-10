@@ -16,25 +16,27 @@
 
 ## 2.2 工具面
 
-工具由四类来源合成：Core 内置、App 内置（文件/git/PR/web/spec/扩展编写）、插件工具、MCP 适配器。同名以**首个注册者**为准（内置优先）；`run_code` 的脚本面里插件工具在前、同名先注册者生效。
+工具由四类来源合成：Core 内置、App 内置（文件/git/web/spec/扩展编写）、插件工具、MCP 适配器。同名以**首个注册者**为准（内置优先）；`run_code` 的脚本面里插件工具在前、同名先注册者生效。
 
 ### 内置工具清单（条件注册见各项；MCP 服务器工具另计）
+
+文件与 shell 工具的路径参数接受工作区相对、绝对与 `~/`（用户主目录；`~user` 不支持）。
 
 | 组 | 工具 | 副作用 | 说明 |
 |---|---|---|---|
 | 文件/搜索/shell | `read` | 只读 | 纯文本窗口读：返回文件原文（无行号、无工具写入的文件信息行），`offset`/`limit` 按行分页，默认 2000 行；单次内联上限默认 32,000 字符（4,000–256,000，与转存阈值同一个设置），超限用 `next: read {"path":…,"offset":N}` 续读，单行超限时附 `line N truncated at col K`；BOM 嗅探 + 严格 UTF-8 前 8 KiB；二进制即报错 |
-| | `write` | 写 | 整写走原子替换（临时文件 + fsync + 改名）；`append` 为普通追加 |
+| | `write` | 写 | 整写走原子替换（临时文件 + fsync + 改名）；整文件覆盖要求本 Agent 已读全该文件，只读了一部分时用 `edit` 或先把剩下读完；`append` 为普通追加 |
 | | `edit` | 写 | 要求唯一匹配；0 次或多于 1 次且未 `replace_all` 即报错并给行号；同路径串行 |
-| | `copy` / `move` | 写 | `from` 收路径/glob（`* ? [..] ** {a,b}`）/数组，单个普通路径时 `to` 是确切新路径，多源或含 glob 时 `to` 以 `/` 结尾表示目标目录；`copy` 的源可在工作区外（读不问），只有目标在工作区外才出卡；全部校验后再执行；目标已存在默认报错，`overwrite` 才替换文件/合并目录；目录树 ≥64 文件时并行复制；不复制链接与 `.git` |
-| | `delete` | 写 | `path` 收路径/glob/数组；非空目录须 `recursive`；删链接不碰目标；工作区根与 `.git` 不可删；≥64 文件时并行删 |
-| | `ls` | 只读 | 单层列目录，最多 10000 条；显式目录不套忽略规则，链接以 `l` 标记 |
-| | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎），最多 1000 条（上限 10000），深度上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
-| | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`include_ignored` 同 `find`，默认 1000 条命中，单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
+| | `copy` / `move` | 写 | `from` 收路径/glob（`* ? [..] ** {a,b}`）/数组，单个普通路径时 `to` 是确切新路径，多源或含 glob 时 `to` 就是目标目录（尾 `/` 可不写，各源保留自己的名字）；`copy` 的源可在工作区外（读不问），只有目标在工作区外才出卡；全部校验后再执行；目标已存在默认报错，`overwrite` 才替换文件/合并目录；目录树 ≥64 文件时并行复制；不复制链接与 `.git` |
+| | `delete` | 写 | `path` 收路径/glob/数组；非空目录须 `recursive`；删链接不碰目标；工作区根、用户主目录本身与 `.git` 不可删；≥64 文件时并行删 |
+| | `ls` | 只读 | 默认列一层、默认 200 条（上限 10000），`depth` 最大 5；显式目录不套忽略规则，链接以 `l` 标记 |
+| | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎；匹配基准是工作区根，域外起点用它自己的目录），默认 200 条（上限 10000），`depth` 默认 16、上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
+| | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`include_ignored` 同 `find`，默认 1000 条命中（设置页可改，上限 10000），单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
 | | `shell` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh`/`glab` 的 PR/检查/MR 命令对所有调用者开放，`gh pr|run|workflow|api` 与 `glab mr|issue|ci|api` 的写操作一律拒绝（出货是 App 的动作、合并是人的决定，shell 不是绕过去的路），git 写要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时）；子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`，系统临时目录本身仍拒绝点名 |
-| 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `text` 写入 |
+| 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `plan_summary` 写入 |
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
-| | `skill` | 只读 | 按名返回 `SKILL.md` 全文（上限 64000 字符）；名字只在本会话发现的四个技能根里解析 |
+| | `skill` | 只读 | 按名返回 `SKILL.md` 全文（没有私有截断；超内联预算由循环转存 artifact）；名字只在本会话发现的四个技能根里解析 |
 | Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resume_id` 互斥；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（有 App 标签的会话：父在跑就排到当前回合之后，空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因 |
 | | `subagent_steer` | 只读 | 在工具批次边界重定向子 Agent（已发调用跑完，未开始的补 `skipped`） |
 | | `subagent_followup` | 只读 | 子 Agent 本应结束时注入后续指令并继续 |
@@ -54,7 +56,7 @@
 | 规格 | `spec_get` `spec_graph` `spec_validate` | 只读 | 读单节点与链接、走图、校验悬挂链接与重复 id；仅当编排开启或工作区已有带 `id` 的规格时注册（会话启动时一次性决定）；规格的查找与修改用 `grep`/`edit` |
 | 扩展编写 | `extension_list` | 只读 | 列出已装与待决扩展 |
 | | `extension_stage` | 写 | 一个工具两种意图：`mode: create`（默认，id 不存在才通过）或 `mode: update`（替换已装版本，id 必须存在）；暂存草稿并提交审批卡，阻塞到用户决定 |
-| | `extension_manage` | 写 | 一个工具两种动作：`action: disable` 注销工具（可恢复，不出卡）/ `action: delete` 永久封锁（同 id+version 删除后不可恢复，出确认卡） |
+| | `extension_manage` | 写 | 一个工具两种动作：`operation: disable` 注销工具（可恢复，不出卡）/ `operation: delete` 永久封锁（同 id+version 删除后不可恢复，出确认卡） |
 | codemode | `run_code` | 执行 | 不内联工具名与 schema（脚本里 `Tools.List()`/`Tools.Describe()` 按需取）；脚本面只有白名单引用（无 `System.IO`/`System.Net`），作用面就是那些内层调用，它们逐次按边界判定；见 11 |
 | MCP | `<server>__<tool>` | 默认执行；服务器声明 `readOnlyHint` 或配置 `readOnlyTools` 的是只读 | 服务器工具适配器，审批卡显示服务器段 |
 | | `mcp_tool_search` | 只读 | 选面上限隐藏工具时的回取入口，命中即 pin 并当场重发工具面 |
@@ -67,7 +69,7 @@
 - `spawn_agent` 与 `request_review` 各按自己在允许清单里的条目开关；不再有“允许派生 Agent”总开关。
 - 工具面是可替换快照（`ToolSurface`：版本 + 注册表，`Volatile` 读）：版本未变复用同一 `Definitions` 数组，提示词缓存不破；集合没变时不发布。批准后的下一次模型请求就能看到新工具。
 - 某个 Agent 下一次请求会收到哪些工具，只由 `AgentHost.SelectTools(定义, 深度, 是否用户驱动的会话)` 回答（白名单、深度与 `extension_*` 规则的一次应用），资源窗口与 `PrefixFingerprint` 都读它；`AgentHost.AllTools` 仍是宿主级注册表（含已禁用），不能当成某个会话的工具面——同一个根下所有标签共用一个宿主，按它统计会让根与 Agent 会话显示成同一张表。设置页 `tools` 分区的目录是应用级清单（`ToolCatalog.Describe`，组合根算出来），不读宿主，也不随会话变。
-- `run_code` 的脚本面收插件工具、全部文件与 shell 工具、web、只读 git(`git_diff` 除外)与全部 MCP;git 写工具、全部 PR 工具与扩展编写工具不进。Extension Host 就绪时,持有 `run_code` 的 Agent 只在脚本里拿到这些工作工具(`read` 仍直出),宿主不在就全部直出;细则见 forge-app SPEC「会话运行」与 forge-core SPEC。
+- `run_code` 的脚本面收插件工具、全部文件与 shell 工具、web、只读 git(`git_diff` 除外)与全部 MCP;git 写工具与扩展编写工具不进。Extension Host 就绪时,持有 `run_code` 的 Agent 仍直出十件文件/shell 工具,web、只读 git、插件与 MCP 工具则只在脚本里调用;宿主不在就全部直出。细则见 forge-app SPEC「会话运行」与 forge-core SPEC。
 
 ## 2.3 子 Agent
 
@@ -111,7 +113,7 @@
 - 同一时刻只有一步 `in_progress`（存储层保证：写 `in_progress` 会把同会话其它 `in_progress` 退回 `pending`）；`paused` 表示等外部输入或依赖，永不触发步骤提交。
 - 序号层内致密：`(session_id, group_id)` 是一层（`group_id` 为 NULL 即待排区），插入/删除/移动只重排本层；分组顺序只增不减（没有分组删除入口）。
 - `update` 接受 `commit_subject` / `summary` / `verification`；状态变 `done` 先过**步骤完成门禁**（2.7），通过后才提交这一步，提交结果（短 sha 或失败原因）写进工具结果；提交失败不回滚 done。
-- 计划摘要随写入带上：会话还没有摘要时，把步骤加进组的那次 `add` 必须带 `text`；`update` 不带 `id`、只带 `text` 重写整份摘要。三段（**Summary / Changes / Testing**）成为 PR 正文的来源。
+- 计划摘要随写入带上：会话还没有摘要时，把步骤加进组的那次 `add` 必须带 `plan_summary`；`update` 不带 `id`、只带 `plan_summary` 重写整份摘要。三段（**Summary / Changes / Testing**）成为 PR 正文的来源。
 - 面板：置顶输入行（计划入口 + 输入框 + `＋` 按钮）→ 未完成分组（组行 + 步骤，未完成组始终展开）→ 待排散项 → 完成区（已完成分组收成一行、可展开）→ 历史压底。面板**只读**：没有勾选框、不能改状态，只支持新建、删除**用户自己加的条目**、同层拖拽调序、失败步骤重试提交；计划里的条目由 agent 收口。新条目落库时若会话空闲且队列为空，面板会把它交给 agent 开工；删掉正在做的那一条会停下当前回合（契约见 forge-app 「TODO 与计划面板」）。
 
 ## 2.7 步骤完成门禁与评审
