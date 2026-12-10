@@ -113,8 +113,9 @@ that has not decided anything.
 
 ## 8. Post
 
-Nothing is written to the pull request until the user says so, and what gets posted is what they approved: the
-summary, the findings they kept, and the verdict. Read the brief back to them before posting it, in their language.
+The brief is the deliverable and Forge cannot write to the pull request: there is no PR tool, and `shell` refuses
+`gh pr comment`, `gh pr review` and every other write (reads only). So posting is a person's action: hand them the
+summary, the findings they kept and the verdict, in their language, and say that the verdict still needs posting.
 
 Posting is the user's decision, not the review's: a review that was never asked to be posted is still a finished
 review.
@@ -123,6 +124,7 @@ review.
 
 - Never approve a change you have not read whole.
 - Never report a finding you cannot trigger.
-- Never write to the pull request - no comment, no review, no label, no merge - before the user approves the brief.
+- Never try to write to the pull request - no comment, no review, no label, no merge: no tool here does it and `shell`
+  refuses. Present the brief; the user posts it.
 - Never soften a blocking finding to keep the tone pleasant, and never inflate a minor one to look thorough.
 - Never review your own uncommitted work: that is what `git_diff` and the step gate are for.

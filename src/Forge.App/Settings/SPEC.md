@@ -107,7 +107,7 @@ parent: forge-app
   - **行内标记用 `Resources/Icons.axaml` 的图标**,每个可见行多几个图元;花费随**展开的**行数走。行右侧价格行 `每百万 $入 / $出 · 窗口` 按需从目录现算(`ComposerModelOption.PriceText`),目录 `Changed` 时只刷新这一行文字,不重建列表。
   - **基准**:`tools/Forge.Bench` 的 `composer.*` 场景(真实 Win32 窗口)测"点击到第二个呈现帧"并与空闲两帧对比,验收要求 p95 ≤ 空闲 p50 + 33.4 ms;**推理分段另有三行**:`composer.effort.step`(浮层开着时点一段到下一个呈现帧,验收 p95 ≤ 空闲一帧 + 16.7 ms)、`composer.effort.sweep` 与 `composer.effort.model`(浮层关着、不取帧,只算视图模型与绑定)。
 
-**聊天里能画什么,告诉模型(`Agents/ChatRenderingPrompt.cs`)。** `Build()` 产出一个 `<chat-rendering>` 块:图表(围栏 `mermaid`、每块一张、必须闭合围栏、含标点的标签用双引号包住、不用 HTML/click/init;“可用类型”由 `MermaidSettings.EnabledTypes()` 与 `MermaidDiagramTypes.All` 推出,白名单为空则整条省略;附一个 flowchart 示例,渲染失败的错误会展示给用户)、本地图片、文件(反引号路径或链接可点开)、代码(带语言标签的围栏)。**拼在宿主的系统层**(`SessionRuntime.Build()` 把它的文本接在 `PromptLayers.System` 之后,与编排块只给根 role 的做法不同),所以根会话、常规会话、Agent 会话与子 Agent 读到同一份;与 `orchestrationEnabled` 无关,是白名单的纯函数,同一设置字节不变;白名单改动从下一次建宿主起生效。
+**聊天里能画什么,告诉模型(`Agents/ChatRenderingPrompt.cs`)。** `Build()` 产出一个 `<chat-rendering>` 块:图表(围栏 `mermaid`、每块一张、必须闭合围栏、含标点的标签用双引号包住、不用 HTML/click/init;“可用类型”由 `MermaidSettings.EnabledTypes()` 与 `MermaidDiagramTypes.All` 推出,白名单为空则整条省略)、本地图片、文件(反引号路径或链接可点开)、代码(带语言标签的围栏)。**拼在宿主的系统层**(`SessionRuntime.Build()` 把它的文本接在 `PromptLayers.System` 之后,与编排块只给根 role 的做法不同),所以根会话、常规会话、Agent 会话与子 Agent 读到同一份;与 `orchestrationEnabled` 无关,是白名单的纯函数,同一设置字节不变;白名单改动从下一次建宿主起生效。
 
 ## 关键决策
 

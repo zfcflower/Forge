@@ -22,15 +22,14 @@ here; Forge deliberately wraps none of it.
 ## Before the pull request is opened
 
 - The working tree is clean: everything that belongs to the change is committed, everything that does not is removed or
-  ignored. Finishing a todo step commits for you.
+  ignored. Finishing a todo step commits for you; a cleanup outside a step is `git_commit` where the session holds it.
 - The full diff was read at the current HEAD (`git_diff` with no paths, after the last commit) and it is what you mean to
   publish: no debug output, no commented-out code, no scratch or temporary files, no unrelated edits, no secrets. Commit
   the cleanup - and a new commit moves HEAD, so read `git_diff` again afterwards.
 - The tests were run after the last change and the result is known. A red test is a bug in the change, not a note for the
   description.
 - `todo {"operation": "list"}` shows every grouped step of the plan as done. Loose items the user queued are not steps.
-- The base is current: `git_sync` brings the branch up to date with its base. Read the conflict before resolving one;
-  never take one side wholesale.
+- The base is current: `git_sync` brings the branch up to date with its base.
 
 The description the dialog starts with is the plan summary plus a generated `## Plan` section (one entry per step with
 its commit). Rewrite `## Testing` so it states the real commands and what they showed; a manual check is written as a
@@ -74,31 +73,17 @@ The user tells you the pull request's number or address.
 
 ## Review findings go back into the implementation
 
-A CI failure or a review finding is not answered on the pull request. It goes back into the code, and the judgement comes
-first.
+A CI failure or a review finding is never answered on the pull request: Forge has no write access to one, and `shell` refuses `gh pr comment`/`gh pr review` (only reads are open). The finding goes back into the code, and the judgement comes first.
 
-For each comment - a pull request thread read with `shell`, or a local comment from `review_comments` - read the code it
-points at and its context, then decide:
+For each comment — a pull request thread read with `shell` (`gh pr view <n> --comments`), or a local comment from `review_comments` — read the code it points at and its context, then decide:
 
-- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again
-  (`request_review`) and mark it done, which commits it. Once it is published with `git_sync`, answer the thread and cite
-  the pushed commit.
-- **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. Answer with the concrete reason: the
-  code, the requirement, the test that shows it.
-- **clarify**: you cannot judge without more information. Ask a precise question and change nothing; the thread stays
-  open.
+- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`request_review`) and mark it done, which commits it. Publish with `git_sync`.
+- **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. The reason is the code, the requirement, or the test that shows it.
+- **clarify**: you cannot judge without more information. There is nothing to change yet; the question belongs to the user, who posts it.
 
-List all threads first, group them by file, judge all of them, then make the changes through the steps they belong to and
-publish once. Answer each thread after that, then resolve.
+List the threads first, group them by file, and judge all of them before changing anything. Then make the changes through the steps they belong to and publish once. Report the verdict for every thread to the user: they post the answers, and a thread nobody answered is the one failure mode left, so name it instead of leaving it out.
 
-Resolving needs an answer first: a thread with no verdict of yours is not resolved, and a clarify thread cannot be
-resolved until the reviewer answers. Any comment that arrives after your answer blocks resolving - read it and answer
-again. A thread the platform says this account may not resolve stays open; your answer is the reply. Outdated threads
-still deserve an answer.
-
-Local comments (`review_comments`, `review_comment_resolve`) get the same judgement and the same verdicts. Only comments
-that were actually sent can be resolved; a draft has nobody to answer. A comment belongs to the session that wrote it, and
-one worktree can host more than one session (the root and its agent sessions): you see and answer only your own.
+Local comments (`review_comments`, `review_comment_resolve`) are the one place the verdict is recorded in Forge: same judgement, same three verdicts, and `review_comment_resolve` closes the ones you fixed. Only comments that were actually sent can be resolved; a draft has nobody to answer. A comment belongs to the session that wrote it, and one worktree can host more than one session (the root and its agent sessions): you see and answer only your own.
 
 After publishing, watch the checks again: changes made for a review can break CI.
 

@@ -1,9 +1,9 @@
 ---
 name: choosing-a-workflow
 description: >-
-  Use once when a new task arrives to route it to exactly one workflow (`brainstorming` for any product behavior change,
-  `hardening-tests` for test-hardening work, `shipping-a-pr` for creating or tending a pull request) or to no workflow
-  when nothing user-visible changes. Never use to execute work, re-route active workflow work, or handle pure questions.
+  Use once when a new task arrives to route it to exactly one workflow (`brainstorming`, `hardening-tests`,
+  `shipping-a-pr`) or to no workflow when nothing user-visible changes. The table in this file is the whole decision.
+  Never use to execute work, re-route active workflow work, or handle pure questions.
 ---
 
 # Choosing a workflow

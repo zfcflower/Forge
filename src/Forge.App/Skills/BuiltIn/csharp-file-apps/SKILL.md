@@ -16,7 +16,7 @@ Throwaway programs are C# — never python, node, or multi-line shell scripts. A
 | Read, list, search, targeted edit | Built-in tools (inside `run_code` if not direct) |
 | Compute across tool results | `run_code` (skill `codemode`) |
 | Heavy machine work (bulk rewrites, data conversion, Roslyn, CLI scripting) | One-file C# app via `shell` or `await Shell("dotnet run --file <path>")` |
-| Project build, tests, git, package manager | Plain `shell` / `Shell` command |
+| Project build, tests, git, package manager as its own step | Plain `shell` / `Shell` command (`await Shell(...)` inside a script when the build's result decides the script's next step) |
 
 File apps cannot call Forge tools directly: let `run_code` gather inputs into `.forge/context/_work/scripts/<name>.in.json`, run the app, and print JSON to stdout for `Tools.Json<T>(output)`.
 
