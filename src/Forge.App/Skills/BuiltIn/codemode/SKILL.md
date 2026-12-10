@@ -91,4 +91,4 @@ return string.Join("\n---\n", excerpts);
 2. **Return the minimal answer** and note omissions (`… N more not returned`).
 3. **One script per question, not per file** — overlap independent reads with `Task.WhenAll`, and compute all metrics in one scan.
 4. **Keep scripts simple** — any compile/runtime error aborts the whole script.
-5. **Batch runtime probes** into one run; keep scratch probes under `.forge/context/_work/` and delete any temporary in-project probe immediately.
+5. **Batch runtime probes** into one run; keep probe scratch under `.forge/context/_work/<session-id>/` and never leave probe files in the workspace.
