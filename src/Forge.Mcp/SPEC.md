@@ -48,7 +48,7 @@ MCP(Model Context Protocol)客户端与服务器管理;依赖边界见 R1。
 - **401 的重试有上限(R6)。** 每个请求(含服务端 GET 流的一次尝试)最多用新取得的 token 重试一次;重试后仍 401 按普通失败计入重试次数并走退避。取不到 token(没有、刷新被拒、没有任何可用的)不重试,直接报需要登录。同一服务器上并发到达的多个 401 **只刷新一次**(按服务器的单飞门),后到的复用已刷新的 token(轮换 refresh token 的服务器会作废后一次)。
 - **每个端点都要求 https(R6)。** protected-resource metadata、授权服务器 metadata、注册、token 与授权端点的 scheme 必须是 `https`(RFC 9728 §2.1),唯一例外是 loopback(RFC 8252 的 http 回调地址,本地自建的 AS 同样落在那里);不合规的 URL 在发请求或打开浏览器之前就拒为 `McpOAuthException`。单个 OAuth 步骤 30 s 超时,连接失败、超时与读体失败都包成 `McpOAuthException`。交给系统的 URL 必须是绝对 http/https URI——`Process.Start(UseShellExecute)` 对 `file://`、UNC 路径有本地执行面。
 - **token 不落明文。** 本库不存储 token:经 `IMcpTokenStore`(按 server url origin + resource 指示符的稳定键)注入,App 用 `ProviderSecretStore` 同款 AES-GCM 旁钥模式实现(`mcp-secrets.json` + owner-only 旁钥,原子写);两个加密存储共用同一份密文旁车件(`EncryptedSidecarFile`:密钥文件、加解密、信封与损坏检测),只在文件名与引用空间上不同。浏览器经 `IMcpOAuthUi` 注入。PKCE/loopback 助手在本库内实现而不抽公共(App 的 OpenRouter 助手进不了本库依赖边界,记为故意重复)。
-- **进度。** `tools/call` 携带 `_meta.progressToken`(每调用唯一),`notifications/progress` 按 token 路由到该调用的 `ToolContext.Progress`(最新尾快照语义,与 `BashTool` 同口径),资源检查器直接消费;无 token 的进度通知落通用事件。
+- **进度。** `tools/call` 携带 `_meta.progressToken`(每调用唯一),`notifications/progress` 按 token 路由到该调用的 `ToolContext.Progress`(最新尾快照语义,与 `ShellTool` 同口径),资源检查器直接消费;无 token 的进度通知落通用事件。
 - **资源订阅。** `resources/subscribe`/`unsubscribe` 请求 + `notifications/resources/updated` → `ResourceUpdated` 事件,能力位 `resources.subscribe` 已解析。**订阅集合归管理器**:订阅只属于发送它的那个 MCP 会话,`McpClient` 在 peer 重建时清空自己的订阅集合;管理器按服务器保存用户期望的订阅集合并于每次新会话建立后重放,所以断线重连不丢已订阅资源的通知,配置变更(换 URL/命令)则清空该集合。App 表面:MCP 设置分区每服务器的资源浏览器(列表/读取/订阅,更新通知即时刷新,已订阅徽标读管理器状态);**不加 agent 资源工具**(用户拍板)。通知触发的刷新不是用户动作:用分区自己的取消源、一个 tick 只列一次、有动作在跑时跳过。
 
 ## 未决

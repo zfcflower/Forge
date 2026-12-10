@@ -93,7 +93,7 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Whether any notification is shown at all (toast in the window, desktop notification in the background).</summary>
     public const bool DefaultNotifications = true;
 
-    /// <summary>Longest a <c>bash</c> call may run unless the model asks for less; clamped to [<see cref=MinToolBashTimeoutSeconds/>, <see cref=MaxToolBashTimeoutSeconds/>].</summary>
+    /// <summary>Longest a <c>shell</c> call may run unless the model asks for less; clamped to [<see cref=MinToolBashTimeoutSeconds/>, <see cref=MaxToolBashTimeoutSeconds/>].</summary>
     public const int MinToolBashTimeoutSeconds = 1;
     public const int MaxToolBashTimeoutSeconds = 600;
     public const int DefaultToolBashTimeoutSeconds = 120;
@@ -430,7 +430,7 @@ internal sealed class AppPreferences : ObservableObject
     public string GitGhPath { get => gitGhPath; set => Set(ref gitGhPath, (value ?? string.Empty).Trim()); }
 
     /// <summary>
-    /// The shell a script-mode <c>bash</c> call runs in; empty (default) means the platform default (<c>pwsh</c> then
+    /// The shell a script-mode <c>shell</c> call runs in; empty (default) means the platform default (<c>pwsh</c> then
     /// <c>cmd</c> on Windows, <c>/bin/bash</c> then <c>/bin/sh</c> elsewhere). Trimmed; read when the file tools are built.
     /// </summary>
     public string ToolsShellPath { get => toolsShellPath; set => Set(ref toolsShellPath, (value ?? string.Empty).Trim()); }
@@ -441,7 +441,7 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     public string ToolsRipgrepPath { get => toolsRipgrepPath; set => Set(ref toolsRipgrepPath, (value ?? string.Empty).Trim()); }
 
-    /// <summary>Default timeout of a <c>bash</c> call in seconds; clamped to [<see cref=MinToolBashTimeoutSeconds/>, <see cref=MaxToolBashTimeoutSeconds/>].</summary>
+    /// <summary>Default timeout of a <c>shell</c> call in seconds; clamped to [<see cref=MinToolBashTimeoutSeconds/>, <see cref=MaxToolBashTimeoutSeconds/>].</summary>
     public int ToolsBashTimeoutSeconds
     {
         get => toolsBashTimeoutSeconds;
@@ -502,12 +502,12 @@ internal sealed class AppPreferences : ObservableObject
     public string EditorTheme { get => editorTheme; set => Set(ref editorTheme, ThemeToken(value)); }
 
     /// <summary>
-    /// Tools that start switched off until the user turns them on: the five extension-authoring tools are rarely needed, and
+    /// Tools that start switched off until the user turns them on: the extension-authoring tools are rarely needed, and
     /// their definitions cost every request. Used only while no switch was ever saved.
     /// </summary>
     public static readonly string[] DefaultToolsDisabled =
     [
-        "extension_list", "extension_create", "extension_update", "extension_disable", "extension_delete",
+        "extension_list", "extension_stage", "extension_disable", "extension_delete",
     ];
 
     /// <summary>

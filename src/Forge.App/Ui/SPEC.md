@@ -67,7 +67,7 @@ dock 与分支行都排在文件列表下方;分支行底色 `PanelBandBrush`(�
 
 ### Git dock 与出货
 
-**`gh` 是 App 自己的一次性命令,不是适配器层。** 一个项目用哪个托管平台、谁来登录都不由 Forge 决定:`Git/ConfiguredGh.cs`只负责按偏好里的 `gitGhPath` 解析出 `GhCli`(默认从 PATH 找 `gh`),并在每次调用时现读,所以在设置里改路径对下一次调用生效。用它的是四处:设置页的「托管平台」两行(装没装、登录没)、项目树的「配对远程仓库」建仓库、dock 的「打开 PR」、CI 修复链读 PR 与检查。Agent 侧的 PR 工作不经过任何工具,由内置技能经 `bash` 调 `gh`。
+**`gh` 是 App 自己的一次性命令,不是适配器层。** 一个项目用哪个托管平台、谁来登录都不由 Forge 决定:`Git/ConfiguredGh.cs`只负责按偏好里的 `gitGhPath` 解析出 `GhCli`(默认从 PATH 找 `gh`),并在每次调用时现读,所以在设置里改路径对下一次调用生效。用它的是四处:设置页的「托管平台」两行(装没装、登录没)、项目树的「配对远程仓库」建仓库、dock 的「打开 PR」、CI 修复链读 PR 与检查。Agent 侧的 PR 工作不经过任何工具,由内置技能经 `shell` 调 `gh`。
 
 **设置页「托管平台」(`GitSettingsSectionViewModel`)。** 状态一行(未打开项目 / 没有远端 / 检测中 / 未找到命令行工具 /未登录 / 无法验证 / 检测失败 / 已登录)、一行工具自己的说明(只在未就绪时出现——已登录时状态行已说清)、「命令行工具路径」一行(占位符是 `ConfiguredGh.ToolName`;值存 `GitGhPath`,默认空 = 从 PATH 查找,改动对下一次调用生效)、三个按钮——重新检测、在终端中登录(未登录时出现)、安装说明(未找到工具时出现)。登录跑的是 `gh auth login --web` 的参数表,作为活动会话新开终端页签的**程序本身**直接启动,不经任何 shell 解析;用户在那里完成交互,程序结束后这一区自动重新检测。不提供登出与切换账号:命令行工具的登录属于这台机器。
 
@@ -85,7 +85,7 @@ dock 与分支行都排在文件列表下方;分支行底色 `PanelBandBrush`(�
 已经是指定入口,第二个破坏性入口只会复制它的守卫逻辑。
 
 **那一行不再有话要说**(所有结局都是通知,见「行里不写任何结果」):**数字直接跟在会改状态的两个动词后面**,`↓n` 只画在拉取上(警告色)、`↑n` 只画在推送上(强调色),0 不画,超 99 显示 `99+`,抓取不带数字——它是只读刷新,职责只是让这两个数字变成真的。**数字是信息、不是开关**:`CanPull` 只要有仍存在的上游即成立,`CanPush` 只要有远程且不是分离 HEAD 即成立,因为 ahead/behind 只反映上一次抓取,拿它禁用会让“把别人的提交拉进来”这件唯一该做的事不可达;无上游时推送可用(首次即 `push -u`)。三个按钮都不带 force/lease(被拒就是被拒),失败时由常驻 `Error` 通知给出按 `GitRemoteFailureKind` 选出的恢复提示。**rebase/merge 进行中**时树上方出现一条 `Border.git-banner`(唯一使用危险色竖条的地方):操作名、冲突文件(每行可点,打开到编辑器;同样的文件在「已改动」里按普通改动(A/M)出现)、继续/中止。随活动会话刷新(attach、每回合结束、每次操作后;不自动 fetch);超前落后数字只住在这一行——输入框上条不显示它(输入框上条不显示它,无上游或窗口窄时也不会有一段凭空消失的读数)。
-**某个出货动作失败**时结果只写在这一行里(错误底 + 文字转红),不发系统通知(只写结果行;其它失败如 fetch/pull/push、检查点、回合的通知见「通知」节,不在此限)。**PR 表面回来了,但只做"出货",不做"评审"。** dock 的 ▲ 菜单里列出:打开 PR(对话框填标题/正文/草稿 → `gh pr create`)、在本地合并到默认分支、删除远程分支(必确认)。改标题正文、同步分支、看检查详情、评审线程的回复与解决都不再是 Forge 的功能:读它们用 `gh`,由 agent 经 `bash` 做,或在平台上做。
+**某个出货动作失败**时结果只写在这一行里(错误底 + 文字转红),不发系统通知(只写结果行;其它失败如 fetch/pull/push、检查点、回合的通知见「通知」节,不在此限)。**PR 表面回来了,但只做"出货",不做"评审"。** dock 的 ▲ 菜单里列出:打开 PR(对话框填标题/正文/草稿 → `gh pr create`)、在本地合并到默认分支、删除远程分支(必确认)。改标题正文、同步分支、看检查详情、评审线程的回复与解决都不再是 Forge 的功能:读它们用 `gh`,由 agent 经 `shell` 做,或在平台上做。
 已经不需要的东西:UI 从不合并 PR、从不强推,任何破坏性动作(本地合并提交、删远端分支)都要一次确认。
 **三个写都走同一条写纪律**(`RunShipWriteAsync`:工作区标记 writing、`busy` 置位、第二次点击 no-op、刷新排队,结束时`EndWork()` 释放并补跑排队中的刷新):`在本地合并`、`打开 PR`、`删除远程分支`。这条纪律同时保证了"写完之后行不一直 busy";`打开 PR` 成功后才重读(失败时保留 `gh` 的原话,不用一次读失败把它顶掉)。写的目录与分支在弹窗与首个 await 之前捕获——期间切会话/项目不会把命令打到别的仓库。
 
@@ -150,7 +150,7 @@ dock 与分支行都排在文件列表下方;分支行底色 `PanelBandBrush`(�
   - **字体字段 = combobox with tags**(`Views/TagField`,与「对话」块的 Mermaid 图类型字段共用):有序标签(`BrandTintBrush` 底、`BrandTintBorderBrush` 边、`BrandActionBrush` 字),✕ 删除、点字段或 Enter/Space/↓ 展开;下拉列 `SystemFontCatalog` 的本机已装字体(已选项标 ①②,顶部过滤框,Enter 取第一条),最多 100 行(`FontGroupViewModel.MaxOptions`,页脚报总数),**虚拟化 + 回收容器**(`TagOptionsList`(`ItemsControl` 子类)的 `NeedsContainer`、`Views/TagOptionTemplate` 的 `IRecyclingDataTemplate`、`TagOptionRow`),页高由 `menu-body` 的 `MenuMaxHeight` 定。标签与选项行都用界面字体,`ITagItem` 不带 `FontFamily`,`FontFamilyItem` 不建字体对象;选中即追加到链尾并写偏好,点已选中行取消,顺序不做重排;下方一行说实际生效的族。下拉弹层用 `forge-app-tokens`「弹层一个样」那张卡片(多一枚 `ShadowMd`),箭头 `IconDropdownChevron`(2048 网格,`PathIcon` 拉伸)12×12、距右边框 8px(`PathIcon.Bounds` 与字段 `Padding` 是唯一来源),展开时转 `ComboBoxDropDownGlyphForegroundFocused`。**一条链最多 6 个族**(`FontGroupViewModel.MaxFamilies`),满了点击无效(`Pick` 在 `CanAdd` 为假时返回)、页脚「先删一个再加」。
   - **链上本机没有的族不丢弃**:标签画成虚线、字降为弱色,并提示会被跳过。**空链**合法:表示跟随系统默认字体(`FontFamilyChain.Parse` 映射到 `FontFamily.Default`),偏好文本允许空串(只有缺失键才回落到默认链)。
 - 终端的 `TerminalControl` 自己读代码字体偏好。推迟:行高、字重、连字、按语言区分字体、整段样例。
-- 文件与 shell 工具的三项偏好(shell 路径、ripgrep 路径、`bash` 默认超时)没有设置页,只能手改 `settings.json` 的 `preferences` 段,值非法时回退默认。推迟:这三项与终端分区一起做一个“工具”设置分区。
+- 文件与 shell 工具的三项偏好(shell 路径、ripgrep 路径、`shell` 默认超时)没有设置页,只能手改 `settings.json` 的 `preferences` 段,值非法时回退默认。推迟:这三项与终端分区一起做一个“工具”设置分区。
 
 **字符串与自动化。** 界面语言中文 / English,切换即时生效。用户可见文案全部来自构建期生成的稠密表:一个语言一个 `Localization/<tag>.resx`(`en.resx` 是 key 全集的事实源),`feature` 决定生成的 `<Feature>Strings` 类(`appearance` → `AppearanceStrings`,`timeline` → `TimelineStrings`),运行期按整数 id 取。机制、key 语法与访问器形态的唯一权威是 `Localization/SPEC.md`(`forge-app-localization`);本节只写使用规则:
 - 每张表暴露类型化访问器(无参是属性,带参数是方法);同一句话在两个区域出现时各注册各的键,不跨表引用。英文需要变形的名词用 `.one`/`.other` 两条键,由 `LocText.Plural` 选键;键名其它地方不得以 `.one`/`.other` 结尾。

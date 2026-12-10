@@ -12,7 +12,7 @@ namespace Forge.IO.Tools;
 /// <c>$NAME</c>/<c>`…`</c> names a place the line does not show. Each of those keeps asking, because one click here becomes
 /// "anything in this directory" for the rest of the session.</para>
 /// </summary>
-public static class BashReach
+public static class ShellReach
 {
     /// <summary>
     /// Programs whose whole effect is on the paths they name. Kept deliberately small: a name here turns one click into
@@ -34,8 +34,8 @@ public static class BashReach
     private static readonly char[] SegmentSeparators = [';', '|', '&', '\n', '\r', '(', ')', '{', '}'];
 
     /// <summary>
-    /// The command line of a <c>bash</c> call's arguments, empty when the JSON carries none (the same reading
-    /// <c>BashTool</c> makes of it, so a card and the tool never disagree about what is about to run).
+    /// The command line of a <c>shell</c> call's arguments, empty when the JSON carries none (the same reading
+    /// <c>ShellTool</c> makes of it, so a card and the tool never disagree about what is about to run).
     /// </summary>
     public static string CommandOf(string? argumentsJson)
     {
@@ -74,8 +74,8 @@ public static class BashReach
             return false;
         }
 
-        var analyzed = BashCommandAnalyzer.Analyze(commandText);
-        if (analyzed.Count == 0 || BashPolicy.FileAppPath(analyzed) is not null)
+        var analyzed = ShellCommandAnalyzer.Analyze(commandText);
+        if (analyzed.Count == 0 || ShellPolicy.FileAppPath(analyzed) is not null)
         {
             return false;
         }

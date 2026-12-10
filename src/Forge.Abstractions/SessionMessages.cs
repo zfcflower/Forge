@@ -100,7 +100,7 @@ public static class SessionReplies
     /// Builds the receipt the initiator's transcript gets once the target's turn ended — completed, failed or stopped alike.
     /// Header, change line, then the report. The header names the sender and the dispatch number the initiator's own
     /// <c>message_session</c> answer carried, and it names the message it answers by <paramref name="promptSeq"/> - the seq of
-    /// the initiator's own dispatch call, printed as the <c>read_history</c> call that reads it back. Delivery is asynchronous,
+    /// the initiator's own dispatch call, printed as the <c>read_session</c> call that reads it back. Delivery is asynchronous,
     /// so those two are what tie this receipt to the one message it answers; the receipt never quotes the prompt, because a
     /// shortened copy is neither the words that were sent nor a way to fetch them (0 means no dispatch message exists to point
     /// at, and the field is left out). Pass the <em>full</em> report: this method applies the caps, and a report that
@@ -113,10 +113,10 @@ public static class SessionReplies
 
     public const string StatusMark = " · 状态:";
 
-    /// <summary>What the receipt calls the message it answers: the <c>read_history</c> call that reads it back.</summary>
+    /// <summary>What the receipt calls the message it answers: the <c>read_session</c> call that reads it back.</summary>
     public const string AboutMark = " · 回你投递的: ";
 
-    /// <summary>What a background child's receipt calls the task it was given: the same <c>read_history</c> call.</summary>
+    /// <summary>What a background child's receipt calls the task it was given: the same <c>read_session</c> call.</summary>
     public const string TaskMark = " · 任务: ";
 
     public static string Build(
@@ -173,7 +173,7 @@ public static class SessionReplies
         }
 
         var seq = promptSeq.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        text.Append(mark).Append("read_history {\"from_seq\":").Append(seq).Append(",\"to_seq\":").Append(seq).Append('}');
+        text.Append(mark).Append("read_session {\"from_seq\":").Append(seq).Append(",\"to_seq\":").Append(seq).Append('}');
     }
 
     /// <summary>

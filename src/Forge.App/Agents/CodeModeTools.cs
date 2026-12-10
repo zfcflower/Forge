@@ -10,7 +10,7 @@ namespace Forge.App.Agents;
 /// without an extension host: the caller hands in the four sources it collected, and this decides.
 /// <para>
 /// Built-in tools: the file and shell tools (reads, <c>write</c>, <c>edit</c>, <c>copy</c>/<c>move</c>/<c>delete</c>,
-/// <c>bash</c>), the web tools and the read-only git tools except <c>git_diff</c>. Every inner call goes through
+/// <c>shell</c>), the web tools and the read-only git tools except <c>git_diff</c>. Every inner call goes through
 /// <c>SessionToolCallRouter.ApproveAsync</c> like a direct one, so the surface is no approval bypass. Not candidates: the git
 /// write tools, every pull-request tool, the extension authoring tools, and the harness's own tools (the retrieval tools,
 /// <c>ask_user</c>, <c>todo</c>, <c>set_title</c>, <c>skill</c>, <c>models</c>, <c>spawn_agent</c> and its controls,
@@ -33,7 +33,7 @@ internal static class CodeModeTools
     /// </summary>
     internal static readonly string[] AlwaysDirect =
     [
-        "read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "bash",
+        "read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "shell",
     ];
 
     /// <summary>Whether a tool is offered directly even to an agent holding <c>run_code</c> (see <see cref="AlwaysDirect"/>).</summary>

@@ -78,10 +78,10 @@ public sealed class TranscriptRoundsTests
     [Fact]
     public void A_running_command_shows_its_streamed_output_on_the_card()
     {
-        var row = new ToolRowViewModel("bash", "{\"command\":\"dotnet build\"}");
+        var row = new ToolRowViewModel("shell", "{\"command\":\"dotnet build\"}");
         Assert.Equal("dotnet build", row.CardBody);
 
-        row.AttachLive(new LiveToolViewModel("root", () => "main", new ToolCall("t1", "bash", "{}"), At, stopCall: null));
+        row.AttachLive(new LiveToolViewModel("root", () => "main", new ToolCall("t1", "shell", "{}"), At, stopCall: null));
         row.Live!.RecordTail("first line\nsecond line\n");
         row.Live!.RefreshTail(50);
         Assert.Equal("second line", row.CardBody);
@@ -254,7 +254,7 @@ public sealed class TranscriptRoundsTests
     [Fact]
     public void A_long_result_stays_capped_until_the_user_asks_for_all_of_it()
     {
-        var row = new ToolRowViewModel("bash", "{\"command\":\"dir\"}");
+        var row = new ToolRowViewModel("shell", "{\"command\":\"dir\"}");
         row.Complete(new ToolResult([new TextBlock(string.Join('\n', Enumerable.Range(0, 40).Select(n => "line " + n)))]));
         Assert.True(row.CanExpandResult);
         Assert.Equal(200, row.ResultMaxHeight);

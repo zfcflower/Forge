@@ -27,7 +27,7 @@ internal static class CallScope
         Judge(workingDirectory, values, skipHomeRelative: true);
 
     /// <summary>
-    /// The scope of one <c>bash</c> call: its work directory plus every piece of the command line that can stand alone as a path.
+    /// The scope of one <c>shell</c> call: its work directory plus every piece of the command line that can stand alone as a path.
     /// Unlike the file tools, a shell does expand <c>~</c>, so a home path is an outside path here.
     /// </summary>
     internal static ToolCallScope OfCommand(string workingDirectory, ToolCall call)

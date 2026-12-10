@@ -10,7 +10,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The per-session scratch folder (design §5.3): the workspace's answer to the OS temp folder. <c>bash</c> children get their
+/// The per-session scratch folder (design §5.3): the workspace's answer to the OS temp folder. <c>shell</c> children get their
 /// <c>TMPDIR</c>/<c>TMP</c>/<c>TEMP</c> pointed at it, so what a compiler, a package manager or <c>mktemp</c> writes there is a
 /// file inside the workspace — readable by the agent and deleted with the session instead of lost with the process.
 /// </summary>
@@ -23,7 +23,7 @@ public sealed class SessionScratchTests : IDisposable
     private string Scratch(string sessionId) => WorkspaceLayout.SessionScratchPath(workspace, sessionId);
 
     private static ToolCall Call(string command) =>
-        new("call", "bash", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
+        new("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
 
     private static ToolContext Context(string workspace, string? scratch) =>
         new("session", workspace) { ScratchDirectory = scratch };
@@ -47,9 +47,9 @@ public sealed class SessionScratchTests : IDisposable
     {
         var scratch = Scratch("session-1");
         var runner = new RecordingRunner();
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var result = await bash.InvokeAsync(Call("printenv TMPDIR"), Context(workspace, scratch), TestContext.Current.CancellationToken);
+        var result = await shell.InvokeAsync(Call("printenv TMPDIR"), Context(workspace, scratch), TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError, result.Content);
         var environment = Assert.Single(runner.Requests).Environment;
@@ -80,9 +80,9 @@ public sealed class SessionScratchTests : IDisposable
         var command = shell.Dialect == ShellDialect.Pwsh
             ? "[IO.File]::WriteAllText((Join-Path $env:TEMP 'notes.txt'), 'written through temp')"
             : "printf 'written through temp' > \"$TMPDIR/notes.txt\"";
-        var bash = new BashTool(new ProcessRunner(), static () => ToolOptions.Default, new ExecutionGate());
+        var tool = new ShellTool(new ProcessRunner(), static () => ToolOptions.Default, new ExecutionGate());
 
-        var written = await bash.InvokeAsync(Call(command), Context(workspace, scratch), TestContext.Current.CancellationToken);
+        var written = await tool.InvokeAsync(Call(command), Context(workspace, scratch), TestContext.Current.CancellationToken);
         Assert.False(written.IsError, written.Content);
 
         // What the child wrote lies inside the workspace, at the path its own temp variable named.
@@ -107,9 +107,9 @@ public sealed class SessionScratchTests : IDisposable
     {
         var scratch = Scratch("session-2");
         var runner = new RecordingRunner();
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var result = await bash.InvokeAsync(Call("echo hi > /tmp/refused.txt"), Context(workspace, scratch), TestContext.Current.CancellationToken);
+        var result = await shell.InvokeAsync(Call("echo hi > /tmp/refused.txt"), Context(workspace, scratch), TestContext.Current.CancellationToken);
 
         // The redirect makes the variables harmless, not the OS temp folder itself: a literal path there is still a file
         // nobody will read.

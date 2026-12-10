@@ -54,7 +54,7 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// <summary>
     /// The seq the store gave the assistant message that carries this call; 0 when there is none (a host without a store, or a
     /// call a seam drives directly, with no message of its own). A tool that leaves a later reader something to look up - the
-    /// dispatch a receipt answers, say - records this seq and prints the <c>read_history</c> call it feeds, so the reader gets the
+    /// dispatch a receipt answers, say - records this seq and prints the <c>read_session</c> call it feeds, so the reader gets the
     /// whole message back instead of a shortened copy of it.
     /// </summary>
     public long MessageSeq { get; init; }
@@ -68,7 +68,7 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
 
     /// <summary>
     /// The tools the calling agent actually holds (its allow-list after the user's switches), as of the start of the tool batch; null when the caller
-    /// is not an agent loop. A tool that must not become a back door around another tool's ownership (<c>bash</c> and git)
+    /// is not an agent loop. A tool that must not become a back door around another tool's ownership (<c>shell</c> and git)
     /// asks this instead of guessing from the agent's role.
     /// </summary>
     public IToolRegistry? Tools { get; init; }
@@ -88,7 +88,7 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
 
     /// <summary>
     /// This session's own temporary folder inside the workspace
-    /// (<c>Abstractions.WorkspaceLayout.SessionScratchPath</c>). <c>bash</c> points the child's <c>TMPDIR</c>/<c>TMP</c>/
+    /// (<c>Abstractions.WorkspaceLayout.SessionScratchPath</c>). <c>shell</c> points the child's <c>TMPDIR</c>/<c>TMP</c>/
     /// <c>TEMP</c> at it, so a compiler, a package manager or <c>mktemp</c> writes somewhere the agent can read and the
     /// session's release can delete, instead of the OS temp folder the write tools refuse to name. Null when the caller has no
     /// session of its own (a script's nested call, a bridge): the child then inherits the ambient temp folder.

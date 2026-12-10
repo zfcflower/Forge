@@ -6,11 +6,11 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The <c>run_code</c> candidate set is the security boundary and lives in one place (<see cref="CodeModeTools"/>). Every file
-/// and shell tool the session collected is a candidate — writers and <c>bash</c> included — because a script's inner call goes
+/// and shell tool the session collected is a candidate — writers and <c>shell</c> included — because a script's inner call goes
 /// through the same approval path a direct call does. An agent that does not hold one of them still cannot reach it: the script
 /// surface is the intersection with what the caller holds (<c>RunCodeToolSurface.IsHeld</c>), which is a separate rule.
 /// <para>
-/// This is pinned as a test because the prose around it drifted once: the field's summary claimed the writers and <c>bash</c>
+/// This is pinned as a test because the prose around it drifted once: the field's summary claimed the writers and <c>shell</c>
 /// "stay out of it entirely" long after they were let in, and an agent reading that doc concluded the script surface was
 /// read-only and reported a defect that did not exist.
 /// </para>
@@ -42,13 +42,13 @@ public sealed class ScriptCandidateTests
             new StubTool("copy", ToolSideEffect.Write),
             new StubTool("move", ToolSideEffect.Write),
             new StubTool("delete", ToolSideEffect.Write),
-            new StubTool("bash", ToolSideEffect.Execute),
+            new StubTool("shell", ToolSideEffect.Execute),
         ];
 
         var candidates = CodeModeTools.Collect([], fileTools, [], [], []);
 
         Assert.Equal(
-            ["read", "ls", "find", "grep", "write", "edit", "copy", "move", "delete", "bash"],
+            ["read", "ls", "find", "grep", "write", "edit", "copy", "move", "delete", "shell"],
             candidates.Select(tool => tool.Definition.Name));
     }
 

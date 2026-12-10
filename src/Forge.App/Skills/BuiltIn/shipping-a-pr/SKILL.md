@@ -1,7 +1,7 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: git_sync git_diff git_log git_status request_review review_comments review_comment_resolve todo bash
+allowed-tools: git_sync git_diff git_log git_status request_review review_comments review_comment_resolve todo shell
 description: >-
   Use when finished work has to become a pull request, or when an existing pull request needs tending: cutting the
   branch that can be shipped, bringing it up to date with its base, driving review findings and CI failures back into
@@ -15,7 +15,7 @@ Forge has no pull-request tools. The branch is prepared here; the pull request i
 "Open PR" row, which fills the description from the plan - and a person merges it. This skill carries the order and the
 non-negotiables of getting the branch to that point.
 
-Whatever the hosting platform reports is read with `bash` (`gh pr view <n>`, `gh pr diff <n>`, `gh pr checks <n>`,
+Whatever the hosting platform reports is read with `shell` (`gh pr view <n>`, `gh pr diff <n>`, `gh pr checks <n>`,
 `gh run view <id> --log-failed`, and `glab` on GitLab): read the output, never assume it. A one-off command is fine
 here; Forge deliberately wraps none of it.
 
@@ -77,7 +77,7 @@ The user tells you the pull request's number or address.
 A CI failure or a review finding is not answered on the pull request. It goes back into the code, and the judgement comes
 first.
 
-For each comment - a pull request thread read with `bash`, or a local comment from `review_comments` - read the code it
+For each comment - a pull request thread read with `shell`, or a local comment from `review_comments` - read the code it
 points at and its context, then decide:
 
 - **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again

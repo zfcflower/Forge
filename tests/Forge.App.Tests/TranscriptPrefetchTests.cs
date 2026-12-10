@@ -266,7 +266,7 @@ public sealed class TranscriptPrefetchTests
             card.AppendText("The quick brown fox jumps over the lazy dog, twice over, so the reply wraps.\n\nThe end.");
             if (tools)
             {
-                var call = new ToolCall($"t{turn}", "bash", "{\"command\":\"dir src\"}");
+                var call = new ToolCall($"t{turn}", "shell", "{\"command\":\"dir src\"}");
                 card.AddTool(call);
                 card.CompleteTool(
                     call,

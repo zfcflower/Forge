@@ -23,7 +23,7 @@ public sealed class ToolStatusTests
     public Task The_card_s_busy_glyph_becomes_the_check_the_moment_the_call_returns() => SharedUi.RunAsync(() =>
     {
         var group = new TurnToolGroupViewModel();
-        var call = new ToolRowViewModel("bash", """{"command":"dotnet build src/Forge.App"}""");
+        var call = new ToolRowViewModel("shell", """{"command":"dotnet build src/Forge.App"}""");
         group.Add(call);
 
         var window = Show(group);
@@ -85,7 +85,7 @@ public sealed class ToolStatusTests
     public Task The_card_s_busy_glyph_is_drawn_not_merely_present() => SharedUi.RunAsync(() =>
     {
         var group = new TurnToolGroupViewModel();
-        group.Add(new ToolRowViewModel("bash", """{"command":"dotnet build src/Forge.App"}"""));
+        group.Add(new ToolRowViewModel("shell", """{"command":"dotnet build src/Forge.App"}"""));
 
         var window = Show(group);
         var busy = Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>());

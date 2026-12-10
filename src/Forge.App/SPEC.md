@@ -50,7 +50,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 - `TurnCheckpointService` 是否上移到 `forge-workspace`(目前只做编排)未定。
 - Worker 资源限制做不做、做到哪一档,受威胁模型决策门控。
 - `ReviewStore`(Forge.Workspace)不可释放:`reviews.db` 的池化句柄靠 `SqliteSessionStore` 拆除时进程级 `ClearAllPools` 才释放,拆除顺序或那次清池一变就会回退;给 `ReviewStore` 加 `IDisposable` 属于 forge-workspace,未做。
-- 会话/工作区生命周期推迟:只读并行会话(`bash` 无法区分读写,要么禁 `bash` 要么每次审批);一个会话切换多个工作区目录(`turn_checkpoints` 主键要扩成 `(session, worktree, turn)`,步骤提交/索引都要按当前目录取);恢复到某轮(届时被接手会话的检查点只读);子 Agent 跨工作区派发。旧会话忙时“排队结束后自动接手”。
+- 会话/工作区生命周期推迟:只读并行会话(`shell` 无法区分读写,要么禁 `shell` 要么每次审批);一个会话切换多个工作区目录(`turn_checkpoints` 主键要扩成 `(session, worktree, turn)`,步骤提交/索引都要按当前目录取);恢复到某轮(届时被接手会话的检查点只读);子 Agent 跨工作区派发。旧会话忙时“排队结束后自动接手”。
 - 界面小项:ChangesPanel 汇总行是否也换数量徽标;文件面板刷新失败原因无呈现位置;小尺寸图标可读性;文件/规格树箭头槽宽 8px 与 `IndentMarks`(10/6/6)不一致;产物页没有「全部折叠」工具。
 - 模型弹层推理选择器:模型只接受一档(只有「关闭」)时整段控件仍照常显示,只有一枚分段。
 - 图片 diff 建文档即起解码(与 `ImageDiffViewModel` 类注释「滚到才解码」不符,每图有界且后台)。

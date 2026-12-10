@@ -66,7 +66,7 @@ public sealed class NoProgressNudgeTests
             if (call <= 20)
             {
                 yield return new MessageCompleted(
-                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{call}", "read_history", """{"from_seq":1,"to_seq":1}""")]),
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{call}", "read_session", """{"from_seq":1,"to_seq":1}""")]),
                     TokenUsage.Empty,
                     StopReason.ToolUse);
                 yield break;

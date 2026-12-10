@@ -16,14 +16,14 @@ internal sealed class OutsideDirectoryGrants
     /// <summary>
     /// The directories a card may offer to allow for this call, or null when none can be offered: nothing outside was found, a
     /// path is home-relative (<c>~</c> is not expanded here), a directory is a filesystem root (one click must not open a drive),
-    /// or the call is a shell line whose behaviour lives outside its own text (<see cref="BashReach"/>).
+    /// or the call is a shell line whose behaviour lives outside its own text (<see cref="ShellReach"/>).
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {
         // A shell line names places in its text, so the directories it names are what a later call of the session has to stay
         // inside - except for the shapes whose behaviour is another text's (a one-file C# app, an interpreter's payload, a
         // script file, a redirection): a directory allowed for a name in the line must never answer what that text does.
-        if (request.ToolName == "bash" && !BashReach.NamesEverythingItTouches(BashReach.CommandOf(request.ArgumentsJson)))
+        if (request.ToolName == "shell" && !ShellReach.NamesEverythingItTouches(ShellReach.CommandOf(request.ArgumentsJson)))
         {
             return null;
         }

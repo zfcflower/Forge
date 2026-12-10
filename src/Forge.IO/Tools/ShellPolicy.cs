@@ -3,8 +3,8 @@ using Forge.Abstractions;
 namespace Forge.IO.Tools;
 
 /// <summary>
-/// What <c>bash</c> may not do, and what it should not need to. Reading is open to every caller - files, git, gh - and so is
-/// the network, receiving and sending (forge-app "全局档位与调用边界"). Refused is only a missing write capability - no write tool, no write, so <c>bash</c> is
+/// What <c>shell</c> may not do, and what it should not need to. Reading is open to every caller - files, git, gh - and so is
+/// the network, receiving and sending (forge-app "全局档位与调用边界"). Refused is only a missing write capability - no write tool, no write, so <c>shell</c> is
 /// never a way around the tool whitelist - plus the git changes whose tools carry safety the raw command lacks, and a git
 /// subcommand git does not ship (an alias or add-on could stand for anything). A command that does what a tool the caller
 /// holds does runs, and its result carries a note naming that tool: guidance costs no turn, a refusal costs one (and inside
@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 /// <para><see cref="IsReadOnly"/> separately tells a line that only reads, which is approved like the read tools.</para>
 /// <para>This is a guard rail on the command text, not a sandbox: what a script or a build tool runs inside is not seen.</para>
 /// </summary>
-internal static class BashPolicy
+internal static class ShellPolicy
 {
     private static readonly string[] GitTools =
         ["git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", GitToolNames.Commit];
@@ -308,7 +308,7 @@ internal static class BashPolicy
     /// argument is an acting <c>find</c> option, and nothing names a network share: no <c>//</c> or <c>\\</c> anywhere in
     /// the text (inside an option too, and as the shell sees it - a pipeline is not parsed by <see cref="CommandLine"/>) and a
     /// <paramref name="workdir"/> that is not one. Opening a share is a connection, on Windows an authenticated one. Such a call is
-    /// approved like the read tools (forge-io "<c>bash</c> 的只读行"); anything else is an execution and keeps its boundary
+    /// approved like the read tools (forge-io "<c>shell</c> 的只读行"); anything else is an execution and keeps its boundary
     /// check, so the judgment can only err towards asking.
     /// </summary>
     public static bool IsReadOnly(string commandText, string? workdir = null)
@@ -414,7 +414,7 @@ internal static class BashPolicy
             "git" => CheckGit(command.Arguments, tools),
             "gh" => (CheckGh(command.Arguments, tools), null),
             // GitLab's CLI is a hosting platform too, and the dock opens merge requests with it: the same rule has to cover it,
-            // or the rule holds for one platform and bash walks around it on the other.
+            // or the rule holds for one platform and shell walks around it on the other.
             "glab" => (CheckGlab(command.Arguments), null),
             _ => (null, null),
         };
@@ -422,7 +422,7 @@ internal static class BashPolicy
 
     /// <summary>
     /// <c>gh pr</c>, <c>gh run</c>, <c>gh workflow</c> and <c>gh api</c> (which reaches the same endpoints) change things on a
-    /// hosting platform. Forge has no tool that does that — shipping is an app action and merging is a person's — so bash
+    /// hosting platform. Forge has no tool that does that — shipping is an app action and merging is a person's — so shell
     /// does not become the way around it. Reading is open: the agent is meant to read a pull request and its checks with
     /// <c>gh</c>. <c>gh repo sync</c> is a git sync and follows the git rule; every other <c>gh</c> command is unrestricted.
     /// </summary>
@@ -439,8 +439,8 @@ internal static class BashPolicy
 
         if (!GhReads(subcommand, VerbAfter(arguments, subcommand), arguments))
         {
-            return $"bash does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request or CI " +
-                "(shipping is the app's 打开 PR row and merging is a person's), and bash does not replace one. " +
+            return $"shell does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request or CI " +
+                "(shipping is the app's 打开 PR row and merging is a person's), and shell does not replace one. " +
                 "Reading (gh pr view/list/diff/checks, gh run list/view, gh workflow list/view, a GET through gh api) is open.";
         }
 
@@ -454,7 +454,7 @@ internal static class BashPolicy
         RepositoryCommandOf(arguments, GhRepoCommands) is "repo"
         && string.Equals(VerbAfter(arguments, "repo"), "sync", StringComparison.OrdinalIgnoreCase)
         && !HoldsAnyGitTool(tools)
-            ? "bash does not run 'gh repo sync': this agent holds no git tool, and bash is not a way around that."
+            ? "shell does not run 'gh repo sync': this agent holds no git tool, and shell is not a way around that."
             : null;
 
     /// <summary>
@@ -541,15 +541,15 @@ internal static class BashPolicy
                 || argument.StartsWith("--raw-field=", StringComparison.Ordinal));
             var read = Method(arguments, "-X", "--method") is null or "GET" or "HEAD";
             return sendsBody || !read
-                ? "bash does not run 'glab api' to change anything: that reaches the same endpoints as the merge-request commands, and bash is not the way around Forge's own actions. A GET is open."
+                ? "shell does not run 'glab api' to change anything: that reaches the same endpoints as the merge-request commands, and shell is not the way around Forge's own actions. A GET is open."
                 : null;
         }
 
         var verb = VerbAfter(arguments, command);
         return GlabReads(command, verb)
             ? null
-            : $"bash does not run 'glab {command} {verb}' to change anything: shipping is the app's own row and merging is a person's, " +
-              "and bash does not replace one. Reading (glab mr view/list/diff, glab ci status/view, glab issue view/list) is open.";
+            : $"shell does not run 'glab {command} {verb}' to change anything: shipping is the app's own row and merging is a person's, " +
+              "and shell does not replace one. Reading (glab mr view/list/diff, glab ci status/view, glab issue view/list) is open.";
     }
 
     /// <summary>The reading <c>glab</c> calls, open like any other read.</summary>
@@ -608,10 +608,10 @@ internal static class BashPolicy
     private static bool Holds(IToolRegistry? tools, string name) => tools is not null && tools.TryGet(name, out _);
 
     private static string Lacks(string what, string owner) =>
-        $"bash does not run '{what}': that is the '{owner}' tool's job, which this agent does not hold, and bash does not replace it.";
+        $"shell does not run '{what}': that is the '{owner}' tool's job, which this agent does not hold, and shell does not replace it.";
 
     /// <summary>
-    /// Git through bash. A subcommand git does not ship is refused for everyone: it is an alias or an add-on, and what it
+    /// Git through shell. A subcommand git does not ship is refused for everyone: it is an alias or an add-on, and what it
     /// stands for is unknown here - <c>git -c alias.p=push p</c> would otherwise push past <c>git_sync</c> (git never lets an
     /// alias shadow a built-in, so a known name is the command it says). Reading git is open to every caller, with a note
     /// naming the git tool that covers it when the caller holds one. Changing the repository needs a git tool; the changes
@@ -622,14 +622,14 @@ internal static class BashPolicy
     {
         if (UnknownGlobal(arguments, out var configured) is { } global)
         {
-            return ($"bash does not run git with the global option '{global}': it changes what git runs or which command it " +
+            return ($"shell does not run git with the global option '{global}': it changes what git runs or which command it " +
                 "takes the next word for, beyond what this policy can judge.", null);
         }
 
         var subcommand = Subcommand(arguments, out var rest);
         if (!KnownGit.Contains(subcommand))
         {
-            return ($"bash does not run 'git {subcommand}': it is not a command git ships but an alias or an add-on, and what it " +
+            return ($"shell does not run 'git {subcommand}': it is not a command git ships but an alias or an add-on, and what it " +
                 "stands for is not known here. Run the git command it stands for.", null);
         }
 
@@ -649,8 +649,8 @@ internal static class BashPolicy
 
         if (!HoldsAnyGitTool(tools))
         {
-            return ($"bash does not run 'git {subcommand}' for this agent: it holds no git tool, and changing the repository through " +
-                "bash is not a way around that. Reading git (status, log, diff, show, ...) is open.", null);
+            return ($"shell does not run 'git {subcommand}' for this agent: it holds no git tool, and changing the repository through " +
+                "shell is not a way around that. Reading git (status, log, diff, show, ...) is open.", null);
         }
 
         switch (subcommand)
@@ -666,13 +666,13 @@ internal static class BashPolicy
             case "add" or "commit" when Holds(tools, GitToolNames.Commit):
                 // The commit tool carries the session's own path list and stages only what it commits; the raw command would
                 // take whatever else is staged in the shared worktree.
-                return ($"bash does not run 'git {subcommand}': use the {GitToolNames.Commit} tool, which commits only the paths this session's own turns changed.", null);
+                return ($"shell does not run 'git {subcommand}': use the {GitToolNames.Commit} tool, which commits only the paths this session's own turns changed.", null);
             default:
                 // What no tool covers (add, commit, stash, reset, restore, ...) needs a write tool.
                 return (HoldsWriteGitTool(tools)
                     ? null
-                    : $"bash does not run 'git {subcommand}': this agent holds only read-only git tools (git_branch or git_sync are what allow changing the repository), " +
-                        "and bash is not a way around that.", null);
+                    : $"shell does not run 'git {subcommand}': this agent holds only read-only git tools (git_branch or git_sync are what allow changing the repository), " +
+                        "and shell is not a way around that.", null);
         }
     }
 
@@ -767,8 +767,8 @@ internal static class BashPolicy
     {
         var held = tools is not null && tools.TryGet(tool, out _);
         var text = held
-            ? $"bash does not run 'git {subcommand}': use the {tool} tool."
-            : $"bash does not run 'git {subcommand}': that belongs to the {tool} tool, which this agent does not hold, and bash does not replace it.";
+            ? $"shell does not run 'git {subcommand}': use the {tool} tool."
+            : $"shell does not run 'git {subcommand}': that belongs to the {tool} tool, which this agent does not hold, and shell does not replace it.";
         return addendum is null ? text : text + " " + addendum;
     }
 
@@ -1029,7 +1029,7 @@ internal static class BashPolicy
     /// <summary>
     /// True when the command does what the owning tool does. Not a duplicate: a caller that holds no such tool, a shell
     /// expansion the tools do not do (<c>$VAR</c>, a command substitution), a command fed by a pipe, or a path outside the
-    /// workspace - the file tools would ask for approval there (or, for a `bash` workdir, have been approved already), so this
+    /// workspace - the file tools would ask for approval there (or, for a `shell` workdir, have been approved already), so this
     /// line is not the back door around them.
     /// </summary>
     private static bool DuplicatesFileOperationTool(ShellCommand command, string owner, IToolRegistry? tools, string? workspace)
@@ -1087,7 +1087,7 @@ internal static class BashPolicy
         Add("write", "tee", "tee-object", "set-content", "add-content", "out-file");
         if (OperatingSystem.IsWindows())
         {
-            // `type` is a file reader in cmd and PowerShell but a harmless builtin in bash, so it is only refused where it reads files.
+            // `type` is a file reader in cmd and PowerShell but a harmless builtin in shell, so it is only refused where it reads files.
             Add("read", "type");
         }
 

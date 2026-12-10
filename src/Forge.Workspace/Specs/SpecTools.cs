@@ -146,9 +146,13 @@ public sealed class SpecTools
 
         protected abstract ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct);
 
-        /// <summary>Re-indexes before a query; an explicit <c>refresh</c> argument forces a content re-read.</summary>
-        protected static ValueTask RefreshAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct) =>
-            new(graph.RefreshAsync(SpecToolJson.Boolean(arguments, "refresh", false), ct));
+        /// <summary>
+        /// Re-indexes before a query. There is no <c>refresh</c> argument on purpose: freshness is the index's own business
+        /// (a file is re-read when its size or write time moved), and a per-call switch asked the model to know when the cache
+        /// was stale - a thing it can only guess at.
+        /// </summary>
+        protected static ValueTask RefreshAsync(SpecGraph graph, CancellationToken ct) =>
+            new(graph.RefreshAsync(force: false, ct));
 
         protected static ToolResult Success(object payload) => new(SpecToolJson.Serialize(payload));
 
@@ -161,7 +165,7 @@ public sealed class SpecTools
         "Read a spec by id, or by a code path to get the specs that own it, nearest first. Returns the frontmatter, the links, "
         + "the outline of its sections and its '## Rules' section; pass section to read one section's text. Before changing code, "
         + "call it with that path and read only the sections you need, not the whole spec file.",
-        """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from the frontmatter."},"path":{"type":"string","description":"A file or directory, absolute or relative to the workspace; answers with the specs that own it. Give id or path, not both."},"section":{"type":"string","description":"A heading of the spec (the nearest owner for path); returns that section's text, its subsections included, instead of the outline."},"refresh":{"type":"boolean","description":"Re-read every spec file instead of trusting size and write time; default false."}},"additionalProperties":false}""",
+        """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from the frontmatter."},"path":{"type":"string","description":"A file or directory, absolute or relative to the workspace; answers with the specs that own it. Give id or path, not both."},"section":{"type":"string","description":"A heading of the spec (the nearest owner for path); returns that section's text, its subsections included, instead of the outline."}},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
         /// <summary>How many owners beyond the nearest one a path lookup lists.</summary>
@@ -176,7 +180,7 @@ public sealed class SpecTools
                 return new ToolResult("spec_get needs exactly one of 'id' or 'path'.", IsError: true);
             }
 
-            await RefreshAsync(arguments, graph, ct).ConfigureAwait(false);
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
             IReadOnlyList<SpecNodeView> owners = [];
             SpecNodeView? view;
             if (id is not null)
@@ -247,7 +251,7 @@ public sealed class SpecTools
         "spec_graph",
         "Walk the spec tree from one id: descendants, ancestors, or the links of one edge kind in both directions.",
         """
-        {"type":"object","properties":{"id":{"type":"string","description":"Spec id to start from."},"direction":{"type":"string","enum":["subtree","ancestors","neighbors"],"description":"Traversal direction; default subtree."},"edge":{"type":"string","enum":["parent","depends-on","references","implements","covers"],"description":"Edge kind for neighbors; default depends-on."},"depth":{"type":"integer","description":"Hops to expand; default 1, at most 10."},"refresh":{"type":"boolean","description":"Re-read every spec file instead of trusting size and write time; default false."}},"required":["id"],"additionalProperties":false}
+        {"type":"object","properties":{"id":{"type":"string","description":"Spec id to start from."},"direction":{"type":"string","enum":["subtree","ancestors","neighbors"],"description":"Traversal direction; default subtree."},"edge":{"type":"string","enum":["parent","depends-on","references","implements","covers"],"description":"Edge kind for neighbors; default depends-on."},"depth":{"type":"integer","description":"Hops to expand; default 1, at most 10 (a larger value is capped, and the answer says so).","minimum":1}},"required":["id"],"additionalProperties":false}
         """,
         ToolSideEffect.ReadOnly)
     {
@@ -262,16 +266,21 @@ public sealed class SpecTools
                 var other => throw new ArgumentException($"Unknown direction '{other}'; expected subtree, ancestors or neighbors."),
             };
             var edge = SpecToolJson.ParseEdge(SpecToolJson.String(arguments, "edge")) ?? SpecEdgeKind.DependsOn;
-            var depth = SpecToolJson.Integer(arguments, "depth", 1);
+            // The graph clamps past its own ceiling; naming the effective value here keeps that clamp visible in the answer,
+            // the same sentence every other budget argument produces.
+            var depth = ToolNumber.Capped(
+                "depth",
+                Math.Max(SpecToolJson.Integer(arguments, "depth", 1), 1),
+                SpecGraph.MaxDepth);
 
-            await RefreshAsync(arguments, graph, ct).ConfigureAwait(false);
-            var slice = await graph.GetGraphAsync(id, direction, depth, edge, ct).ConfigureAwait(false);
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
+            var slice = await graph.GetGraphAsync(id, direction, depth.Value, edge, ct).ConfigureAwait(false);
             if (slice is null)
             {
                 return new ToolResult($"No spec with id '{id}' exists in '{graph.WorkspaceRoot}'.", IsError: true);
             }
 
-            return Success(new Dictionary<string, object?>
+            var payload = new Dictionary<string, object?>
             {
                 ["root"] = slice.RootId,
                 ["direction"] = slice.Direction.ToString().ToLowerInvariant(),
@@ -295,7 +304,14 @@ public sealed class SpecTools
                         ["reverse"] = edgeLink.IsReverse,
                     })
                     .ToArray(),
-            });
+            };
+
+            if (depth.Note is { } depthNote)
+            {
+                payload["note"] = depthNote;
+            }
+
+            return Success(payload);
         }
     }
 
@@ -303,12 +319,12 @@ public sealed class SpecTools
         resolve,
         "spec_validate",
         "Validate the spec graph (duplicate ids, missing parents, dangling links, parent cycles) and every module/submodule spec's ## Rules section (present, first ## section, single-line '- **R<n>** ...' format, unique numbers, <= 1500 chars).",
-        """{"type":"object","properties":{"refresh":{"type":"boolean","description":"Re-read every spec file instead of trusting size and write time; default false."}},"additionalProperties":false}""",
+        """{"type":"object","properties":{},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
         protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
         {
-            await RefreshAsync(arguments, graph, ct).ConfigureAwait(false);
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
             var result = await graph.ValidateAsync(ct).ConfigureAwait(false);
             return Success(new Dictionary<string, object?>
             {

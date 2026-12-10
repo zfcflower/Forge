@@ -159,7 +159,7 @@ public sealed class ToolPermissionTests : IDisposable
     {
         // The script a Worker ran in production (it raised a card inside its own workspace): '//' and '/*' are comment markers
         // it filters on, '\r?\n' and '\s+' regular expressions - none of them a place.
-        var bash = new BashTool(new NeverRuns());
+        var shell = new ShellTool(new NeverRuns());
         const string Script = """
             function Get-Stats($files) {
               foreach ($f in $files) {
@@ -171,8 +171,8 @@ public sealed class ToolPermissionTests : IDisposable
             Get-Stats (Get-ChildItem -Path . -Filter *.js -File)
             """;
 
-        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command = Script })), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"cp a.txt //host/share/a.txt"}"""), workspace));
+        Assert.Equal(ToolCallScope.InsideWorkspace, shell.ScopeOf(Call(shell, JsonSerializer.Serialize(new { command = Script })), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"cp a.txt //host/share/a.txt"}"""), workspace));
     }
 
     [Fact]
@@ -192,12 +192,12 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(ToolCallScope.InsideWorkspace, copy.ScopeOf(Call(copy, """{"from":"../outside/*.txt","to":"dst"}"""), workspace));
         Assert.Equal(ToolCallScope.OutsideWorkspace, copy.ScopeOf(Call(copy, """{"from":"sub/*.txt","to":"../outside/"}"""), workspace));
 
-        var bash = new BashTool(new NeverRuns());
-        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"git status && dotnet build src/Forge.IO"}"""), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"git status","workdir":"../elsewhere"}"""), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"cp ../outside/a.txt b.txt"}"""), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"dotnet build --output=/tmp/out"}"""), workspace));
-        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"dotnet build -o out --configuration Release"}"""), workspace));
+        var shell = new ShellTool(new NeverRuns());
+        Assert.Equal(ToolCallScope.InsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"git status && dotnet build src/Forge.IO"}"""), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"git status","workdir":"../elsewhere"}"""), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"cp ../outside/a.txt b.txt"}"""), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"dotnet build --output=/tmp/out"}"""), workspace));
+        Assert.Equal(ToolCallScope.InsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"dotnet build -o out --configuration Release"}"""), workspace));
     }
 
     [Fact]
@@ -370,7 +370,7 @@ public sealed class ToolPermissionTests : IDisposable
     public void A_shell_line_offers_its_directories_only_when_every_program_is_a_file_operation(string command, bool offered)
     {
         var request = new ApprovalRequest(
-            "bash",
+            "shell",
             JsonSerializer.Serialize(new { command }),
             ToolSideEffect.Execute,
             workspace,
@@ -406,7 +406,7 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("'/usr/bin/cp' a.txt b.txt", false)]
     public void Only_a_line_made_of_file_operations_is_bounded_by_the_places_it_names(string command, bool bounded)
     {
-        Assert.Equal(bounded, BashReach.NamesEverythingItTouches(command));
+        Assert.Equal(bounded, ShellReach.NamesEverythingItTouches(command));
     }
 
     [Fact]
@@ -530,12 +530,12 @@ public sealed class ToolPermissionTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(workspace, "a.cs"), "Console.WriteLine(\"hi\");\n", TestContext.Current.CancellationToken);
         using var app = new ToolApprovalCardViewModel(
             new ToolApprovalCardRequest(
-                "session", "Title", "bash", ToolSideEffect.Execute, workspace,
+                "session", "Title", "shell", ToolSideEffect.Execute, workspace,
                 JsonSerializer.Serialize(new { command = "dotnet run --file a.cs" }), OutsideWorkspace: true),
             new InlineDispatcher());
         using var build = new ToolApprovalCardViewModel(
             new ToolApprovalCardRequest(
-                "session", "Title", "bash", ToolSideEffect.Execute, workspace,
+                "session", "Title", "shell", ToolSideEffect.Execute, workspace,
                 JsonSerializer.Serialize(new { command = "dotnet build" })),
             new InlineDispatcher());
         var shown = new TaskCompletionSource();
@@ -563,15 +563,15 @@ public sealed class ToolPermissionTests : IDisposable
     [Fact]
     public void The_bash_boundary_sees_paths_inside_the_arguments()
     {
-        var bash = new BashTool(new NeverRuns());
+        var shell = new ShellTool(new NeverRuns());
 
         // An interpreter payload, an assignment's right-hand side and a path glued to a switch all name a path outside.
         Assert.Equal(
             ToolCallScope.OutsideWorkspace,
-            bash.ScopeOf(Call(bash, """{"command":"python -c \"open('/etc/x','w').write('y')\""}"""), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"OUT=/tmp/out some-tool"}"""), workspace));
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"cc -I/abs/include x.c"}"""), workspace));
-        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, """{"command":"dotnet build src/Forge.IO -c Release"}"""), workspace));
+            shell.ScopeOf(Call(shell, """{"command":"python -c \"open('/etc/x','w').write('y')\""}"""), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"OUT=/tmp/out some-tool"}"""), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"cc -I/abs/include x.c"}"""), workspace));
+        Assert.Equal(ToolCallScope.InsideWorkspace, shell.ScopeOf(Call(shell, """{"command":"dotnet build src/Forge.IO -c Release"}"""), workspace));
     }
 
     [Theory]
@@ -595,18 +595,18 @@ public sealed class ToolPermissionTests : IDisposable
             Assert.Skip("cmd.exe is the Windows shell wrapper; on Unix its /c is an absolute path");
         }
 
-        var bash = new BashTool(new NeverRuns());
+        var shell = new ShellTool(new NeverRuns());
 
-        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
+        Assert.Equal(ToolCallScope.InsideWorkspace, shell.ScopeOf(Call(shell, JsonSerializer.Serialize(new { command })), workspace));
     }
 
     [Fact]
     public void A_one_file_csharp_app_named_by_a_path_outside_the_workspace_is_an_outside_call()
     {
-        var bash = new BashTool(new NeverRuns());
+        var shell = new ShellTool(new NeverRuns());
         var command = "dotnet run --file " + Path.Combine(Path.GetTempPath(), "elsewhere.cs");
 
-        Assert.Equal(ToolCallScope.OutsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
+        Assert.Equal(ToolCallScope.OutsideWorkspace, shell.ScopeOf(Call(shell, JsonSerializer.Serialize(new { command })), workspace));
     }
 
     [Theory]
@@ -621,18 +621,18 @@ public sealed class ToolPermissionTests : IDisposable
     [InlineData("dotnet run --project gen 2>&1 | tee build.cs")]
     public void Anything_else_with_dotnet_or_a_cs_name_stays_a_workspace_call(string command)
     {
-        var bash = new BashTool(new NeverRuns());
+        var shell = new ShellTool(new NeverRuns());
 
-        Assert.Equal(ToolCallScope.InsideWorkspace, bash.ScopeOf(Call(bash, JsonSerializer.Serialize(new { command })), workspace));
+        Assert.Equal(ToolCallScope.InsideWorkspace, shell.ScopeOf(Call(shell, JsonSerializer.Serialize(new { command })), workspace));
     }
 
     [Fact]
     public void A_directory_the_user_allowed_never_answers_a_later_bash_call_that_names_it()
     {
         // Allowing "D:\data" for one command line must not let the next one-file app run that merely names the folder skip the card:
-        // what such an app does is not in the command text, so a bash card offers no directory to allow and a grant never covers it.
+        // what such an app does is not in the command text, so a shell card offers no directory to allow and a grant never covers it.
         var request = new ApprovalRequest(
-            "bash",
+            "shell",
             JsonSerializer.Serialize(new { command = "dotnet run --file a.cs -- " + Path.Combine(Path.GetTempPath(), "outside-data", "in.json") }),
             ToolSideEffect.Execute,
             workspace,

@@ -7,7 +7,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// git_log with patch and paths is how both sides of a conflict are read before it is resolved: the PR syncing guidance and
-/// git_sync point at it, and bash refuses <c>git log</c> in favour of this tool, so without it that guidance had no way to run.
+/// git_sync point at it, and shell refuses <c>git log</c> in favour of this tool, so without it that guidance had no way to run.
 /// </summary>
 public sealed class GitLogToolTests : IDisposable
 {

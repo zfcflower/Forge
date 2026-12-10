@@ -136,7 +136,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 // back exactly the message, and the task the child was given is in it.
                 var spawn = await SpawnCallAsync(store, root.Id);
                 Assert.Contains(
-                    "任务: read_history {\"from_seq\":" + spawn.Seq + ",\"to_seq\":" + spawn.Seq + "}",
+                    "任务: read_session {\"from_seq\":" + spawn.Seq + ",\"to_seq\":" + spawn.Seq + "}",
                     receipt.Text,
                     StringComparison.Ordinal);
                 Assert.Contains(

@@ -32,7 +32,7 @@ public enum TurnLedgerStatus
 /// <summary>
 /// A user message that took part in a turn without opening it: a report delivered while the session was idle, an interjection,
 /// a steering line. <paramref name="Text"/> is a one-line preview, never the whole message - the whole is one
-/// <c>read_history</c> call away at <paramref name="Seq"/>.
+/// <c>read_session</c> call away at <paramref name="Seq"/>.
 /// </summary>
 public sealed record TurnMessage(long Seq, string Text);
 
@@ -117,7 +117,7 @@ public sealed record TurnLedgerCompletion(
 /// <summary>One hit of the ledger's full-text search: which turn, how well it matched, and the matching text.</summary>
 public sealed record TurnLedgerHit(long TurnSequence, double Score, string Snippet)
 {
-    /// <summary>The first message seq of the turn's range, so a hit also names what <c>read_history</c> reads back.</summary>
+    /// <summary>The first message seq of the turn's range, so a hit also names what <c>read_session</c>'s messages scope reads back.</summary>
     public long FromSeq { get; init; }
 
     /// <summary>The last message seq of the turn's range.</summary>
@@ -165,7 +165,7 @@ public interface ITurnLedgerStore
 
     /// <summary>
     /// The rows of turns <paramref name="fromTurn"/> through <paramref name="toTurn"/> (open-ended when null), whole and oldest
-    /// first, at most <paramref name="maxTurns"/> of them: what <c>read_context</c> reads back, folded turns included.
+    /// first, at most <paramref name="maxTurns"/> of them: what <c>read_session</c>'s turns scope reads back, folded turns included.
     /// </summary>
     Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct);
 
@@ -185,7 +185,7 @@ public interface ITurnLedgerStore
     /// <summary>
     /// The number and seq range of every row of one session whose range overlaps <paramref name="fromSeq"/>..
     /// <paramref name="toSeq"/> (the caller keeps <paramref name="toSeq"/> at or above <paramref name="fromSeq"/>), oldest
-    /// turn first. Three columns a row and none of the text: what <c>read_history</c> needs to echo the turn numbers the
+    /// turn first. Three columns a row and none of the text: what <c>read_session</c> needs to echo the turn numbers the
     /// messages it returns belong to.
     /// </summary>
     Task<IReadOnlyList<TurnRange>> ListRangesAsync(string sessionId, long fromSeq, long toSeq, CancellationToken ct);

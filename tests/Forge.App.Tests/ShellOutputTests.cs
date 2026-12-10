@@ -11,9 +11,9 @@ namespace Forge.App.Tests;
 /// a build that cannot finish because its own output is open, fail a line only the shell can start, or run a command twice.
 /// All are pinned here end to end through the tool.
 /// </summary>
-public sealed class BashOutputTests : IDisposable
+public sealed class ShellOutputTests : IDisposable
 {
-    private readonly string workspace = TempDirectories.Create("forge-bash-output-");
+    private readonly string workspace = TempDirectories.Create("forge-shell-output-");
 
     public void Dispose() => TempDirectories.Delete(workspace);
 
@@ -30,7 +30,7 @@ public sealed class BashOutputTests : IDisposable
     }
 
     private static ToolCall Call(string command) =>
-        new("call", "bash", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
+        new("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
 
     private static ProcessResult Result(string stdout) =>
         new(0, stdout, string.Empty, stdout.Length, 0, false, false, ProcessEndReason.Exited, TimeSpan.FromMilliseconds(5));
@@ -42,9 +42,9 @@ public sealed class BashOutputTests : IDisposable
     private async Task<(ToolResult Result, RecordingRunner Runner)> RunAsync(string command, params ProcessResult[] results)
     {
         var runner = new RecordingRunner(results);
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
         var context = new ToolContext("session", workspace);
-        return (await bash.InvokeAsync(Call(command), context, CancellationToken.None), runner);
+        return (await shell.InvokeAsync(Call(command), context, CancellationToken.None), runner);
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public sealed class BashOutputTests : IDisposable
 
         Assert.True(result.IsError);
         Assert.Equal(
-            $"bash: not started: '{assembly}' is held open by another process (a running build output is the usual cause); "
+            $"shell: not started: '{assembly}' is held open by another process (a running build output is the usual cause); "
             + "close it or build a copy.",
             result.Content);
         Assert.Empty(runner.Requests);
@@ -177,10 +177,10 @@ public sealed class BashOutputTests : IDisposable
             ["timeout_seconds"] = 9_999,
         });
         var runner = new RecordingRunner([Result("ok\n")]);
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var result = await bash.InvokeAsync(
-            new ToolCall("call", "bash", json),
+        var result = await shell.InvokeAsync(
+            new ToolCall("call", "shell", json),
             new ToolContext("session", workspace),
             CancellationToken.None);
 
@@ -203,16 +203,37 @@ public sealed class BashOutputTests : IDisposable
             ["timeout_seconds"] = 0,
         });
         var runner = new RecordingRunner([Result("ok\n")]);
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var result = await bash.InvokeAsync(
-            new ToolCall("call", "bash", json),
+        var result = await shell.InvokeAsync(
+            new ToolCall("call", "shell", json),
             new ToolContext("session", workspace),
             CancellationToken.None);
 
         // Zero seconds is not a shorter run, it is no command at all, so it is refused instead of being raised to one second.
         Assert.True(result.IsError);
-        Assert.Equal("bash: 'timeout_seconds' is 0; it must be at least 1.", result.Content);
+        Assert.Equal("shell: 'timeout_seconds' is 0; it must be at least 1.", result.Content);
         Assert.Empty(runner.Requests);
     }
+    [Fact]
+    public void A_stream_past_the_cap_keeps_its_head_and_its_end()
+    {
+        // 100 bytes of budget split 50/50: the head keeps the start, the ring keeps the newest bytes, and the marker says how
+        // much of the middle went missing - the whole point of the change, since a build's error lines are at the end.
+        var collector = new ProcessOutputCollector(100);
+        collector.Append(Enumerable.Repeat((byte)'A', 50).ToArray());
+        collector.Append(Enumerable.Repeat((byte)'B', 10).ToArray());
+        collector.Append(Enumerable.Repeat((byte)'C', 100).ToArray());
+
+        var captured = collector.Capture();
+        collector.Release();
+
+        Assert.Equal(160, captured.TotalBytes);
+        Assert.True(captured.Truncated);
+        Assert.Equal(
+            new string('A', 50) + "\n[… output cut: 60 bytes …]\n" + new string('C', 50),
+            captured.Text);
+    }
+
+
 }

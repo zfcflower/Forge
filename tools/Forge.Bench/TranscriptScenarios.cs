@@ -211,7 +211,7 @@ internal static partial class TranscriptScenarios
                 card.AppendText(reply.ToString());
                 for (var tool = 0; tool < 6; tool++)
                 {
-                    var call = new ToolCall($"t{turn}-{tool}", tool % 2 == 0 ? "read_file" : "bash", $"{{\"path\":\"src/File{tool}.cs\",\"command\":\"dir src\"}}");
+                    var call = new ToolCall($"t{turn}-{tool}", tool % 2 == 0 ? "read_file" : "shell", $"{{\"path\":\"src/File{tool}.cs\",\"command\":\"dir src\"}}");
                     card.AddTool(call);
                     card.CompleteTool(call, new ToolResult(output));
                 }
@@ -241,7 +241,7 @@ internal static partial class TranscriptScenarios
                     card.AppendText($"Step {step}: looking at `src/File{step}.cs` next, it is referenced from the last result.");
                     for (var tool = 0; tool < 2; tool++)
                     {
-                        var call = new ToolCall($"t{turn}-{step}-{tool}", tool == 0 ? "read_file" : "bash", $"{{\"path\":\"src/File{step}.cs\",\"command\":\"dir src\"}}");
+                        var call = new ToolCall($"t{turn}-{step}-{tool}", tool == 0 ? "read_file" : "shell", $"{{\"path\":\"src/File{step}.cs\",\"command\":\"dir src\"}}");
                         card.AddTool(call);
                         card.CompleteTool(call, new ToolResult(output));
                     }

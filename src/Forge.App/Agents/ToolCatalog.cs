@@ -30,10 +30,8 @@ internal static class ToolCatalog
     /// </summary>
     private static readonly (string Name, string Group)[] CoreTools =
     [
-        (SearchHistoryTool.Name, ToolGroups.Retrieval),
-        (ReadHistoryTool.Name, ToolGroups.Retrieval),
-        (SearchContextTool.Name, ToolGroups.Retrieval),
-        (ReadContextTool.Name, ToolGroups.Retrieval),
+        (SearchSessionTool.Name, ToolGroups.Retrieval),
+        (ReadSessionTool.Name, ToolGroups.Retrieval),
         (ReadArtifactTool.Name, ToolGroups.Retrieval),
         (PinContextTool.Name, ToolGroups.Retrieval),
         (TodoTool.Name, ToolGroups.Session),
@@ -48,12 +46,11 @@ internal static class ToolCatalog
     ];
 
     /// <summary>
-    /// Tools another feature cannot run without. The five retrieval tools are a session's own past, and the loop itself writes
-    /// three of them into the context as the model's next step - <c>read_artifact</c> for a spilled result, <c>read_history</c>
-    /// for a folded block's <c>originals:</c> and the in-turn notes that move a result or an input out, <c>read_context</c>
-    /// for a folded block's <c>retrieve:</c> - so a switch that removed one of them would leave the model pointing at a tool
-    /// that answers "unknown tool". The two searches have no such pointer, but they are how a child finds a turn or a seq range
-    /// nobody handed it, so they carry the same rule. The sub-agent control tools are how a parent reaches the children it
+    /// Tools another feature cannot run without. The three retrieval tools are a session's own past, and the loop itself writes
+    /// two of them into the context as the model's next step - <c>read_artifact</c> for a spilled result, <c>read_session</c>
+    /// for a folded block's <c>originals:</c>/<c>retrieve:</c> lines and the in-turn notes that move a result or an input out -
+    /// so a switch that removed one of them would leave the model pointing at a tool that answers "unknown tool". The search has
+    /// no such pointer, but it is how a child finds a turn or a seq range nobody handed it, so it carries the same rule. The sub-agent control tools are how a parent reaches the children it
     /// already spawned (switching off <c>spawn_agent</c> here is the way to stop spawning), <c>skill</c> is how the
     /// orchestration's skill index is made good on - the root prompt tells the model to load a skill by name - and
     /// <c>message_session</c> is the one channel between a root and the sessions the user drove under it. A stored switch for
@@ -62,7 +59,7 @@ internal static class ToolCatalog
     private static readonly FrozenSet<string> Required = FrozenSet.Create(
         StringComparer.Ordinal,
         [
-            ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name, SearchHistoryTool.Name, SearchContextTool.Name,
+            ReadArtifactTool.Name, ReadSessionTool.Name, SearchSessionTool.Name,
             SubAgentSteerTool.Name, SubAgentFollowUpTool.Name, SubAgentStopTool.Name, SkillTool.Name,
             // The one channel between a root and the sessions the user drove under it (forge-core "session messaging"): switching it
             // off would leave "the user @-mentioned the session" with no way to act on it.
@@ -71,8 +68,7 @@ internal static class ToolCatalog
 
     private static readonly string[] ExtensionTools =
     [
-        ExtensionToolNames.List, ExtensionToolNames.Create, ExtensionToolNames.Update, ExtensionToolNames.Disable,
-        ExtensionToolNames.Delete,
+        ExtensionToolNames.List, ExtensionToolNames.Stage, ExtensionToolNames.Disable, ExtensionToolNames.Delete,
     ];
 
     /// <summary>The names Core's own built-in tools use, plus <c>run_code</c>: a plugin tool may not take one of them on the

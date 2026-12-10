@@ -197,9 +197,10 @@ public sealed record AgentHostOptions
     public Func<string, string?>? DynamicContext { get; init; }
 
     /// <summary>
-    /// Registers the five retrieval tools whose backing store is available: <c>search_history</c> and <c>read_history</c>
-    /// need <see cref="Store"/>, <c>search_context</c> and <c>read_context</c> a <see cref="TurnLedger"/>, and
-    /// <c>read_artifact</c> an <see cref="Artifacts"/> store.
+    /// Registers the three retrieval tools whose backing store is available: <c>search_session</c> and <c>read_session</c>
+    /// need <see cref="Store"/> for their <c>messages</c> scope and a <see cref="TurnLedger"/> for <c>turns</c> (either one
+    /// registers them; a scope whose store is missing answers that it is unavailable), and <c>read_artifact</c> an
+    /// <see cref="Artifacts"/> store.
     /// </summary>
     public bool IncludeRetrievalTools { get; init; } = true;
 
@@ -318,19 +319,13 @@ public sealed class AgentHost : IDisposable
         {
             // Both read tools page by entry to the same budget the loop spills at, so their page stays in the context instead
             // of coming back as a receipt for a second read. With spilling off, the absolute cap is the budget.
-            var readBudget = this.options.Budget.Spills ? this.options.Budget.InlineChars : ReadContextTool.MaxOutputChars;
-            if (options.Store is { } store)
+            var readBudget = this.options.Budget.Spills ? this.options.Budget.InlineChars : ReadSessionTool.MaxOutputChars;
+            // One reader and one search over both units: a stored message's seq range and a finished turn's number are the
+            // same question asked of either, and the pointer the loop writes into the context names the scope.
+            if (options.Store is not null || turnLedger is not null)
             {
-                builtIns.Add(new SearchHistoryTool(store));
-                builtIns.Add(new ReadHistoryTool(store, readBudget, turnLedger));
-            }
-
-            // The managed context's own two tools: what earlier turns concluded (the default way back to history), beside
-            // the two above, which stay as the evidence-level path down to raw messages and artifacts.
-            if (turnLedger is { } ledger)
-            {
-                builtIns.Add(new SearchContextTool(ledger));
-                builtIns.Add(new ReadContextTool(ledger, readBudget));
+                builtIns.Add(new SearchSessionTool(options.Store, turnLedger));
+                builtIns.Add(new ReadSessionTool(options.Store, turnLedger, readBudget));
             }
 
             if (options.Artifacts is { } artifacts)

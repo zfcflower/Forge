@@ -82,7 +82,7 @@ public sealed class TurnRetryTests
         var transcript = Transcript();
         var card = FailedTurn(
             transcript,
-            beforeFinish: static c => c.AddTool(new ToolCall("t1", "bash", "{\"command\":\"dotnet build\"}")));
+            beforeFinish: static c => c.AddTool(new ToolCall("t1", "shell", "{\"command\":\"dotnet build\"}")));
         var resumed = new List<TurnCardViewModel>();
         transcript.ResumeTurn = resumedCard =>
         {
@@ -255,7 +255,7 @@ public sealed class TurnRetryViewTests
         transcript.AddUserMessage("ship it", At);
         var card = transcript.BeginTurn(At);
         card.Prompt = ComposerPrompt.FromText("ship it");
-        card.AddTool(new ToolCall("t1", "bash", "{\"command\":\"dotnet build\"}"));
+        card.AddTool(new ToolCall("t1", "shell", "{\"command\":\"dotnet build\"}"));
         transcript.EndTurn(
             TimeSpan.FromSeconds(1),
             SessionStrings.TurnFailedRetried("the provider refused the request", 4, TimeSpan.FromSeconds(32)));
@@ -271,7 +271,7 @@ public sealed class TurnRetryViewTests
             .ToList();
 
         // Exactly one, and it is the continue: a registered-key typo would render "[turn.resume]" here, and a wrong gate
-        // would show the retry that replays the bash command.
+        // would show the retry that replays the shell command.
         var button = Assert.Single(visible);
         Assert.Equal("turn-resume", AutomationProperties.GetAutomationId(button));
         Assert.Equal(SessionStrings.TurnResume, button.Content);

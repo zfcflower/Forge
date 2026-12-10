@@ -20,8 +20,8 @@ public sealed class ScriptReportTests
         var ledger = new RunLedger();
         ledger.Add(new InnerToolCall("edit", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "replaced 1 occurrence"));
         ledger.Add(new InnerToolCall("write", """{"path":"secret.txt"}""", InnerCallOutcome.Denied, "The main program denied 'write'.\nmore"));
-        ledger.Add(new InnerToolCall("bash", """{"command":"dotnet build"}""", InnerCallOutcome.Failed, "exit 1"));
-        ledger.Add(new InnerToolCall("bash", """{"command":"dotnet test\n--no-build"}""", InnerCallOutcome.Ok, "passed"));
+        ledger.Add(new InnerToolCall("shell", """{"command":"dotnet build"}""", InnerCallOutcome.Failed, "exit 1"));
+        ledger.Add(new InnerToolCall("shell", """{"command":"dotnet test\n--no-build"}""", InnerCallOutcome.Ok, "passed"));
         ledger.Add(new InnerToolCall("read", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "1→x"));
         ledger.Add(new InnerToolCall("read", """{"path":"src/b.cs"}""", InnerCallOutcome.Ok, "1→y"));
         ledger.Add(new InnerToolCall("read", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "1→x"));
@@ -42,13 +42,13 @@ public sealed class ScriptReportTests
         // The panel: the failures on their own rows, the rest merged per tool (most frequent first), files as links except
         // what a delete removed.
         Assert.Equal(
-            [new ScriptCallRow("write", "denied", "The main program denied 'write'."), new ScriptCallRow("bash", "failed", "exit 1")],
+            [new ScriptCallRow("write", "denied", "The main program denied 'write'."), new ScriptCallRow("shell", "failed", "exit 1")],
             row.ScriptFailedCalls);
         Assert.Equal(
             [
                 ("read", 3, "a.cs|src/a.cs, b.cs|src/b.cs"),
                 ("edit", 1, "a.cs|src/a.cs"),
-                ("bash", 1, "dotnet test|"),
+                ("shell", 1, "dotnet test|"),
                 ("delete", 1, "old.txt|"),
             ],
             row.ScriptCallGroups.Select(static group =>
@@ -76,7 +76,7 @@ public sealed class ScriptReportTests
 
         for (var index = 0; index < 10; index++)
         {
-            ledger.Add(new InnerToolCall("bash", """{"command":"x"}""", InnerCallOutcome.Failed, "exit 1"));
+            ledger.Add(new InnerToolCall("shell", """{"command":"x"}""", InnerCallOutcome.Failed, "exit 1"));
         }
 
         var row = new ToolRowViewModel("run_code", """{"code":"x"}""");
@@ -99,7 +99,7 @@ public sealed class ScriptReportTests
     [Fact]
     public void Text_that_only_looks_like_a_ledger_stays_the_tools_own_answer()
     {
-        var row = new ToolRowViewModel("bash", """{"command":"cat notes"}""");
+        var row = new ToolRowViewModel("shell", """{"command":"cat notes"}""");
 
         row.Complete(new ToolResult("notes:\n[calls] 2\nthis is prose, not a ledger"));
 

@@ -11,9 +11,9 @@ namespace Forge.IO.Paths;
 /// Only reads the environment and asks the runtime; it never creates anything, so it is safe to call on the request path.
 /// The comparisons are ordinal and case-insensitive on Windows, where the file system is.
 /// <para>Callers: every built-in tool that writes or deletes (<c>write</c>, <c>edit</c>, the destination of
-/// <c>copy</c>/<c>move</c>, each path of <c>delete</c>) asks about the path it resolved, and <c>bash</c> asks
+/// <c>copy</c>/<c>move</c>, each path of <c>delete</c>) asks about the path it resolved, and <c>shell</c> asks
 /// <see cref="TemporaryCommand"/> about the command text - where naming the <c>TMPDIR</c>/<c>TEMP</c> variables is not a temp
-/// path at all, because <c>bash</c> points them at the session's scratch folder inside the workspace. That is the whole
+/// path at all, because <c>shell</c> points them at the session's scratch folder inside the workspace. That is the whole
 /// enforcement: a workspace that itself lives under a temp folder stands the guard down, and a shell command that reaches temp
 /// without naming it (a bare <c>mktemp</c>, a language runtime's own scratch files) is out of reach - unless the runtime
 /// honours the redirected variables, which is most of them.</para>

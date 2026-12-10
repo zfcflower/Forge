@@ -1115,7 +1115,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, bash), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code is offered these tools only through scripts (read stays direct); git_diff and the git write tools are never in a script.</value>
+    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, shell), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code is offered these tools only through scripts (read stays direct); git_diff and the git write tools are never in a script.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -1148,7 +1148,7 @@
     <value>Trigger (% of the usable window)</value>
   </data>
   <data name="compaction.settings.hint" feature="compaction" xml:space="preserve">
-    <value>Reaching trigger × usable input folds every finished turn except the newest N into one pointer line. A fold costs no model call, so it goes as deep as it can: the freed context lasts longer and folds happen less often. Nothing is lost — a folded turn is still in the store (read_context / read_history). Usable input = window − output reserve.</value>
+    <value>Reaching trigger × usable input folds every finished turn except the newest N into one pointer line. A fold costs no model call, so it goes as deep as it can: the freed context lasts longer and folds happen less often. Nothing is lost — a folded turn is still in the store (read_session: scope turns for the entry, messages for the raw exchange). Usable input = window − output reserve.</value>
   </data>
   <data name="compaction.settings.triggerHint" feature="compaction" xml:space="preserve">
     <value>Compaction starts once the context reaches this share of the usable input. Lower = earlier, less raw text kept; higher = fewer compactions but a likelier overflow retry. 80–90 is a good range, 75 for CJK-heavy sessions.</value>
@@ -1169,7 +1169,7 @@
     <value>Mid-turn line (% of the usable window)</value>
   </data>
   <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>While a turn is still running, this line shrinks it: first its old long tool results and inputs move out, then, if needed, its oldest steps as a whole (all readable again with read_history). A turn has no request cap, so this is what keeps a long one inside the window. Default 85, the same as the trigger. Higher = the turn keeps more raw evidence but a refused request becomes likelier.</value>
+    <value>While a turn is still running, this line shrinks it: first its old long tool results and inputs move out, then, if needed, its oldest steps as a whole (all readable again with read_session). A turn has no request cap, so this is what keeps a long one inside the window. Default 85, the same as the trigger. Higher = the turn keeps more raw evidence but a refused request becomes likelier.</value>
   </data>
   <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
     <value>The mid-turn line must be at most 99 and not below the trigger</value>
@@ -7881,7 +7881,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Inline output limit (read / spill)</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. It is also the cap on one read answer (the old max_chars), which pages with offset instead; read/grep page on their own, everything else (ls/find/bash/web/MCP) spills past it. Default 32000. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.Call result is never cut below this number.</value>
+    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. It is also the cap on one read answer (the old max_chars), which pages with offset instead; read/grep page on their own, everything else (ls/find/shell/web/MCP) spills past it. Default 32000. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.Call result is never cut below this number.</value>
   </data>
   <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
     <value>Artifact preview (characters)</value>
@@ -8540,7 +8540,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Add skills</value>
   </data>
   <data name="skills.add.hint" feature="skills" xml:space="preserve">
-    <value>Pick a folder: if it holds a SKILL.md it is one skill, otherwise every subfolder with a SKILL.md is offered. A skill's text becomes part of the model's prompt; its scripts still run through bash or run_code with the usual approval.</value>
+    <value>Pick a folder: if it holds a SKILL.md it is one skill, otherwise every subfolder with a SKILL.md is offered. A skill's text becomes part of the model's prompt; its scripts still run through shell or run_code with the usual approval.</value>
   </data>
   <data name="skills.add.addable" feature="skills" xml:space="preserve">
     <value>Can be added</value>

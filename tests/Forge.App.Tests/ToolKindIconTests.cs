@@ -29,7 +29,7 @@ public sealed class ToolKindIconTests
             ("copy", TimelineNodeKind.CopyFile),
             ("move", TimelineNodeKind.MoveFile),
             ("delete", TimelineNodeKind.DeleteFile),
-            ("bash", TimelineNodeKind.Command),
+            ("shell", TimelineNodeKind.Command),
             ("no_such_tool", TimelineNodeKind.Tool),
         ];
 

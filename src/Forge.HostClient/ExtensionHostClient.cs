@@ -1655,7 +1655,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
     /// <summary>
     /// The approval name of a plugin command. A model-facing tool name is limited to letters, digits, '_' and '-', so the
     /// ':' in this name guarantees it never equals a tool name: a policy rule or a remembered "always allow" of a built-in
-    /// tool (<c>todo</c>, <c>bash</c>) can never answer a plugin command.
+    /// tool (<c>todo</c>, <c>shell</c>) can never answer a plugin command.
     /// </summary>
     public static string PluginCommandApprovalName(string pluginId, string commandName) =>
         PluginCommandApprovalPrefix + pluginId + ":" + commandName;
@@ -1840,7 +1840,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
 
                 // Derived from the run's own context so the nested call keeps what the calling agent holds (its tool set, its
-                // parallelism slot): bash and git decide by those, and a fresh context would make them fail closed. Only an
+                // parallelism slot): shell and git decide by those, and a fresh context would make them fail closed. Only an
                 // outside call the user allowed may resolve paths outside the workspace.
                 var childContext = run.Context with
                 {

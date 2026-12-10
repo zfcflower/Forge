@@ -11,7 +11,7 @@ namespace Forge.Bench;
 /// </summary>
 internal static class OutputScenarios
 {
-    /// <summary>The <c>bash</c> default: 512 KiB captured per stream, everything else counted and dropped.</summary>
+    /// <summary>The <c>shell</c> default: 512 KiB captured per stream, everything else counted and dropped.</summary>
     private const int CaptureBytes = 512 * 1024;
 
     /// <summary>How much the working set may grow while 100 MiB streams through the runner.</summary>

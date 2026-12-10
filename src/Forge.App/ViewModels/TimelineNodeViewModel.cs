@@ -116,7 +116,7 @@ internal static class TimelineNodeMap
             // File and repository reads.
             ["read"] = TimelineNodeKind.ReadFile,
             [ReadArtifactTool.Name] = TimelineNodeKind.ReadFile,
-            [ReadHistoryTool.Name] = TimelineNodeKind.ReadFile,
+            [ReadSessionTool.Name] = TimelineNodeKind.ReadFile,
             [GitTools.StatusName] = TimelineNodeKind.ReadFile,
             [GitTools.LogName] = TimelineNodeKind.ReadFile,
             [GitTools.DiffName] = TimelineNodeKind.ReadFile,
@@ -130,7 +130,7 @@ internal static class TimelineNodeMap
             // Searches.
             ["find"] = TimelineNodeKind.Search,
             ["grep"] = TimelineNodeKind.Search,
-            [SearchHistoryTool.Name] = TimelineNodeKind.Search,
+            [SearchSessionTool.Name] = TimelineNodeKind.Search,
 
             // Writes and edits.
             ["edit"] = TimelineNodeKind.EditFile,
@@ -142,7 +142,7 @@ internal static class TimelineNodeMap
             ["delete"] = TimelineNodeKind.DeleteFile,
 
             // Commands.
-            ["bash"] = TimelineNodeKind.Command,
+            ["shell"] = TimelineNodeKind.Command,
             [ToolCatalog.RunCode] = TimelineNodeKind.Command,
 
             // Network calls: the web and a remote.

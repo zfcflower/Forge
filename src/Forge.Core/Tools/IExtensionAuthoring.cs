@@ -18,7 +18,7 @@ public sealed record ExtensionDependencyDraft(string Name, string Version);
 public sealed record ExtensionToolDraft(string Name, string Description, string InputSchemaJson);
 
 /// <summary>
-/// What <c>extension_create</c>/<c>extension_update</c> submit. <see cref="Files"/> maps relative paths to full text; the
+/// What <c>extension_stage</c> submits. <see cref="Files"/> maps relative paths to full text; the
 /// manifest is generated from the structured fields, never written by the agent. <see cref="IsUpdate"/> states the agent's
 /// intent: create fails when the id already exists, update fails when it does not.
 /// </summary>
@@ -85,16 +85,15 @@ public interface IExtensionAuthoring
 public static class ExtensionToolNames
 {
     public const string List = "extension_list";
-    public const string Create = "extension_create";
-    public const string Update = "extension_update";
+    public const string Stage = "extension_stage";
     public const string Disable = "extension_disable";
     public const string Delete = "extension_delete";
 
     /// <summary>Tools that only stage or switch off; the real gate is the plugin approval card, so they need no tool-call approval.</summary>
-    public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [List, Create, Update, Disable];
+    public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [List, Stage, Disable];
 }
 
-/// <summary>Factory for the five extension tools. They are for the root agent only: no built-in agent lists them.</summary>
+/// <summary>Factory for the four extension tools. They are for the root agent only: no built-in agent lists them.</summary>
 public static class ExtensionTools
 {
     /// <summary>Defense in depth: the tool surface already hides these tools from sub-agents; a call from depth &gt; 0 still gets an error result and never reaches authoring.</summary>
@@ -104,7 +103,7 @@ public static class ExtensionTools
             : null;
 
     /// <summary>
-    /// Builds the five tools over one <paramref name="authoring"/> implementation. They are created once per host and
+    /// Builds the four tools over one <paramref name="authoring"/> implementation. They are created once per host and
     /// registered as external tools; nothing here can approve an extension without the user.
     /// </summary>
     public static IReadOnlyList<ITool> Create(IExtensionAuthoring authoring)
@@ -113,8 +112,7 @@ public static class ExtensionTools
         return
         [
             new ExtensionListTool(authoring),
-            new ExtensionSubmitTool(authoring, isUpdate: false),
-            new ExtensionSubmitTool(authoring, isUpdate: true),
+            new ExtensionSubmitTool(authoring),
             new ExtensionDisableTool(authoring),
             new ExtensionDeleteTool(authoring),
         ];

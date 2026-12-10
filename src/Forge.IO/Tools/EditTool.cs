@@ -205,7 +205,7 @@ public sealed class EditTool : ToolBase, IToolCallScope
     /// </summary>
     private static string? NearestLine(string text, string oldString)
     {
-        var anchors = new List<string>(3);
+        var anchors = new List<Anchor>(3);
         foreach (var line in oldString.Split('\n'))
         {
             var trimmed = line.Trim();
@@ -214,7 +214,7 @@ public sealed class EditTool : ToolBase, IToolCallScope
                 continue;
             }
 
-            anchors.Add(trimmed);
+            anchors.Add(new Anchor(trimmed, IndentOf(line)));
             if (anchors.Count == 3)
             {
                 break;
@@ -235,11 +235,20 @@ public sealed class EditTool : ToolBase, IToolCallScope
             var newline = remaining.IndexOf('\n');
             var line = newline < 0 ? remaining : remaining[..newline];
             var trimmedLine = line.Trim();
-            foreach (var anchor in anchors)
+            var fileIndent = IndentOf(line);
+            foreach (var (anchor, indent) in anchors)
             {
                 var shared = CommonPrefix(anchor, trimmedLine);
                 if (shared == anchor.Length && shared == trimmedLine.Length)
                 {
+                    // Same words, different indentation: the cheapest match miss there is, and the one a hint pays for best.
+                    // It only shows up here because the comparison itself runs on trimmed text.
+                    if (!string.Equals(indent, fileIndent, StringComparison.Ordinal))
+                    {
+                        return $"line {number} has the same text but different indentation (file: {DescribeIndent(fileIndent)}, "
+                            + $"old_string: {DescribeIndent(indent)}); copy the file's own leading whitespace.";
+                    }
+
                     return $"line {number} matches an old_string line on its own; the surrounding lines are what differ.";
                 }
 
@@ -267,6 +276,40 @@ public sealed class EditTool : ToolBase, IToolCallScope
             ? $"closest line {best.Number}: your line ends at character {best.Shared}; the file continues \"{Clip(best.Line.AsSpan(best.Shared))}\"."
             : $"closest line {best.Number} differs at character {best.Shared + 1}: \"{Clip(best.Anchor)}\" vs \"{Clip(best.Line)}\".";
     }
+
+    /// <summary>One payload line to look for: its text without surrounding whitespace, and the indentation it carried.</summary>
+    private readonly record struct Anchor(string Text, string Indent);
+
+    /// <summary>The leading whitespace of a line, as written.</summary>
+    private static string IndentOf(ReadOnlySpan<char> line)
+    {
+        var end = 0;
+        while (end < line.Length && line[end] is ' ' or '\t')
+        {
+            end++;
+        }
+
+        return line[..end].ToString();
+    }
+
+    /// <summary>How many tabs and spaces an indentation is, for a hint that can be acted on.</summary>
+    private static string DescribeIndent(string indent)
+    {
+        if (indent.Length == 0)
+        {
+            return "no indentation";
+        }
+
+        var tabs = indent.AsSpan().Count('\t');
+        var spaces = indent.Length - tabs;
+        return (spaces, tabs) switch
+        {
+            (0, _) => $"{tabs} tab(s)",
+            (_, 0) => $"{spaces} space(s)",
+            _ => $"{spaces} space(s) and {tabs} tab(s)",
+        };
+    }
+
 
     /// <summary>How many leading characters two lines share.</summary>
     private static int CommonPrefix(ReadOnlySpan<char> left, ReadOnlySpan<char> right)

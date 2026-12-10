@@ -10,7 +10,7 @@
 - **指令优先级写在系统层首条规则里**：用户当前请求（子 Agent 为所领任务，受 `AGENTS.md` 约束）> 项目 `AGENTS.md` > 全局 `AGENTS.md` > 内置规则、技能与工作流。编排块虽追加在 role 层末尾（位置靠后），声明上仍让位于前三者；单条消息的编排 chip 指令是用户请求的一部分。
 - **规范纪律是项目规则，不是全局规则**：`Rules` 不要求“先读 spec”——没建规范的项目不该被它约束；这组规则（读属主 spec、契约变就同步规范化节、spec 不写证据与故事）由技能 `writing-specs` 在项目落下第一份 spec 时写进 `<workspace>/AGENTS.md`，再经上一行那个优先级生效。
 - **`# Artifacts` 段不可覆盖**：`PromptComposer` 在系统层之后固定插入 `BuiltInPrompts.Artifacts`（产物写哪、路径即入口、**回答本身就是文档、长到聊天里读着吃力且持有写工具时落 `reports/`，图与短表留在回复里**、就地更新、只许删自己在 `_work/` 下建的文件、不写临时目录），因此替换 `system` 槽位只会换掉身份文本，不会悄悄丢掉产物契约。段内目录名由 `WorkspaceLayout` 常量插值，与 `WorkspaceSeed` 建出的目录同源；这段是固定字节，改它等于一次性清掉所有会话的前缀缓存。
-- 前缀字节稳定才命中提供商缓存：工具定义分三段、顺序固定且同类 Agent 一致——内置固定段按声明顺序（`FileTools.All`：读、写、改、列、找、grep、拷贝、移动、删除，最后才是 `bash`），条件段（`ask_user`/`set_title`/评审/git/PR/spec 等按宿主与会话能力决定）与外部段按名称排序；厂商身份（Claude 的身份块与 billing 块）只在 `AnthropicProvider` 里加，不进 `ComposedPrompt.StablePrefix`，也不进 `PromptFingerprint`。
+- 前缀字节稳定才命中提供商缓存：工具定义分三段、顺序固定且同类 Agent 一致——内置固定段按声明顺序（`FileTools.All`：读、写、改、列、找、grep、拷贝、移动、删除，最后才是 `shell`），条件段（`ask_user`/`set_title`/评审/git/PR/spec 等按宿主与会话能力决定）与外部段按名称排序；厂商身份（Claude 的身份块与 billing 块）只在 `AnthropicProvider` 里加，不进 `ComposedPrompt.StablePrefix`，也不进 `PromptFingerprint`。
 
 ## 9.2 三类模板（命令 / Agent / 槽位）
 
@@ -54,7 +54,7 @@
   4. 产品内置（`内置`，优先级最低，只读）
 - 同名时排在前面的来源生效；被挤掉的副本的真实路径写在那一行的冲突行里，卡上没有改优先级的入口。
 - 仓库的 `.github/skills` 不参与发现：那里的文件服务其他 Agent，项目规则点名时按路径读取；要用的技能请复制到 `.forge/skills`（或 `~/.forge/skills`），或在设置页加入那个目录。
-- 产品内置九份技能随产品发布：六份编排技能 `choosing-a-workflow`、`brainstorming`、`hardening-tests`、`todos`、`shipping-a-pr`、`reviewing-a-pr`，外加三份**技法**技能——`codemode`（编排层：只在脚本里提供的工具怎么一行调用，何时用一个 `run_code` 脚本串起有依赖的多步调用）、`csharp-file-apps`（需要机器本身时——生成或改写多文件、转换数据、驱动其他命令行工具——写成一文件 C# 应用并用 `bash` 跑 `dotnet run --file`，不用 python/node；与 `codemode` 互补不重叠，选择表在技能里）与 `writing-specs`（规格归属、写什么不写什么、一事一处、收尾校验；`brainstorming` 收尾迁入规格时加载它）；技法技能不带 `workflow: true`，所以不出现在编排 chip 里，作为 `Forge.App` 的嵌入资源，启动时物化到 `<UserData>/builtin-skills/<内容哈希>/<name>/SKILL.md`（幂等、best-effort 清旧版本、写不出只记日志）；资源名里的连字符会变成下划线，所以技能名一律取 front matter 的 `name`。
+- 产品内置九份技能随产品发布：六份编排技能 `choosing-a-workflow`、`brainstorming`、`hardening-tests`、`todos`、`shipping-a-pr`、`reviewing-a-pr`，外加三份**技法**技能——`codemode`（编排层：只在脚本里提供的工具怎么一行调用，何时用一个 `run_code` 脚本串起有依赖的多步调用）、`csharp-file-apps`（需要机器本身时——生成或改写多文件、转换数据、驱动其他命令行工具——写成一文件 C# 应用并用 `shell` 跑 `dotnet run --file`，不用 python/node；与 `codemode` 互补不重叠，选择表在技能里）与 `writing-specs`（规格归属、写什么不写什么、一事一处、收尾校验；`brainstorming` 收尾迁入规格时加载它）；技法技能不带 `workflow: true`，所以不出现在编排 chip 里，作为 `Forge.App` 的嵌入资源，启动时物化到 `<UserData>/builtin-skills/<内容哈希>/<name>/SKILL.md`（幂等、best-effort 清旧版本、写不出只记日志）；资源名里的连字符会变成下划线，所以技能名一律取 front matter 的 `name`。
 - 用户与项目用同名技能即可覆盖默认编排，不需要第二套覆盖机制；发现顺序即优先级。
 - `skill` 工具：只读、无审批，`{"name": "…"}` 返回该技能 `SKILL.md` 全文（上限 64000 字符，超出截断并说明）；名字只在宿主建立时算好的那份技能快照里解析（大小写不敏感），模型给不出路径；未知名返回可用名列表。正文仍在调用时现读，所以改正文立刻生效，可用的名字在下次重载前不变。它是技能正文到达模型的**设计上的唯一通道**；但 `read` 当前允许工作区外的绝对路径，因此这不是由路径守卫强制执行的边界。
 - **门禁是集合**：每个技能有一个总开关（关掉后不进索引、`/` 不列出、`skill` 也读不到），以及行末的集合 chip——`常规会话`、`主 Agent` 与每个 Agent 种类各一份集合，彼此独立。默认两个根集合含全部启用技能，Worker 只有 `codemode` + `csharp-file-apps`，其余种类为空。

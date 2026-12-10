@@ -16,7 +16,8 @@ namespace Forge.Workspace;
     Justification = "Most call sites build a SpecGraph per query and drop it without a disposal point (SpecTreeViewModel's BuildAsync per panel refresh, SessionRuntime's workspace probe, SpecTools' factory, the tests); the one window-held instance sits in WorkspaceServices, whose Dispose releases the review store and never touches a SpecGraph, so no caller can call a Dispose that would do anything. The semaphore is only waited on through WaitAsync, which never allocates the kernel handle its Dispose would release.")]
 public sealed class SpecGraph
 {
-    private const int MaxGraphDepth = 10;
+    /// <summary>How many hops a graph query expands at most; a larger <c>depth</c> is clamped and reported.</summary>
+    public const int MaxDepth = 10;
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -123,7 +124,7 @@ public sealed class SpecGraph
     private static int ParentDepth(Snapshot current, SpecEntry entry)
     {
         var depth = 0;
-        for (var parent = entry.Frontmatter.Parent; !string.IsNullOrWhiteSpace(parent) && depth <= MaxGraphDepth; depth++)
+        for (var parent = entry.Frontmatter.Parent; !string.IsNullOrWhiteSpace(parent) && depth <= MaxDepth; depth++)
         {
             parent = FindById(current, parent)?.Frontmatter.Parent;
         }
@@ -147,7 +148,7 @@ public sealed class SpecGraph
             return null;
         }
 
-        var maxDepth = Math.Clamp(depth, 1, MaxGraphDepth);
+        var maxDepth = Math.Clamp(depth, 1, MaxDepth);
         return direction switch
         {
             SpecGraphDirection.Subtree => BuildSubtree(snapshot, root, maxDepth),

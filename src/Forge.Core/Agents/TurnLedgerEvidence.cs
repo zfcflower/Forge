@@ -102,7 +102,7 @@ internal sealed class TurnLedgerEvidence
     }
 
     /// <summary>
-    /// Pins files a command changed on disk (the working-tree difference around a <c>bash</c> call or a script that ran one),
+    /// Pins files a command changed on disk (the working-tree difference around a <c>shell</c> call or a script that ran one),
     /// written the way the file tools' paths are: workspace-relative, one separator, no leading <c>./</c>.
     /// </summary>
     public void AddChangedFiles(IReadOnlyList<string> paths)

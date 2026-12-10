@@ -15,14 +15,14 @@ Throwaway programs are C# — never python, node, or multi-line shell scripts. A
 |---|---|
 | Read, list, search, targeted edit | Built-in tools (inside `run_code` if not direct) |
 | Compute across tool results | `run_code` (skill `codemode`) |
-| Heavy machine work (bulk rewrites, data conversion, Roslyn, CLI scripting) | One-file C# app via `bash` or `await Bash("dotnet run --file <path>")` |
-| Project build, tests, git, package manager | Plain `bash` / `Bash` command |
+| Heavy machine work (bulk rewrites, data conversion, Roslyn, CLI scripting) | One-file C# app via `shell` or `await Shell("dotnet run --file <path>")` |
+| Project build, tests, git, package manager | Plain `shell` / `Shell` command |
 
 File apps cannot call Forge tools directly: let `run_code` gather inputs into `.forge/context/_work/scripts/<name>.in.json`, run the app, and print JSON to stdout for `Tools.Json<T>(output)`.
 
 ## Rules
 
-1. **Write under `.forge/context/_work/scripts/<name>.cs` using `write`** (git-ignored, skipped by SDK globs; `bash` refuses OS temp folders).
+1. **Write under `.forge/context/_work/scripts/<name>.cs` using `write`** (git-ignored, skipped by SDK globs; `shell` refuses OS temp folders).
 2. **Start every script with:**
    ```csharp
    #:property PublishAot=false
@@ -119,4 +119,4 @@ Run: `dotnet run --file .forge/context/_work/scripts/rename.cs -- OldName NewNam
 ## Landmines
 
 - First compile or `#:package` restore takes longer; warm compiles take ~1 s and unchanged scripts run from cache.
-- `bash` serializes non-trivial commands per workspace — always set `timeout_seconds` for long scripts.
+- `shell` serializes non-trivial commands per workspace — always set `timeout_seconds` for long scripts.

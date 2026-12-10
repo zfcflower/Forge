@@ -33,7 +33,7 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
     /// <summary>
     /// Repository-location and discovery variables never inherited by a child: each one would point git at a repository,
     /// index, object store or discovery boundary other than the working directory's. The list is deliberately the same as
-    /// <c>GitCli</c>'s (that class cannot be referenced from here — the dependency runs the other way) so a <c>bash</c>
+    /// <c>GitCli</c>'s (that class cannot be referenced from here — the dependency runs the other way) so a <c>shell</c>
     /// command running git sees the worktree, not the harness that launched Forge. A caller that needs one of them passes
     /// it explicitly through <see cref="ProcessRequest.Environment"/>, which is applied afterwards.
     /// </summary>

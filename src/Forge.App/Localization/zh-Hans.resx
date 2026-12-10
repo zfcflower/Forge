@@ -1101,7 +1101,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、bash)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 只经脚本拿到这些工具(read 仍直接提供);git_diff 与 git 写工具永不进脚本。</value>
+    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、shell)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 只经脚本拿到这些工具(read 仍直接提供);git_diff 与 git 写工具永不进脚本。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -1134,7 +1134,7 @@
     <value>触发线（可用窗口的 %）</value>
   </data>
   <data name="compaction.settings.hint" feature="compaction" xml:space="preserve">
-    <value>用量达到「触发线 × 可用输入」时，把除最新 N 轮以外的所有已结算轮折成一行指针。折叠不花模型调用，所以一次折到底：省下的上下文能撑更久，折叠次数更少。折叠只是不再带进请求，原文仍在库里（read_context / read_history 取回）。可用输入 = 模型窗口 − 输出预留。</value>
+    <value>用量达到「触发线 × 可用输入」时，把除最新 N 轮以外的所有已结算轮折成一行指针。折叠不花模型调用，所以一次折到底：省下的上下文能撑更久，折叠次数更少。折叠只是不再带进请求，原文仍在库里（read_session 取回：turns 看轮、messages 看原文）。可用输入 = 模型窗口 − 输出预留。</value>
   </data>
   <data name="compaction.settings.triggerHint" feature="compaction" xml:space="preserve">
     <value>上下文用到可用输入的这么多时开始压缩。调低=更早压、原文更少；调高=压缩次数更少，但更容易撞上溢出重试。建议 80–90；中文或长文档会话建议 75。</value>
@@ -1155,7 +1155,7 @@
     <value>回合内触发线（可用窗口的 %）</value>
   </data>
   <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>一轮还在进行时，上下文超过这个线就收缩本轮：先把旧的长工具结果和长调用参数移出，仍不够再把最早的若干步整体移出（都能用 read_history 取回）。一轮没有请求数上限，长任务靠它留在窗口里。默认 85，与触发线相同。调高=本轮原文保留更多，但更可能撞上被拒的请求。</value>
+    <value>一轮还在进行时，上下文超过这个线就收缩本轮：先把旧的长工具结果和长调用参数移出，仍不够再把最早的若干步整体移出（都能用 read_session 取回）。一轮没有请求数上限，长任务靠它留在窗口里。默认 85，与触发线相同。调高=本轮原文保留更多，但更可能撞上被拒的请求。</value>
   </data>
   <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
     <value>回合内触发线不得高于 99，且不得低于触发线</value>
@@ -7860,7 +7860,7 @@
     <value>上下文占用</value>
   </data>
   <data name="tools.limits.bashCapture" feature="toolsLimits" xml:space="preserve">
-    <value>bash 捕获上限（KB）</value>
+    <value>shell 捕获上限（KB）</value>
   </data>
   <data name="tools.limits.bashCaptureHint" feature="toolsLimits" xml:space="preserve">
     <value>一次命令保留的输出量，超出部分丢弃并在结果里标注。默认 512。调小省上下文，调大排查更完整；一次构建日志可能吃掉整轮预算。</value>
@@ -7881,7 +7881,7 @@
     <value>内联输出上限（read 单次 / spill）</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回；read 的单次返回（原 max_chars）也按此值截断并用 offset 续读。read/grep 自己分页（read 不再二次溢出），ls/find/bash/web/MCP 超过即溢出。默认 32000。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层 Tools.Call 的结果上限不会低于此值。</value>
+    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回；read 的单次返回（原 max_chars）也按此值截断并用 offset 续读。read/grep 自己分页（read 不再二次溢出），ls/find/shell/web/MCP 超过即溢出。默认 32000。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层 Tools.Call 的结果上限不会低于此值。</value>
   </data>
   <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
     <value>artifact 预览（字符）</value>
@@ -8545,7 +8545,7 @@
     <value>添加技能</value>
   </data>
   <data name="skills.add.hint" feature="skills" xml:space="preserve">
-    <value>选一个目录：目录本身有 SKILL.md 就是一个技能，否则把下一层每个含 SKILL.md 的子目录列出来。技能正文会进入模型提示词；它的脚本仍只能经 bash 或 run_code 按原有审批运行。</value>
+    <value>选一个目录：目录本身有 SKILL.md 就是一个技能，否则把下一层每个含 SKILL.md 的子目录列出来。技能正文会进入模型提示词；它的脚本仍只能经 shell 或 run_code 按原有审批运行。</value>
   </data>
   <data name="skills.add.addable" feature="skills" xml:space="preserve">
     <value>可加入</value>

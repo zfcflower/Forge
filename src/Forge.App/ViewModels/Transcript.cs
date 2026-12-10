@@ -792,7 +792,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
     /// <summary>
     /// Whether this turn may be replayed as-is: it failed and ran no tool call, so replaying it cannot repeat a side effect.
-    /// A turn that already ran one is never offered — `bash`, `write` or a `git push` would happen twice — and a stopped or
+    /// A turn that already ran one is never offered — `shell`, `write` or a `git push` would happen twice — and a stopped or
     /// token-limited turn is no failure to retry. Reply text or reasoning already streamed does not block it: a stream that
     /// dies mid-answer was never persisted, which is exactly the shape worth re-sending. The live half (is the session
     /// writable and quiet, is a resume already waiting) belongs to the owning session and is asked through

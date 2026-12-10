@@ -9,7 +9,7 @@ namespace Forge.Bench;
 /// The <c>copy</c> and <c>delete</c> tools on a 600-file tree (30 directories of 20 files, 4 KiB each), measured through the
 /// tool's own entry point (JSON in, path gate, result text out). Two baselines per tool: the shortest hand-written managed
 /// loop (<c>File.Copy</c> per file, <c>Directory.Delete(recursive)</c>), which the tool must not lose to by more than a few
-/// per cent, and the platform command an agent would have run through <c>bash</c> before these tools existed
+/// per cent, and the platform command an agent would have run through <c>shell</c> before these tools existed
 /// (<c>cp -r</c> / <c>xcopy</c>, <c>rm -rf</c> / <c>rmdir /s /q</c>), which the tool must beat. Copy destinations are fresh
 /// per call and delete victims are built before the clock starts, so neither side pays for the other's cleanup.
 /// </summary>
@@ -205,7 +205,7 @@ internal static class TreeScenarios
         var ratio = comparison.Implementation.P50Ms / Math.Max(baseline.P50Ms, 0.001);
         var measured = $"p50 {Harness.Milliseconds(comparison.Implementation.P50Ms)} ms vs {Harness.Milliseconds(baseline.P50Ms)} ms (ratio {ratio.ToString("0.00", CultureInfo.InvariantCulture)})";
         return process
-            ? new Verdict("tool is faster than the process an agent ran through bash", measured, ratio < 1)
+            ? new Verdict("tool is faster than the process an agent ran through shell", measured, ratio < 1)
             : new Verdict(
                 $"tool is within {ManagedLimit.ToString("0.00", CultureInfo.InvariantCulture)}x of the hand-written managed loop",
                 measured,

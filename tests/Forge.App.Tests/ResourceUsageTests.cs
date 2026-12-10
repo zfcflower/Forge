@@ -205,19 +205,19 @@ public sealed class ResourceUsageTests
             new FakeTool("read"),
             new FakeTool("grep"),
             new FakeTool("edit"),
-            new FakeTool("bash"),
-            new FakeTool(ExtensionToolNames.Create));
+            new FakeTool("shell"),
+            new FakeTool(ExtensionToolNames.Stage));
         var descriptors = new[]
         {
             new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
             new ToolDescriptor("grep", ToolOrigin.BuiltIn, ToolGroups.Retrieval),
             new ToolDescriptor("edit", ToolOrigin.BuiltIn, ToolGroups.Files),
-            new ToolDescriptor("bash", ToolOrigin.BuiltIn, ToolGroups.Files),
-            new ToolDescriptor(ExtensionToolNames.Create, ToolOrigin.BuiltIn, ToolGroups.Extensions),
+            new ToolDescriptor("shell", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor(ExtensionToolNames.Stage, ToolOrigin.BuiltIn, ToolGroups.Extensions),
         };
 
         // The root holds every tool its depth allows; a Scout agent session holds what its kind's allow-list names.
-        Assert.Equal(["bash", "edit", ExtensionToolNames.Create, "grep", "read"], Names(host, AgentUsageScope.Root(null), descriptors));
+        Assert.Equal(["edit", ExtensionToolNames.Stage, "grep", "read", "shell"], Names(host, AgentUsageScope.Root(null), descriptors));
         Assert.Equal(["grep", "read"], Names(host, AgentUsageScope.UserSession(BuiltInAgents.Scout), descriptors));
     }
 
@@ -226,9 +226,9 @@ public sealed class ResourceUsageTests
     {
         // The host publishes one script-only set, but whether a tool is reached inside a script is a fact about the agent: one
         // whose allow-list leaves run_code out calls that same tool directly, so its definition costs context after all.
-        var segments = new ExternalTools([], [new FakeTool("read"), new FakeTool("bash", "probe"), new FakeTool(ToolRegistry.ScriptToolName)], [])
+        var segments = new ExternalTools([], [new FakeTool("read"), new FakeTool("shell", "probe"), new FakeTool(ToolRegistry.ScriptToolName)], [])
         {
-            ScriptOnly = new HashSet<string>(["bash"], StringComparer.Ordinal),
+            ScriptOnly = new HashSet<string>(["shell"], StringComparer.Ordinal),
         };
         var host = new AgentHost(new AgentHostOptions
         {
@@ -240,21 +240,21 @@ public sealed class ResourceUsageTests
         var descriptors = new[]
         {
             new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
-            new ToolDescriptor("bash", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("shell", ToolOrigin.BuiltIn, ToolGroups.Files),
             new ToolDescriptor(ToolRegistry.ScriptToolName, ToolOrigin.BuiltIn, ToolGroups.Session),
         };
 
         var root = Rows(host.SelectTools(null, depth: 0, isUserSession: false), descriptors);
-        var bash = Assert.Single(root, entry => entry.Name == "bash");
-        Assert.True(bash.InScripts);
-        Assert.Equal(0, bash.Size.Chars);
+        var shell = Assert.Single(root, entry => entry.Name == "shell");
+        Assert.True(shell.InScripts);
+        Assert.Equal(0, shell.Size.Chars);
 
         // Every built-in kind holds run_code; a user-authored kind need not, and then the same tool is called directly.
-        var direct = new AgentDefinition("Direct", "calls its tools directly", string.Empty, new ModelSettings("test-model"), ["bash"]);
+        var direct = new AgentDefinition("Direct", "calls its tools directly", string.Empty, new ModelSettings("test-model"), ["shell"]);
         var child = Rows(host.SelectTools(direct, depth: 1, isUserSession: false), descriptors);
-        var offered = Assert.Single(child, entry => entry.Name == "bash");
+        var offered = Assert.Single(child, entry => entry.Name == "shell");
         Assert.False(offered.InScripts);
-        Assert.Equal("bash".Length + "probe".Length + "{}".Length, offered.Size.Chars);
+        Assert.Equal("shell".Length + "probe".Length + "{}".Length, offered.Size.Chars);
     }
 
     [Fact]

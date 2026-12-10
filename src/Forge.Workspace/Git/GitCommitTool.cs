@@ -19,7 +19,9 @@ internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes
     GitTools.CommitName,
     "Commit the work your own turns changed on this session's branch, and nothing else of the shared worktree. " +
     "Writes the subject as the first line of the commit message and body, when given, after a blank line. Use it when your " +
-    "own task is finished and checked; it never pushes, changes branches or opens a pull request.",
+    "own task is finished and checked; it never pushes, changes branches or opens a pull request. A session with a `todo` " +
+    "checklist does not commit with it: marking a step `done` commits that step's delta under the step's own commit subject, " +
+    "so a manual commit before the step is done takes the change out from under the step.",
     """{"type":"object","properties":{"subject":{"type":"string","description":"First line of the commit message, imperative, in the repository's own style."},"body":{"type":"string","description":"Optional text after a blank line: what changed and why."}},"required":["subject"],"additionalProperties":false}""",
     ToolSideEffect.Write)
 {

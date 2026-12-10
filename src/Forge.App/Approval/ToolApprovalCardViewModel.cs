@@ -65,7 +65,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
         this.request = request;
         this.dispatcher = dispatcher ?? UiThreadDispatcher.Instance;
         mcpServer = request.McpServer;
-        fileAppPath = request.ToolName == "bash" ? FileApps.PathOf(BashReach.CommandOf(request.ArgumentsJson)) : null;
+        fileAppPath = request.ToolName == "shell" ? FileApps.PathOf(ShellReach.CommandOf(request.ArgumentsJson)) : null;
 
         AllowCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Allow), () => !IsDecided);
         DenyCommand = new RelayCommand(() => Decide(ApprovalCardDecision.Deny), () => !IsDecided);

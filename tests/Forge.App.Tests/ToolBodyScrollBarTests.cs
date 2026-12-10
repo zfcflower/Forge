@@ -22,7 +22,7 @@ public sealed class ToolBodyScrollBarTests
     [Fact]
     public Task Dragging_the_thumb_of_a_long_result_scrolls_it() => SharedUi.RunAsync(() =>
     {
-        var row = new ToolRowViewModel("bash", """{"command":"dotnet test"}""");
+        var row = new ToolRowViewModel("shell", """{"command":"dotnet test"}""");
         row.Complete(new ToolResult(string.Join('\n', Enumerable.Range(1, 200).Select(static line => $"line {line} of the test output"))));
         var view = new ToolRowExpandedView { DataContext = row };
         var window = new Window { Width = 700, Height = 600, Content = view };
