@@ -453,9 +453,9 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
                     FindOrOpenSessionForDeliveryAsync,
                     row =>
                     {
-                        // A reply that landed in a tab the user is not looking at carries the unread mark; the tab on
+                        // A reply that landed in a transcript the user is not looking at carries the unread mark; the tab on
                         // screen needs nothing - the transcript it went into is right there.
-                        if (!ReferenceEquals(row, activeSession))
+                        if (!IsOnScreen(row))
                         {
                             row.HasUnread = true;
                             SetSessionUnread(row.SessionId, unread: true);

@@ -259,15 +259,16 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
                 TreeNodeKind.Worktree when isMainCheckout && title.Length == 0 => ProjectStrings.ProjectMainCheckoutDetached,
                 _ => title,
             };
-            // An agent session whose reply the user has not looked at carries the mark in front of its name.
+            // A session row whose reply the user has not looked at carries the mark in front of its name.
             return isUnread ? AgentSessionLabel.UnreadMark + label : label;
         }
         set => Set(ref title, value);
     }
 
     /// <summary>
-    /// An agent-session row with a reply the user has not seen: the row (and its tab) carry the unread mark until the tab is
-    /// shown again. Read from the open tabs when the tree is planned, so it needs no subscription of its own.
+    /// A session row with a reply the user has not seen: the row (and its tab) carry the unread mark until the tab is shown,
+    /// or until the view that held it goes. Roots get it from a receipt another session delivered to them, agent sessions from
+    /// their own ended turn; the shell writes it in place, so the row does not wait for a tree read.
     /// </summary>
     public bool IsUnread
     {
