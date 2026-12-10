@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
     private const string Schema = """
-        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600, default 120; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call."}},"required":["command"],"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600; the default is the configured tool timeout, 120 s unless changed; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call; `~/…` is your home directory."}},"required":["command"],"additionalProperties":false}
         """;
 
     /// <summary>
@@ -63,7 +63,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             "shell",
             "Run a command in the workspace and return exit code, duration, stdout, and stderr (exit 0 with empty stdout means no output; only startup/policy failures are tool errors). " +
             Dialect() +
-            "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`pr_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, repo/PR writes require holding matching git/pr tools, and git aliases/add-ons are refused. " +
+            "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, other repository writes require a write git tool (`git_commit` where you hold it), pull-request and CI changes are refused for every caller, and git aliases/add-ons are refused. " +
             $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming the OS temp folder (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead; the child's `TMPDIR`/`TMP`/`TEMP` already point at this session's folder there, so `mktemp` and the tools that follow it stay inside the workspace). " +
             "Throwaway programs are C# (never python/node/long shell scripts): compute over files in `run_code`, or run a one-file C# app via `dotnet run --file` (skill `csharp-file-apps`, stating its side effects first). " +
             "Non-trivial commands serialize per workspace (queue wait does not count toward `timeout_seconds`).",

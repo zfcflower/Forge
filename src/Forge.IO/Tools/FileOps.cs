@@ -34,7 +34,7 @@ internal static class FileOps
     /// </summary>
     internal static string ResolveTarget(string root, string requested, bool allowOutside = false)
     {
-        WorkspacePath.RejectHomeRelative(requested);
+        requested = WorkspacePath.ExpandHome(requested);
         var full = WorkspacePath.Normalize(Path.IsPathRooted(requested) ? requested : Path.Combine(root, requested));
         var existing = full;
         var missing = new List<string>();
@@ -66,7 +66,7 @@ internal static class FileOps
     /// </summary>
     internal static string ResolveEntry(string root, string requested, bool allowOutside = false)
     {
-        WorkspacePath.RejectHomeRelative(requested);
+        requested = WorkspacePath.ExpandHome(requested);
         var full = Path.TrimEndingDirectorySeparator(
             WorkspacePath.Normalize(Path.IsPathRooted(requested) ? requested : Path.Combine(root, requested)));
         if (string.Equals(full, WorkspacePath.Normalize(root), WorkspacePath.Comparison))
@@ -82,8 +82,15 @@ internal static class FileOps
         }
 
         var entry = Path.Combine(WorkspacePath.Resolve(root, parent, rootIsReal: true, allowOutside), name);
-        return string.Equals(entry, WorkspacePath.Normalize(root), WorkspacePath.Comparison)
-            ? throw new ToolArgumentException("the workspace root itself cannot be the target.")
+        if (string.Equals(entry, WorkspacePath.Normalize(root), WorkspacePath.Comparison))
+        {
+            throw new ToolArgumentException("the workspace root itself cannot be the target.");
+        }
+
+        // `~` names a real directory now, so the same guard the workspace root has applies to it: one approved `delete {"path":"~"}`
+        // must not remove the user's home.
+        return WorkspacePath.IsHomeDirectory(entry)
+            ? throw new ToolArgumentException("the home directory itself cannot be the target.")
             : entry;
     }
 

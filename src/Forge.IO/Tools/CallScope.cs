@@ -19,12 +19,12 @@ internal static class CallScope
     }
 
     /// <summary>
-    /// Outside when any value names a path outside the workspace; blank values and <c>~</c> are skipped. The file tools never
-    /// expand <c>~</c>: they answer it with an error (<see cref="WorkspacePath.Resolve"/>), so asking the user to cross a
-    /// boundary that cannot be crossed would promise something the call does not do.
+    /// Outside when any value names a path outside the workspace; blank values are skipped. A leading <c>~</c> is expanded the
+    /// way the file tools expand it, so the judgement is the real home directory rather than a keyword; a form the tools refuse
+    /// (<c>~user</c>, or no home directory) is left to the tool - the call cannot do anything, so there is nothing to approve.
     /// </summary>
     internal static ToolCallScope Of(string workingDirectory, IEnumerable<string> values) =>
-        Judge(workingDirectory, values, skipHomeRelative: true);
+        Judge(workingDirectory, values, expandHome: true);
 
     /// <summary>
     /// The scope of one <c>shell</c> call: its work directory plus every piece of the command line that can stand alone as a path.
@@ -63,11 +63,11 @@ internal static class CallScope
                 ToolScopes.AddShellFragments(command, values);
             }
 
-            return Judge(workingDirectory, values, skipHomeRelative: false);
+            return Judge(workingDirectory, values, expandHome: false);
         }
     }
 
-    private static ToolCallScope Judge(string workingDirectory, IEnumerable<string> values, bool skipHomeRelative)
+    private static ToolCallScope Judge(string workingDirectory, IEnumerable<string> values, bool expandHome)
     {
         if (string.IsNullOrWhiteSpace(workingDirectory))
         {
@@ -77,12 +77,26 @@ internal static class CallScope
         foreach (var value in values)
         {
             var trimmed = value.AsSpan().Trim();
-            if (trimmed.IsEmpty || (skipHomeRelative && trimmed[0] == '~'))
+            if (trimmed.IsEmpty)
             {
                 continue;
             }
 
-            if (ToolScopes.NamesOutside(value, workingDirectory))
+            var candidate = value;
+            if (expandHome && trimmed[0] == '~')
+            {
+                try
+                {
+                    candidate = WorkspacePath.ExpandHome(value);
+                }
+                catch (WorkspacePathException)
+                {
+                    // The tool answers with the error; a card would ask the user to approve a call that cannot run.
+                    continue;
+                }
+            }
+
+            if (ToolScopes.NamesOutside(candidate, workingDirectory))
             {
                 return ToolCallScope.OutsideWorkspace;
             }

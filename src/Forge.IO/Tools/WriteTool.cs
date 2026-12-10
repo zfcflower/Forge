@@ -13,13 +13,14 @@ namespace Forge.IO.Tools;
 public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to write, workspace-relative or absolute."},"content":{"type":"string","description":"Text to write, UTF-8."},"append":{"type":"boolean","description":"Append instead of replacing the file."}},"required":["path","content"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to write: workspace-relative, absolute, or `~/…` for your home directory."},"content":{"type":"string","description":"Text to write, UTF-8."},"append":{"type":"boolean","description":"Append instead of replacing the file."}},"required":["path","content"],"additionalProperties":false}""";
 
     private const string Description =
         "Write a text file as UTF-8. A path inside the workspace is written straight away; a path outside it asks the user " +
         "for that call. By default the file is replaced atomically, so it is either the old or the new content; with append " +
         "the text is added to the end and the write is not atomic. Read an existing file before overwriting it: the write is " +
-        "refused when this agent has not read the file, or when the file changed since that read.";
+        "refused when this agent has not read the file, when it read only part of it (use `edit` for what you read, or read " +
+        "the rest first), or when the file changed since that read.";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "path");

@@ -1,3 +1,5 @@
+using Forge.Abstractions;
+
 namespace Forge.IO;
 
 /// <summary>A requested path resolved outside the workspace root, or a path the platform refuses to parse.</summary>
@@ -125,7 +127,7 @@ public static class WorkspacePath
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentException.ThrowIfNullOrWhiteSpace(requested);
-        RejectHomeRelative(requested);
+        requested = ExpandHome(requested);
 
         string realRoot;
         string real;
@@ -160,7 +162,7 @@ public static class WorkspacePath
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentException.ThrowIfNullOrWhiteSpace(requested);
-        RejectHomeRelative(requested);
+        requested = ExpandHome(requested);
         string full;
         try
         {
@@ -189,18 +191,31 @@ public static class WorkspacePath
     }
 
     /// <summary>
-    /// <c>~</c> is not expanded anywhere: the file tools would write or read a literal <c>~</c> directory inside the workspace,
-    /// and a shell expands it on its own before the tool sees it. Answering with an error keeps a card's promise ("this crosses
-    /// the boundary") and the call's real effect the same thing.
+    /// Expands a leading <c>~</c> (<c>~</c>, <c>~/…</c>, <c>~\…</c>) through <see cref="HomePath"/>; a path that does not start
+    /// with <c>~</c> is returned unchanged. The home directory is normally outside the workspace, so what it names is then judged
+    /// like any other path: reads stay open, writes ask unless the call was allowed across the boundary. An unsupported form
+    /// (<c>~user</c>) or a host without a home directory is an error rather than a literal <c>~</c> directory.
     /// </summary>
-    internal static void RejectHomeRelative(string requested)
+    internal static string ExpandHome(string requested)
     {
-        if (requested.AsSpan().TrimStart()[0] == '~')
+        try
         {
-            throw new WorkspacePathException(
-                $"'{requested}' starts with '~', which is not expanded: pass an absolute path or one relative to the workspace.");
+            return HomePath.Expand(requested);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new WorkspacePathException(exception.Message);
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="path"/> (already resolved by the caller) is the user's home directory itself. The comparison
+    /// resolves the home's own links too, so a home reached through a symlinked ancestor (<c>/home</c> → <c>/var/home</c> on
+    /// some systems) is still recognized - the guard in <see cref="FileOps"/> must not miss it.
+    /// </summary>
+    internal static bool IsHomeDirectory(string path) =>
+        HomePath.Directory is { } home
+        && (string.Equals(path, Normalize(home), Comparison) || string.Equals(path, ResolveRealPath(home), Comparison));
 
     /// <summary>The workspace-relative form of <paramref name="path"/>, with forward slashes; empty for the root itself.</summary>
     public static string RelativeTo(string root, string path)
