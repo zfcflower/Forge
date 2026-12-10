@@ -177,7 +177,9 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
         catch (JsonException)
         {
-            return true;
+            // Arguments that cannot be read are not a read: the conservative side effect is the write one, even though
+            // InvokeAsync will refuse the call before it touches anything.
+            return false;
         }
     }
 

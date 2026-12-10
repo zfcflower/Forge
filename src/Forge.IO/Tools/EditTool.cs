@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to edit: workspace-relative, absolute, or `~/…` for your home directory."},"old_string":{"type":"string","description":"Exact text to replace; must occur once unless replace_all is true."},"new_string":{"type":"string","description":"Replacement text; an empty string deletes the match."},"replace_all":{"type":"boolean","description":"Replace every occurrence instead of requiring a unique one."}},"required":["path","old_string","new_string"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to edit: workspace-relative, absolute, or `~/…` for your home directory."},"old_string":{"type":"string","description":"Exact text to replace; must occur once unless replace_all is true."},"new_string":{"type":"string","description":"Replacement text; an empty string deletes the match."},"replace_all":{"type":"boolean","description":"Replace every occurrence instead of requiring a unique one; default false."}},"required":["path","old_string","new_string"],"additionalProperties":false}""";
 
     private const string Description =
         "Replace an exact string in a text file and write it back atomically. A path inside the workspace is edited straight " +

@@ -90,7 +90,7 @@ public static class ExtensionToolNames
     public const string Manage = "extension_manage";
 
     /// <summary>Tools that only stage or switch off; the real gate is the plugin approval card, so they need no tool-call approval.
-    /// <c>extension_manage</c>'s delete action keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per
+    /// <c>extension_manage</c>'s delete operation keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per
     /// call: the tool has one name for two intents, and only one of them may remove anything for good.</summary>
     public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [List, Stage, Manage];
 }

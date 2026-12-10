@@ -20,7 +20,7 @@
 | `set_title` | 会话 | W | * | 命名本会话（只写 `sessions.title_source`，只在第一轮生效、名字截成 24 字符标签，用户改名永久优先，不动分支与目录） |
 | `ask_user` | 会话 | R | * | 问题卡（关于/选项/自由文本/选项补充/多选） |
 | `message_session` | 会话 | W | — | 根与用户驱动的会话之间的纯异步投递（无授权表，见 02 §2.3） |
-| `skill` | 会话 | R | — | 按名取技能全文（≤64000 字符） |
+| `skill` | 会话 | R | — | 按名取技能全文（没有私有截断，超预算转 artifact） |
 | `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan/Reviewer 或用户 Agent；可带这一次的模型与档位 |
 | `models` | Agent | R | * | 列已连接模型与接受档位，隐藏模型不列，内置子 Agent 不持有 |
 | `subagent_steer` | Agent | R | — | 批次边界转向 |
@@ -46,7 +46,7 @@
 | `spec_validate` | 规格 | R | * | 校验重复/缺失/悬挂/环 |
 | `extension_list` | 扩展编写 | R | * † | 列出已装/待决扩展 |
 | `extension_stage` | 扩展编写 | W | * † | 暂存草稿：`mode: create` 新建，`mode: update` 替换已装版本 |
-| `extension_manage` | 扩展编写 | W | * † | `action: disable` 禁用 / `action: delete` 永久封锁（删除需确认） |
+| `extension_manage` | 扩展编写 | W | * † | `operation: disable` 禁用 / `operation: delete` 永久封锁（删除需确认） |
 | `run_code` | codemode | X | * | C# 脚本，一次执行器 |
 | `<server>__<tool>` | MCP | 默认 X / 可标 R | 跟随服务器 | MCP 服务器工具 |
 | `mcp_tool_search` | MCP | R | — | 回取被选面上限隐藏的工具 |

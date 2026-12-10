@@ -1,0 +1,35 @@
+using Forge.Abstractions;
+using Forge.Workspace;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// <c>spec_graph</c>'s numeric bounds follow the one numeric rule: below the semantic floor (or not an integer) is a
+/// malformed call, while above the ceiling is a budget that is clamped and reported.
+/// </summary>
+public sealed class SpecGraphToolTests : IDisposable
+{
+    private readonly string root = TempDirectories.Create("forge-spec-graph-");
+    private readonly ITool tool;
+
+    public SpecGraphToolTests() => tool = new SpecTools(new SpecGraph(root)).Graph;
+
+    public void Dispose() => TempDirectories.Delete(root);
+
+    [Theory]
+    [InlineData("""{"id":"absent","depth":0}""", "'depth' is 0; it must be at least 1.")]
+    [InlineData("""{"id":"absent","depth":-2}""", "'depth' is -2; it must be at least 1.")]
+    [InlineData("""{"id":"absent","depth":"2"}""", "'depth' must be an integer.")]
+    [InlineData("""{"id":"absent","depth":2.5}""", "'depth' must be an integer.")]
+    public async Task A_depth_under_the_floor_or_not_an_integer_is_an_argument_error(string arguments, string expected)
+    {
+        var result = await tool.InvokeAsync(
+            new ToolCall("call", "spec_graph", arguments),
+            new ToolContext("session", root),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Contains(expected, result.Content, StringComparison.Ordinal);
+    }
+}

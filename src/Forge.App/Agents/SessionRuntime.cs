@@ -221,7 +221,7 @@ internal sealed record AgentRuntimeServices(
     public IReadOnlyList<ITool> ReviewTools { get; set; } = [];
 
     /// <summary>
-    /// The project registry, used once per host build to tell a general-area session (no git or PR tools) from a repository
+    /// The project registry, used once per host build to tell a general-area session (no git tools) from a repository
     /// one. Null without the composition root: every session is then treated as a repository session.
     /// </summary>
     public IProjectRegistry? Projects { get; set; }
@@ -2809,7 +2809,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// The <c>run_code</c> proxy gets its own registry, collected in the same pass (wave W14): the extension host's plugin
     /// tools (whole, write and execute ones included, minus names the session already owns) plus the file and shell tools (the
     /// writable ones included), the web tools, the read-only git tools (except <c>git_diff</c>) and the MCP adapters (see
-    /// <see cref="CodeModeTools"/>). The git write tools, every pull-request tool and the extension authoring tools stay out
+    /// <see cref="CodeModeTools"/>). The git write tools and the extension authoring tools stay out
     /// of that registry entirely, so the script cannot even name them; an inner call still goes through the session's
     /// approval path.
     /// (<c>readOnlyTools</c>) restricted to the adapters this turn offers; the MCP search tool is not an adapter and is left
@@ -3237,7 +3237,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>
     /// Tool rules that need no approval card: the session checklist (the app's own state, not a workspace file) and the
     /// extension tools that only stage a draft or switch a plugin off - their real gate is the plugin approval card the
-    /// authoring service puts in front of the user. <c>extension_manage</c>'s delete action keeps asking, through the tool's
+    /// authoring service puts in front of the user. <c>extension_manage</c>'s delete operation keeps asking, through the tool's
     /// own IToolCallConfirmation: that card is the deletion
     /// confirmation. Every other call goes through <see cref="DefaultApprovalPolicy"/>, which allows a read-only call and any
     /// write or execution that stays inside the workspace.
@@ -3318,7 +3318,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // "session messaging": the delivery itself raises no approval card).
             [SessionReplies.ToolName] = ApprovalMode.Allow,
 
-            // No rule for extension_manage: the app allows it, and the tool raises the confirmation for its own delete action
+            // No rule for extension_manage: the app allows it, and the tool raises the confirmation for its own delete operation
             // through IToolCallConfirmation. A name-keyed Ask here would also put a card in front of `disable`.
 
         };

@@ -279,15 +279,15 @@ public sealed class ToolPermissionTests : IDisposable
         // policy allows both modes. What this pins is that the policy alone never puts a card in front of extension_manage.
         var deletion = new ApprovalRequest(
             ExtensionToolNames.Manage,
-            """{"action":"delete","extension_id":"x","version":"1"}""",
+            """{"operation":"delete","extension_id":"x","version":"1"}""",
             ToolSideEffect.Write,
             workspace,
             ToolCallScope.InsideWorkspace);
 
         Assert.Equal(ApprovalMode.Allow, workspaceMode.Evaluate(deletion));
         Assert.Equal(ApprovalMode.Allow, allMode.Evaluate(deletion));
-        Assert.True(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"action":"delete","extension_id":"x","version":"1"}""")));
-        Assert.False(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"action":"disable","extension_id":"x","version":"1"}""")));
+        Assert.True(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"operation":"delete","extension_id":"x","version":"1"}""")));
+        Assert.False(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"operation":"disable","extension_id":"x","version":"1"}""")));
         Assert.Equal(
             ApprovalMode.Allow,
             workspaceMode.Evaluate(new ApprovalRequest("todo", "{}", ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)));

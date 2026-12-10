@@ -12,7 +12,7 @@ namespace Forge.App.Agents;
 /// Built-in tools: the file and shell tools (reads, <c>write</c>, <c>edit</c>, <c>copy</c>/<c>move</c>/<c>delete</c>,
 /// <c>shell</c>), the web tools and the read-only git tools except <c>git_diff</c>. Every inner call goes through
 /// <c>SessionToolCallRouter.ApproveAsync</c> like a direct one, so the surface is no approval bypass. Not candidates: the git
-/// write tools, every pull-request tool, the extension authoring tools, and the harness's own tools (the retrieval tools,
+/// write tools, the extension authoring tools, and the harness's own tools (the retrieval tools,
 /// <c>ask_user</c>, <c>todo</c>, <c>set_title</c>, <c>skill</c>, <c>models</c>, <c>spawn_agent</c> and its controls,
 /// <c>message_session</c>, <c>request_review</c>, the spec tools), which stay direct calls.
 /// </para>

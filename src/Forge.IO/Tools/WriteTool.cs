@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to write: workspace-relative, absolute, or `~/…` for your home directory."},"content":{"type":"string","description":"Text to write, UTF-8."},"append":{"type":"boolean","description":"Append instead of replacing the file."}},"required":["path","content"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to write: workspace-relative, absolute, or `~/…` for your home directory."},"content":{"type":"string","description":"Text to write, UTF-8."},"append":{"type":"boolean","description":"Append instead of replacing the file; default false."}},"required":["path","content"],"additionalProperties":false}""";
 
     private const string Description =
         "Write a text file as UTF-8. A path inside the workspace is written straight away; a path outside it asks the user " +

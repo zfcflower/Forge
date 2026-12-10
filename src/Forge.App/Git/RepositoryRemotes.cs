@@ -82,7 +82,8 @@ internal static class RepositoryRemotes
 
     /// <summary>
     /// Whether the config file has a <c>[remote "name"]</c> section. Section names are case-insensitive in git; a remote
-    /// configured through an included file or <c>config.worktree</c> is not seen (rare, and the PR tools then stay off).
+    /// configured through an included file or <c>config.worktree</c> is not seen (rare; the project is then offered remote pairing
+    /// as if it had none).
     /// </summary>
     public static bool ConfigHasRemote(string configPath)
     {
