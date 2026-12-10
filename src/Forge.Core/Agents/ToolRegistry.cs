@@ -284,8 +284,7 @@ public sealed class ToolRegistry : IToolRegistry
         string.Equals(name, GitToolNames.Commit, StringComparison.Ordinal);
 
     private static bool IsExtensionTool(string name) =>
-        name is ExtensionToolNames.List or ExtensionToolNames.Stage
-            or ExtensionToolNames.Disable or ExtensionToolNames.Delete;
+        name is ExtensionToolNames.List or ExtensionToolNames.Stage or ExtensionToolNames.Manage;
 
     private static bool IsSessionMessageTool(string name) =>
         string.Equals(name, SessionReplies.ToolName, StringComparison.Ordinal);

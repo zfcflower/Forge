@@ -6,12 +6,17 @@ namespace Forge.Bench;
 /// <summary>
 /// The bounded-capture path: a child that writes 100 KiB, 10 MiB and 100 MiB to standard output, read by
 /// <see cref="ProcessRunner"/> with the product's 512 KiB capture cap. The point of the row is not the ratio but the
-/// memory: the runner keeps the first 512 KiB, counts the rest and drops it while still reading (a child that fills its
-/// pipe must not deadlock), so the parent's working set and allocation must not grow with the child's output.
+/// memory: the runner keeps the first half of the cap in front and the last half in a ring, counts the middle while still
+/// reading (a child that fills its pipe must not deadlock), so the parent's working set and allocation must not grow with
+/// the child's output. A stream under the cap never touches the ring, which is why the 100 KiB row is the one to read for
+/// the cost of the ordinary case.
 /// </summary>
 internal static class OutputScenarios
 {
-    /// <summary>The <c>shell</c> default: 512 KiB captured per stream, everything else counted and dropped.</summary>
+    /// <summary>
+    /// The <c>shell</c> default: 512 KiB kept per stream - half at the front, half at the end, the middle counted and
+    /// dropped.
+    /// </summary>
     private const int CaptureBytes = 512 * 1024;
 
     /// <summary>How much the working set may grow while 100 MiB streams through the runner.</summary>

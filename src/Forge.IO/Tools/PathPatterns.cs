@@ -48,13 +48,17 @@ internal static class PathPatterns
     /// <param name="resolvePlain">Resolves a path that is not a pattern; it decides whether a final link is followed.</param>
     /// <param name="includeLinks">Whether a link found by a pattern is a match (move and delete act on the link itself; copy skips links).</param>
     /// <param name="allowOutside">Expands patterns outside the workspace too, for the one call the user allowed across it.</param>
+    /// <param name="ignore">What a pattern must not match - <c>delete</c>'s ignore rules; null expands everything, which is the
+    /// shell's own behaviour and what <c>copy</c> and <c>move</c> keep. A plain path is never filtered: naming a file is an
+    /// explicit request, and naming one inside an ignored directory is how build output is removed on purpose.</param>
     internal static List<string> Expand(
         string root,
         IReadOnlyList<string> arguments,
         Func<string, string> resolvePlain,
         bool includeLinks,
         CancellationToken ct,
-        bool allowOutside = false)
+        bool allowOutside = false,
+        Func<string, IPathFilter?>? ignore = null)
     {
         var result = new List<string>();
         var seen = new HashSet<string>(WorkspacePath.Comparer);
@@ -71,7 +75,7 @@ internal static class PathPatterns
                 continue;
             }
 
-            var matches = Match(root, argument, includeLinks, allowOutside, ct);
+            var matches = Match(root, argument, includeLinks, allowOutside, ignore, ct);
             if (matches.Count == 0)
             {
                 throw new ToolArgumentException($"the pattern '{argument}' matches nothing.");
@@ -102,7 +106,13 @@ internal static class PathPatterns
         return kept;
     }
 
-    private static List<string> Match(string root, string pattern, bool includeLinks, bool allowOutside, CancellationToken ct)
+    private static List<string> Match(
+        string root,
+        string pattern,
+        bool includeLinks,
+        bool allowOutside,
+        Func<string, IPathFilter?>? ignore,
+        CancellationToken ct)
     {
         var matches = new List<string>();
         var normalized = Path.DirectorySeparatorChar == '/' ? pattern : pattern.Replace(Path.DirectorySeparatorChar, '/');
@@ -131,10 +141,30 @@ internal static class PathPatterns
             // descent: when no segment of this alternative can start with a dot, no hidden entry below can match, so walking
             // into one would cost a subtree for nothing (and `*` in a repository is where that subtree is largest).
             var mayMatchDotNames = rest.Any(static segment => segment.StartsWith('.'));
-            Walk(baseDirectory, string.Empty, deep ? 64 : rest.Length, matcher, mayMatchDotNames, includeLinks, matches, ct);
+            // The rules a filter applies are workspace-relative while the walk below is base-relative, so the prefix is added
+            // here, once per alternative, instead of at every entry.
+            var filter = ignore?.Invoke(baseDirectory);
+            var relativeBase = filter is null ? string.Empty : WorkspacePath.RelativeTo(root, baseDirectory);
+            Walk(
+                baseDirectory,
+                string.Empty,
+                deep ? 64 : rest.Length,
+                matcher,
+                mayMatchDotNames,
+                includeLinks,
+                filter is null ? null : new PrefixedFilter(filter, relativeBase),
+                matches,
+                ct);
         }
 
         return matches;
+    }
+
+    /// <summary>An <see cref="IPathFilter"/> whose entries are relative to a directory below the workspace.</summary>
+    private sealed class PrefixedFilter(IPathFilter inner, string prefix) : IPathFilter
+    {
+        public bool IsIgnored(string relativePath, bool isDirectory) =>
+            inner.IsIgnored(prefix.Length == 0 ? relativePath : prefix + "/" + relativePath, isDirectory);
     }
 
     private static void Walk(
@@ -144,6 +174,7 @@ internal static class PathPatterns
         GlobMatcher matcher,
         bool mayMatchDotNames,
         bool includeLinks,
+        IPathFilter? ignore,
         List<string> matches,
         CancellationToken ct)
     {
@@ -159,14 +190,17 @@ internal static class PathPatterns
             var isLink = (entry.Attributes & FileAttributes.ReparsePoint) != 0;
             var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
             var path = relative.Length == 0 ? name : relative + "/" + name;
-            if (matcher.IsMatch(path) && (includeLinks || !isLink))
+            // An ignored entry is neither a match nor a place to walk into: the same rule the search tools follow, so `**/*`
+            // over a repository cannot reach what the project declared out of it.
+            var ignored = ignore is not null && ignore.IsIgnored(path, isDirectory);
+            if (!ignored && matcher.IsMatch(path) && (includeLinks || !isLink))
             {
                 matches.Add(entry.FullName);
             }
 
-            if (isDirectory && !isLink && depthLeft > 1)
+            if (isDirectory && !isLink && !ignored && depthLeft > 1)
             {
-                Walk(entry.FullName, path, depthLeft - 1, matcher, mayMatchDotNames, includeLinks, matches, ct);
+                Walk(entry.FullName, path, depthLeft - 1, matcher, mayMatchDotNames, includeLinks, ignore, matches, ct);
             }
         }
     }

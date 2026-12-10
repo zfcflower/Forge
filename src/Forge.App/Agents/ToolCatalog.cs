@@ -68,7 +68,7 @@ internal static class ToolCatalog
 
     private static readonly string[] ExtensionTools =
     [
-        ExtensionToolNames.List, ExtensionToolNames.Stage, ExtensionToolNames.Disable, ExtensionToolNames.Delete,
+        ExtensionToolNames.List, ExtensionToolNames.Stage, ExtensionToolNames.Manage,
     ];
 
     /// <summary>The names Core's own built-in tools use, plus <c>run_code</c>: a plugin tool may not take one of them on the

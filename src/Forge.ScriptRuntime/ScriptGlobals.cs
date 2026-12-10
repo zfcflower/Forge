@@ -50,11 +50,11 @@ public class ScriptGlobals
     public Task<string> Move(string from, string to, bool overwrite = false) =>
         Call("move", ("from", from), ("to", to), ("overwrite", overwrite ? true : null));
 
-    public Task<string> Delete(string path, bool recursive = false) =>
-        Call("delete", ("path", path), ("recursive", recursive ? true : null));
+    public Task<string> Delete(string path, bool recursive = false, bool includeIgnored = false) =>
+        Call("delete", ("path", path), ("recursive", recursive ? true : null), ("include_ignored", includeIgnored ? true : null));
 
-    public Task<string> Ls(string? path = null, int? depth = null, int? limit = null) =>
-        Call("ls", ("path", path), ("depth", depth), ("limit", limit));
+    public Task<string> Ls(string? path = null, int? depth = null, int? limit = null, bool includeIgnored = false) =>
+        Call("ls", ("path", path), ("depth", depth), ("limit", limit), ("include_ignored", includeIgnored ? true : null));
 
     public Task<string> Find(
         string glob,

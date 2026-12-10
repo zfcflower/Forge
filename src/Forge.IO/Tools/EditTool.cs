@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 /// to the overwrite check - an exact match is its own optimistic check - but it moves the agent's read record forward only
 /// when the file still matched that record (see <see cref="IFileVersionLedger"/>).
 /// </summary>
-public sealed class EditTool : ToolBase, IToolCallScope
+public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
         """{"type":"object","properties":{"path":{"type":"string","description":"File to edit, workspace-relative or absolute."},"old_string":{"type":"string","description":"Exact text to replace; must occur once unless replace_all is true."},"new_string":{"type":"string","description":"Replacement text; an empty string deletes the match."},"replace_all":{"type":"boolean","description":"Replace every occurrence instead of requiring a unique one."}},"required":["path","old_string","new_string"],"additionalProperties":false}""";
@@ -39,6 +39,20 @@ public sealed class EditTool : ToolBase, IToolCallScope
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "path");
+
+    /// <summary>See <see cref="RefusalPreflight"/>: the same temp-folder refusal, before the card instead of after.</summary>
+    public string? RefusalOf(ToolCall call, ToolContext context)
+    {
+        var root = Root(context);
+        var target = RefusalPreflight.Resolve(
+            call.ArgumentsJson,
+            arguments => WorkspacePath.Resolve(
+                root,
+                ToolJson.RequiredString(arguments, "path"),
+                rootIsReal: false,
+                allowOutside: true));
+        return RefusalPreflight.TempTarget(Definition.Name, root, target);
+    }
 
     protected override async ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,

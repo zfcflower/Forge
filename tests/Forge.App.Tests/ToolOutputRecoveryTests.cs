@@ -339,7 +339,7 @@ public sealed class ToolOutputRecoveryTests
                 artifacts,
                 new FindTool(),
                 new AgentOptions { Budget = OutputBudget.Create(400, 100) },
-                """{"pattern":"*.txt","path":"."}""");
+                """{"pattern":"*.txt","path":".","limit":1000}""");
 
             var note = ToolResultText(provider.Requests[1]);
             Assert.DoesNotContain("output cut after", note, StringComparison.Ordinal);

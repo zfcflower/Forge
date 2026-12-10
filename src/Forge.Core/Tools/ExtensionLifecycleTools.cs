@@ -1,24 +1,35 @@
+using System.Text.Json;
 using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// <c>extension_disable</c>: switch an installed version off so its tools stop being callable while the approval is kept.
-/// It is a write (it changes what the next model request may call) but the app lets it through without a tool-call card.
+/// <c>extension_manage</c>: switch an installed version off, or remove it for good. Two intents and one schema - the arguments
+/// are the same id and version - so one tool with an <c>action</c> sends one definition instead of two.
+/// <para>What it does not merge is the confirmation: removing an extension is irreversible and the app asks the user for that
+/// very call (<see cref="IToolCallConfirmation"/>), while switching one off is undoable from settings and needs no card. A
+/// name-keyed approval rule cannot express that once the two share a name, so the tool answers it per call.</para>
 /// </summary>
-public sealed class ExtensionDisableTool : ITool
+public sealed class ExtensionManageTool : ITool, IToolCallConfirmation
 {
-    public const string Name = ExtensionToolNames.Disable;
+    public const string Name = ExtensionToolNames.Manage;
+
+    public const string DisableAction = "disable";
+
+    public const string DeleteAction = "delete";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"extension_id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extension_id","version"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["disable","delete"],"description":"disable (the default) switches the version off and keeps the approval, so the user can enable it again; delete removes it for good and asks the user first."},"extension_id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extension_id","version"],"additionalProperties":false}""";
 
     private const string Description =
-        "Disable one installed extension version: its tools stop being registered and can no longer be called, and the user can enable it again later from settings. Takes the id and version exactly as extension_list reports them. Needs no approval of its own.";
+        "Manage one installed extension version. `action: \"disable\"` (the default) unregisters its tools until the user enables "
+        + "it again in settings; `action: \"delete\"` removes it for good, and the user is asked to confirm that call, after "
+        + "which the same id and version stay blocked so a later draft needs a new version. Takes the id and version exactly as "
+        + "extension_list reports them. Only delete when the user asked for it.";
 
     private readonly IExtensionAuthoring authoring;
 
-    public ExtensionDisableTool(IExtensionAuthoring authoring)
+    public ExtensionManageTool(IExtensionAuthoring authoring)
     {
         ArgumentNullException.ThrowIfNull(authoring);
         this.authoring = authoring;
@@ -28,6 +39,10 @@ public sealed class ExtensionDisableTool : ITool
     public ToolDefinition Definition { get; }
 
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
+
+    /// <summary>Deleting asks; disabling does not. A call whose arguments cannot be read forces nothing - the tool reports it.</summary>
+    public bool RequiresConfirmation(ToolCall call) =>
+        string.Equals(ActionOf(call.ArgumentsJson), DeleteAction, StringComparison.Ordinal);
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -44,66 +59,44 @@ public sealed class ExtensionDisableTool : ITool
             return new ToolResult($"{Name}: {error}", IsError: true);
         }
 
+        var action = ActionOf(call.ArgumentsJson);
+        if (!string.Equals(action, DisableAction, StringComparison.Ordinal)
+            && !string.Equals(action, DeleteAction, StringComparison.Ordinal))
+        {
+            return new ToolResult(
+                $"{Name}: 'action' must be \"{DisableAction}\" or \"{DeleteAction}\", not '{action}'.", IsError: true);
+        }
+
         try
         {
-            return new ToolResult(await authoring.DisableAsync(id, version, ct).ConfigureAwait(false));
+            var text = string.Equals(action, DeleteAction, StringComparison.Ordinal)
+                ? await authoring.DeleteAsync(id, version, ct).ConfigureAwait(false)
+                : await authoring.DisableAsync(id, version, ct).ConfigureAwait(false);
+            return new ToolResult(text);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             return new ToolResult($"{Name} failed: {exception.Message}", IsError: true);
         }
     }
-}
 
-/// <summary>
-/// <c>extension_delete</c>: remove an installed version for good. The app asks the user to confirm this very call, so it is
-/// its own confirmation; afterwards the id and the version stay blocked and a new draft needs a new version.
-/// </summary>
-public sealed class ExtensionDeleteTool : ITool
-{
-    public const string Name = ExtensionToolNames.Delete;
-
-    private const string SchemaJson =
-        """{"type":"object","properties":{"extension_id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extension_id","version"],"additionalProperties":false}""";
-
-    private const string Description =
-        "Delete one installed extension version for good: the user is asked to confirm this call, its files are removed and its tools unregister. Afterwards the same id and version stay blocked, so a later draft must use a new version. Only delete when the user asked for it.";
-
-    private readonly IExtensionAuthoring authoring;
-
-    public ExtensionDeleteTool(IExtensionAuthoring authoring)
+    /// <summary>The <c>action</c> as written, empty when absent; unknown values are the caller's refusal to report.</summary>
+    private static string ActionOf(string argumentsJson)
     {
-        ArgumentNullException.ThrowIfNull(authoring);
-        this.authoring = authoring;
-        Definition = new ToolDefinition(Name, Description, SchemaJson);
-    }
-
-    public ToolDefinition Definition { get; }
-
-    public ToolSideEffect SideEffect => ToolSideEffect.Write;
-
-    public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(call);
-        ArgumentNullException.ThrowIfNull(context);
-
-        if (ExtensionTools.RefuseSubAgent(context, Definition.Name) is { } refusal)
-        {
-            return refusal;
-        }
-
-        if (!ExtensionDraftReader.TryReadIdAndVersion(call.ArgumentsJson, out var id, out var version, out var error))
-        {
-            return new ToolResult($"{Name}: {error}", IsError: true);
-        }
-
         try
         {
-            return new ToolResult(await authoring.DeleteAsync(id, version, ct).ConfigureAwait(false));
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("action", out var action)
+                && action.ValueKind == JsonValueKind.String
+                && action.GetString() is { } text
+                && !string.IsNullOrWhiteSpace(text)
+                    ? text.Trim().ToLowerInvariant()
+                    : DisableAction;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (JsonException)
         {
-            return new ToolResult($"{Name} failed: {exception.Message}", IsError: true);
+            return string.Empty;
         }
     }
 }

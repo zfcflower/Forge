@@ -10,10 +10,10 @@ namespace Forge.IO.Tools;
 /// directory that is not empty needs <c>recursive</c>, so a wrong path costs an error and not a tree. The workspace root and
 /// the .git directory are never deleted.
 /// </summary>
-public sealed class DeleteTool() : ToolBase("delete", Description, Schema, ToolSideEffect.Write), IToolCallScope
+public sealed class DeleteTool : ToolBase, IToolCallRefusal, IToolCallScope
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."},"include_ignored":{"type":"boolean","description":"Let a pattern match what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never matched and links are never followed, whatever this says; default false. A plain path is never filtered."}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
         "Delete files and directories (rm -r). 'path' takes paths, glob patterns or an array. Paths inside the workspace are deleted " +
@@ -21,8 +21,50 @@ public sealed class DeleteTool() : ToolBase("delete", Description, Schema, ToolS
         "removed without touching its target. The workspace root and .git cannot be deleted. Deleted files are not recoverable. " +
         "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
 
+    private readonly Func<ToolOptions> options;
+
+    public DeleteTool()
+        : this(static () => ToolOptions.Default)
+    {
+    }
+
+    public DeleteTool(Func<ToolOptions> options)
+        : base("delete", Description, Schema, ToolSideEffect.Write)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        this.options = options;
+    }
+
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "path");
+
+    /// <summary>
+    /// See <see cref="RefusalPreflight"/>: a plain path in an OS temp folder is refused before the card. A pattern is left to
+    /// the tool - what it matches is only known once the workspace is walked.
+    /// </summary>
+    public string? RefusalOf(ToolCall call, ToolContext context)
+    {
+        var root = Root(context);
+        var target = RefusalPreflight.Resolve(call.ArgumentsJson, arguments =>
+        {
+            foreach (var requested in ToolJson.RequiredStrings(arguments, "path"))
+            {
+                if (PathPatterns.IsPattern(requested))
+                {
+                    continue;
+                }
+
+                var path = FileOps.ResolveEntry(root, requested, allowOutside: true);
+                if (TemporaryFolders.Swallows(path, root))
+                {
+                    return path;
+                }
+            }
+
+            return null;
+        });
+        return RefusalPreflight.TempTarget(Definition.Name, root, target);
+    }
 
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -30,13 +72,19 @@ public sealed class DeleteTool() : ToolBase("delete", Description, Schema, ToolS
         var recursive = ToolJson.OptionalBool(arguments, "recursive", false);
         var root = Root(context);
         var allowOutside = context.OutOfWorkspaceAllowed;
+        // A pattern is what a model writes when it means "everything here" - and a build output directory or a git-ignored
+        // file is not part of the project, so deleting through it is the accident this rule exists for. A plain path stays
+        // literal (naming `obj/x.dll` is how that build output is removed on purpose).
+        var includeIgnored = ToolJson.OptionalBool(arguments, "include_ignored", false);
+        var ignoredDirectories = options().IgnoredDirectories;
         var paths = PathPatterns.Expand(
             root,
             requested,
             plain => FileOps.ResolveEntry(root, plain, allowOutside),
             includeLinks: true,
             ct,
-            allowOutside);
+            allowOutside,
+            ignore: start => SearchFilter.ForSearch(root, start, ignoredDirectories, includeIgnored));
         foreach (var path in paths)
         {
             var display = FileOps.Display(root, path);

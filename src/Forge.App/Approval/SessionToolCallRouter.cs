@@ -42,8 +42,7 @@ internal sealed class SessionToolCallRouter : IHostToolCallRouter
         [
             ExtensionToolNames.List,
             ExtensionToolNames.Stage,
-            ExtensionToolNames.Disable,
-            ExtensionToolNames.Delete,
+            ExtensionToolNames.Manage,
         ],
         StringComparer.Ordinal);
 

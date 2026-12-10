@@ -212,4 +212,25 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         var obj = await RunAsync(new FindTool(), ("glob", "*.cs"), ("path", "src/obj"));
         Assert.Equal(["src/obj/keep.cs"], obj.Content.Split('\n'));
     }
+    [Fact]
+    public async Task Ls_lists_an_ignored_directory_and_walks_into_it_only_when_asked()
+    {
+        MakeIgnoredSecret();
+        Make("keep.txt");
+
+        // Depth one answers "what is here": the ignored directory is part of that, and says so.
+        Assert.Equal(
+            ["f .gitignore", "f keep.txt", "d secret/ (ignored)"],
+            (await RunAsync(new ListTool(), ("path", "."))).Content.Split('\n'));
+
+        // A deeper listing does not walk into it - the whole point of the marker.
+        Assert.Equal(
+            ["f .gitignore", "f keep.txt", "d secret/ (ignored)"],
+            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3))).Content.Split('\n'));
+
+        Assert.Equal(
+            ["f .gitignore", "f keep.txt", "d secret/", "f secret/needle.txt"],
+            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3), ("include_ignored", true))).Content.Split('\n'));
+    }
+
 }

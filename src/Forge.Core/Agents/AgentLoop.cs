@@ -2278,10 +2278,25 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             instance.WorkingDirectory,
             Scope: scope);
 
+        // A call the tool refuses outright never reaches the card: the answer is the tool's own text, and a click on a call that
+        // is going to fail anyway is a click the user pays for nothing. Only calls that resolved outside the workspace can be
+        // in a temp folder, so a call that stayed inside never pays for this check.
+        if (scope == ToolCallScope.OutsideWorkspace
+            && tool is IToolCallRefusal gate
+            && gate.RefusalOf(call, context) is { } refused)
+        {
+            sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false));
+            var refusal = new ToolResult(refused, IsError: true);
+            sink.Emit(new AgentToolFinished(instance.Id, call, refusal));
+            return new ToolResultBlock(call.Id, refusal.Content, refusal.IsError);
+        }
+
         // The loop has committed to this call, whether or not the user still has to allow it: the row appears now, and says
         // which half it is in. Emitting this before the gate is what keeps a call that waits for the user on screen instead
         // of showing nothing until the answer arrives.
-        var mode = services.Policy.Evaluate(request);
+        // A tool that must be confirmed for this call says so itself: "remove this extension for good" is per call, and the
+        // policy's rules are keyed by name only. It can only make the call ask.
+        var mode = IToolCallConfirmation.Of(tool, call) ? ApprovalMode.Ask : services.Policy.Evaluate(request);
         var awaitingApproval = mode == ApprovalMode.Ask;
         sink.Emit(new AgentToolStarted(instance.Id, call, awaitingApproval));
 

@@ -16,7 +16,7 @@ public sealed class ExtensionListTool : ITool
         """{"type":"object","properties":{},"additionalProperties":false}""";
 
     private const string Description =
-        "List the installed extensions with their status, registered tool names, whether a draft of theirs is waiting for approval, and their last error. Use it to find the exact id and version that extension_stage, extension_disable and extension_delete take. Read-only and needs no approval.";
+        "List the installed extensions with their status, registered tool names, whether a draft of theirs is waiting for approval, and their last error. Use it to find the exact id and version that extension_stage and extension_manage take. Read-only and needs no approval.";
 
     private readonly IExtensionAuthoring authoring;
 

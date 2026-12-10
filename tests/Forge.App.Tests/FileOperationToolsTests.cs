@@ -223,4 +223,30 @@ public sealed class FileOperationToolsTests : IDisposable
         Assert.False(File.Exists(Path.Combine(workspace, "a.txt")));
         Assert.Equal("b", File.ReadAllText(Path.Combine(workspace, "target", "b.txt")));
     }
+    [Fact]
+    public async Task A_delete_pattern_does_not_walk_into_what_the_project_ignores()
+    {
+        Make(".gitignore", "ignored/\n");
+        Make("keep.txt", "keep");
+        Make("ignored/x.txt", "x");
+        Directory.CreateDirectory(Path.Combine(workspace, "obj"));
+        Make("obj/project.assets.json", "{}");
+
+        // A pattern is "everything here", and build output is not part of the project: it stays.
+        var swept = await RunAsync(new DeleteTool(), ("path", "**/*.txt"));
+        Assert.False(swept.IsError, swept.Content);
+        Assert.False(File.Exists(Path.Combine(workspace, "keep.txt")));
+        Assert.True(File.Exists(Path.Combine(workspace, "ignored", "x.txt")));
+
+        // Naming the ignored directory itself is an explicit request, so the pattern is not filtered.
+        var named = await RunAsync(new DeleteTool(), ("path", "ignored/*"));
+        Assert.False(named.IsError, named.Content);
+        Assert.False(File.Exists(Path.Combine(workspace, "ignored", "x.txt")));
+
+        // And the rule has its own way out, for the call that really means the build output.
+        var everything = await RunAsync(new DeleteTool(), ("path", "obj/*"), ("include_ignored", true));
+        Assert.False(everything.IsError, everything.Content);
+        Assert.False(File.Exists(Path.Combine(workspace, "obj", "project.assets.json")));
+    }
+
 }
