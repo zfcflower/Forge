@@ -544,16 +544,24 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public bool HasActiveSession => activeSession is not null;
 
     /// <summary>
-    /// The session whose transcript is in front of the user right now, if any. The main group's active tab answers it; a tab
-    /// floated into its own window answers it too, since that window shows nothing else. <see cref="activeSession"/> does not:
-    /// every open, restore and retire writes it, so it says which session the shell last dealt with rather than which
-    /// transcript is on screen.
+    /// Whether this session's transcript is in front of the user right now. <see cref="activeSession"/> does not answer it:
+    /// every open, restore and retire writes that field, so it says which session the shell last dealt with.
     /// </summary>
-    private SessionWorkspaceViewModel? SessionOnScreen()
+    private bool IsOnScreen(SessionWorkspaceViewModel session) => SessionsOnScreen().Contains(session);
+
+    /// <summary>Whether any session's transcript is in front: what decides the mark for a session with no tab yet, because the
+    /// delivery opens one and puts whoever was in front back.</summary>
+    private bool AnySessionOnScreen() => SessionsOnScreen().Any();
+
+    /// <summary>
+    /// Every session transcript showing right now: the main group's active tab, and each tab floated into a window of its
+    /// own (that window shows nothing else).
+    /// </summary>
+    private IEnumerable<SessionWorkspaceViewModel> SessionsOnScreen()
     {
         if (Workbench.MainTabs.ActiveTab?.Content is SessionWorkspaceViewModel shown)
         {
-            return shown;
+            yield return shown;
         }
 
         var floating = Workbench.Floating;
@@ -561,15 +569,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             if (floating[i].Tab.Content is SessionWorkspaceViewModel floated)
             {
-                return floated;
+                yield return floated;
             }
         }
-
-        return null;
     }
-
-    /// <summary>Whether this session's transcript is the one in front (see <see cref="SessionOnScreen"/>).</summary>
-    private bool IsOnScreen(SessionWorkspaceViewModel session) => ReferenceEquals(session, SessionOnScreen());
 
     public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
 
